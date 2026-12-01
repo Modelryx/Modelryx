@@ -44,14 +44,13 @@ internal static class CadAnalyzer
             throw new InvalidDataException("Repair missing CAD references before upload: " + string.Join("; ",
                 report.MissingReferences.Take(20).Select(value => $"{value.Reference ?? "unknown reference"} (referenced by {value.ReferencedBy})")));
         var packageValue = node["package"]?.GetValue<string>();
-        var package = string.IsNullOrWhiteSpace(packageValue)
-            ? Path.Combine(outputDirectory, "cad-package.zip")
-            : Path.GetFullPath(packageValue);
-        if (!File.Exists(package))
-            throw new InvalidDataException("The CAD analyzer did not create cad-package.zip.");
-        if (!Path.GetFullPath(package).StartsWith(Path.GetFullPath(outputDirectory) + Path.DirectorySeparatorChar,
+        var workspace = Path.TrimEndingDirectorySeparator(Path.GetFullPath(outputDirectory));
+        var package = Path.GetFullPath(string.IsNullOrWhiteSpace(packageValue) ? "cad-package.zip" : packageValue, workspace);
+        if (!package.StartsWith(Path.EndsInDirectorySeparator(workspace) ? workspace : workspace + Path.DirectorySeparatorChar,
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
             throw new InvalidDataException("The CAD analyzer returned a package outside its assigned workspace.");
+        if (!File.Exists(package))
+            throw new InvalidDataException("The CAD analyzer did not create cad-package.zip.");
         PackageContractValidator.Validate(report, package);
         return new AnalysisOutput(report, package);
     }

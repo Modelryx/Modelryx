@@ -84,6 +84,21 @@ def test_legacy_workers_keep_their_existing_profile():
     assert preferred_worker_outputs("assembly", True, caps["outputRoles"]) == ["glb"]
 
 
+def test_profile_requests_drawing_bundle_only_when_related_drawings_are_available():
+    caps = capabilities()
+    caps["outputRoles"].append("drawing-representations")
+    profile = caps["processingProfile"]
+    profile["preferredOutputs"]["part"].append("drawing-representations")
+    profile["outputContracts"]["drawing-representations"] = "related-drawing-v1"
+    profile = external_workers.validate_capabilities(caps)["processingProfile"]
+
+    assert preferred_worker_outputs("part", False, caps["outputRoles"], profile) == ["glb"]
+    assert preferred_worker_outputs("part", True, caps["outputRoles"], profile) == [
+        "glb",
+        "drawing-representations",
+    ]
+
+
 def test_bundle_publication_requires_an_exact_supported_contract():
     settings = SimpleNamespace(
         max_preview_bom_bytes=10,

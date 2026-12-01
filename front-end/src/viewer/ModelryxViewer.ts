@@ -82,7 +82,7 @@ export class ModelryxViewer {
   private selectedObjects: THREE.Object3D[] = [];
   private readonly sourceMaterialState = new WeakMap<
     THREE.Material,
-    { opacity: number; transparent: boolean; depthWrite: boolean }
+    { opacity: number; transparent: boolean; depthWrite: boolean; metalness: number; roughness: number }
   >();
   private readonly resolvedAppearanceMeshes = new WeakSet<THREE.Mesh>();
   private readonly selectionOverlays = new THREE.Group();
@@ -810,9 +810,15 @@ export class ModelryxViewer {
     // CAD Body display color is per occurrence, so clone once before changing
     // color/opacity or the last processed Body would recolor every mesh.
     if (!this.resolvedAppearanceMeshes.has(mesh)) {
+      const cloneMaterial = (material: THREE.Material): THREE.Material => {
+        const clone = material.clone();
+        const source = this.sourceMaterialState.get(material);
+        if (source) this.sourceMaterialState.set(clone, { ...source });
+        return clone;
+      };
       mesh.material = Array.isArray(mesh.material)
-        ? mesh.material.map((material) => material.clone())
-        : mesh.material.clone();
+        ? mesh.material.map(cloneMaterial)
+        : cloneMaterial(mesh.material);
       this.resolvedAppearanceMeshes.add(mesh);
     }
     mesh.visible = display.visible ?? mesh.visible;
@@ -829,6 +835,12 @@ export class ModelryxViewer {
         cadMaterial.opacity = THREE.MathUtils.clamp(display.opacity, 0, 1);
         cadMaterial.transparent = cadMaterial.opacity < 1;
         cadMaterial.depthWrite = cadMaterial.opacity === 1;
+        const source = this.sourceMaterialState.get(material);
+        if (source) {
+          source.opacity = cadMaterial.opacity;
+          source.transparent = cadMaterial.transparent;
+          source.depthWrite = cadMaterial.depthWrite;
+        }
       }
       cadMaterial.needsUpdate = true;
     });
@@ -872,9 +884,15 @@ export class ModelryxViewer {
           opacity: renderMaterial.opacity,
           transparent: renderMaterial.transparent,
           depthWrite: renderMaterial.depthWrite,
+          metalness: renderMaterial.metalness,
+          roughness: renderMaterial.roughness,
         };
         this.sourceMaterialState.set(material, source);
         renderMaterial.wireframe = this.renderMode === 'wireframe';
+        if (renderMaterial.isMeshStandardMaterial) {
+          renderMaterial.metalness = this.renderMode === 'metal' ? 0.9 : source.metalness;
+          renderMaterial.roughness = this.renderMode === 'metal' ? 0.22 : source.roughness;
+        }
         const viewerOpacity = 1 - this.transparency / 100;
         renderMaterial.transparent = source.transparent || this.transparency > 0;
         renderMaterial.opacity = source.opacity * viewerOpacity;

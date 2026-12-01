@@ -544,6 +544,14 @@ export function ModelPreview({
                 type="button"
                 role="menuitem"
                 onMouseEnter={() => setSubmenu(null)}
+                onClick={() => perform(() => viewerRef.current?.setRenderMode('metal'))}
+              >
+                Metal
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onMouseEnter={() => setSubmenu(null)}
                 onClick={() => perform(() => viewerRef.current?.setRenderMode('wireframe'))}
               >
                 Wireframe

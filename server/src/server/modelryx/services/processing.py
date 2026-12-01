@@ -1602,7 +1602,7 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
             document_kind,
             any(
                 container.artifact_type in {"DRAWING", "CAD_DRAWING"}
-                for value in all_source_files
+                for value in (source_files if processing_profile else all_source_files)
                 if (container := db.get(Artifact, value.artifact_id)) is not None
                 and value.artifact_id != primary.artifact_id
             ),

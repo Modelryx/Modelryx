@@ -24,7 +24,7 @@ if (args.Length == 2)
     Console.WriteLine(JsonSerializer.Serialize(new
     {
         contract_version = "1.0", analyzer_version = "example-1", document_type = "PART",
-        root_file = "root.example", root_logical_path = "root.example", package,
+        root_file = "root.example", root_logical_path = "root.example", package = Path.GetFileName(package),
         files = new[] { new { logical_path = "root.example", is_root = true, document_type = "PART" } },
         references = Array.Empty<object>(), missing_references = Array.Empty<object>(),
         isolated_reopen_validated = true,

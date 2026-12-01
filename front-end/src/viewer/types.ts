@@ -1,5 +1,5 @@
 export type DisplayProfileName = 'cad' | 'technical' | 'studio';
-export type RenderMode = 'shaded' | 'shaded-edges' | 'wireframe';
+export type RenderMode = 'shaded' | 'shaded-edges' | 'wireframe' | 'metal';
 export type StandardView = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | 'iso';
 export type MeasurementUnit = 'mm' | 'cm' | 'm' | 'in';
 export type MeasurementType = 'distance' | 'edge' | 'angle' | 'point';

@@ -92,4 +92,5 @@ def preferred_worker_outputs(
         role
         for role in outputs
         if role in publishable and (supported_roles is None or role in supported_roles)
+        and (role != "drawing-representations" or has_related_drawings)
     ]
