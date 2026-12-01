@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import math
 import re
 import uuid
 from dataclasses import dataclass
@@ -54,6 +55,23 @@ _QUERY_FILLER = {
 logger = logging.getLogger("modelryx.ai")
 
 
+def embedding_space(settings: Settings) -> str:
+    """Identity includes the endpoint: equal dimensions do not imply compatibility."""
+    return hashlib.sha256(
+        json.dumps(
+            {
+                "endpoint": (settings.ai_gateway_base_url or "").rstrip("/"),
+                "model": settings.ai_embedding_model,
+                "version": settings.ai_embedding_space_version,
+                "dimensions": settings.ai_embedding_dimensions,
+                "preprocessing": SEARCH_DOCUMENT_VERSION,
+                "chunking": "revision-documents-v1",
+            },
+            sort_keys=True,
+        ).encode()
+    ).hexdigest()
+
+
 @dataclass
 class RetrievedDocument:
     document: AiDocument
@@ -85,7 +103,10 @@ class AiGateway:
             headers["Authorization"] = f"Bearer {self.settings.ai_gateway_api_key}"
         return post_json(
             f"{self.settings.ai_gateway_base_url.rstrip('/')}/{path.lstrip('/')}",
-            payload, headers, self.settings.ai_request_timeout_seconds,
+            payload,
+            headers,
+            self.settings.ai_request_timeout_seconds,
+            settings=self.settings, output_tokens=0, kind="embedding",
         )
 
     def embed(self, texts: list[str]) -> list[list[float]]:
@@ -99,20 +120,28 @@ class AiGateway:
                 "dimensions": self.settings.ai_embedding_dimensions,
             },
         )
-        vectors = [
-            entry["embedding"]
-            for entry in sorted(response.get("data", []), key=lambda row: row["index"])
-        ]
-        if len(vectors) != len(texts):
-            raise HTTPException(
-                status_code=502,
-                detail="AI gateway returned an incomplete embedding response",
-            )
-        if any(len(vector) != self.settings.ai_embedding_dimensions for vector in vectors):
-            raise HTTPException(
-                status_code=502,
-                detail="Embedding dimensions do not match configuration",
-            )
+        try:
+            rows = response["data"]
+            if not isinstance(rows, list) or len(rows) != len(texts):
+                raise ValueError("cardinality")
+            indices = [row["index"] for row in rows]
+            if any(type(index) is not int for index in indices) or sorted(indices) != list(
+                range(len(texts))
+            ):
+                raise ValueError("indices")
+            vectors = [row["embedding"] for row in sorted(rows, key=lambda row: row["index"])]
+            for vector in vectors:
+                if (
+                    not isinstance(vector, list)
+                    or len(vector) != self.settings.ai_embedding_dimensions
+                ):
+                    raise ValueError("dimensions")
+                if any(
+                    type(value) not in (int, float) or not math.isfinite(value) for value in vector
+                ):
+                    raise ValueError("non-finite numeric value")
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise HTTPException(502, "AI gateway returned invalid embeddings") from None
         return vectors
 
     def answer(self, question: str, sources: list[RetrievedDocument]) -> str:
@@ -163,7 +192,6 @@ class AiGateway:
             raise HTTPException(
                 status_code=502, detail="AI gateway returned invalid structured output"
             ) from None
-
 
 
 def _value(value: Any) -> str:
@@ -250,13 +278,19 @@ def build_revision_documents(item: Item, revision: Revision) -> list[dict[str, A
         physical = part_metadata.get("physical", {})
         geometry = part_metadata.get("geometry", {})
         if physical or geometry:
-            documents.append(_metadata_chunk(
-                item, revision, "physical-properties", "physical properties",
-                {
-                    **geometry_warning_payload,
-                    "physical": physical, "geometry": geometry,
-                },
-            ))
+            documents.append(
+                _metadata_chunk(
+                    item,
+                    revision,
+                    "physical-properties",
+                    "physical properties",
+                    {
+                        **geometry_warning_payload,
+                        "physical": physical,
+                        "geometry": geometry,
+                    },
+                )
+            )
         features = part_metadata.get("features", {})
         native = part_metadata.get("native", {})
         parameters = native.get("parameters", []) if isinstance(native, dict) else []
@@ -266,42 +300,63 @@ def build_revision_documents(item: Item, revision: Revision) -> list[dict[str, A
             native.get("reference_geometry", []) if isinstance(native, dict) else []
         )
         if features or parameters or parameter_graph or configurations or reference_geometry:
-            documents.append(_metadata_chunk(
-                item, revision, "features-parameters", "features and parameters",
-                {
-                    "features": features,
-                    "parameters": parameters,
-                    "parameter_graph": parameter_graph,
-                    "configurations": configurations,
-                    "reference_geometry": reference_geometry,
-                },
-            ))
+            documents.append(
+                _metadata_chunk(
+                    item,
+                    revision,
+                    "features-parameters",
+                    "features and parameters",
+                    {
+                        "features": features,
+                        "parameters": parameters,
+                        "parameter_graph": parameter_graph,
+                        "configurations": configurations,
+                        "reference_geometry": reference_geometry,
+                    },
+                )
+            )
         assembly = part_metadata.get("assembly", {})
         bom_views = native.get("bom_views", []) if isinstance(native, dict) else []
         occurrences = native.get("occurrences", []) if isinstance(native, dict) else []
         assembly_joints = native.get("assembly_joints", []) if isinstance(native, dict) else []
         if assembly or bom_views or occurrences or assembly_joints:
-            documents.append(_metadata_chunk(
-                item, revision, "assembly-bom", "assembly and BOM",
-                {
-                    **geometry_warning_payload,
-                    "assembly": assembly,
-                    "bom_views": bom_views,
-                    "occurrences": occurrences,
-                    "assembly_joints": assembly_joints,
-                },
-            ))
+            documents.append(
+                _metadata_chunk(
+                    item,
+                    revision,
+                    "assembly-bom",
+                    "assembly and BOM",
+                    {
+                        **geometry_warning_payload,
+                        "assembly": assembly,
+                        "bom_views": bom_views,
+                        "occurrences": occurrences,
+                        "assembly_joints": assembly_joints,
+                    },
+                )
+            )
         drawings = part_metadata.get("drawings", [])
         if drawings:
-            documents.append(_metadata_chunk(
-                item, revision, "drawings", "drawing metadata", {"drawings": drawings},
-            ))
+            documents.append(
+                _metadata_chunk(
+                    item,
+                    revision,
+                    "drawings",
+                    "drawing metadata",
+                    {"drawings": drawings},
+                )
+            )
         quality = part_metadata.get("quality", {})
         if quality:
-            documents.append(_metadata_chunk(
-                item, revision, "extraction-quality", "metadata extraction quality",
-                {"quality": quality},
-            ))
+            documents.append(
+                _metadata_chunk(
+                    item,
+                    revision,
+                    "extraction-quality",
+                    "metadata extraction quality",
+                    {"quality": quality},
+                )
+            )
     for index, node in enumerate(nodes):
         if not isinstance(node, dict):
             continue
@@ -348,17 +403,32 @@ def _metadata_chunk(
     return {
         "chunk_key": chunk_key,
         "title": f"{item.part_number} {label}",
-        "content": "\n".join([
-            f"Item: {item.part_number}",
-            f"Revision: {revision.revision_code}",
-            f"CAD system: {revision.cad_system}",
-            f"{label.title()}: {_value(payload)}",
-        ]),
+        "content": "\n".join(
+            [
+                f"Item: {item.part_number}",
+                f"Revision: {revision.revision_code}",
+                f"CAD system: {revision.cad_system}",
+                f"{label.title()}: {_value(payload)}",
+            ]
+        ),
         "metadata": {"kind": chunk_key, "itemNumber": item.part_number},
     }
 
 
-def index_revision(db: Session, revision: Revision, settings: Settings) -> int:
+def index_revision(
+    db: Session,
+    revision: Revision,
+    settings: Settings,
+    *,
+    commit: bool = True,
+    use_active_generation: bool = True,
+) -> int:
+    from modelryx.knowledge.generations import generation_settings
+
+    if use_active_generation:
+        settings = generation_settings(db, settings)
+    db.flush()
+    db.refresh(revision, with_for_update=True)
     item = db.get(Item, revision.part_id)
     documents = build_revision_documents(item, revision)
     gateway = AiGateway(settings)
@@ -391,6 +461,7 @@ def index_revision(db: Session, revision: Revision, settings: Settings) -> int:
                     **document["metadata"],
                     "embeddingVersion": "1" if vector is not None else None,
                     "embeddingDimension": len(vector) if vector is not None else None,
+                    "embeddingSpace": embedding_space(settings) if vector is not None else None,
                 },
                 embedding=vector,
                 embedding_model=settings.ai_embedding_model or None,
@@ -398,7 +469,8 @@ def index_revision(db: Session, revision: Revision, settings: Settings) -> int:
                 indexed_at=datetime.now(UTC),
             )
         )
-    db.commit()
+    if commit:
+        db.commit()
     return len(documents)
 
 
@@ -410,7 +482,11 @@ def retrieve(
     item_id: uuid.UUID | None = None,
     revision_id: uuid.UUID | None = None,
     limit: int | None = None,
+    warnings: list[str] | None = None,
 ) -> list[RetrievedDocument]:
+    from modelryx.knowledge.generations import generation_settings
+
+    settings = generation_settings(db, settings)
     limit = limit or settings.ai_retrieval_limit
     allowed = Revision.state.in_(["READY", "READY_WITH_WARNINGS"])
     if principal.role != "administrator":
@@ -418,7 +494,11 @@ def retrieve(
 
         user = user_for_principal(db, principal)
         allowed = or_(allowed, Item.created_by == user.id)
-    filters = [allowed]
+    filters = [
+        allowed,
+        Item.status == "ACTIVE",
+        func.coalesce(AiDocument.metadata_json["refreshPending"].astext, "false") != "true",
+    ]
     if item_id:
         filters.append(AiDocument.item_id == item_id)
     if revision_id:
@@ -451,14 +531,26 @@ def retrieve(
 
     gateway = AiGateway(settings)
     if gateway.embeddings_enabled:
-        query_vector = gateway.embed([question])[0]
-        vector_base = base.where(AiDocument.embedding.is_not(None))
+        try:
+            query_vector = gateway.embed([question])[0]
+        except HTTPException:
+            logger.warning("embedding_query_failed; using lexical results")
+            if warnings is not None:
+                warnings.append("Embedding retrieval failed; lexical evidence was used.")
+            query_vector = None
+        vector_base = base.where(
+            AiDocument.embedding.is_not(None),
+            AiDocument.embedding_model == settings.ai_embedding_model,
+            AiDocument.metadata_json["embeddingSpace"].astext == embedding_space(settings),
+        )
         for rank, (document, number, code) in enumerate(
             db.execute(
                 vector_base.order_by(AiDocument.embedding.cosine_distance(query_vector)).limit(
                     limit * 2
                 )
-            ).all(),
+            ).all()
+            if query_vector is not None
+            else [],
             1,
         ):
             previous = ranked.get(document.id)

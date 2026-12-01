@@ -224,6 +224,7 @@ def operational_metrics(db: Db, principal: Actor, settings: Config) -> str:
         entry
         for history in db.scalars(select(AiSearchSession.history_json))
         for entry in (history or [])
+        if entry.get("origin") != "assistant_feedback"
     ]
     parser_counts = Counter(str(entry.get("parser", "unknown")) for entry in search_history)
     warning_total = sum(int(entry.get("warning_count", 0)) for entry in search_history)
@@ -400,6 +401,7 @@ def operational_metrics(db: Db, principal: Actor, settings: Config) -> str:
         event
         for history in db.scalars(select(AiSearchSession.history_json))
         for event in (history or [])
+        if event.get("origin") != "assistant_feedback"
     ]
     parser_counts = Counter(event.get("parser", "unknown") for event in search_events)
     lines.extend(

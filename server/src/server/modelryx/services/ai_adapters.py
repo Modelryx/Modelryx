@@ -10,25 +10,88 @@ from typing import Any, Protocol
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from modelryx.core.config import Settings
+from modelryx.core.config import Settings, get_settings
+from modelryx.services.ai_capacity import REQUEST_SCOPE, check_request, provider_admission
 from modelryx.services.ai_tool_protocol import ToolCall, ToolDefinition, ToolOutput, ToolTurn
 
 
+def encode_provider_payload(payload):
+    """Reject oversized structures before allocating an unbounded JSON body."""
+    limit = 4 * 1024**2
+    remaining = limit
+    ancestors = set()
+
+    def visit(value, depth=0):
+        nonlocal remaining
+        check_request()
+        remaining -= 1 + (len(value) if isinstance(value, str) else 0)
+        if remaining < 0 or depth > 128:
+            raise HTTPException(413, "AI provider payload exceeds the supported size")
+        if isinstance(value, (dict, list, tuple)):
+            if id(value) in ancestors:
+                raise ValueError("circular payload")
+            if len(value) > remaining:
+                raise HTTPException(413, "AI provider payload exceeds the supported size")
+            ancestors.add(id(value))
+            if isinstance(value, dict):
+                for key, entry in value.items():
+                    visit(key, depth + 1)
+                    visit(entry, depth + 1)
+            else:
+                for entry in value:
+                    visit(entry, depth + 1)
+            ancestors.remove(id(value))
+
+    try:
+        visit(payload)
+        chunks, size = [], 0
+        for part in json.JSONEncoder(allow_nan=False).iterencode(payload):
+            chunk = part.encode("utf-8")
+            size += len(chunk)
+            if size > limit:
+                raise HTTPException(413, "AI provider payload exceeds the supported size")
+            chunks.append(chunk)
+        return b"".join(chunks)
+    except (ValueError, TypeError, UnicodeError):
+        raise HTTPException(502, "AI request payload is not valid JSON") from None
+
+
 def post_json(
-    url: str, payload: dict[str, Any], headers: dict[str, str], timeout: float
+    url: str,
+    payload: dict[str, Any],
+    headers: dict[str, str],
+    timeout: float,
+    *,
+    settings: Settings | None = None,
+    output_tokens: int = 0,
+    kind: str = "chat",
 ) -> dict[str, Any]:
+    settings = settings or get_settings()
+    encoded = encode_provider_payload(payload)
     request = urllib.request.Request(
         url,
-        data=json.dumps(payload, allow_nan=False).encode("utf-8"),
+        data=encoded,
         headers={"Content-Type": "application/json", **headers},
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            result = json.load(response)
-        if not isinstance(result, dict):
-            raise ValueError("expected an object")
-        return result
+        with provider_admission(settings, len(encoded), output_tokens, kind) as reservation:
+            check_request()
+            scope = REQUEST_SCOPE.get()
+            if scope:
+                import time
+
+                timeout = min(timeout, max(0.001, scope.deadline - time.monotonic()))
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                raw = response.read(reservation.max_response_bytes + 1)
+            check_request()
+            if len(raw) > reservation.max_response_bytes:
+                raise HTTPException(502, "AI provider response exceeded the configured byte limit")
+            result = json.loads(raw)
+            if not isinstance(result, dict):
+                raise ValueError("expected an object")
+            reservation.report(result)
+            return result
     except urllib.error.HTTPError as exc:
         # Provider bodies and URLs may contain credentials or engineering inputs.
         status = exc.code
@@ -119,6 +182,8 @@ class BaseChatAdapter:
             min(timeout, self.settings.ai_request_timeout_seconds)
             if timeout is not None
             else self.settings.ai_request_timeout_seconds,
+            settings=self.settings,
+            output_tokens=self.settings.ai_chat_max_output_tokens,
         )
 
     def initial_tool_messages(self, user: str) -> list[dict[str, Any]]:

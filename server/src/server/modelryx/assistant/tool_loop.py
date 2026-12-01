@@ -13,6 +13,7 @@ from modelryx.assistant.models import AssistantAction, AssistantReference
 from modelryx.assistant.tools import EngineeringToolRegistry, EvidenceResult
 from modelryx.core.config import Settings
 from modelryx.services.ai_adapters import ChatAdapter
+from modelryx.services.ai_capacity import REQUEST_SCOPE
 from modelryx.services.ai_tool_protocol import ToolOutput
 
 SYSTEM = """You are Modelryx's read-only engineering assistant.
@@ -63,7 +64,10 @@ def run_tool_loop(
     citations: set[str] = set()
 
     def remaining() -> float:
-        return deadline - time.monotonic()
+        scope = REQUEST_SCOPE.get()
+        if scope and scope.cancelled.is_set():
+            return 0
+        return min(deadline, scope.deadline if scope else deadline) - time.monotonic()
 
     def finish(answer: str | None = None, warning: str | None = None) -> ToolRun:
         try:

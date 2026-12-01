@@ -44,6 +44,19 @@
   justify-self: start;
 }
 
+.ai-retain-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.ai-retention-policy {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .ai-result {
   margin-top: 2rem;
 }

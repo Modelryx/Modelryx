@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import { Button } from './Button';
 
@@ -8,6 +8,7 @@ export function useResource<T>(path: string | null): Resource<T> {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((value) => value + 1), []);
   useEffect(() => {
     let active = true;
     setError('');
@@ -36,7 +37,7 @@ export function useResource<T>(path: string | null): Resource<T> {
     data: result?.path === path ? result.value : undefined,
     loading: !!path && (loading || (!!result && result.path !== path && !error)),
     error,
-    retry: () => setAttempt((value) => value + 1),
+    retry,
   };
 }
 export function ResourceState<T>({ state }: { state: Resource<T> }) {

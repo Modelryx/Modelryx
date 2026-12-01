@@ -6,6 +6,7 @@ import {
   type CadDependencyReport,
   type EditOccurrence,
   type StagingResult,
+  type StagingIdentityDecision,
   fileSha256,
   flattenEditOccurrences,
   managedBomReferences,
@@ -131,7 +132,10 @@ export function createPrepareModifiedEditChildren(context: Context) {
           staged = await stageCadFile(child, source, occurrence.child_item.item_type);
         }
         if (nestedChanges.length > 0 && staged.proposal?.bom) {
-          const identityFileByOccurrence = new Map<string, { fileId: string; decision: any }>();
+          const identityFileByOccurrence = new Map<
+            string,
+            { fileId: string; decision: Omit<StagingIdentityDecision, 'staged_file_id'> }
+          >();
           for (const change of nestedChanges.filter((candidate) =>
             ['ADDED', 'RELINKED'].includes(candidate.status)
           )) {
@@ -185,7 +189,13 @@ export function createPrepareModifiedEditChildren(context: Context) {
           const byOccurrence = new Map(
             nestedChanges.map((candidate) => [candidate.occurrence_key.toLowerCase(), candidate])
           );
-          const reconciledBom = staged.proposal.bom.flatMap((line: Record<string, any>) => {
+          const proposal = staged.proposal;
+          if (!proposal.bom || !proposal.artifacts) {
+            throw new Error(
+              'The staged assembly proposal is incomplete. Reload the stage and retry.'
+            );
+          }
+          const reconciledBom = proposal.bom.flatMap((line) => {
             const change = byOccurrence.get(String(line.instance_name ?? '').toLowerCase());
             if (!change) return [line];
             if (change.status === 'REMOVED') return [];
@@ -245,18 +255,18 @@ export function createPrepareModifiedEditChildren(context: Context) {
               properties: reference.properties ?? {},
             });
           }
-          const artifacts = [...staged.proposal.artifacts];
+          const artifacts = [...proposal.artifacts];
           const primaryArtifact = artifacts.find(
-            (artifact: any) => artifact.is_primary && !artifact.existing_relation_id
+            (artifact) => artifact.is_primary && !artifact.existing_relation_id
           );
           const identityDecisions = [...(staged.proposal.identity_decisions ?? [])];
           const decidedFileIds = new Set(
-            identityDecisions.map((decision: any) => decision.staged_file_id)
+            identityDecisions.map((decision) => decision.staged_file_id)
           );
           for (const { fileId, decision } of identityFileByOccurrence.values()) {
             if (
               primaryArtifact &&
-              !primaryArtifact.files.some((file: any) => file.staged_file_id === fileId)
+              !primaryArtifact.files.some((file) => file.staged_file_id === fileId)
             ) {
               const stagedFile = staged.files.find((file) => file.id === fileId)!;
               primaryArtifact.files.push({
@@ -284,7 +294,7 @@ export function createPrepareModifiedEditChildren(context: Context) {
             }
             if (
               decision.decision === 'CREATE_NEW' &&
-              !artifacts.some((artifact: any) => artifact.owner_staged_file_id === fileId)
+              !artifacts.some((artifact) => artifact.owner_staged_file_id === fileId)
             ) {
               const stagedFile = staged.files.find((file) => file.id === fileId)!;
               artifacts.push({
@@ -359,7 +369,7 @@ export function createPrepareModifiedEditChildren(context: Context) {
             if (visitedAssemblyPaths.has(owner.path.toLowerCase())) continue;
             visitedAssemblyPaths.add(owner.path.toLowerCase());
             const ownerArtifact = artifacts.find(
-              (artifact: any) => artifact.owner_staged_file_id === owner.fileId
+              (artifact) => artifact.owner_staged_file_id === owner.fileId
             );
             for (const reference of managedBomReferences(dependencyReport?.references ?? []).filter(
               (candidate) =>
@@ -389,9 +399,7 @@ export function createPrepareModifiedEditChildren(context: Context) {
               const descendantFile = await ensureNestedFile(reference.child_logical_path);
               if (
                 primaryArtifact &&
-                !primaryArtifact.files.some(
-                  (file: any) => file.staged_file_id === descendantFile.id
-                )
+                !primaryArtifact.files.some((file) => file.staged_file_id === descendantFile.id)
               ) {
                 primaryArtifact.files.push({
                   staged_file_id: descendantFile.id,
@@ -401,7 +409,7 @@ export function createPrepareModifiedEditChildren(context: Context) {
               }
               if (
                 ownerArtifact &&
-                !ownerArtifact.files.some((file: any) => file.staged_file_id === descendantFile.id)
+                !ownerArtifact.files.some((file) => file.staged_file_id === descendantFile.id)
               ) {
                 ownerArtifact.files.push({
                   staged_file_id: descendantFile.id,
@@ -428,9 +436,7 @@ export function createPrepareModifiedEditChildren(context: Context) {
               }
               if (
                 decision.decision === 'CREATE_NEW' &&
-                !artifacts.some(
-                  (artifact: any) => artifact.owner_staged_file_id === descendantFile.id
-                )
+                !artifacts.some((artifact) => artifact.owner_staged_file_id === descendantFile.id)
               ) {
                 artifacts.push({
                   client_artifact_id: randomUUID(),

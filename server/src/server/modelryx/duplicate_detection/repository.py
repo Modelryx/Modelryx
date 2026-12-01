@@ -211,12 +211,22 @@ class DuplicateDetectionRepository:
         embedding_scores: dict[uuid.UUID, float] = {}
         vector_started = perf_counter()
         source_document = None
+        from modelryx.core.config import get_settings
+        from modelryx.knowledge.generations import generation_settings
+        from modelryx.services.ai import embedding_space
+
+        settings = generation_settings(self.db, get_settings())
+        compatible_space = AiDocument.metadata_json["embeddingSpace"].astext == embedding_space(
+            settings
+        )
         if source_revision_id is not None:
             source_document = self.db.scalar(
                 select(AiDocument).where(
                     AiDocument.revision_id == source_revision_id,
                     AiDocument.chunk_key == "part-metadata-v1",
                     AiDocument.embedding.is_not(None),
+                    compatible_space,
+                    AiDocument.metadata_json["refreshPending"].astext.is_distinct_from("true"),
                 )
             )
         embedding = source_document.embedding if source_document is not None else source_embedding
@@ -230,6 +240,8 @@ class DuplicateDetectionRepository:
                     AiDocument.revision_id != source_revision_id,
                     AiDocument.chunk_key == "part-metadata-v1",
                     AiDocument.embedding.is_not(None),
+                    compatible_space,
+                    AiDocument.metadata_json["refreshPending"].astext.is_distinct_from("true"),
                     Item.status == "ACTIVE",
                     visible,
                 )

@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from modelryx.core.config import Settings
 from modelryx.knowledge.service import KNOWLEDGE_INDEX_VERSION, index_revision_knowledge
 from modelryx.models import KnowledgeChunk
-from modelryx.services.ai import AiGateway
+from modelryx.services.ai import AiGateway, embedding_space
 
 
 @pytest.mark.parametrize(
@@ -23,8 +23,9 @@ from modelryx.services.ai import AiGateway
         (None, "current", False, False),
     ],
 )
+@pytest.mark.parametrize("compatible_space", [True, False])
 def test_index_checks_embedding_completeness_and_model(
-    monkeypatch, vector, model, rebuild, enabled
+    monkeypatch, vector, model, rebuild, enabled, compatible_space
 ):
     document = {
         "chunk_key": "revision-summary",
@@ -57,11 +58,23 @@ def test_index_checks_embedding_completeness_and_model(
     db.get.return_value = SimpleNamespace(id=revision.part_id, part_number="P1", part_type="PART")
     db.execute.return_value.all.return_value = []
     db.scalar.return_value = source
-    db.scalars.side_effect = [[], [SimpleNamespace(embedding=vector, embedding_model=model)]]
     settings = Settings(
         ai_gateway_base_url="http://gateway.invalid/v1" if enabled else "",
         ai_embedding_model="current",
     )
+    db.scalars.side_effect = [
+        [],
+        [
+            SimpleNamespace(
+                embedding=vector,
+                embedding_model=model,
+                metadata_json={
+                    "embeddingSpace": embedding_space(settings) if compatible_space else "old"
+                },
+            )
+        ],
+    ]
+    rebuild = rebuild or (enabled and not compatible_space)
     result, changed = index_revision_knowledge(db, revision, settings)
     assert result is source
     assert changed is rebuild

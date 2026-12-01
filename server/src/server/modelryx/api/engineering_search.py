@@ -1,9 +1,9 @@
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import delete
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from modelryx.core.audit import user_for_principal
@@ -11,6 +11,14 @@ from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
 from modelryx.engineering_search.catalog_loader import active_scenario_catalog
+from modelryx.engineering_search.feedback import (
+    capture_event,
+    create_candidate,
+    expire_feedback,
+    is_assistant_session,
+    request_versions,
+    versions_available,
+)
 from modelryx.engineering_search.interpreter import AISearchInterpreter
 from modelryx.engineering_search.models import (
     AISearchRequest,
@@ -22,7 +30,7 @@ from modelryx.engineering_search.models import (
 )
 from modelryx.engineering_search.registry import SEARCH_CAPABILITIES
 from modelryx.engineering_search.service import execute_search
-from modelryx.models import AiSearchFeedback, AiSearchSession
+from modelryx.models import AiSearchSession
 from modelryx.services.ai import AiGateway
 
 router = APIRouter(prefix="/api/v1", tags=["engineering-search"])
@@ -51,20 +59,16 @@ def engineering_search(
 def ai_search(
     payload: AISearchRequest, db: Db, principal: Actor, settings: Config
 ) -> EngineeringSearchResponse:
-    retention_cutoff = datetime.now(UTC) - timedelta(
-        days=settings.ai_search_history_retention_days
-    )
-    db.execute(
-        delete(AiSearchSession).where(AiSearchSession.updated_at < retention_cutoff)
-    )
+    expire_feedback(db, settings)
     user = user_for_principal(db, principal)
     session = None
     previous_request = None
     if payload.session_id is not None:
         session = db.get(AiSearchSession, payload.session_id)
-        if session is None or session.created_by != user.id:
+        if session is None or session.created_by != user.id or is_assistant_session(session):
             raise HTTPException(status_code=404, detail="Search session not found")
         previous_request = SearchRequest.model_validate(session.current_request_json)
+        request_versions(db, principal, previous_request)
     request, warnings, confidence, parser = AISearchInterpreter(AiGateway(settings)).interpret(
         payload, previous_request
     )
@@ -85,8 +89,10 @@ def ai_search(
         db.add(session)
         db.flush()
     history = list(session.history_json or [])
+    event = capture_event(db, principal, response, payload.query)
     history.append(
         {
+            **event,
             "query": payload.query if settings.ai_search_store_raw_queries else None,
             "request": request.model_dump(mode="json"),
             "result_count": response.total,
@@ -100,15 +106,24 @@ def ai_search(
     session.history_json = history[-50:]
     db.commit()
     response.session_id = session.id
+    response.search_event_id = uuid.UUID(event["event_id"])
     return response
 
 
 @router.get("/ai/search/sessions/{session_id}", response_model=SearchSessionResponse)
-def read_search_session(session_id: uuid.UUID, db: Db, principal: Actor) -> SearchSessionResponse:
+def read_search_session(
+    session_id: uuid.UUID, db: Db, principal: Actor, settings: Config
+) -> SearchSessionResponse:
+    expire_feedback(db, settings)
     user = user_for_principal(db, principal)
     session = db.get(AiSearchSession, session_id)
-    if session is None or session.created_by != user.id:
+    if session is None or session.created_by != user.id or is_assistant_session(session):
         raise HTTPException(status_code=404, detail="Search session not found")
+    for event in session.history_json or []:
+        if not versions_available(db, principal, event.get("source_versions", [])):
+            raise HTTPException(404, "Search session evidence is unavailable")
+        request_versions(db, principal, SearchRequest.model_validate(event["request"]))
+    db.commit()
     return SearchSessionResponse(
         id=session.id,
         current_request=SearchRequest.model_validate(session.current_request_json),
@@ -126,19 +141,16 @@ def create_search_feedback(
     payload: SearchFeedbackRequest,
     db: Db,
     principal: Actor,
+    settings: Config,
 ) -> SearchFeedbackResponse:
+    expire_feedback(db, settings)
     user = user_for_principal(db, principal)
-    session = db.get(AiSearchSession, session_id)
-    if session is None or session.created_by != user.id:
-        raise HTTPException(status_code=404, detail="Search session not found")
-    feedback = AiSearchFeedback(
-        session_id=session.id,
-        created_by=user.id,
-        category=payload.category,
-        comment=payload.comment.strip() if payload.comment else None,
-        interpretation_json=session.current_request_json,
+    session = db.scalar(
+        select(AiSearchSession).where(AiSearchSession.id == session_id).with_for_update()
     )
-    db.add(feedback)
+    if session is None or session.created_by != user.id or is_assistant_session(session):
+        raise HTTPException(status_code=404, detail="Search session not found")
+    feedback = create_candidate(db, principal, user, session, payload)
     db.commit()
     db.refresh(feedback)
     return SearchFeedbackResponse(

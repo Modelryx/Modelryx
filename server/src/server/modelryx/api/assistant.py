@@ -1,10 +1,18 @@
 import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from modelryx.assistant.feedback import (
+    AssistantFeedbackRequest,
+    create_assistant_candidate,
+    delete_conversation_feedback,
+    seal_exchange,
+)
+from modelryx.assistant.history import WITHHELD, expire_history, visible_message
 from modelryx.assistant.models import (
     AssistantConversationResponse,
     AssistantMessageRequest,
@@ -18,8 +26,11 @@ from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
+from modelryx.engineering_search.feedback import expire_feedback
+from modelryx.engineering_search.models import SearchFeedbackResponse
 from modelryx.models import AiConversation, AiMessage, AiToolExecution
 from modelryx.services.ai import AiGateway
+from modelryx.services.artifact_content import latest_content_snapshot_id
 
 router = APIRouter(prefix="/api/v1/ai/assistant", tags=["ai-assistant"])
 Db = Annotated[Session, Depends(get_db)]
@@ -28,12 +39,65 @@ Config = Annotated[Settings, Depends(get_settings)]
 
 
 def owned_conversation(
-    db: Session, conversation_id: uuid.UUID, user_id: uuid.UUID
+    db: Session, conversation_id: uuid.UUID, user_id: uuid.UUID, *, lock=False, settings=None
 ) -> AiConversation:
-    conversation = db.get(AiConversation, conversation_id)
+    settings = settings or get_settings()
+    statement = select(AiConversation).where(
+        AiConversation.id == conversation_id,
+        AiConversation.created_by == user_id,
+        AiConversation.updated_at
+        >= datetime.now(UTC) - timedelta(days=settings.ai_assistant_retention_days),
+    )
+    conversation = db.scalar(statement.with_for_update() if lock else statement)
     if conversation is None or conversation.created_by != user_id:
         raise HTTPException(status_code=404, detail="Assistant conversation not found")
     return conversation
+
+
+@router.get("/conversations")
+def list_assistant_conversations(
+    db: Db,
+    principal: Actor,
+    settings: Config,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+) -> list[dict]:
+    expire_history(db, settings)
+    db.commit()
+    user = user_for_principal(db, principal)
+    conversations = db.scalars(
+        select(AiConversation)
+        .where(
+            AiConversation.created_by == user.id,
+            AiConversation.updated_at
+            >= datetime.now(UTC) - timedelta(days=settings.ai_assistant_retention_days),
+        )
+        .order_by(AiConversation.updated_at.desc(), AiConversation.id)
+        .offset(offset)
+        .limit(limit)
+    )
+    # Titles may quote revoked source content; do not replay raw query-derived titles.
+    return [
+        {
+            "id": value.id,
+            "title": "Modelryx Assistant",
+            "created_at": value.created_at,
+            "updated_at": value.updated_at,
+        }
+        for value in conversations
+    ]
+
+
+@router.delete("/conversations/{conversation_id}", status_code=204)
+def delete_assistant_conversation(
+    conversation_id: uuid.UUID, db: Db, principal: Actor, settings: Config
+) -> Response:
+    user = user_for_principal(db, principal)
+    conversation = owned_conversation(db, conversation_id, user.id, lock=True, settings=settings)
+    delete_conversation_feedback(db, [conversation.id])
+    db.delete(conversation)
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.post(
@@ -48,6 +112,7 @@ def create_assistant_message(
     principal: Actor,
     settings: Config,
 ) -> AssistantMessageResponse:
+    expire_history(db, settings)
     user = user_for_principal(db, principal)
     if payload.conversation_id is None:
         conversation = AiConversation(
@@ -57,7 +122,10 @@ def create_assistant_message(
         db.add(conversation)
         db.flush()
     else:
-        conversation = owned_conversation(db, payload.conversation_id, user.id)
+        conversation = owned_conversation(
+            db, payload.conversation_id, user.id, lock=True, settings=settings
+        )
+    conversation.updated_at = datetime.now(UTC)
 
     context_snapshot = payload.context.model_dump(mode="json", exclude_none=True)
     user_message = AiMessage(
@@ -121,7 +189,19 @@ def create_assistant_message(
         role="assistant",
         content=response.answer,
         context_snapshot_json=context_snapshot,
-        response_json=response.model_dump(mode="json"),
+        response_json={
+            **response.model_dump(mode="json"),
+            "source_versions": [
+                {
+                    "item_id": str(ref.item_id),
+                    "revision_id": str(ref.revision_id),
+                    "snapshot_id": str(snapshot_id) if snapshot_id else None,
+                }
+                for ref in response.references
+                if ref.revision_id is not None
+                for snapshot_id in [latest_content_snapshot_id(db, ref.revision_id)]
+            ],
+        },
     )
     db.add(assistant_message)
     db.flush()
@@ -136,6 +216,8 @@ def create_assistant_message(
                 result_summary_json=execution.summary,
             )
         )
+    db.flush()
+    seal_exchange(db, principal, assistant_message, user_message)
     record_audit(
         db,
         actor_id=user.id,
@@ -153,33 +235,81 @@ def create_assistant_message(
     return response
 
 
+@router.post(
+    "/messages/{message_id}/feedback", response_model=SearchFeedbackResponse, status_code=201
+)
+def assistant_feedback(
+    message_id: uuid.UUID,
+    payload: AssistantFeedbackRequest,
+    db: Db,
+    principal: Actor,
+    settings: Config,
+):
+    expire_history(db, settings)
+    expire_feedback(db, settings)
+    user = user_for_principal(db, principal)
+    conversation = db.scalar(
+        select(AiConversation)
+        .join(AiMessage, AiMessage.conversation_id == AiConversation.id)
+        .where(
+            AiMessage.id == message_id,
+            AiMessage.role == "assistant",
+            AiConversation.created_by == user.id,
+        )
+        .with_for_update(of=AiConversation)
+    )
+    if conversation is None:
+        raise HTTPException(404, "Assistant message not found")
+    message = db.get(AiMessage, message_id)
+    feedback = create_assistant_candidate(
+        db, principal, user, conversation, message, payload, settings
+    )
+    db.commit()
+    return SearchFeedbackResponse(
+        id=feedback.id,
+        session_id=feedback.session_id,
+        category=feedback.category,
+        created_at=feedback.created_at,
+    )
+
+
 @router.get(
     "/conversations/{conversation_id}",
     response_model=AssistantConversationResponse,
 )
 def read_assistant_conversation(
-    conversation_id: uuid.UUID, db: Db, principal: Actor
+    conversation_id: uuid.UUID,
+    db: Db,
+    principal: Actor,
+    settings: Config,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
+    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
 ) -> AssistantConversationResponse:
+    expire_history(db, settings)
+    db.commit()
     user = user_for_principal(db, principal)
-    conversation = owned_conversation(db, conversation_id, user.id)
+    conversation = owned_conversation(db, conversation_id, user.id, settings=settings)
     messages = db.scalars(
         select(AiMessage)
         .where(AiMessage.conversation_id == conversation.id)
         .order_by(AiMessage.created_at, AiMessage.id)
+        .offset(offset)
+        .limit(limit)
     )
     return AssistantConversationResponse(
         id=conversation.id,
-        title=conversation.title,
+        title="Modelryx Assistant",
         messages=[
             AssistantStoredMessage(
                 id=message.id,
                 role=message.role,
-                content=message.content,
-                context=message.context_snapshot_json,
-                response=message.response_json,
+                content=message.content if visible else WITHHELD,
+                context=message.context_snapshot_json if visible else {},
+                response=message.response_json if visible else {},
                 created_at=message.created_at,
             )
             for message in messages
+            for visible in [visible_message(db, principal, message)]
         ],
         created_at=conversation.created_at,
         updated_at=conversation.updated_at,

@@ -347,7 +347,10 @@ def report_general_worker_heartbeat(
 
 
 def busy_heartbeat_loop(
-    settings: Settings, job_id: uuid.UUID, stop: threading.Event, worker_role: str = "general"
+    settings: Settings,
+    job_id: uuid.UUID | None,
+    stop: threading.Event,
+    worker_role: str = "general",
 ) -> None:
     while not stop.wait(10):
         try:
@@ -418,31 +421,16 @@ def assembly_dependency_files(
 
 
 def index_ai_best_effort(db: Session, revision: Revision, settings: Settings) -> None:
-    """Refresh both search projections after committed publication independently."""
+    """Compatibility hook: publication no longer waits on embedding providers."""
     revision_id = revision.id
     try:
-        from modelryx.services.ai import index_revision
+        from modelryx.knowledge.refresh import enqueue_refresh
 
-        chunks = index_revision(db, revision, settings)
-        logger.info("ai_indexed revision_id=%s chunks=%s", revision_id, chunks)
-    except Exception:
-        db.rollback()
-        logger.exception("ai_index_failed revision_id=%s", revision_id)
-
-    try:
-        from modelryx.knowledge.service import index_revision_knowledge
-
-        source, changed = index_revision_knowledge(db, revision, settings)
+        enqueue_refresh(db, revision_id)
         db.commit()
-        logger.info(
-            "knowledge_indexed revision_id=%s source_id=%s changed=%s",
-            revision_id,
-            source.id,
-            changed,
-        )
     except Exception:
         db.rollback()
-        logger.exception("knowledge_index_failed revision_id=%s", revision_id)
+        logger.error("knowledge_enqueue_failed revision_id=%s", revision_id)
 
 
 def published_revision_state(metadata_status: str, warnings: list[str] | None = None) -> str:
@@ -2155,6 +2143,16 @@ def main() -> None:
                 and monotonic_now - last_maintenance >= settings.maintenance_cleanup_seconds
             ):
                 try:
+                    from modelryx.assistant.history import expire_history
+
+                    expire_history(db, settings)
+                    from modelryx.engineering_search.feedback import expire_feedback
+
+                    expire_feedback(db, settings)
+                    db.commit()
+                    from modelryx.knowledge.refresh import reconcile_refreshes
+
+                    reconcile_refreshes(db, settings)
                     recovered = recover_abandoned_jobs(db, settings)
                     recovered_staging_workflows = recover_staging_workflows(
                         db, settings.processing_stale_seconds
@@ -2228,6 +2226,24 @@ def main() -> None:
                 finally:
                     heartbeat_stop.set()
                     heartbeat_thread.join(timeout=2)
+            if worker_role == "general":
+                from modelryx.knowledge.refresh import claim_refresh, run_one_refresh
+
+                refresh_claim = claim_refresh(db)
+                if refresh_claim:
+                    refresh_stop = threading.Event()
+                    refresh_heartbeat = threading.Thread(
+                        target=busy_heartbeat_loop,
+                        args=(settings, None, refresh_stop, worker_role),
+                        name="knowledge-refresh-heartbeat",
+                        daemon=True,
+                    )
+                    refresh_heartbeat.start()
+                    try:
+                        run_one_refresh(db, settings, claim=refresh_claim)
+                    finally:
+                        refresh_stop.set()
+                        refresh_heartbeat.join(timeout=2)
         if job is None:
             time.sleep(settings.worker_poll_seconds)
 

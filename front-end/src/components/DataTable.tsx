@@ -35,7 +35,7 @@ export type RowAction<T> = {
 };
 export type DataTableProps<T> = {
   data: T[];
-  columns: ColumnDef<T, any>[];
+  columns: ColumnDef<T>[];
   getRowId: (row: T, index: number) => string;
   rowActions?: (row: T) => RowAction<T>[];
   filterColumnIds?: string[];
@@ -206,12 +206,16 @@ export function DataTable<T>({
       window.removeEventListener('scroll', close, true);
     };
   }, [menu]);
+  const filterId = filterMenu?.id;
+  const filterX = filterMenu?.x;
+  const filterY = filterMenu?.y;
+  const filterTrigger = filterMenu?.trigger;
   useEffect(() => {
-    if (!filterMenu) return;
+    if (!filterId || filterX === undefined || filterY === undefined || !filterTrigger) return;
     const panel = filterRef.current;
     if (panel) {
-      panel.style.left = `${Math.max(8, Math.min(filterMenu.x, window.innerWidth - panel.offsetWidth - 8))}px`;
-      panel.style.top = `${Math.max(8, Math.min(filterMenu.y, window.innerHeight - panel.offsetHeight - 8))}px`;
+      panel.style.left = `${Math.max(8, Math.min(filterX, window.innerWidth - panel.offsetWidth - 8))}px`;
+      panel.style.top = `${Math.max(8, Math.min(filterY, window.innerHeight - panel.offsetHeight - 8))}px`;
       panel.querySelector<HTMLInputElement>('input')?.focus();
     }
     const outside = (event: MouseEvent) => {
@@ -221,7 +225,7 @@ export function DataTable<T>({
       if (event.key === 'Escape') {
         event.preventDefault();
         setFilterMenu(null);
-        filterMenu.trigger.focus();
+        filterTrigger.focus();
       }
     };
     const close = () => setFilterMenu(null);
@@ -238,7 +242,7 @@ export function DataTable<T>({
       window.removeEventListener('resize', close);
       window.removeEventListener('scroll', scroll, true);
     };
-  }, [filterMenu?.id]);
+  }, [filterId, filterX, filterY, filterTrigger]);
   const filterOptions = (id: string) =>
     Array.from(
       new Set([

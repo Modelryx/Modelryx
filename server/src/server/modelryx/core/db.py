@@ -33,6 +33,10 @@ def _get_engine():
 engine = _get_engine()
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
+from modelryx.knowledge.events import install_refresh_events  # noqa: E402
+
+install_refresh_events(SessionLocal)
+
 
 def get_db() -> Generator[Session, None, None]:
     with SessionLocal() as session:

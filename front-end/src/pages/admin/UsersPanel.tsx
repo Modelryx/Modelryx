@@ -9,7 +9,7 @@ export type UsersPanelProps = {
   users: User[];
   filteredUsers: User[];
   approvalGroups: ApprovalGroup[];
-  columns: ColumnDef<User, any>[];
+  columns: ColumnDef<User>[];
   loading: boolean;
   busy: boolean;
   search: string;

@@ -20,7 +20,7 @@ from modelryx.models import (
     ProcessingJob,
     Revision,
 )
-from modelryx.services.ai import AiGateway, build_revision_documents
+from modelryx.services.ai import AiGateway, build_revision_documents, embedding_space
 
 from .models import (
     EvidenceBundle,
@@ -36,6 +36,12 @@ KNOWLEDGE_INDEX_VERSION = "phase4-v2"
 
 
 def authorize_source(db: Session, principal: Principal, source: KnowledgeSource) -> bool:
+    if source.source_object_type == "index_generation":
+        return False  # Internal retained snapshots are not public knowledge sources.
+    if source.item_id:
+        item = db.get(Item, source.item_id)
+        if item is None or item.status != "ACTIVE":
+            return False
     if source.security_scope in {"PUBLIC", "ENGINEERING"} and source.item_id is None:
         return True
     if source.revision_id and source.item_id:
@@ -61,14 +67,27 @@ def _embed(contents: list[str], settings: Settings) -> list[list[float] | None]:
     if not gateway.embeddings_enabled:
         return [None] * len(contents)
     try:
-        return gateway.embed(contents)
+        vectors = []
+        for offset in range(0, len(contents), 64):
+            vectors.extend(gateway.embed(contents[offset : offset + 64]))
+        return vectors
     except HTTPException:
         return [None] * len(contents)
 
 
 def index_revision_knowledge(
-    db: Session, revision: Revision, settings: Settings
+    db: Session,
+    revision: Revision,
+    settings: Settings,
+    *,
+    use_active_generation: bool = True,
 ) -> tuple[KnowledgeSource, bool]:
+    from modelryx.knowledge.generations import generation_settings
+
+    if use_active_generation:
+        settings = generation_settings(db, settings)
+    db.flush()
+    db.refresh(revision, with_for_update=True)
     item = db.get(Item, revision.part_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Item not found")
@@ -107,13 +126,20 @@ def index_revision_knowledge(
         if AiGateway(settings).embeddings_enabled:
             # Only canonical documents are embedded here; attachment and job
             # chunks intentionally remain lexical and must not force rebuilds.
-            chunks = list(db.scalars(select(KnowledgeChunk).where(
-                KnowledgeChunk.source_id == source.id,
-                KnowledgeChunk.section.in_([document["chunk_key"] for document in documents]),
-            )))
+            chunks = list(
+                db.scalars(
+                    select(KnowledgeChunk).where(
+                        KnowledgeChunk.source_id == source.id,
+                        KnowledgeChunk.section.in_(
+                            [document["chunk_key"] for document in documents]
+                        ),
+                    )
+                )
+            )
             embeddings_current = len(chunks) == len(documents) and all(
                 chunk.embedding is not None
                 and chunk.embedding_model == settings.ai_embedding_model
+                and (chunk.metadata_json or {}).get("embeddingSpace") == embedding_space(settings)
                 and len(chunk.embedding) == settings.ai_embedding_dimensions
                 for chunk in chunks
             )
@@ -163,7 +189,7 @@ def index_revision_knowledge(
                 embedding=vector,
                 embedding_model=settings.ai_embedding_model or None,
                 location_json={"section": document["chunk_key"]},
-                metadata_json=document["metadata"],
+                metadata_json={**document["metadata"], "embeddingSpace": embedding_space(settings)},
             )
         )
     ordinal = len(documents)
@@ -240,7 +266,13 @@ def search_knowledge(
     settings: Settings,
     request: KnowledgeSearchRequest,
 ) -> KnowledgeSearchResponse:
-    filters = [KnowledgeSource.status == "ACTIVE"]
+    from modelryx.knowledge.generations import GENERATION_TYPE, generation_settings
+
+    settings = generation_settings(db, settings)
+    filters = [
+        KnowledgeSource.status == "ACTIVE",
+        KnowledgeSource.source_object_type != GENERATION_TYPE,
+    ]
     if not request.filters.include_stale:
         filters.append(KnowledgeSource.is_stale.is_(False))
     if request.filters.source_types:
@@ -281,6 +313,8 @@ def search_knowledge(
                 base.where(
                     KnowledgeChunk.embedding.is_not(None),
                     KnowledgeChunk.embedding_model == settings.ai_embedding_model,
+                    KnowledgeChunk.metadata_json["embeddingSpace"].astext
+                    == embedding_space(settings),
                 )
                 .order_by(KnowledgeChunk.embedding.cosine_distance(vector))
                 .limit(request.limit * 4)
@@ -334,6 +368,9 @@ def publish_knowledge(
     settings: Settings,
     payload: KnowledgePublishRequest,
 ) -> KnowledgeSource:
+    from modelryx.knowledge.generations import generation_settings
+
+    settings = generation_settings(db, settings)
     if principal.role not in {"engineer", "reviewer", "administrator"}:
         raise HTTPException(status_code=403, detail="Engineer role required")
     item_id = payload.item_id
@@ -371,7 +408,7 @@ def publish_knowledge(
                 embedding=vector,
                 embedding_model=settings.ai_embedding_model or None,
                 location_json=chunk.location.model_dump(exclude_none=True),
-                metadata_json=chunk.metadata,
+                metadata_json={**chunk.metadata, "embeddingSpace": embedding_space(settings)},
             )
         )
     db.flush()

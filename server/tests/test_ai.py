@@ -311,8 +311,9 @@ def test_gateway_sends_openai_compatible_embedding_request(monkeypatch) -> None:
         def __exit__(self, *_):
             return None
 
-        def read(self):
-            return json.dumps({"data": [{"index": 0, "embedding": [0.0] * 1536}]}).encode()
+        def read(self, size=-1):
+            body = json.dumps({"data": [{"index": 0, "embedding": [0.0] * 1536}]}).encode()
+            return body if size < 0 else body[:size]
 
     def urlopen(request, timeout):
         captured["url"] = request.full_url

@@ -33,8 +33,8 @@ import uuid
 from dataclasses import dataclass, field
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session, aliased
 
 from modelryx.api.items import readable_item_revision
 from modelryx.core.auth import Principal
@@ -222,6 +222,18 @@ class AssemblyFeatureSearch:
         self._parents_cache = {}
         self._parent_truncated = False
 
+    def feedback_inputs(self):
+        """Return the authorized inputs actually read, including undisplayed children.
+
+        Consumers must copy/fingerprint these before refreshing the session. This
+        is a record of the bounded query, not a claim of complete corpus coverage.
+        """
+        return (
+            [pair for pair in self._nodes.values() if pair is not None],
+            dict(self._snapshots),
+            dict(self._boms),
+        )
+
     def node(self, revision_id):
         if revision_id not in self._nodes:
             revision = self.db.get(Revision, revision_id)
@@ -236,6 +248,77 @@ class AssemblyFeatureSearch:
                         raise
             self._nodes[revision_id] = pair
         return self._nodes[revision_id]
+
+    def preload_feedback_boms(self, versions, revision_ids, *, line_limit):
+        """Batch current BOMs after the caller authorizes the source versions.
+
+        Missing current BOMs still use bom()'s source-association-checked legacy
+        fallback. Window limits preserve exactly the normal per-BOM line slice.
+        """
+        snapshots = {
+            uuid.UUID(v["revision_id"]): uuid.UUID(v["snapshot_id"])
+            if v.get("snapshot_id")
+            else None
+            for v in versions
+            if v.get("revision_id")
+        }
+        self._snapshots.update(snapshots)
+        requested = sorted({uuid.UUID(str(value)) for value in revision_ids}, key=str)
+        if any(value not in snapshots for value in requested):
+            return False
+        current = {}
+        for offset in range(0, len(requested), 500):
+            group = requested[offset : offset + 500]
+            ids = [snapshots[value] for value in group if snapshots[value]]
+            if not ids:
+                continue
+            for bom in self.db.scalars(
+                select(BomViewRevision).where(
+                    BomViewRevision.revision_id.in_(group),
+                    BomViewRevision.snapshot_id.in_(ids),
+                )
+            ):
+                if snapshots[bom.revision_id] == bom.snapshot_id:
+                    current[bom.id] = bom
+        grouped = {bom_id: [] for bom_id in current}
+        bom_ids = sorted(current, key=str)
+        seen = 0
+        for offset in range(0, len(bom_ids), 500):
+            group = bom_ids[offset : offset + 500]
+            ranked = (
+                select(
+                    BomLine,
+                    func.row_number()
+                    .over(
+                        partition_by=BomLine.bom_view_revision_id,
+                        order_by=(BomLine.sequence, BomLine.id),
+                    )
+                    .label("position"),
+                )
+                .join(BomViewRevision, BomViewRevision.id == BomLine.bom_view_revision_id)
+                .where(
+                    BomLine.bom_view_revision_id.in_(group),
+                    BomLine.parent_revision_id == BomViewRevision.revision_id,
+                    BomLine.is_suppressed.is_(False),
+                )
+                .subquery()
+            )
+            line = aliased(BomLine, ranked)
+            rows = list(
+                self.db.scalars(
+                    select(line)
+                    .where(ranked.c.position <= MAX_OCCURRENCES + 1)
+                    .order_by(line.bom_view_revision_id, line.sequence, line.id)
+                    .limit(line_limit - seen + 1)
+                )
+            )
+            seen += len(rows)
+            if seen > line_limit:
+                return False
+            for row in rows:
+                grouped[row.bom_view_revision_id].append(row)
+        self._boms.update({bom.revision_id: (bom, grouped[bom.id]) for bom in current.values()})
+        return True
 
     def snapshot(self, revision_id):
         if revision_id not in self._snapshots:
@@ -259,7 +342,11 @@ class AssemblyFeatureSearch:
             # content version without a BOM. Prove that the source is unchanged
             # before inheriting its committed BOM; normal CAD commits never use
             # this compatibility path.
-            baseline = self.db.get(RevisionContentSnapshot, snapshot_id) if snapshot_id else None
+            baseline = (
+                self.db.get(RevisionContentSnapshot, snapshot_id)
+                if snapshot_id and bom is None
+                else None
+            )
             remaining = MAX_DEPTH
             while (
                 remaining

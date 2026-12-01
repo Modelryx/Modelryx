@@ -6,6 +6,10 @@ Modelryx's AI subsystem is a set of bounded consumers of authoritative engineeri
 
 - **[tools.md](./tools.md)** — Read-only tool catalog, provider execution loop, limits, and enablement
 - **[providers.md](./providers.md)** — Configure OpenAI, Claude, Gemini, or a compatible chat gateway
+- **[capacity.md](./capacity.md)** — Shared provider concurrency, admission quotas, cancellation, and usage records
+- **[feedback.md](./feedback.md)** — Private search/assistant/global-query corrections and independently reviewed evaluation candidates
+- **[knowledge-refresh.md](./knowledge-refresh.md)** — Durable refresh jobs, recovery, retries, and freshness
+- **[index-generations.md](./index-generations.md)** — Retained revision-index builds, activation, and rollback
 - **[design-spec.md](./design-spec.md)** — Proposed AI design specification, architecture review, contracts, and delivery gates
 - **[overview.md](./overview.md)** — Architecture, capability map, trust boundaries, and configuration
 - **[assistant.md](./assistant.md)** — Context-aware assistant implementation, intents, and tool lifecycle

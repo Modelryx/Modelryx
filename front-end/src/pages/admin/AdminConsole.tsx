@@ -3,6 +3,7 @@ import { api, type Item } from '../../api';
 import type { ColumnDef, ColumnFiltersState, Updater } from '@tanstack/react-table';
 import { BLANK_FILTER_VALUE } from '../../components/DataTable';
 import { OperationsPanel } from './OperationsPanel';
+import { FeedbackPanel } from './FeedbackPanel';
 import { UsersPanel } from './UsersPanel';
 import { AuditPanel, ItemsPanel, NumberingPanel } from './DataPanels';
 
@@ -28,7 +29,7 @@ const roles = ['reader', 'designer', 'reviewer', 'administrator'];
 const formatBytes = (bytes: number) => `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
 const isUserLocked = (user: User) =>
   !!user.locked_until && new Date(user.locked_until).getTime() > Date.now();
-const adminTabs = ['operations', 'users', 'items', 'numbering', 'audit'] as const;
+const adminTabs = ['operations', 'users', 'items', 'numbering', 'audit', 'feedback'] as const;
 type AdminTab = (typeof adminTabs)[number];
 
 function tabFromHash(): AdminTab {
@@ -735,7 +736,7 @@ export function AdminConsole({
     }
     return undefined;
   };
-  const userColumns = useMemo<ColumnDef<User, any>[]>(
+  const userColumns = useMemo<ColumnDef<User>[]>(
     () => [
       {
         id: 'user',
@@ -820,7 +821,7 @@ export function AdminConsole({
     });
   }, [approvalGroups, userGroupFilter, userRoleFilter, userSearch, userStatusFilter, users]);
 
-  const itemColumns = useMemo<ColumnDef<Item, any>[]>(
+  const itemColumns = useMemo<ColumnDef<Item>[]>(
     () =>
       (
         [
@@ -846,7 +847,7 @@ export function AdminConsole({
                 : `Rev ${getValue()}`,
           },
           { id: 'status', header: 'Status', accessorFn: (r) => r.status },
-        ] satisfies ColumnDef<Item, any>[]
+        ] satisfies ColumnDef<Item>[]
       ).map((column) => ({ ...column, enableSorting: false })),
     []
   );
@@ -872,7 +873,7 @@ export function AdminConsole({
     };
   }, [itemNameFilter, itemNumberFilter, items]);
 
-  const auditColumns = useMemo<ColumnDef<AuditEntry, any>[]>(
+  const auditColumns = useMemo<ColumnDef<AuditEntry>[]>(
     () => [
       { id: 'action', header: 'Action', accessorFn: (r) => r.action.replaceAll('.', ' ') },
       { id: 'entity', header: 'Entity', accessorFn: (r) => r.entity_type },
@@ -1629,10 +1630,18 @@ export function AdminConsole({
             >
               Recent audit activity
             </button>
+            <button
+              className={activeTab === 'feedback' ? 'admin-tab active' : 'admin-tab'}
+              aria-pressed={activeTab === 'feedback'}
+              onClick={() => selectTab('feedback')}
+            >
+              AI feedback
+            </button>
           </div>
         </div>
 
         <div className="admin-tab-panels">
+          {activeTab === 'feedback' && <FeedbackPanel />}
           {activeTab === 'operations' && (
             <OperationsPanel
               status={status}

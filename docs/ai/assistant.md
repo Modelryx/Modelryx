@@ -87,7 +87,30 @@ occurrence map has a unique match; unmapped selections do not become assistant c
 actions are translated back through the same map. The assistant is disabled while a historical
 content version is selected because the current assistant API resolves the live Revision and does not
 accept a content-snapshot context. Conversation history currently remains in the open workspace panel;
-the backend can read a known conversation by ID but has no conversation-list endpoint yet.
+the backend supports owner-scoped listing and reopening by ID. History controls in
+the embedded UI remain a follow-up task.
+
+## History access and retention
+
+`GET /api/v1/ai/assistant/conversations?limit=20&offset=0` lists only the caller's
+conversations. `GET /conversations/{id}?limit=100&offset=0` bounds message replay
+to at most 100 messages per request. These paths are relative to the assistant
+API prefix. `DELETE /conversations/{id}` deletes an owned conversation and cascades
+to its messages and tool traces. Other owners receive 404.
+
+History is reauthorized on each read. Source references and context must still be
+readable; unavailable sources or changed recorded content snapshots withhold the
+whole dependent message, its context, references and navigation actions. Legacy
+answers without source references are withheld. Raw query-derived titles are not
+replayed. This conservative policy does not attempt to remove selected sentences
+from an answer whose source has become inaccessible.
+
+User queries, answers, contexts and tool arguments are stored for at most
+`MODELRYX_AI_ASSISTANT_RETENTION_DAYS` days since the conversation's last message
+(default 30). Expired conversations are removed during assistant requests and
+periodic general-worker maintenance. They are not retained as model training data
+or reused as cross-message provider context. Database backups have their own
+retention policy; deleting a live conversation does not rewrite old backups.
 
 ## Phase 3.2 implementation
 
@@ -260,3 +283,21 @@ Global absence searches and additional numeric, material, or text filters are no
 by this graph path yet and are rejected explicitly instead of silently discarded. The service
 works without embeddings or a chat provider and requires no reindexing. Matching components
 can be opened through cited revision links; precise feature/face highlighting is not implemented.
+
+## Explicit feedback and candidate review
+
+Each new revision-assistant answer can be reported as incorrect, missing evidence,
+or using the wrong tool. Feedback is private unless the owner explicitly shares
+the original exchange and correction with administrators. The server binds it to
+the exact message, source versions and tool-trace digest; follow-ups cannot change
+which answer is being reviewed. Corrected tool arguments are validated against the
+read-only catalog without execution. An independent administrator can approve a
+complete candidate for offline evaluation, but approval does not activate learning
+or modify engineering facts. See [feedback candidates](feedback.md) for endpoints,
+qualification bounds, source checks, retention and deletion behavior.
+
+The global AI query page can opt in to keeping each successful exchange privately
+for this same feedback workflow. Its default remains stateless. Retained answers
+bind indexed-document hashes or the assembly inputs actually read, and reuse
+owner history/deletion and independent review controls. See the global-query
+section of [feedback candidates](feedback.md#global-query-answers).

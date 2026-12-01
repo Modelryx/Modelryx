@@ -365,6 +365,7 @@ def test_assistant_endpoint_persists_each_tool_execution(monkeypatch):
     from modelryx.models import AiToolExecution
 
     db = Mock()
+    db.scalars.return_value = []
     saved = []
 
     def add(row):
@@ -399,6 +400,7 @@ def test_tool_mode_preserves_specialized_deterministic_handlers(monkeypatch):
     import modelryx.api.assistant as api
 
     db = Mock()
+    db.scalars.return_value = []
     db.add.side_effect = lambda row: setattr(row, "id", getattr(row, "id", None) or uuid.uuid4())
     monkeypatch.setattr(api, "AiGateway", lambda _: SimpleNamespace(chat_enabled=True))
     monkeypatch.setattr(api, "user_for_principal", lambda *args: SimpleNamespace(id=uuid.uuid4()))

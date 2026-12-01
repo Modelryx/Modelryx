@@ -20,12 +20,14 @@ import {
   type CadDependencyReport,
   type CommitProcessingJob,
   type EditOccurrence,
+  type EditContentFile,
   type EditWhereUsed,
   type FileEntry,
   type GeneratedItemNumber,
   type ItemNumberTemplateOption,
   type StagingCommitResult,
   type StagingResult,
+  type StagingArtifact,
   type StagingWorkflowResult,
   type WorkerPreflight,
   cadProfile,
@@ -106,8 +108,8 @@ export function useCheckinWorkflowController({
   const [editWhereUsed, setEditWhereUsed] = useState<EditWhereUsed | null>(null);
   const editStagingRequestKey = useRef<string | null>(null);
   const [editContentMenu, setEditContentMenu] = useState<{
-    artifact: any;
-    file?: any;
+    artifact: StagingArtifact;
+    file?: EditContentFile;
     x: number;
     y: number;
   } | null>(null);
@@ -410,7 +412,7 @@ export function useCheckinWorkflowController({
       native_format: profile.nativeFormat,
     };
     const retained = (staging.proposal?.artifacts ?? original.proposal?.artifacts ?? []).filter(
-      (artifact: any) => !artifact.is_primary
+      (artifact) => !artifact.is_primary
     );
     return api<StagingResult>(`/staging/${staging.id}/proposal`, 'PUT', {
       ...original.proposal,
@@ -743,8 +745,8 @@ export function useCheckinWorkflowController({
               'The selected files do not match this saved stage. Select the same file or folder used when the upload began.'
             );
           }
-          const decisions = new Map<string, any>(
-            (staging.proposal?.identity_decisions ?? []).map((decision: any) => [
+          const decisions = new Map(
+            (staging.proposal?.identity_decisions ?? []).map((decision) => [
               decision.staged_file_id,
               decision,
             ])
@@ -765,7 +767,7 @@ export function useCheckinWorkflowController({
             if (revision?.revision_code) entry.revision = revision.revision_code;
             if (decision?.decision === 'USE_EXISTING') {
               entry.duplicateChoice = 'USE_EXISTING';
-              entry.selectedRevisionId = decision.existing_revision_id;
+              entry.selectedRevisionId = decision.existing_revision_id ?? undefined;
             }
           }
         }

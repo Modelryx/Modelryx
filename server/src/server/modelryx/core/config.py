@@ -72,11 +72,17 @@ class Settings(BaseSettings):
     ai_tool_max_rounds: int = Field(default=3, ge=1, le=6)
     ai_tool_timeout_seconds: int = Field(default=30, ge=1, le=120)
     ai_embedding_model: str = ""
+    ai_embedding_space_version: str = Field(default="1", min_length=1, max_length=100)
     ai_embedding_dimensions: int = 1536
     ai_request_timeout_seconds: int = Field(default=60, ge=1)
+    ai_provider_limits_enabled: bool = True
+    ai_provider_max_calls_per_request: int = Field(default=12, ge=1, le=100)
+    ai_provider_request_deadline_seconds: int = Field(default=120, ge=1, le=600)
     ai_retrieval_limit: int = 8
     ai_search_store_raw_queries: bool = False
     ai_search_history_retention_days: int = 30
+    ai_feedback_retention_days: int = Field(default=30, ge=1, le=3650)
+    ai_assistant_retention_days: int = Field(default=30, ge=1, le=3650)
     require_release_approval: bool = False
     approval_required_count: int = 1
     approval_assembly_required_count: int = 1

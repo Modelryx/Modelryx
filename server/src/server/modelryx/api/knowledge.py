@@ -2,7 +2,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from modelryx.api.items import readable_item_revision
@@ -30,12 +30,76 @@ from modelryx.knowledge.service import (
     relate_sources,
     search_knowledge,
 )
-from modelryx.models import KnowledgeChunk, KnowledgeSource, Revision
+from modelryx.models import KnowledgeChunk, KnowledgeIndexJob, KnowledgeSource, Revision
 
 router = APIRouter(prefix="/api/v1/knowledge", tags=["engineering-knowledge"])
 Db = Annotated[Session, Depends(get_db)]
 Actor = Annotated[Principal, Depends(current_principal)]
 Config = Annotated[Settings, Depends(get_settings)]
+
+
+@router.get("/index-jobs")
+def index_jobs(
+    db: Db,
+    principal: Actor,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+) -> dict:
+    from modelryx.api.admin import require_admin
+
+    require_admin(principal)
+    rows = db.scalars(
+        select(KnowledgeIndexJob)
+        .order_by(KnowledgeIndexJob.created_at.desc(), KnowledgeIndexJob.id)
+        .offset(offset)
+        .limit(limit)
+    )
+    counts = dict(
+        db.execute(
+            select(KnowledgeIndexJob.state, func.count()).group_by(KnowledgeIndexJob.state)
+        ).all()
+    )
+    return {
+        "counts": counts,
+        "jobs": [
+            {
+                "id": row.id,
+                "revision_id": row.source_object_id,
+                "state": row.state,
+                "attempt_count": row.attempt_count,
+                "error_detail": row.error_detail,
+                "created_at": row.created_at,
+                "started_at": row.started_at,
+                "finished_at": row.finished_at,
+            }
+            for row in rows
+        ],
+    }
+
+
+@router.post("/revisions/{revision_id}/refresh", status_code=202)
+def refresh_revision(revision_id: uuid.UUID, request: Request, db: Db, principal: Actor) -> dict:
+    from modelryx.knowledge.refresh import enqueue_refresh
+
+    revision = db.get(Revision, revision_id)
+    if revision is None:
+        raise HTTPException(404, "Revision not found")
+    readable_item_revision(db, revision.part_id, revision.id, principal)
+    if principal.role not in {"engineer", "reviewer", "administrator"}:
+        raise HTTPException(403, "Engineer role required")
+    job = enqueue_refresh(db, revision.id)
+    user = user_for_principal(db, principal)
+    record_audit(
+        db,
+        actor_id=user.id,
+        action="knowledge.refresh_requested",
+        entity_type="revision",
+        entity_id=revision.id,
+        request_id=request.state.request_id,
+        details={},
+    )
+    db.commit()
+    return {"id": job.id, "revision_id": revision.id, "state": job.state}
 
 
 @router.post("/search", response_model=KnowledgeSearchResponse)

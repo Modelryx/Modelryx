@@ -3148,7 +3148,9 @@ def add_staging_metadata(
         staging.result_json = result
     staging.status = "METADATA_READY"
     source_embedding = None
-    gateway = AiGateway(settings)
+    from modelryx.knowledge.generations import generation_settings
+
+    gateway = AiGateway(generation_settings(db, settings))
     if gateway.embeddings_enabled:
         try:
             source_embedding = gateway.embed([build_semantic_text(payload.metadata)])[0]

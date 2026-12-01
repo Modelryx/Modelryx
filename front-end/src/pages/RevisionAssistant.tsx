@@ -9,6 +9,7 @@ import {
   type AssistantViewerCommand,
 } from '../api';
 import { Button } from '../components/Button';
+import { AssistantFeedbackForm } from '../components/SearchFeedbackForm';
 import './RevisionAssistant.css';
 
 type Exchange = { id: string; question: string; response: AssistantMessageResponse };
@@ -235,6 +236,7 @@ export function RevisionAssistant({
                       {warning}
                     </p>
                   ))}
+                  <AssistantFeedbackForm messageId={exchange.response.message_id} />
                 </article>
               </div>
             ))}

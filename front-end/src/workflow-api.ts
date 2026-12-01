@@ -433,6 +433,7 @@ export type EngineeringSearchResponse = {
   coverage: { matched: number; excluded_unknown: number; coverage_rules: string[] };
   trace: { structured_matches: number; returned: number; parser: string; duration_ms: number };
   session_id?: string | null;
+  search_event_id?: string | null;
 };
 
 export type AssistantReference = {

@@ -1,5 +1,5 @@
 import { type ColumnDef } from '@tanstack/react-table';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import {
@@ -10,6 +10,7 @@ import {
   type NumericPredicate,
 } from '../workflow-api';
 import { DataTable } from '../components/DataTable';
+import { SearchFeedbackForm } from '../components/SearchFeedbackForm';
 
 type Chip = { key: string; label: string };
 type LibraryUser = { id: string; username: string; display_name: string };
@@ -239,7 +240,6 @@ export function AdvancedSearch() {
   ].sort();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [feedbackState, setFeedbackState] = useState<'idle' | 'sending' | 'sent'>('idle');
   const [pageInput, setPageInput] = useState('1');
   const [rowMenu, setRowMenu] = useState<{
     result: EngineeringSearchResult;
@@ -268,10 +268,9 @@ export function AdvancedSearch() {
     };
   }, [rowMenu]);
 
-  const execute = (path: '/ai/search' | '/search', body: unknown) => {
+  const execute = useCallback((path: '/ai/search' | '/search', body: unknown) => {
     setLoading(true);
     setError('');
-    setFeedbackState('idle');
     api<EngineeringSearchResponse>(path, 'POST', body)
       .then(setResponse)
       .catch((reason: Error) => {
@@ -279,7 +278,7 @@ export function AdvancedSearch() {
         setError(reason.message);
       })
       .finally(() => setLoading(false));
-  };
+  }, []);
 
   useEffect(() => {
     api<LibraryUser[]>('/me/library-users')
@@ -304,7 +303,7 @@ export function AdvancedSearch() {
         setUsers([]);
         execute('/search', libraryFilterRequest(initialFilters));
       });
-  }, []);
+  }, [initialFilters, execute]);
 
   useEffect(() => {
     localStorage.setItem(
@@ -656,32 +655,13 @@ export function AdvancedSearch() {
           metadata coverage is unknown ({response.coverage.coverage_rules.join(', ')}).
         </p>
       )}
-      {response?.session_id && (
-        <div className="search-feedback">
-          <span>Was this interpretation incorrect?</span>
-          <button
-            type="button"
-            className="button secondary"
-            disabled={feedbackState !== 'idle'}
-            onClick={() => {
-              setFeedbackState('sending');
-              api(`/ai/search/sessions/${response.session_id}/feedback`, 'POST', {
-                category: 'incorrect_interpretation',
-              })
-                .then(() => setFeedbackState('sent'))
-                .catch((reason: Error) => {
-                  setFeedbackState('idle');
-                  setError(reason.message);
-                });
-            }}
-          >
-            {feedbackState === 'sending'
-              ? 'Sending…'
-              : feedbackState === 'sent'
-                ? 'Feedback recorded'
-                : 'Report interpretation'}
-          </button>
-        </div>
+      {response?.session_id && response.search_event_id && (
+        <SearchFeedbackForm
+          key={response.search_event_id}
+          sessionId={response.session_id}
+          eventId={response.search_event_id}
+          interpretation={response.interpretation}
+        />
       )}
       {error && <p className="error">{error}</p>}
       <div className="search-summary">

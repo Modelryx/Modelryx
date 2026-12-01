@@ -14,6 +14,8 @@ from sqlalchemy.orm import Session
 from modelryx.api.actions import router as actions_router
 from modelryx.api.admin import router as admin_router
 from modelryx.api.ai import router as ai_router
+from modelryx.api.ai_capacity import router as ai_capacity_router
+from modelryx.api.ai_feedback import router as ai_feedback_router
 from modelryx.api.approval_delegations import router as approval_delegations_router
 from modelryx.api.approval_groups import router as approval_groups_router
 from modelryx.api.artifact_commits import router as artifact_commits_router
@@ -28,6 +30,7 @@ from modelryx.api.cad import router as cad_router
 from modelryx.api.checkouts import router as checkouts_router
 from modelryx.api.duplicate_checks import router as duplicate_checks_router
 from modelryx.api.engineering_search import router as engineering_search_router
+from modelryx.api.index_generations import router as index_generations_router
 from modelryx.api.item_number_templates import router as item_number_templates_router
 from modelryx.api.items import router as items_router
 from modelryx.api.knowledge import router as knowledge_router
@@ -49,6 +52,7 @@ from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import get_settings
 from modelryx.core.db import get_db
 from modelryx.engineering_search.catalog_loader import active_scenario_catalog
+from modelryx.services.ai_request_context import AIRequestContextMiddleware
 
 settings = get_settings()
 logging.basicConfig(level=settings.log_level)
@@ -63,6 +67,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
+app.add_middleware(AIRequestContextMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
@@ -80,6 +85,9 @@ app.include_router(admin_router)
 app.include_router(approval_delegations_router)
 app.include_router(approval_groups_router)
 app.include_router(ai_router)
+app.include_router(ai_capacity_router)
+app.include_router(ai_feedback_router)
+app.include_router(index_generations_router)
 app.include_router(assistant_router)
 app.include_router(artifacts_router)
 app.include_router(artifact_commits_router)

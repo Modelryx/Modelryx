@@ -32,7 +32,7 @@ export function ItemsPanel({
 }: {
   filteredItems: Item[];
   errors: string[];
-  columns: ColumnDef<Item, any>[];
+  columns: ColumnDef<Item>[];
   loading: boolean;
   numberFilter: string;
   nameFilter: string;
@@ -339,7 +339,7 @@ export function AuditPanel({
   onRefresh,
 }: {
   entries: AuditEntry[];
-  columns: ColumnDef<AuditEntry, any>[];
+  columns: ColumnDef<AuditEntry>[];
   loading: boolean;
   onRefresh: () => Promise<void>;
 }) {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   api,
@@ -152,10 +152,14 @@ function ComparisonWorkspace({ embedded }: { embedded: boolean }) {
   const comparisonRequest = useRef(0);
   const [item, setItem] = useState<Item>();
   const [revisions, setRevisions] = useState<Revision[]>([]);
-  const [fromId, setFromId] = useState(searchParams.get('from') ?? '');
-  const [toId, setToId] = useState(
-    searchParams.get('to') ?? (embedded ? (selectedRevisionId ?? '') : '')
-  );
+  const [{ fromId, toId }, setSelectedRevisions] = useState(() => ({
+    fromId: searchParams.get('from') ?? '',
+    toId: searchParams.get('to') ?? (embedded ? (selectedRevisionId ?? '') : ''),
+  }));
+  const setFromId = (value: string) =>
+    setSelectedRevisions((current) => ({ ...current, fromId: value }));
+  const setToId = (value: string) =>
+    setSelectedRevisions((current) => ({ ...current, toId: value }));
   const [comparison, setComparison] = useState<RevisionComparison>();
   const [selectedSection, setSelectedSection] = useState('OVERVIEW');
   const [selectedBomChanges, setSelectedBomChanges] = useState<ComparisonChange[]>();
@@ -197,11 +201,18 @@ function ComparisonWorkspace({ embedded }: { embedded: boolean }) {
         if (!live) return;
         setItem(loadedItem);
         setRevisions(loadedRevisions);
-        const targetId = toId || loadedRevisions[0]?.id || '';
-        const targetIndex = loadedRevisions.findIndex((row) => row.id === targetId);
-        if (!toId && targetId) setToId(targetId);
-        if (!fromId)
-          setFromId(loadedRevisions[targetIndex + 1]?.id ?? loadedRevisions[1]?.id ?? '');
+        setSelectedRevisions((current) => {
+          const targetId = current.toId || loadedRevisions[0]?.id || '';
+          const targetIndex = loadedRevisions.findIndex((row) => row.id === targetId);
+          return {
+            toId: targetId,
+            fromId:
+              current.fromId ||
+              loadedRevisions[targetIndex + 1]?.id ||
+              loadedRevisions[1]?.id ||
+              '',
+          };
+        });
       })
       .catch((reason) => {
         if (live) setError(reason instanceof Error ? reason.message : 'Unable to load revisions');
@@ -214,7 +225,7 @@ function ComparisonWorkspace({ embedded }: { embedded: boolean }) {
     };
   }, [itemId]);
 
-  const runComparison = async () => {
+  const runComparison = useCallback(async () => {
     if (!itemId || !fromId || !toId || fromId === toId) return;
     const requestId = ++comparisonRequest.current;
     setLoading(true);
@@ -249,10 +260,10 @@ function ComparisonWorkspace({ embedded }: { embedded: boolean }) {
     } finally {
       if (requestId === comparisonRequest.current) setLoading(false);
     }
-  };
+  }, [itemId, fromId, toId, navigate, embedded, selectedRevisionId]);
   useEffect(() => {
     if (fromId && toId && fromId !== toId && !comparison) void runComparison();
-  }, [fromId, toId]);
+  }, [fromId, toId, comparison, runComparison]);
   const requestExplanation = async (level: ComparisonExplanation['level']) => {
     if (!comparison) return;
     const requestId = comparisonRequest.current;

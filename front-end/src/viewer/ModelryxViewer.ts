@@ -27,7 +27,7 @@ const SELECTABLE = 'modelryxSelectable';
 const EDGE_OBJECT = 'modelryxEdges';
 
 export class ModelryxViewer {
-  private readonly scene = new THREE.Scene();
+  private readonly scene: THREE.Scene & { environmentIntensity?: number } = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(40, 1, 0.01, 10_000);
   private readonly renderer: THREE.WebGLRenderer;
   private readonly controls: OrbitControls;
@@ -543,7 +543,7 @@ export class ModelryxViewer {
       value.backgroundTop,
       value.backgroundBottom
     );
-    (this.scene as any).environmentIntensity = value.environmentIntensity;
+    this.scene.environmentIntensity = value.environmentIntensity;
     this.keyLight.intensity = value.keyIntensity;
     this.fillLight.intensity = value.fillIntensity;
     this.rimLight.intensity = value.rimIntensity;

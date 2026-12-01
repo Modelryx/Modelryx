@@ -60,10 +60,35 @@ Embeddings remain independently configured through `MODELRYX_AI_GATEWAY_*` and
 add native Claude or Gemini embedding adapters or alter stored vector spaces.
 For example, Claude chat can coexist with an OpenAI-compatible embedding service.
 Leave the embedding model empty for structured/lexical operation without vectors.
+Vector compatibility is bound to the gateway endpoint, model, dimensions,
+preprocessing/chunking versions and `MODELRYX_AI_EMBEDDING_SPACE_VERSION` (default
+`1`). Increase the explicit version when a provider replaces model weights under
+the same name. API keys are not part of the fingerprint, so key rotation alone
+does not require reindexing.
+
+Existing vectors without this fingerprint are used only as lexical documents.
+`GET /api/v1/ai/status` reports the configured space and compatible chunk count.
+Administrators can use
+`POST /api/v1/ai/index-missing?rebuild_embeddings=true&limit=100` repeatedly to
+rebuild revisions lacking compatible vectors. Normal indexing and knowledge
+indexing also stamp the fingerprint. Invalid response cardinality, duplicate or
+missing indices, dimensions, booleans and non-finite values are rejected with a
+normalized provider error. Query failures retain lexical results and surface a
+warning in AI answers. [Retained revision-index generations](index-generations.md)
+support staged builds, explicit atomic activation and validated rollback for a
+bounded ready-revision corpus. Once a generation is active, use its management API
+to switch models/space versions. Ordinary backfill updates the live projections
+under that active configuration; it is not a replacement for a retained generation.
 The database still requires 1536-dimensional embeddings; changing chat providers
 does not require reindexing or changing embedding configuration.
 
 ## Behavior and limits
+
+All provider HTTP calls pass through [shared AI capacity admission](capacity.md),
+including embeddings and each tool turn. Quotas, body limits and cooperative
+request cancellation apply before dispatch; deterministic/lexical fallbacks remain
+available where the domain caller supports them. Reserved quota and provider-reported
+usage are recorded separately. Monetary spend enforcement is not implemented.
 
 - OpenAI uses Chat Completions. Native requests use `max_completion_tokens` and
   omit temperature for reasoning-model compatibility. Compatible requests retain

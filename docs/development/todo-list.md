@@ -80,14 +80,33 @@ downloads, history, and previews. A successful backup command alone is insuffici
 
 ## FE-03: AI history privacy and embedding compatibility
 
-**Status: proposed hardening of existing assistant and retrieval services.**
+**Status: in progress; history access checks and embedding isolation implemented.**
 
-Current [conversation reads](../../server/src/server/modelryx/api/assistant.py)
-check ownership and return stored content/response snapshots. The tool loop checks
-live sources, but historical answer replay needs a separate source-visibility
-policy. The [legacy vector retrieval path](../../server/src/server/modelryx/services/ai.py)
-stores embedding model names but selects candidates by non-null vectors without
-requiring the configured model identity.
+Implemented on 2026-12-01: historical messages reauthorize source references and
+context, withhold untraceable or unavailable answers and navigation data, and
+check recorded content snapshots. Conversation listing, bounded message paging,
+owner deletion (including tool traces), and configurable inactivity retention
+are available. Raw titles are withheld from history listings. Embedding responses
+are validated, and AI, knowledge, and duplicate vector retrieval require a
+compatible embedding-space fingerprint. Lexical retrieval remains available on
+embedding failures. AI status reports compatible coverage; administrators can
+request bounded rebuilding of incompatible legacy vectors.
+
+Retained revision-index generations now support staged/resumable builds, atomic
+activation and validated rollback. Qualification covers up to 1000 ready revisions
+and both revision projections. Provider failures, incomplete/corrupt archives,
+source changes and concurrent writes are covered by PostgreSQL-backed tests.
+Larger corpora, independently published knowledge generations and production
+rollout/performance qualification remain open. Durable revision refresh is now
+implemented using the existing index-job table, transactional source-change
+enqueueing, bounded retries, interrupted-work recovery and stale-index filtering.
+Feedback/memory, evaluated activation, and optional training remain open; these
+changes do not implement automatic learning.
+
+The initial review found that conversation reads checked ownership without
+reauthorizing stored sources, and legacy vector retrieval did not isolate model
+identities. The implemented safeguards above address those gaps. The following
+acceptance targets continue to govern broader qualification.
 
 - Reauthorize referenced sources when reading historical messages. Redact or
   withhold stored answer text that depends on inaccessible or deleted sources;
@@ -109,7 +128,21 @@ partial/failed backfills preserve correct lexical results and explicit warnings.
 
 ## FE-04: Shared admission limits and capacity protection
 
-**Status: proposed extension of existing request limits and authentication controls.**
+**Status: AI provider admission implemented; broader capacity controls remain open.**
+
+Shared PostgreSQL-backed provider admission now enforces deployment/actor concurrency
+and daily call, input-byte and reserved output-token ceilings across API replicas
+and workers. The transport bounds request/response bodies, records numeric provider
+usage separately from conservative reservations, and denies dispatch if accounting
+storage is unavailable. Signed caller scope, disconnect monitoring, request/tool
+deadlines and administrator-managed policy are implemented. PostgreSQL-backed tests
+cover independent connections, process death, quota exhaustion and access control.
+See [AI capacity](../ai/capacity.md) for defaults and operational bounds.
+
+Remaining: monetary budgets/pricing reconciliation, hard cancellation of blocking
+provider I/O, non-AI request/upload/job quotas, disk watermarks, broader scheduling
+fairness and production load qualification. Reserved output ceilings are not actual
+provider token counts or invoice amounts; this item is not complete.
 
 The server already has upload/extraction limits, login lockout, bounded tool calls,
 and durable processing jobs. See [authentication](../../server/src/server/modelryx/api/auth.py),
@@ -290,7 +323,36 @@ native CAD annotations in the 3D preview below.
 
 ## AI knowledge refresh and learning from feedback
 
-**Status: planned; automatic learning is not implemented.**
+**Status: durable revision refresh and search/assistant-feedback review implemented; automatic learning is not implemented.**
+
+The general worker now consumes coalesced `knowledge_index_jobs` for supported
+revision, metadata, item and attached-document ORM changes. Both search projections
+publish in one transaction, read current source state, and remain stale after a
+failed replacement. Jobs retry up to three attempts with a cooldown, recover
+interrupted claims without stealing live locked work, and expose administrator
+queue diagnostics. Explicit authorized refresh requests can retry failed work.
+Embedding outages publish lexical content and retry vectors within the attempt
+limit. Reconciliation repairs missing projections. Retained revision generations
+and atomic activation/rollback are implemented with the bounds described in
+[index generations](../ai/index-generations.md). Search corrections now retain
+event provenance and source versions, with private-by-default sharing, owner
+editing/deletion, retention and an independent administrator review queue. Review
+approval only marks readiness for evaluation; it does not activate behavior.
+Revision-assistant answers also support incorrect-answer, missing-evidence and
+tool-choice corrections, with sealed exchange provenance, allowlisted expected
+tool schemas, current source checks and parent-conversation cleanup. Original
+exchange text is only shared by explicit consent and is not copied into feedback.
+Global `/ai/query` answers now support explicit opt-in private retention and the
+same feedback lifecycle. Indexed projections and bounded assembly dependencies
+are bound to retained answers and rechecked before review. Unretained queries
+remain stateless; retained source excerpts are not duplicated. See
+[feedback candidates](../ai/feedback.md). Global feedback manifests now support
+1,000 source dependencies and 10,000 BOM lines within a 512 KiB manifest budget.
+Batch authorization/fingerprinting and current-BOM loading are qualified against
+a 1,000-revision repository fixture; review responses stay bounded while checking
+every dependency. Legacy manifest/fallback rules remain supported. Higher bounds,
+production latency and large-corpus/independent-knowledge-source qualification,
+scoped memory, and learning evaluation/activation remain open.
 
 Modelryx already provides configurable OpenAI, Claude, and Gemini chat adapters
 and an optional read-only tool loop. These integrations do not train a model or

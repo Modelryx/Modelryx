@@ -1,9 +1,10 @@
 import re
 import uuid
+from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
@@ -15,11 +16,12 @@ from modelryx.assistant.feature_search import (
     requested_features,
     validate_feature_question,
 )
+from modelryx.assistant.query_feedback import capture_features, capture_indexed, retain_query
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
-from modelryx.models import AiDocument, Revision
-from modelryx.services.ai import AiGateway, index_revision, retrieve
+from modelryx.models import AiDocument, Item, KnowledgeIndexJob, Revision
+from modelryx.services.ai import AiGateway, embedding_space, index_revision, retrieve
 
 router = APIRouter(prefix="/api/v1/ai", tags=["ai"])
 Db = Annotated[Session, Depends(get_db)]
@@ -44,6 +46,7 @@ class AiQueryRequest(BaseModel):
     item_id: uuid.UUID | None = None
     revision_id: uuid.UUID | None = None
     limit: int | None = Field(default=None, ge=1, le=20)
+    retain_for_feedback: StrictBool = False
 
 
 class AiSource(BaseModel):
@@ -63,6 +66,11 @@ class AiSource(BaseModel):
 class AiQueryResponse(BaseModel):
     answer: str
     sources: list[AiSource]
+    warnings: list[str] = Field(default_factory=list)
+    conversation_id: uuid.UUID | None = None
+    message_id: uuid.UUID | None = None
+    feedback_available: bool = False
+    retained_until: datetime | None = None
 
 
 class AiStatusResponse(BaseModel):
@@ -70,11 +78,29 @@ class AiStatusResponse(BaseModel):
     embeddings_configured: bool
     indexed_chunks: int
     indexed_revisions: int
+    embedding_space: str
+    compatible_embedding_chunks: int
+    pending_refresh_jobs: int
+    failed_refresh_jobs: int
+    assistant_retention_days: int
+    feedback_retention_days: int
 
 
 @router.get("/status", response_model=AiStatusResponse)
 def ai_status(db: Db, _: Actor, settings: Config) -> AiStatusResponse:
+    from modelryx.knowledge.generations import generation_settings
+
+    settings = generation_settings(db, settings)
     gateway = AiGateway(settings)
+    latest_jobs = select(
+        KnowledgeIndexJob.state,
+        func.row_number()
+        .over(
+            partition_by=[KnowledgeIndexJob.source_object_type, KnowledgeIndexJob.source_object_id],
+            order_by=[KnowledgeIndexJob.created_at.desc(), KnowledgeIndexJob.id.desc()],
+        )
+        .label("position"),
+    ).subquery()
     return AiStatusResponse(
         gateway_configured=gateway.chat_enabled,
         embeddings_configured=gateway.embeddings_enabled,
@@ -82,6 +108,31 @@ def ai_status(db: Db, _: Actor, settings: Config) -> AiStatusResponse:
         indexed_revisions=(
             db.scalar(select(func.count(func.distinct(AiDocument.revision_id)))) or 0
         ),
+        embedding_space=embedding_space(settings),
+        compatible_embedding_chunks=db.scalar(
+            select(func.count())
+            .select_from(AiDocument)
+            .where(
+                AiDocument.embedding.is_not(None),
+                AiDocument.embedding_model == settings.ai_embedding_model,
+                AiDocument.metadata_json["embeddingSpace"].astext == embedding_space(settings),
+            )
+        )
+        or 0,
+        pending_refresh_jobs=db.scalar(
+            select(func.count())
+            .select_from(KnowledgeIndexJob)
+            .where(KnowledgeIndexJob.state.in_(["PENDING", "RUNNING"]))
+        )
+        or 0,
+        failed_refresh_jobs=db.scalar(
+            select(func.count())
+            .select_from(latest_jobs)
+            .where(latest_jobs.c.position == 1, latest_jobs.c.state == "FAILED")
+        )
+        or 0,
+        assistant_retention_days=settings.ai_assistant_retention_days,
+        feedback_retention_days=settings.ai_feedback_retention_days,
     )
 
 
@@ -96,6 +147,9 @@ def index_item_revision(
     principal: Actor,
     settings: Config,
 ) -> AiIndexResponse:
+    from modelryx.knowledge.generations import generation_settings
+
+    settings = generation_settings(db, settings)
     require_engineer(principal)
     revision = readable_item_revision(db, item_id, revision_id, principal)
     chunks = index_revision(db, revision, settings)
@@ -112,14 +166,29 @@ def index_missing_revisions(
     principal: Actor,
     settings: Config,
     limit: Annotated[int, Query(ge=1, le=1000)] = 1000,
+    rebuild_embeddings: bool = False,
 ) -> AiBackfillResponse:
     """Backfill revisions that became ready before AI indexing was enabled."""
     require_admin(principal)
+    from modelryx.knowledge.generations import generation_settings
+
+    settings = generation_settings(db, settings)
+    indexed = exists(select(AiDocument.id).where(AiDocument.revision_id == Revision.id))
+    if rebuild_embeddings:
+        if not AiGateway(settings).embeddings_enabled:
+            raise HTTPException(422, "Configure an embedding provider before rebuilding embeddings")
+        indexed = exists(
+            select(AiDocument.id).where(
+                AiDocument.revision_id == Revision.id,
+                AiDocument.embedding.is_not(None),
+                AiDocument.metadata_json["embeddingSpace"].astext == embedding_space(settings),
+            )
+        )
     revisions = db.scalars(
         select(Revision)
         .where(
             Revision.state.in_(["READY", "READY_WITH_WARNINGS"]),
-            ~exists(select(AiDocument.id).where(AiDocument.revision_id == Revision.id)),
+            ~indexed,
         )
         .order_by(Revision.committed_at.desc().nullslast(), Revision.created_at.desc())
         .limit(limit)
@@ -134,9 +203,24 @@ def index_missing_revisions(
     )
 
 
+def authorize_query_sources(db, principal, sources):
+    for item_id, revision_id in {
+        (row.document.item_id, row.document.revision_id) for row in sources
+    }:
+        item = db.get(Item, item_id, populate_existing=True)
+        db.get(Revision, revision_id, populate_existing=True)
+        if item is None or item.status != "ACTIVE":
+            raise HTTPException(404, "Query evidence is unavailable")
+        try:
+            readable_item_revision(db, item_id, revision_id, principal)
+        except HTTPException:
+            raise HTTPException(404, "Query evidence is unavailable") from None
+
+
 @router.post("/query", response_model=AiQueryResponse)
 def query_modelryx(
     payload: AiQueryRequest,
+    request: Request,
     db: Db,
     principal: Actor,
     settings: Config,
@@ -144,8 +228,10 @@ def query_modelryx(
     features = requested_features(payload.question)
     if features and payload.item_id is None and payload.revision_id is None:
         validate_feature_question(payload.question, discovery=True)
-        reports, paths, warnings = AssemblyFeatureSearch(db, principal).discover(
-            features, limit=payload.limit or 20,
+        engine = AssemblyFeatureSearch(db, principal)
+        reports, paths, warnings = engine.discover(
+            features,
+            limit=payload.limit or 20,
             match_any=bool(re.search(r"\bor\b", payload.question, re.I)),
         )
         answer = "Matching parts and parent assemblies from authorized feature evidence."
@@ -155,17 +241,44 @@ def query_modelryx(
             answer += " No matches were confirmed; missing coverage is not evidence of absence."
         if warnings:
             answer += "\n" + "\n".join(sorted(warnings))
-        return AiQueryResponse(answer=answer, sources=[
-            AiSource(
-                id=report.revision.id, item_id=report.item.id, revision_id=report.revision.id,
-                label=f"S{index}", title="Authoritative feature evidence",
-                item_number=report.item.part_number, revision_code=report.revision.revision_code,
-                chunk_key="assembly-feature-evidence", excerpt=report.text()[:500], score=1.0,
-                metadata={**report.summary(), "discovery_paths": paths.get(report.revision.id, [])},
-            ) for index, report in enumerate(reports, 1)
-        ])
+        response = AiQueryResponse(
+            answer=answer,
+            sources=[
+                AiSource(
+                    id=report.revision.id,
+                    item_id=report.item.id,
+                    revision_id=report.revision.id,
+                    label=f"S{index}",
+                    title="Authoritative feature evidence",
+                    item_number=report.item.part_number,
+                    revision_code=report.revision.revision_code,
+                    chunk_key="assembly-feature-evidence",
+                    excerpt=report.text()[:500],
+                    score=1.0,
+                    metadata={
+                        **report.summary(),
+                        "discovery_paths": paths.get(report.revision.id, []),
+                    },
+                )
+                for index, report in enumerate(reports, 1)
+            ],
+        )
+        return (
+            retain_query(
+                db,
+                principal,
+                settings,
+                request,
+                payload,
+                response,
+                capture_features(db, principal, engine),
+            )
+            if payload.retain_for_feedback
+            else response
+        )
     if payload.revision_id and db.get(Revision, payload.revision_id) is None:
         raise HTTPException(status_code=404, detail="Revision not found")
+    warnings = []
     sources = retrieve(
         db,
         payload.question,
@@ -174,13 +287,18 @@ def query_modelryx(
         item_id=payload.item_id,
         revision_id=payload.revision_id,
         limit=payload.limit,
+        warnings=warnings,
     )
     if not sources:
         raise HTTPException(
             status_code=404,
             detail="No indexed Modelryx sources matched the question",
         )
+    authorize_query_sources(db, principal, sources)
     gateway = AiGateway(settings)
+    evidence = (
+        capture_indexed(db, principal, payload, sources) if payload.retain_for_feedback else None
+    )
     if gateway.chat_enabled:
         answer = gateway.answer(payload.question, sources)
     else:
@@ -194,8 +312,9 @@ def query_modelryx(
                     f"- {source.item_number}, revision {source.revision_code} [S{index}]"
                 )
         answer = "Matching indexed items:\n" + "\n".join(matches)
-    return AiQueryResponse(
+    response = AiQueryResponse(
         answer=answer,
+        warnings=warnings,
         sources=[
             AiSource(
                 id=source.document.id,
@@ -212,6 +331,12 @@ def query_modelryx(
             )
             for index, source in enumerate(sources, 1)
         ],
+    )
+    authorize_query_sources(db, principal, sources)
+    return (
+        retain_query(db, principal, settings, request, payload, response, evidence)
+        if payload.retain_for_feedback
+        else response
     )
 
 

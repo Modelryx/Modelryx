@@ -1,6 +1,11 @@
 import { Fragment, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { flattenEditOccurrences, normalizedCadReference, retainedFileOccurrence } from './model';
+import {
+  flattenEditOccurrences,
+  normalizedCadReference,
+  retainedFileOccurrence,
+  type EditContentFile,
+} from './model';
 import type { CheckinController } from './useCheckinWorkflowController';
 import { NativeBomReview } from './NativeBomReview';
 
@@ -122,40 +127,42 @@ export function EditRevisionView({ controller }: { controller: CheckinController
                     </tr>
                   </thead>
                   <tbody>
-                    {editStaging.proposal.artifacts.map((artifact: any) => {
+                    {editStaging.proposal.artifacts?.map((artifact) => {
                       const retained = editStaging.retained_artifacts?.find((entry) =>
                         artifact.existing_relation_id
                           ? entry.relation_id === artifact.existing_relation_id
                           : entry.artifact_id === artifact.existing_artifact_id
                       );
-                      const files =
+                      const files: EditContentFile[] =
                         retained?.files ??
                         (artifact.files ?? [])
-                          .map((file: any) => {
+                          .map((file) => {
                             const staged = editStaging.files.find(
                               (entry) => entry.id === file.staged_file_id
                             );
-                            return staged ? { ...staged, filename: staged.filename } : null;
+                            return staged
+                              ? { ...staged, reference_name: file.reference_name }
+                              : null;
                           })
-                          .filter(Boolean);
+                          .filter((file) => file !== null);
                       const rootIdentity = normalizedCadReference(
                         editStaging.proposal?.item?.name
                       ).replace(/[^a-z0-9]+/g, '');
-                      const fileIdentity = (file: any) =>
+                      const fileIdentity = (file: EditContentFile) =>
                         normalizedCadReference(file.filename)
                           .split('/')
                           .at(-1)
                           ?.replace(/\.[^.]+$/, '')
                           .replace(/[^a-z0-9]+/g, '');
                       const visibleFiles = files
-                        .filter((file: any) => {
+                        .filter((file) => {
                           if (!/\.(?:iam|ipt)$/i.test(file.filename)) return true;
                           return (
                             fileIdentity(file) === rootIdentity ||
                             Boolean(retainedFileOccurrence(file, editOccurrences))
                           );
                         })
-                        .sort((left: any, right: any) => {
+                        .sort((left, right) => {
                           const leftRoot = fileIdentity(left) === rootIdentity;
                           const rightRoot = fileIdentity(right) === rootIdentity;
                           if (leftRoot !== rightRoot) return leftRoot ? -1 : 1;
@@ -185,7 +192,7 @@ export function EditRevisionView({ controller }: { controller: CheckinController
                                   : 'Added'}
                           </td>
                         </tr>,
-                        ...visibleFiles.map((file: any) => {
+                        ...visibleFiles.map((file) => {
                           const occurrence = artifact.existing_relation_id
                             ? retainedFileOccurrence(file, editOccurrences)
                             : undefined;
@@ -205,7 +212,7 @@ export function EditRevisionView({ controller }: { controller: CheckinController
                             : false;
                           return (
                             <tr
-                              key={`file-${file.id ?? file.staged_file_id}`}
+                              key={`file-${file.id}`}
                               onContextMenu={(event) => {
                                 event.preventDefault();
                                 setEditContentMenu({
@@ -276,7 +283,13 @@ export function EditRevisionView({ controller }: { controller: CheckinController
                     type="button"
                     disabled={editBusy}
                     onClick={() => {
-                      void downloadEditFile(editContentMenu.file);
+                      const file = editContentMenu.file;
+                      if (file?.download_url) {
+                        void downloadEditFile({
+                          filename: file.filename,
+                          download_url: file.download_url,
+                        });
+                      }
                       setEditContentMenu(null);
                     }}
                   >
@@ -329,7 +342,7 @@ export function EditRevisionView({ controller }: { controller: CheckinController
                         <strong>{editStaging.proposal.item.item_number}</strong>
                         <span className="muted"> · {editStaging.proposal.item.name}</span>
                       </td>
-                      <td>{editStaging.proposal.revision.revision_code}</td>
+                      <td>{editStaging.proposal.revision?.revision_code ?? targetRevision}</td>
                       <td>1</td>
                       <td>Checked out by me</td>
                     </tr>
@@ -842,7 +855,7 @@ export function EditRevisionView({ controller }: { controller: CheckinController
                 <span>
                   <strong>
                     {editStaging.proposal?.artifacts?.filter(
-                      (artifact: any) => artifact.relation_type === 'ATTACHMENT'
+                      (artifact) => artifact.relation_type === 'ATTACHMENT'
                     ).length ?? 0}
                   </strong>{' '}
                   Attachment

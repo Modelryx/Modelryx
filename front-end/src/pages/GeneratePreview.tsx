@@ -155,22 +155,25 @@ export function GeneratePreviewPage({ embedded = false }: { embedded?: boolean }
     : undefined;
   const previousJob = !job ? generationJobs[0] : undefined;
   const running = isActive(job);
+  const jobId = job?.id;
+  const retrySnapshots = snapshots.retry;
+  const retryRevision = revision.retry;
 
   useEffect(() => {
-    if (!job || !isActive(job)) return;
+    if (!jobId || !running) return;
     let live = true;
     let inFlight = false;
     const timer = window.setInterval(() => {
       if (inFlight) return;
       inFlight = true;
-      api<GenerationJob>(`/processing-jobs/${encodeURIComponent(job.id)}`)
+      api<GenerationJob>(`/processing-jobs/${encodeURIComponent(jobId)}`)
         .then((next) => {
           if (!live) return;
           setJobs((rows) => rows?.map((row) => (row.id === next.id ? next : row)) ?? [next]);
           setStatusError('');
           if (!isActive(next)) {
-            snapshots.retry();
-            revision.retry();
+            retrySnapshots();
+            retryRevision();
             setReload((value) => value + 1);
           }
         })
@@ -185,7 +188,7 @@ export function GeneratePreviewPage({ embedded = false }: { embedded?: boolean }
       live = false;
       window.clearInterval(timer);
     };
-  }, [job?.id, job?.state]);
+  }, [jobId, running, retrySnapshots, retryRevision]);
 
   const submit = async (retry: boolean) => {
     if (submittingRef.current || jobsLoading || snapshots.loading || running || !current) return;

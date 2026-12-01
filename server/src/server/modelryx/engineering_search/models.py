@@ -272,6 +272,7 @@ class EngineeringSearchResponse(StrictModel):
     confidence: float | None = Field(default=None, ge=0, le=1)
     trace: SearchTrace
     session_id: uuid.UUID | None = None
+    search_event_id: uuid.UUID | None = None
     coverage: SearchCoverage
     facets: dict[str, list[str | None]] | None = None
 
@@ -287,6 +288,11 @@ class SearchFeedbackRequest(StrictModel):
         "incorrect_interpretation", "missing_result", "irrelevant_result", "other"
     ]
     comment: str | None = Field(default=None, max_length=1000)
+    search_event_id: uuid.UUID | None = None
+    proposed_correction: str | None = Field(default=None, max_length=2000)
+    corrected_request: SearchRequest | None = None
+    share_for_review: bool = False
+    client_feedback_id: uuid.UUID | None = None
 
 
 class SearchFeedbackResponse(StrictModel):

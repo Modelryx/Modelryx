@@ -57,6 +57,85 @@ export async function checkIdentities(entries: FileEntry[]): Promise<IdentityRev
   return result.files;
 }
 
+export type StagingItem = {
+  item_number: string;
+  name: string;
+  item_type: string;
+  description?: string | null;
+  category?: string | null;
+};
+export type StagingRevision = {
+  revision_code: string;
+  description?: string | null;
+  cad_system: string;
+  native_format: string;
+};
+export type StagingIdentityDecision = {
+  staged_file_id: string;
+  decision: 'USE_EXISTING' | 'CREATE_NEW';
+  existing_revision_id?: string | null;
+  item?: StagingItem | null;
+  revision?: StagingRevision | null;
+};
+export type StagingArtifact = {
+  client_artifact_id: string;
+  existing_relation_id?: string | null;
+  existing_artifact_id?: string | null;
+  attachment_id?: string | null;
+  owner_staged_file_id?: string | null;
+  artifact_type: string;
+  name: string;
+  description?: string | null;
+  classification: string;
+  relation_type: string;
+  sequence: number;
+  is_primary: boolean;
+  files: Array<{ staged_file_id: string; reference_name: string; role: string }>;
+};
+export type StagingBomLine = {
+  parent_staged_file_id?: string | null;
+  parent_revision_id?: string | null;
+  child_staged_file_id?: string | null;
+  child_revision_id?: string | null;
+  instance_name: string;
+  quantity: number;
+  source_reference?: string;
+  reference_designator?: string | null;
+  transform?: number[];
+  is_suppressed?: boolean;
+  is_visible?: boolean;
+  properties?: Record<string, unknown>;
+};
+export type StagingProposal = {
+  operation?: string;
+  destination?: { item_id: string; revision_id: string; base_snapshot_id?: string | null } | null;
+  item?: StagingItem | null;
+  revision?: StagingRevision | null;
+  artifacts?: StagingArtifact[];
+  identity_decisions?: StagingIdentityDecision[];
+  bom?: StagingBomLine[];
+};
+type ReconciliationReference = Partial<StagingBomLine> & {
+  child_logical_path?: string;
+  occurrence_key?: string;
+  occurrence_path?: string;
+  occurrence_id?: string;
+  revision_id?: string;
+  filename?: string;
+  logical_path?: string;
+  reference?: string;
+  sha256?: string;
+  byte_size?: number;
+};
+export type EditContentFile = {
+  id: string;
+  filename: string;
+  byte_size: number;
+  mime_type: string;
+  reference_name: string | null;
+  download_url?: string;
+};
+
 export type AssemblyReconciliationEntry = {
   parent_logical_path?: string | null;
   depth?: number;
@@ -70,8 +149,8 @@ export type AssemblyReconciliationEntry = {
     | 'RELINKED'
     | 'MISSING'
     | 'CONFLICT';
-  old: Record<string, any> | null;
-  new: Record<string, any> | null;
+  old: ReconciliationReference | null;
+  new: ReconciliationReference | null;
   reason: string;
   duplicate_candidates?: DuplicateMatch[];
 };
@@ -83,7 +162,7 @@ export type StagingResult = {
   operation?: string;
   base_revision_id?: string | null;
   base_snapshot_id?: string | null;
-  proposal?: any;
+  proposal: StagingProposal;
   result?: {
     assembly_analysis?: {
       snapshot_version: number;

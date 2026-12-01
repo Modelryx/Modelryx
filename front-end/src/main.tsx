@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   BrowserRouter,
@@ -62,7 +62,7 @@ import {
 } from './api';
 import './styles.css';
 
-function useLoad<T>(load: () => Promise<T>, deps: React.DependencyList) {
+function useLoad<T>(load: () => Promise<T>) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -84,7 +84,7 @@ function useLoad<T>(load: () => Promise<T>, deps: React.DependencyList) {
     return () => {
       live = false;
     };
-  }, [...deps, attempt]);
+  }, [load, attempt]);
   return {
     data,
     error,
@@ -189,29 +189,33 @@ const itemColumns: ColumnDef<Item>[] = [
 ];
 function Home({ session }: { session: Session }) {
   const state = useLoad(
-    () =>
-      api<{
-        recent: Item[];
-        favorites: Item[];
-        activity: {
-          action: string;
-          occurred_at: string;
-          entity_id: string | null;
-        }[];
-      }>('/me/home'),
-    []
+    useCallback(
+      () =>
+        api<{
+          recent: Item[];
+          favorites: Item[];
+          activity: {
+            action: string;
+            occurred_at: string;
+            entity_id: string | null;
+          }[];
+        }>('/me/home'),
+      []
+    )
   );
   const canReview = session.roles.some((role) => role === 'reviewer' || role === 'administrator');
-  const work = useLoad(async () => {
-    const [workspace, reviews, processingJobs] = await Promise.all([
-      api<{ checked_out: Item[]; uploads: Upload[] }>('/me/workspace'),
-      canReview
-        ? api<ReviewInboxEntry[]>('/approval-requests/inbox').catch(() => null)
-        : Promise.resolve([]),
-      api<StageProcessingJob[]>('/processing-jobs?state=all&limit=100').catch(() => null),
-    ]);
-    return { workspace, reviews, processingJobs };
-  }, [canReview]);
+  const work = useLoad(
+    useCallback(async () => {
+      const [workspace, reviews, processingJobs] = await Promise.all([
+        api<{ checked_out: Item[]; uploads: Upload[] }>('/me/workspace'),
+        canReview
+          ? api<ReviewInboxEntry[]>('/approval-requests/inbox').catch(() => null)
+          : Promise.resolve([]),
+        api<StageProcessingJob[]>('/processing-jobs?state=all&limit=100').catch(() => null),
+      ]);
+      return { workspace, reviews, processingJobs };
+    }, [canReview])
+  );
   const failedTasks =
     work.data?.workspace.uploads.filter((task) => !task.is_archived && task.status === 'FAILED') ??
     [];
@@ -529,7 +533,9 @@ function Library({
       : {}),
   };
   const requestKey = JSON.stringify(payload);
-  const state = useLoad(() => api<SearchResponse>('/search', 'POST', payload), [requestKey]);
+  const state = useLoad(
+    useCallback(() => api<SearchResponse>('/search', 'POST', JSON.parse(requestKey)), [requestKey])
+  );
   useEffect(() => {
     if (!state.loading && !state.error && state.data) {
       const lastPage = Math.max(0, Math.ceil(state.data.total / pagination.pageSize) - 1);
@@ -861,19 +867,21 @@ function Library({
 }
 function PersonalItems({ kind }: { kind: 'recent' | 'favorites' }) {
   const state = useLoad(
-    async () =>
-      kind === 'favorites'
-        ? {
-            favorites: (await api<{ items: { item: Item }[] }>('/items/favorites')).items.map(
-              (entry) => entry.item
-            ),
-            activity: [] as Activity[],
-          }
-        : {
-            favorites: [] as Item[],
-            activity: await api<Activity[]>('/me/activity?limit=100'),
-          },
-    [kind]
+    useCallback(
+      async () =>
+        kind === 'favorites'
+          ? {
+              favorites: (await api<{ items: { item: Item }[] }>('/items/favorites')).items.map(
+                (entry) => entry.item
+              ),
+              activity: [] as Activity[],
+            }
+          : {
+              favorites: [] as Item[],
+              activity: await api<Activity[]>('/me/activity?limit=100'),
+            },
+      [kind]
+    )
   );
   const activityColumns: ColumnDef<Activity>[] = [
     {
@@ -920,7 +928,9 @@ function PersonalItems({ kind }: { kind: 'recent' | 'favorites' }) {
 }
 type Activity = { action: string; entity_type: string; occurred_at: string };
 function Workspace() {
-  const state = useLoad(() => api<{ checked_out: Item[]; uploads: Upload[] }>('/me/workspace'), []);
+  const state = useLoad(
+    useCallback(() => api<{ checked_out: Item[]; uploads: Upload[] }>('/me/workspace'), [])
+  );
   const navigate = useNavigate();
   const [scope, setScope] = useState('active');
   const [workspaceQuery, setWorkspaceQuery] = useState('');
