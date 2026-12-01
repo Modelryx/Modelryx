@@ -82,7 +82,13 @@ export class ModelryxViewer {
   private selectedObjects: THREE.Object3D[] = [];
   private readonly sourceMaterialState = new WeakMap<
     THREE.Material,
-    { opacity: number; transparent: boolean; depthWrite: boolean; metalness: number; roughness: number }
+    {
+      opacity: number;
+      transparent: boolean;
+      depthWrite: boolean;
+      metalness: number;
+      roughness: number;
+    }
   >();
   private readonly resolvedAppearanceMeshes = new WeakSet<THREE.Mesh>();
   private readonly selectionOverlays = new THREE.Group();
