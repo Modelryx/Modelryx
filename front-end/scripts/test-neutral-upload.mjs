@@ -11,6 +11,7 @@ const entries = [
   ['refs/child.part', 'PART'],
   ['sheets/plan.sheet', 'DRAWING'],
   ['refs/material.dat', 'SUPPORTING'],
+  ['refs/promoted.assembly', 'ASSEMBLY'],
 ].map(([path, documentType], index) => ({
   file: { name: path.split('/').at(-1) }, logicalPath: path, documentType,
   externalCadSystem: 'Example CAD', status: 'ready', itemNumber: `ITEM-${index}`,
@@ -53,6 +54,11 @@ references.unshift({ parent_logical_path: 'root.assembly', child_logical_path: '
   properties: { is_bom_occurrence: false } });
 references.push({ parent_logical_path: 'sheets/plan.sheet', child_logical_path: 'refs/child.part',
   properties: { is_bom_occurrence: false } });
+references.push({ parent_logical_path: 'root.assembly', child_logical_path: 'refs/promoted.assembly',
+  properties: { is_bom_occurrence: false } });
+const declaredFiles = entries.map((entry) => ({ logical_path: entry.logicalPath,
+  is_root: entry.logicalPath === 'root.assembly', managed_item: entry.logicalPath !== 'refs/promoted.assembly' }));
+assert.equal(model.createsManagedItem(entries[4], { root_logical_path: 'root.assembly', files: declaredFiles }), false);
 assert.equal(model.managedBomReferences(references).length, 2);
 const names = model.bomInstanceNames(model.managedBomReferences(references));
 assert.equal(new Set(names).size, 2);
@@ -61,7 +67,7 @@ const actions = load('../src/pages/checkinNew/assemblyUploadActions.ts', {
 });
 await actions.createAssemblyUploadActions({
   files: entries, mainFileName: 'root.assembly', stagingId: 'stage',
-  dependencyReport: { root_logical_path: 'root.assembly', references },
+  dependencyReport: { root_logical_path: 'root.assembly', references, files: declaredFiles },
   reviewIdentities: async () => true,
   updateEntry: (_index, update) => assert.equal(update.formError, undefined),
   setFiles: (update) => {
@@ -83,4 +89,6 @@ assert.ok(proposal.artifacts[0].files.some((file) => file.staged_file_id === 'fi
   'Support bytes remain in the authoritative package');
 assert.ok(!proposal.artifacts[0].files.some((file) => file.staged_file_id === 'file-2'),
   'Drawings have their own authoritative Artifact');
+assert.ok(proposal.artifacts[0].files.some((file) => file.staged_file_id === 'file-4'),
+  'Promoted native subassembly bytes remain in the authoritative package');
 console.log('Neutral upload contract checks passed.');

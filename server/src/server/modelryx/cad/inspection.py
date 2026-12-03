@@ -53,12 +53,23 @@ def _sketch_parameters(native: Mapping[str, Any], name: str) -> list[CADParamete
     if not isinstance(native_sketches, list):
         return []
     sketches = [s for s in native_sketches
-                if isinstance(s, Mapping) and s.get("name") == name]
+                if isinstance(s, Mapping) and s.get("feature_id", s.get("name")) == name]
     if len(sketches) != 1:
         return []
     constraints = sketches[0].get("constraints", [])
     if not isinstance(constraints, list):
         return []
+    if sketches[0].get("editing_supported") is False:
+        # Native addresses are worker-defined; an ordinal is not an edit target.
+        return [
+            CADParameter(name=str(c.get("name") or f"Constraints[{c.get('index')}]")[:255],
+                         value=float(c["value"]), unit=c["unit"], editable=False,
+                         native_constraint_type=str(c.get("type") or "Unknown"))
+            for c in constraints[:500]
+            if isinstance(c, Mapping) and isinstance(c.get("value"), int | float)
+            and not isinstance(c["value"], bool) and math.isfinite(c["value"])
+            and c.get("unit") in {"mm", "deg"}
+        ]
     result = []
     for constraint in constraints:
         if not isinstance(constraint, Mapping):
@@ -79,7 +90,8 @@ def _sketch_parameters(native: Mapping[str, Any], name: str) -> list[CADParamete
         if unit != ("deg" if constraint["type"] == "Angle" else "mm"):
             continue
         result.append(
-            CADParameter(name=f"Constraints[{index}]", value=value, unit=unit, editable=True,
+            CADParameter(name=f"Constraints[{index}]", value=value, unit=unit,
+                         editable=constraint.get("editing_supported") is not False,
                          native_constraint_type=constraint["type"])
         )
     return result[:500]
@@ -127,7 +139,8 @@ def inspect_metadata_snapshot(
                     if feature_type.upper() == "SKETCH" and isinstance(native.get("sketches"), list)
                     else _parameters(raw.get("properties"), feature_type)
                 ),
-                native_type=None,
+                native_type=str(_mapping(raw.get("properties"))["native_type"])[:255]
+                if _mapping(raw.get("properties")).get("native_type") is not None else None,
             )
         )
     if len(features) < len(list(feature_section.get("items", []))):

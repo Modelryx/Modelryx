@@ -7,7 +7,8 @@ namespace Modelryx.LocalCad.Agent;
 public sealed record DependencyFile(
     [property: JsonPropertyName("logical_path")] string LogicalPath,
     [property: JsonPropertyName("is_root")] bool IsRoot,
-    [property: JsonPropertyName("document_type")] string? DocumentType = null);
+    [property: JsonPropertyName("document_type")] string? DocumentType = null,
+    [property: JsonPropertyName("managed_item")] bool? ManagedItem = null);
 
 public sealed record MissingReference(
     [property: JsonPropertyName("reference")] string? Reference,

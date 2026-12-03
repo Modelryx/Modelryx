@@ -182,3 +182,24 @@ def test_generic_component_bundle_rejects_unsafe_content(tmp_path, case):
             100000,
             contract="component-geometry-step-v1",
         )
+
+
+@pytest.mark.parametrize("case", ["none", "failed", "incomplete", "undeclared", "wrong-role"])
+def test_empty_drawing_inventory_requires_completed_discovery(tmp_path, case):
+    manifest = {"drawings": [], "discoveryComplete": case != "incomplete", "failures": []}
+    if case == "failed":
+        manifest["failures"] = [{"source": "broken.drawing", "error": "Native export failed"}]
+    if case == "wrong-role":
+        manifest["components"] = []
+    path = tmp_path / "drawings.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+        if case == "undeclared":
+            archive.writestr("unexpected.pdf", b"%PDF-1.4\n%%EOF\n")
+    role = "component-geometry" if case == "wrong-role" else "drawing-representations"
+    contract = "component-geometry-step-v1" if case == "wrong-role" else "related-drawing-v1"
+    if case in {"none", "failed"}:
+        assert validate_worker_bundle(path, role, 100000, 100000, contract=contract) == manifest
+    else:
+        with pytest.raises(RuntimeError):
+            validate_worker_bundle(path, role, 100000, 100000, contract=contract)

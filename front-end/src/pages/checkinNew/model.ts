@@ -300,6 +300,7 @@ export type CadDependencyReport = {
   files: Array<{
     logical_path: string;
     is_root: boolean;
+    managed_item?: boolean;
     document_type?:
       'PART' | 'ASSEMBLY' | 'DRAWING' | 'PRESENTATION' | 'PROJECT' | 'SUPPORTING' | 'UNKNOWN';
     assembly_model?:
@@ -439,9 +440,12 @@ export const createsManagedItem = (
   entry: FileEntry,
   report: CadDependencyReport | null | undefined
 ) =>
-  entry.externalCadSystem && entry.documentType === 'SUPPORTING'
+  report?.files?.find((file) => file.logical_path === entry.logicalPath)?.managed_item === false &&
+  entry.logicalPath !== report?.root_logical_path
     ? false
-    : isManagedCadDefinition(entry) || !report || entry.logicalPath === report.root_logical_path;
+    : entry.externalCadSystem && entry.documentType === 'SUPPORTING'
+      ? false
+      : isManagedCadDefinition(entry) || !report || entry.logicalPath === report.root_logical_path;
 
 export const isProcessingSupport = (_path: string, documentType?: string) =>
   documentType === 'PROJECT' || documentType === 'SUPPORTING';

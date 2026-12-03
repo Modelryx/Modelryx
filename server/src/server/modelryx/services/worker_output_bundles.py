@@ -14,7 +14,7 @@ def validate_worker_bundle(path, role, max_bytes, max_pdf_bytes, *, contract=Non
         raise RuntimeError("Unsupported worker bundle contract")
     with zipfile.ZipFile(path) as archive:
         entries = archive.infolist()
-        if not 2 <= len(entries) <= 501:
+        if not 1 <= len(entries) <= 501:
             raise RuntimeError("Worker bundle has an invalid entry count")
         names = {}
         expanded = 0
@@ -51,8 +51,19 @@ def validate_worker_bundle(path, role, max_bytes, max_pdf_bytes, *, contract=Non
             "manufacturing-outputs": "files",
         }.get(role)
         records = manifest.get(key)
-        if not isinstance(records, list) or not records or len(records) > 10000:
+        if not isinstance(records, list) or len(records) > 10000:
             raise RuntimeError("Worker bundle has invalid output records")
+        if not records:
+            # An explicit completed drawing search can have zero matches. This is
+            # distinct from a missing preferred output or an incomplete inventory.
+            if (
+                role != "drawing-representations"
+                or manifest.get("discoveryComplete") is not True
+                or not isinstance(manifest.get("failures"), list)
+                or len(manifest["failures"]) > 100
+                or len(names) != 1
+            ):
+                raise RuntimeError("Worker bundle has invalid empty output records")
         used = {"manifest.json"}
         occurrences = set()
         for record in records:

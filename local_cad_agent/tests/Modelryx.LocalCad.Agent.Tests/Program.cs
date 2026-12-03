@@ -35,6 +35,9 @@ if (args.Length == 2)
 
 var assemblyFormat = new WorkerFormat("assembly", "Assembly CAD", "Assembly worker", "1.0",
     [".assembly", ".part", ".drawing"]);
+var managedFile = JsonSerializer.Deserialize<DependencyFile>("{\"logical_path\":\"promoted.assembly\",\"is_root\":false,\"document_type\":\"ASSEMBLY\",\"managed_item\":false}");
+Assert(managedFile?.ManagedItem == false && JsonSerializer.Serialize(managedFile).Contains("\"managed_item\":false"),
+    "native file identity policy survives typed Local CAD Agent serialization");
 var drawingFormat = new WorkerFormat("drawing", "Drawing CAD", "Drawing worker", "1.0", [".drawing"]);
 var filters = NativeFilePicker.BuildFilters([drawingFormat, assemblyFormat]);
 Assert(filters.Select(filter => filter.Name).SequenceEqual(new[] { "Assembly worker", "Drawing worker" }),

@@ -431,3 +431,86 @@ def test_response_reports_cancellation_capability_and_enforces_ownership(
         SimpleNamespace(get=lambda *_: None), job, can_control=can_control
     )
     assert response.can_cancel == (can_control and expected)
+
+
+@pytest.mark.parametrize("system", ["Inventor", "AutoCAD", "NX", "solidworks", "Acme CAD"])
+def test_sketch_inspection_honors_read_only_native_addresses(system):
+    metadata = {
+        "source": {"system": system},
+        "native": {
+            "sketches": [
+                {
+                    "feature_id": "persistent-sketch",
+                    "name": "Renamed Sketch",
+                    "editing_supported": False,
+                    "constraints": [
+                        {
+                            "index": 0,
+                            "name": "D1@Renamed Sketch",
+                            "type": "Distance",
+                            "value": 25,
+                            "unit": "mm",
+                            "active": True,
+                            "driving": True,
+                        },
+                        {
+                            "index": 1,
+                            "name": "D2@Renamed Sketch",
+                            "type": "Radius",
+                            "value": 5,
+                            "unit": "mm",
+                            "active": True,
+                            "driving": False,
+                            "expression": "linked",
+                        },
+                        {"name": "invalid", "value": float("nan"), "unit": "mm"},
+                    ],
+                }
+            ]
+        },
+        "features": {
+            "items": [
+                {
+                    "persistent_id": "persistent-sketch",
+                    "type": "SKETCH",
+                    "properties": {"native_type": "NativeSketch"},
+                }
+            ]
+        },
+    }
+    result = inspect_metadata_snapshot(
+        metadata, revision_id=str(uuid.uuid4()), source_sha256="a" * 64
+    )
+    assert [parameter.value for parameter in result.features[0].parameters] == [25, 5]
+    assert all(not parameter.editable for parameter in result.features[0].parameters)
+    assert result.features[0].parameters[0].name == "D1@Renamed Sketch"
+    assert result.features[0].native_type == "NativeSketch"
+
+
+def test_sketch_inspection_honors_constraint_editing_support():
+    metadata = {
+        "native": {
+            "sketches": [
+                {
+                    "name": "Sketch",
+                    "constraints": [
+                        {
+                            "index": 0,
+                            "type": "Distance",
+                            "value": 5,
+                            "unit": "mm",
+                            "active": True,
+                            "driving": True,
+                            "editing_supported": False,
+                        }
+                    ],
+                }
+            ]
+        },
+        "features": {"items": [{"persistent_id": "Sketch", "type": "SKETCH"}]},
+    }
+    result = inspect_metadata_snapshot(
+        metadata, revision_id=str(uuid.uuid4()), source_sha256="a" * 64
+    )
+    assert len(result.features[0].parameters) == 1
+    assert not result.features[0].parameters[0].editable

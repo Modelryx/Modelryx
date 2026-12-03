@@ -245,14 +245,20 @@ The server validates downloaded metadata and preview structure before publicatio
 result still includes every required output; warnings cannot replace a missing required role.
 Workers may omit unsupported preferred outputs, and must not return unrequested roles.
 
-### Current optional-output integration limit
+### Optional-output publication
 
-Modelryx's generic result allowlist currently accepts `native-snapshot`, `part-metadata`,
-`model-preview`, `glb` and `drawing-pdf`. Preferred-output selection requests only supported
-roles. Workers may advertise `component-geometry` or `drawing-representations`, but these bundles
-are not requested until generic publication supports them. Native worker export support and
-server publication support are separate qualification requirements. The dedicated FreeCAD PFG
-path has its own publication behavior; this limitation does not redefine its archive.
+The generic result allowlist accepts the base JSON, GLB, STEP and drawing-PDF roles. Versioned
+bundles require a matching `processingProfile.outputContracts` declaration: component geometry,
+related drawings and manufacturing outputs use the supported contracts listed above. Preferred
+outputs are selected from the worker's declared policy. Export support and server publication
+support remain separate qualification requirements.
+
+A `related-drawing-v1` manifest contains `drawings` and optional per-source `failures`. A completed
+search with no drawings may return only `manifest.json`, with `drawings: []`,
+`discoveryComplete: true` and a bounded `failures` array. Other bundle types still require outputs.
+Individual drawing failures must also be reported as job warnings, producing `Partial` success;
+an empty successful search does not require a missing-preferred-output warning. Deploy the updated
+generic validator before advertising this behavior.
 
 ## Local preprocessor contract
 
@@ -300,6 +306,20 @@ repair `suggestion`. Missing references block acceptance until repaired. Rebase 
 then reopen them without allowing the original source locations to satisfy references. Set
 `isolated_reopen_validated` only after this succeeds. The agent validates the report against the
 package and enforces its own file, path and size limits.
+
+Dependency files may declare `managed_item: false` while retaining their native `document_type`.
+These files remain necessary package content and do not independently create managed Items.
+Managed occurrences use `properties.is_bom_occurrence: true`; dependency-only edges use false.
+Clients must preserve both file and edge policies through the report boundary.
+
+When a managed BOM differs from the render hierarchy, PartMetadata assembly components may provide
+`is_bom_occurrence`, `bom_occurrence_key` and `bom_parent_occurrence_id`. Native `occurrence_id` and
+`parent_occurrence_id` remain rendering/extraction identities. The optional BOM fields identify the
+effective managed relationship, including promoted children and repeated definition contexts.
+Workers must retain every native occurrence even when it does not participate in the managed BOM.
+Optional `bom_occurrence_aliases` can declare up to four explicit prior relationship keys for
+existing BOMs. Conflicting keys that resolve to different managed revisions require reconciliation.
+Deploy the schema/backend, frontend and Local CAD Agent updates together before enabling this policy.
 
 For local duplicate checking, optionally write normalized `part-metadata.json` in the output
 directory. The agent adds it to the report with `metadata_source_sha256` for the selected source;
