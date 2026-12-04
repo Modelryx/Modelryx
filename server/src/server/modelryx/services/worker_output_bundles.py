@@ -49,6 +49,7 @@ def validate_worker_bundle(path, role, max_bytes, max_pdf_bytes, *, contract=Non
             "drawing-representations": "drawings",
             "component-geometry": "components",
             "manufacturing-outputs": "files",
+            "presentation-representations": "views",
         }.get(role)
         records = manifest.get(key)
         if not isinstance(records, list) or len(records) > 10000:
@@ -57,7 +58,7 @@ def validate_worker_bundle(path, role, max_bytes, max_pdf_bytes, *, contract=Non
             # An explicit completed drawing search can have zero matches. This is
             # distinct from a missing preferred output or an incomplete inventory.
             if (
-                role != "drawing-representations"
+                role not in {"drawing-representations", "presentation-representations"}
                 or manifest.get("discoveryComplete") is not True
                 or not isinstance(manifest.get("failures"), list)
                 or len(manifest["failures"]) > 100
@@ -91,6 +92,26 @@ def validate_worker_bundle(path, role, max_bytes, max_pdf_bytes, *, contract=Non
                 data = archive.read(entry)
                 if not data.startswith(b"%PDF-") or not data[-8192:].rstrip().endswith(b"%%EOF"):
                     raise RuntimeError("Worker drawing PDF is incomplete")
+            elif role == "presentation-representations":
+                if (
+                    filename.casefold() in used
+                    or extension != ".png"
+                    or entry.file_size > max_pdf_bytes
+                ):
+                    raise RuntimeError("Worker saved-view image is invalid or oversized")
+                data = archive.read(entry)
+                if (
+                    len(data) < 45
+                    or data[:8] != b"\x89PNG\r\n\x1a\n"
+                    or data[12:16] != b"IHDR"
+                    or not 1 <= int.from_bytes(data[16:20], "big") <= 8192
+                    or not 1 <= int.from_bytes(data[20:24], "big") <= 8192
+                    or data[-12:] != b"\x00\x00\x00\x00IEND\xaeB`\x82"
+                    or not isinstance(record.get("viewName"), str)
+                    or not record["viewName"]
+                    or record.get("viewType") not in {"saved", "exploded"}
+                ):
+                    raise RuntimeError("Worker saved-view PNG or camera identity is invalid")
             elif role == "component-geometry":
                 occurrence = record.get("occurrenceId")
                 transform = record.get("transform")

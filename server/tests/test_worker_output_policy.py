@@ -99,6 +99,45 @@ def test_profile_requests_drawing_bundle_only_when_related_drawings_are_availabl
     ]
 
 
+@pytest.mark.parametrize("invalid", [False, True])
+def test_saved_view_bundle_contract(tmp_path, invalid):
+    import base64
+
+    caps = capabilities()
+    caps["outputRoles"].append("presentation-representations")
+    caps["processingProfile"]["preferredOutputs"]["part"].append("presentation-representations")
+    caps["processingProfile"]["outputContracts"]["presentation-representations"] = "saved-views-v1"
+    profile = external_workers.validate_capabilities(caps)["processingProfile"]
+    assert "presentation-representations" in preferred_worker_outputs(
+        "part", False, caps["outputRoles"], profile
+    )
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwC"
+        "AAAAC0lEQVR42mP8/x8AAusB9Wl2ZpAAAAAASUVORK5CYII="
+    )
+    path = tmp_path / "views.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(
+            "manifest.json",
+            json.dumps({
+                "views": [{"file": "view.png", "viewName": "Front", "viewType": "saved"}],
+                "failures": [],
+                "discoveryComplete": True,
+            }),
+        )
+        archive.writestr("view.png", png[:-12] if invalid else png)
+    if invalid:
+        with pytest.raises(RuntimeError, match="PNG"):
+            validate_worker_bundle(
+                path, "presentation-representations", 10000, 10000, contract="saved-views-v1"
+            )
+    else:
+        manifest = validate_worker_bundle(
+            path, "presentation-representations", 10000, 10000, contract="saved-views-v1"
+        )
+        assert manifest["views"][0]["viewName"] == "Front"
+
+
 def test_bundle_publication_requires_an_exact_supported_contract():
     settings = SimpleNamespace(
         max_preview_bom_bytes=10,
