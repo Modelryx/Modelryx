@@ -231,7 +231,9 @@ export function ReviewInbox({
             <article className="review-inbox-card" key={entry.approval.id}>
               <div>
                 <div className="review-inbox-title">
-                  <Link to={`/items/${entry.item_id}/revisions/${entry.approval.revision_id}`}>
+                  <Link
+                    to={`/items/${entry.item_id}/revisions/${entry.approval.revision_id}?version=${entry.approval.snapshot_id}`}
+                  >
                     {entry.item_number} · Revision {entry.revision_code}
                   </Link>
                   <span className={`status-badge ${entry.approval.status.toLowerCase()}`}>
@@ -250,7 +252,7 @@ export function ReviewInbox({
               <div className="review-inbox-actions">
                 <Link
                   className="button"
-                  to={`/items/${entry.item_id}/revisions/${entry.approval.revision_id}`}
+                  to={`/items/${entry.item_id}/revisions/${entry.approval.revision_id}?version=${entry.approval.snapshot_id}`}
                 >
                   Open revision
                 </Link>

@@ -9,12 +9,14 @@ from modelryx.core.auth import Principal, create_access_token
 from modelryx.core.config import get_settings
 from modelryx.core.db import SessionLocal
 from modelryx.models import (
+    ProcessingJob,
     Revision,
     RevisionApprovalRequest,
     RevisionContentSnapshot,
     User,
     UserNotification,
 )
+from sqlalchemy import update
 
 client = TestClient(app)
 
@@ -56,6 +58,10 @@ def ready_item() -> dict:
         revision = db.get(Revision, uuid.UUID(committed["revision_id"]))
         assert revision is not None
         revision.state = "READY"
+        db.execute(
+            update(ProcessingJob).where(ProcessingJob.revision_id == revision.id)
+            .values(state="SUCCEEDED", stage="COMPLETED")
+        )
         db.commit()
     return committed
 

@@ -9,6 +9,7 @@ import pytest
 from modelryx.core.db import Base, engine
 from modelryx.initialize_database import initialize_database, schema_fingerprint
 from modelryx.models import DatabaseSchema, Item, ItemNumberTemplate, User
+from modelryx.upgrade_change_management import CHANGE_MANAGEMENT_TABLES, upgrade_change_management
 from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 
@@ -48,6 +49,28 @@ def test_initialization_creates_current_schema_and_numbering(empty_database):
         assert connection.execute(select(DatabaseSchema.fingerprint)).scalar_one() == (
             schema_fingerprint()
         )
+
+
+def test_change_management_upgrade_preserves_the_preceding_schema_data(empty_database):
+    older_tables = set(Base.metadata.tables) - CHANGE_MANAGEMENT_TABLES
+    prior = schema_fingerprint(exclude_tables=CHANGE_MANAGEMENT_TABLES)
+    with empty_database.begin() as connection:
+        Base.metadata.create_all(
+            connection,
+            tables=[Base.metadata.tables[name] for name in older_tables],
+            checkfirst=False,
+        )
+        connection.execute(DatabaseSchema.__table__.insert().values(id=1, fingerprint=prior))
+        connection.execute(ItemNumberTemplate.__table__.insert().values(
+            name="Existing", part_pattern="P-{sequence}", assembly_pattern="A-{sequence}",
+            part_next_value=42, is_enabled=True, is_selected=True,
+        ))
+    assert upgrade_change_management(empty_database) is True
+    assert upgrade_change_management(empty_database) is False
+    assert initialize_database(empty_database) is False
+    assert set(table_names(empty_database)) == set(Base.metadata.tables)
+    with empty_database.connect() as connection:
+        assert connection.scalar(select(ItemNumberTemplate.part_next_value)) == 42
 
 
 def test_reinitialization_preserves_configuration_and_counters(empty_database):

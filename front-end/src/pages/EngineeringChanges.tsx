@@ -1,0 +1,816 @@
+import { lazy, Suspense, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ResourceState, useResource } from '../components/ResourceState';
+import { randomUUID } from '../uuid';
+import { api, type Item } from '../workflow-api';
+import './EngineeringChanges.css';
+
+const endpoint = '/engineering-changes';
+const SavedComparison = lazy(() =>
+  import('./Comparison').then((module) => ({ default: module.SavedRevisionComparison }))
+);
+type Assignee = { id: string; display_name: string };
+type Revision = { id: string; revision_code: string; lifecycle_state: string };
+type TargetDraft = {
+  item_id: string;
+  item_label: string;
+  before_revision_id: string;
+  after_revision_id: string;
+  impact: string;
+};
+type Target = {
+  item_id: string;
+  item_number: string;
+  item_name: string;
+  before_revision_code: string | null;
+  before_revision_id: string | null;
+  before_snapshot_id: string | null;
+  after_revision_id: string;
+  after_revision_code: string;
+  after_snapshot_id: string | null;
+  comparison_id: string | null;
+  validation: { status: string; report_hash: string } | null;
+  approval_status: string | null;
+  snapshot_changed: boolean;
+  impact: string;
+};
+type TaskDraft = { id?: string; title: string; assignee_id: string; due_on: string | null };
+type Task = TaskDraft & {
+  id: string;
+  assignee_name: string;
+  completed_at: string | null;
+  can_complete: boolean;
+};
+type Priority = 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT';
+type ChangeSummary = {
+  id: string;
+  number: string;
+  title: string;
+  status: 'DRAFT' | 'IN_REVIEW' | 'RELEASED' | 'CLOSED' | 'CANCELLED';
+  owner_id: string;
+  priority: Priority;
+  effective_on: string | null;
+};
+type Change = ChangeSummary & {
+  reason: string;
+  effectivity_note: string | null;
+  stock_disposition: string | null;
+  verification_note: string | null;
+  revisions: Target[];
+  tasks: Task[];
+  can_manage: boolean;
+  can_release: boolean;
+};
+
+const displayStatus = (value: string) => value.toLowerCase().replaceAll('_', ' ');
+const changePath = (id: string) => endpoint + '/' + encodeURIComponent(id);
+
+function revisionPath(itemId: string, revisionId: string, snapshotId: string | null = null) {
+  const path = `/items/${encodeURIComponent(itemId)}/revisions/${encodeURIComponent(revisionId)}`;
+  return snapshotId ? `${path}?version=${encodeURIComponent(snapshotId)}` : path;
+}
+
+function AffectedItem({
+  target,
+  onChange,
+  remove,
+}: {
+  target: TargetDraft;
+  onChange: (value: TargetDraft) => void;
+  remove: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [matches, setMatches] = useState<Item[]>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const revisions = useResource<Revision[]>(
+    target.item_id ? `/items/${encodeURIComponent(target.item_id)}/revisions` : null
+  );
+
+  const search = async () => {
+    if (!query.trim() || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const term = query.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const results = await Promise.all(
+        ['item_number_regex', 'name_regex'].map((field) =>
+          api<{ items: Item[] }>(
+            `/items?${new URLSearchParams({ [field]: term, limit: '15', include_incomplete: 'true' })}`
+          )
+        )
+      );
+      setMatches([
+        ...new Map(results.flatMap(({ items }) => items.map((row) => [row.id, row]))).values(),
+      ]);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to find items');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <fieldset className="change-order-entry">
+      <legend>{target.item_label || 'Affected item'}</legend>
+      <div className="change-order-actions">
+        <label>
+          Find item by number or name
+          <input
+            type="search"
+            value={query}
+            maxLength={50}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                void search();
+              }
+            }}
+          />
+        </label>
+        <button type="button" disabled={busy || !query.trim()} onClick={() => void search()}>
+          {busy ? 'Searching…' : 'Find item'}
+        </button>
+        <button type="button" onClick={remove}>
+          Remove item
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {matches &&
+        (matches.length ? (
+          <label>
+            Search results
+            <select
+              value=""
+              onChange={(event) => {
+                const item = matches.find((row) => row.id === event.target.value);
+                if (!item) return;
+                onChange({
+                  ...target,
+                  item_id: item.id,
+                  item_label: `${item.item_number} · ${item.name}`,
+                  before_revision_id: '',
+                  after_revision_id: '',
+                });
+                setMatches(undefined);
+              }}
+            >
+              <option value="">Choose an item</option>
+              {matches.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.item_number} · {item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <p role="status">No matching items.</p>
+        ))}
+      {target.item_id && (
+        <>
+          <ResourceState state={revisions} />
+          <div className="change-order-grid">
+            <label>
+              Before revision
+              <select
+                value={target.before_revision_id}
+                onChange={(event) => {
+                  onChange({ ...target, before_revision_id: event.target.value });
+                }}
+              >
+                <option value="">None</option>
+                {(revisions.data ?? [])
+                  .filter((row) => row.id !== target.after_revision_id)
+                  .map((row) => (
+                    <option key={row.id} value={row.id}>
+                      {row.revision_code} · {displayStatus(row.lifecycle_state)}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label>
+              Resulting revision
+              <select
+                required
+                value={target.after_revision_id}
+                onChange={(event) => {
+                  onChange({ ...target, after_revision_id: event.target.value });
+                }}
+              >
+                <option value="">Choose a working revision</option>
+                {(revisions.data ?? [])
+                  .filter(
+                    (row) =>
+                      row.lifecycle_state === 'WORKING' && row.id !== target.before_revision_id
+                  )
+                  .map((row) => (
+                    <option key={row.id} value={row.id}>
+                      {row.revision_code}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          </div>
+          <label>
+            Impact and disposition
+            <textarea
+              required
+              maxLength={4000}
+              value={target.impact}
+              onChange={(event) => {
+                onChange({ ...target, impact: event.target.value });
+              }}
+            />
+          </label>
+        </>
+      )}
+    </fieldset>
+  );
+}
+
+function ChangeForm({
+  change,
+  saved,
+  cancel,
+}: {
+  change?: Change;
+  saved: (change: Change) => void;
+  cancel: () => void;
+}) {
+  const assignees = useResource<Assignee[]>(endpoint + '/assignees');
+  const [title, setTitle] = useState(change?.title ?? '');
+  const [reason, setReason] = useState(change?.reason ?? '');
+  const [priority, setPriority] = useState<Priority>(change?.priority ?? 'NORMAL');
+  const [owner, setOwner] = useState(change?.owner_id ?? '');
+  const [effective, setEffective] = useState(change?.effective_on ?? '');
+  const [effectivity, setEffectivity] = useState(change?.effectivity_note ?? '');
+  const [disposition, setDisposition] = useState(change?.stock_disposition ?? '');
+  const [targets, setTargets] = useState(
+    (change?.revisions ?? []).map((row) => ({
+      key: row.item_id,
+      item_id: row.item_id,
+      item_label: `${row.item_number} · ${row.item_name}`,
+      before_revision_id: row.before_revision_id ?? '',
+      after_revision_id: row.after_revision_id,
+      impact: row.impact,
+    }))
+  );
+  const [tasks, setTasks] = useState<(TaskDraft & { key: string })[]>(
+    (change?.tasks ?? []).map(({ id, title, assignee_id, due_on }) => ({
+      key: id,
+      id,
+      title,
+      assignee_id,
+      due_on,
+    }))
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const save = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      saved(
+        await api<Change>(change ? changePath(change.id) : endpoint, change ? 'PUT' : 'POST', {
+          title,
+          reason,
+          priority,
+          owner_id: owner || null,
+          effective_on: effective || null,
+          effectivity_note: effectivity.trim() || null,
+          stock_disposition: disposition.trim() || null,
+          revisions: targets.map((row) => ({
+            item_id: row.item_id,
+            before_revision_id: row.before_revision_id || null,
+            after_revision_id: row.after_revision_id,
+            impact: row.impact,
+          })),
+          tasks: tasks.map(({ id, title, assignee_id, due_on }) => ({
+            id,
+            title,
+            assignee_id,
+            due_on,
+          })),
+        })
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to save the change');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const updateTask = (key: string, patch: Partial<TaskDraft>) =>
+    setTasks((rows) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+
+  return (
+    <form className="change-order-form" onSubmit={(event) => void save(event)}>
+      <ResourceState state={assignees} />
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <label>
+        Title
+        <input
+          required
+          maxLength={200}
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+        />
+      </label>
+      <label>
+        Reason
+        <textarea
+          required
+          maxLength={4000}
+          value={reason}
+          onChange={(event) => setReason(event.target.value)}
+        />
+      </label>
+      <div className="change-order-grid">
+        <label>
+          Priority
+          <select
+            value={priority}
+            onChange={(event) => setPriority(event.target.value as Priority)}
+          >
+            <option value="LOW">Low</option>
+            <option value="NORMAL">Normal</option>
+            <option value="HIGH">High</option>
+            <option value="URGENT">Urgent</option>
+          </select>
+        </label>
+        <label>
+          Owner
+          <select value={owner} onChange={(event) => setOwner(event.target.value)}>
+            <option value="">Requester</option>
+            {assignees.data?.map((user) => (
+              <option key={user.id} value={user.id}>
+                {user.display_name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Effective date
+          <input
+            type="date"
+            value={effective}
+            onChange={(event) => setEffective(event.target.value)}
+          />
+        </label>
+      </div>
+      <div className="change-order-grid">
+        <label>
+          Effectivity details
+          <textarea
+            maxLength={4000}
+            value={effectivity}
+            onChange={(event) => setEffectivity(event.target.value)}
+          />
+        </label>
+        <label>
+          Superseded stock disposition
+          <textarea
+            maxLength={4000}
+            value={disposition}
+            onChange={(event) => setDisposition(event.target.value)}
+          />
+        </label>
+      </div>
+      <h2>Affected revisions</h2>
+      {targets.map((row) => (
+        <AffectedItem
+          key={row.key}
+          target={row}
+          onChange={(value) =>
+            setTargets((rows) =>
+              rows.map((entry) => (entry.key === row.key ? { ...value, key: row.key } : entry))
+            )
+          }
+          remove={() => setTargets((rows) => rows.filter((entry) => entry.key !== row.key))}
+        />
+      ))}
+      <button
+        type="button"
+        disabled={targets.length >= 32}
+        onClick={() =>
+          setTargets((rows) => [
+            ...rows,
+            {
+              key: randomUUID(),
+              item_id: '',
+              item_label: '',
+              before_revision_id: '',
+              after_revision_id: '',
+              impact: '',
+            },
+          ])
+        }
+      >
+        Add affected item
+      </button>
+      <h2>Implementation tasks</h2>
+      {tasks.map((row) => (
+        <fieldset key={row.key} className="change-order-entry">
+          <legend>Implementation task</legend>
+          <label>
+            Task
+            <input
+              required
+              value={row.title}
+              maxLength={200}
+              onChange={(event) => updateTask(row.key, { title: event.target.value })}
+            />
+          </label>
+          <div className="change-order-grid">
+            <label>
+              Assignee
+              <select
+                required
+                value={row.assignee_id}
+                onChange={(event) => updateTask(row.key, { assignee_id: event.target.value })}
+              >
+                <option value="">Choose assignee</option>
+                {assignees.data?.map((user) => (
+                  <option key={user.id} value={user.id}>
+                    {user.display_name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Due date
+              <input
+                type="date"
+                value={row.due_on ?? ''}
+                onChange={(event) => updateTask(row.key, { due_on: event.target.value || null })}
+              />
+            </label>
+          </div>
+          <button
+            type="button"
+            onClick={() => setTasks((rows) => rows.filter((task) => task.key !== row.key))}
+          >
+            Remove task
+          </button>
+        </fieldset>
+      ))}
+      <button
+        type="button"
+        disabled={tasks.length >= 50 || !assignees.data}
+        onClick={() =>
+          setTasks((rows) => [
+            ...rows,
+            { key: randomUUID(), title: '', assignee_id: '', due_on: null },
+          ])
+        }
+      >
+        Add task
+      </button>
+      <div className="change-order-actions">
+        <button
+          type="submit"
+          className="primary-button"
+          disabled={busy || targets.some((row) => !row.after_revision_id)}
+        >
+          Save draft
+        </button>
+        <button type="button" onClick={cancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function ChangeDetails({ id }: { id: string }) {
+  const resource = useResource<Change>(changePath(id));
+  const [saved, setSaved] = useState<Change>();
+  const [openComparison, setOpenComparison] = useState<string>();
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+  const change = saved ?? resource.data;
+  if (!change) return <ResourceState state={resource} />;
+  if (editing)
+    return (
+      <>
+        <h1>Edit {change.number}</h1>
+        <ChangeForm
+          change={change}
+          saved={(value) => {
+            setSaved(value);
+            setEditing(false);
+          }}
+          cancel={() => setEditing(false)}
+        />
+      </>
+    );
+
+  const run = async (action: string, body?: unknown) => {
+    setBusy(true);
+    setError('');
+    try {
+      setSaved(await api<Change>(`${changePath(change.id)}/${action}`, 'POST', body));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to update the change');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <header className="change-order-heading">
+        <div>
+          <p className="eyebrow">{change.number}</p>
+          <h1>{change.title}</h1>
+        </div>
+        <span className="status-badge">{displayStatus(change.status)}</span>
+      </header>
+      <p>{change.reason}</p>
+      {(change.effective_on || change.effectivity_note || change.stock_disposition) && (
+        <dl>
+          {change.effective_on && (
+            <>
+              <dt>Effective date</dt>
+              <dd>{change.effective_on}</dd>
+            </>
+          )}
+          {change.effectivity_note && (
+            <>
+              <dt>Effectivity</dt>
+              <dd>{change.effectivity_note}</dd>
+            </>
+          )}
+          {change.stock_disposition && (
+            <>
+              <dt>Stock disposition</dt>
+              <dd>{change.stock_disposition}</dd>
+            </>
+          )}
+        </dl>
+      )}
+      <section className="item-revision-panel">
+        <h2>Affected revisions</h2>
+        {change.revisions.length === 0 && <p>Add an affected item in the draft.</p>}
+        <ul className="change-order-records">
+          {change.revisions.map((row) => (
+            <li key={row.item_id}>
+              <strong>
+                {row.item_number} · {row.item_name}
+              </strong>
+              <p>{row.impact}</p>
+              <div className="change-order-actions">
+                {row.before_revision_id && (
+                  <Link
+                    to={revisionPath(row.item_id, row.before_revision_id, row.before_snapshot_id)}
+                  >
+                    Before · {row.before_revision_code}
+                  </Link>
+                )}
+                <Link to={revisionPath(row.item_id, row.after_revision_id, row.after_snapshot_id)}>
+                  Result · {row.after_revision_code}
+                </Link>
+                {row.comparison_id ? (
+                  <button
+                    type="button"
+                    aria-expanded={openComparison === row.comparison_id}
+                    onClick={() =>
+                      setOpenComparison(
+                        openComparison === row.comparison_id
+                          ? undefined
+                          : (row.comparison_id ?? undefined)
+                      )
+                    }
+                  >
+                    Saved comparison
+                  </button>
+                ) : (
+                  row.before_revision_id && (
+                    <Link
+                      to={`/items/${row.item_id}/compare?${new URLSearchParams({ from: row.before_revision_id, to: row.after_revision_id })}`}
+                    >
+                      Compare revisions
+                    </Link>
+                  )
+                )}
+                <Link to={`${revisionPath(row.item_id, row.after_revision_id)}?section=approval`}>
+                  Revision review
+                </Link>
+                <span>
+                  {row.snapshot_changed
+                    ? 'Content changed since submission'
+                    : displayStatus(row.approval_status ?? 'REVIEW_REQUIRED')}
+                </span>
+              </div>
+              {row.validation && (
+                <p>Check-in validation · {displayStatus(row.validation.status)}</p>
+              )}
+              {row.comparison_id && openComparison === row.comparison_id && (
+                <Suspense fallback={<p role="status">Loading comparison…</p>}>
+                  <SavedComparison id={row.comparison_id} />
+                </Suspense>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section className="item-revision-panel">
+        <h2>Implementation tasks</h2>
+        {change.tasks.length === 0 && <p>No implementation tasks.</p>}
+        <ul className="change-order-records">
+          {change.tasks.map((task) => (
+            <li key={task.id}>
+              <strong>{task.title}</strong>
+              <p>
+                {task.assignee_name}
+                {task.due_on ? ` · Due ${task.due_on}` : ''}
+              </p>
+              {task.completed_at ? (
+                <span>Complete</span>
+              ) : (
+                task.can_complete &&
+                ['DRAFT', 'IN_REVIEW'].includes(change.status) && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void run(`tasks/${task.id}/complete`)}
+                  >
+                    Mark complete
+                  </button>
+                )
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <div className="change-order-actions">
+        {change.status === 'DRAFT' && change.can_manage && (
+          <>
+            <button type="button" onClick={() => setEditing(true)}>
+              Edit draft
+            </button>
+            <button
+              type="button"
+              className="primary-button"
+              disabled={busy || !change.revisions.length}
+              onClick={() => void run('submit')}
+            >
+              Submit for review
+            </button>
+          </>
+        )}
+        {change.status === 'IN_REVIEW' && (
+          <>
+            {change.can_manage && (
+              <button type="button" disabled={busy} onClick={() => void run('return-to-draft')}>
+                Return to draft
+              </button>
+            )}
+            {change.can_release && (
+              <button
+                type="button"
+                className="primary-button"
+                disabled={busy}
+                onClick={() => void run('release')}
+              >
+                Release change
+              </button>
+            )}
+          </>
+        )}
+        {change.can_manage && ['DRAFT', 'IN_REVIEW'].includes(change.status) && (
+          <button type="button" disabled={busy} onClick={() => void run('cancel')}>
+            Cancel change
+          </button>
+        )}
+      </div>
+      {change.status === 'RELEASED' && change.can_manage && (
+        <form
+          className="change-order-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void run('close', { note });
+          }}
+        >
+          <label>
+            Implementation verification
+            <textarea
+              required
+              maxLength={4000}
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+            />
+          </label>
+          <button type="submit" className="primary-button" disabled={busy || !note.trim()}>
+            Close change
+          </button>
+        </form>
+      )}
+      {change.verification_note && (
+        <p>
+          <strong>Verification</strong> {change.verification_note}
+        </p>
+      )}
+    </>
+  );
+}
+
+function ChangeList() {
+  const [status, setStatus] = useState('');
+  const [offset, setOffset] = useState(0);
+  const resource = useResource<ChangeSummary[]>(
+    `${endpoint}?${new URLSearchParams({ ...(status ? { status } : {}), offset: String(offset) })}`
+  );
+  return (
+    <>
+      <header className="change-order-heading">
+        <h1>Engineering changes</h1>
+        <Link to={endpoint + '/new'} className="button primary-button">
+          New change
+        </Link>
+      </header>
+      <label className="change-order-filter">
+        Status
+        <select
+          value={status}
+          onChange={(event) => {
+            setStatus(event.target.value);
+            setOffset(0);
+          }}
+        >
+          <option value="">All</option>
+          {['DRAFT', 'IN_REVIEW', 'RELEASED', 'CLOSED', 'CANCELLED'].map((value) => (
+            <option value={value} key={value}>
+              {displayStatus(value)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <ResourceState state={resource} />
+      {resource.data?.length === 0 && <p>No changes on this page.</p>}
+      <ul className="change-order-records">
+        {resource.data?.map((change) => (
+          <li key={change.id}>
+            <Link to={changePath(change.id)}>
+              {change.number} · {change.title}
+            </Link>
+            <span>
+              {displayStatus(change.status)} · {displayStatus(change.priority)} priority
+            </span>
+          </li>
+        ))}
+      </ul>
+      <div className="change-order-actions">
+        <button disabled={offset === 0 || resource.loading} onClick={() => setOffset(offset - 50)}>
+          Previous page
+        </button>
+        <button
+          disabled={(resource.data?.length ?? 0) < 50 || resource.loading}
+          onClick={() => setOffset(offset + 50)}
+        >
+          Next page
+        </button>
+      </div>
+    </>
+  );
+}
+
+export function EngineeringChangesPage({ create = false }: { create?: boolean }) {
+  const { changeId } = useParams();
+  const navigate = useNavigate();
+  return (
+    <section className="page change-order-page">
+      {(create || changeId) && <Link to={endpoint}>Engineering changes</Link>}
+      {create ? (
+        <>
+          <h1>New engineering change</h1>
+          <ChangeForm
+            saved={(change) => navigate(changePath(change.id))}
+            cancel={() => navigate(endpoint)}
+          />
+        </>
+      ) : changeId ? (
+        <ChangeDetails key={changeId} id={changeId} />
+      ) : (
+        <ChangeList />
+      )}
+    </section>
+  );
+}

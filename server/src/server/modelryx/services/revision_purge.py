@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from modelryx.models import Item, Revision
+from modelryx.models import EngineeringChangeRevision, Item, Revision
 
 IMMUTABLE_LIFECYCLE_STATES = {"RELEASED", "SUPERSEDED", "OBSOLETE"}
 
@@ -28,6 +28,15 @@ def revision_deletion_eligibility(
         return RevisionDeletionEligibility(
             False, f"{revision.lifecycle_state.title()} revisions are immutable"
         )
+    if db.scalar(
+        select(EngineeringChangeRevision.id)
+        .where(
+            (EngineeringChangeRevision.before_revision_id == revision.id)
+            | (EngineeringChangeRevision.after_revision_id == revision.id)
+        )
+        .limit(1)
+    ) is not None:
+        return RevisionDeletionEligibility(False, "Revision belongs to an engineering change")
     parameters = {"revision_id": revision.id}
     if db.scalar(text("""SELECT EXISTS(SELECT 1 FROM checkouts
         WHERE revision_id = :revision_id OR root_revision_id = :revision_id)"""), parameters):

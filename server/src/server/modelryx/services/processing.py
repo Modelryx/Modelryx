@@ -1251,8 +1251,10 @@ def publish_worker_outputs(
     """Refresh derived associations without creating or changing a CAD source version."""
     # CAD commits lock the same Revision row. Serialize the baseline check and
     # derived replacement with commits and other worker publications.
-    db.scalar(select(Revision.id).where(Revision.id == revision.id).with_for_update())
-    if latest_content_snapshot_id(db, revision.id) != source_snapshot.id:
+    lifecycle = db.scalar(
+        select(Revision.lifecycle_state).where(Revision.id == revision.id).with_for_update()
+    )
+    if lifecycle != "WORKING" or latest_content_snapshot_id(db, revision.id) != source_snapshot.id:
         return None
     existing = list(
         db.execute(

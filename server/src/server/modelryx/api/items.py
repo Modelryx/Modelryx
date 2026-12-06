@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -32,6 +32,7 @@ from modelryx.models import (
     RevisionArtifactRelation,
     RevisionContentSnapshot,
     RevisionContentSnapshotArtifact,
+    RevisionRelease,
     User,
 )
 from modelryx.models.schemas import (
@@ -47,6 +48,8 @@ from modelryx.models.schemas import (
     RevisionCopyCreate,
     RevisionCreate,
 )
+from modelryx.services.release_evidence import effective_review_status, latest_review
+from modelryx.services.revision_release import release_revision
 from modelryx.services.storage import LocalStorageProvider
 
 router = APIRouter(prefix="/api/v1", tags=["items"])
@@ -81,24 +84,21 @@ def item_response(
 def item_revision_response(
     revision: Revision, checkout_status: str = "AVAILABLE", db: Session | None = None
 ) -> ItemRevisionResponse:
-    approval = None
-    approval_status = None
-    if db is not None:
-        approval = db.scalar(
-            select(RevisionApprovalRequest)
-            .where(RevisionApprovalRequest.revision_id == revision.id)
-            .order_by(RevisionApprovalRequest.requested_at.desc())
+    approval = latest_review(db, revision.id) if db is not None else None
+    approval_status = approval.status if approval is not None else None
+    released = (
+        db.get(RevisionRelease, revision.id)
+        if db is not None and revision.lifecycle_state != "WORKING"
+        else None
+    )
+    if db is not None and approval is not None and approval.status in {"PENDING", "APPROVED"}:
+        snapshot = db.scalar(
+            select(RevisionContentSnapshot)
+            .where(RevisionContentSnapshot.revision_id == revision.id)
+            .order_by(RevisionContentSnapshot.sequence.desc())
+            .limit(1)
         )
-        if approval is not None:
-            approval_status = approval.status
-            if approval.status == "PENDING":
-                latest_snapshot_id = db.scalar(
-                    select(RevisionContentSnapshot.id)
-                    .where(RevisionContentSnapshot.revision_id == revision.id)
-                    .order_by(RevisionContentSnapshot.sequence.desc())
-                )
-                if latest_snapshot_id is not None and approval.snapshot_id != latest_snapshot_id:
-                    approval_status = "STALE"
+        approval_status = effective_review_status(db, revision, approval, snapshot)
     return ItemRevisionResponse(
         id=revision.id,
         item_id=revision.part_id,
@@ -116,6 +116,8 @@ def item_revision_response(
         committed_at=revision.committed_at,
         released_by=revision.released_by,
         released_at=revision.released_at,
+        released_snapshot_id=released.snapshot_id if released else None,
+        engineering_change_id=released.change_id if released else None,
         current_metadata_extraction_id=revision.current_metadata_extraction_id,
         checkout_status=checkout_status,
         approval_status=approval_status,
@@ -516,102 +518,24 @@ def release_item_revision(
     db: Db,
     principal: Actor,
     settings: Config,
+    expected_snapshot_id: Annotated[uuid.UUID | None, Body(embed=True)] = None,
 ) -> ItemRevisionResponse:
-    """Release the current ready revision and freeze its authoritative content."""
+    """Release the current ready revision and freeze its review evidence."""
     require_engineer(principal)
-    item = get_item_or_404(db, item_id)
-    revision = db.scalar(select(Revision).where(Revision.id == revision_id).with_for_update())
-    if revision is None or revision.part_id != item.id:
-        raise HTTPException(status_code=404, detail="Item revision not found")
     actor = user_for_principal(db, principal)
-    if revision.created_by != actor.id and not principal.has_role("reviewer"):
-        raise HTTPException(
-            status_code=403, detail="Only the revision creator or a reviewer can release it"
-        )
-    if revision.lifecycle_state == "RELEASED":
-        checkout_status = revision_checkout_status(db, revision.id, principal)
-        return item_revision_response(revision, checkout_status, db)
-    if revision.lifecycle_state != "WORKING":
-        raise HTTPException(status_code=409, detail="Only a working revision can be released")
-    if item.current_revision_id != revision.id:
-        raise HTTPException(
-            status_code=409, detail="Only the current Item Revision can be released"
-        )
-    if revision.state not in {"READY", "READY_WITH_WARNINGS"}:
-        raise HTTPException(
-            status_code=409, detail="Revision processing must finish before release"
-        )
-    active_checkout = db.scalar(
-        select(Checkout.id).where(
-            Checkout.revision_id == revision.id,
-            Checkout.expires_at > datetime.now(UTC),
-        )
-    )
-    if active_checkout is not None:
-        raise HTTPException(
-            status_code=409, detail="Check in or cancel the checkout before release"
-        )
-    snapshot = db.scalar(
-        select(RevisionContentSnapshot)
-        .where(RevisionContentSnapshot.revision_id == revision.id)
-        .order_by(RevisionContentSnapshot.sequence.desc())
-    )
-    if snapshot is None:
-        raise HTTPException(status_code=409, detail="Revision has no committed content snapshot")
-    if settings.require_release_approval:
-        approved = db.scalar(
-            select(RevisionApprovalRequest.id).where(
-                RevisionApprovalRequest.revision_id == revision.id,
-                RevisionApprovalRequest.snapshot_id == snapshot.id,
-                RevisionApprovalRequest.status == "APPROVED",
-            )
-        )
-        if approved is None:
-            raise HTTPException(
-                status_code=409,
-                detail="Current revision content snapshot requires approval before release",
-            )
-    invalid_authoritative = db.scalar(
-        select(Artifact.id)
-        .join(RevisionArtifactRelation, RevisionArtifactRelation.artifact_id == Artifact.id)
-        .join(
-            RevisionContentSnapshotArtifact,
-            RevisionContentSnapshotArtifact.relation_id == RevisionArtifactRelation.id,
-        )
-        .join(ArtifactFile, ArtifactFile.artifact_id == Artifact.id)
-        .where(
-            RevisionContentSnapshotArtifact.snapshot_id == snapshot.id,
-            Artifact.classification == "AUTHORITATIVE",
-            ArtifactFile.state != "VERIFIED",
-        )
-        .limit(1)
-    )
-    if invalid_authoritative is not None:
-        raise HTTPException(status_code=409, detail="All authoritative files must be verified")
-    now = datetime.now(UTC)
-    for previous in db.scalars(
-        select(Revision).where(
-            Revision.part_id == item.id,
-            Revision.id != revision.id,
-            Revision.lifecycle_state == "RELEASED",
-        )
-    ):
-        previous.lifecycle_state = "SUPERSEDED"
-    revision.lifecycle_state = "RELEASED"
-    revision.released_by = actor.id
-    revision.released_at = now
-    record_audit(
+    revision = release_revision(
         db,
-        actor_id=actor.id,
-        action="revision.released",
-        entity_type="revision",
-        entity_id=revision.id,
-        request_id=request.state.request_id,
-        details={"item_id": str(item.id), "snapshot_id": str(snapshot.id)},
+        item_id,
+        revision_id,
+        principal,
+        actor.id,
+        request.state.request_id,
+        require_approval=settings.require_release_approval,
+        expected_snapshot_id=expected_snapshot_id,
     )
     db.commit()
-    db.refresh(revision)
-    return item_revision_response(revision, db=db)
+    checkout_status = revision_checkout_status(db, revision.id, principal)
+    return item_revision_response(revision, checkout_status, db)
 
 
 @router.post(
@@ -984,6 +908,26 @@ def read_item_revision(
     )
 
 
+@router.get("/items/{item_id}/revisions/{revision_id}/release-baseline")
+def read_release_baseline(item_id: uuid.UUID, revision_id: uuid.UUID, db: Db, principal: Actor):
+    readable_item_revision(db, item_id, revision_id, principal)
+    baseline = db.get(RevisionRelease, revision_id)
+    if baseline is None:
+        raise HTTPException(status_code=404, detail="Release baseline not found")
+    for value in baseline.evidence_json["revisions"]:
+        component = db.get(Revision, uuid.UUID(value))
+        if component is None:
+            raise HTTPException(status_code=409, detail="A released component is unavailable")
+        readable_item_revision(db, component.part_id, component.id, principal)
+    return {
+        "revision_id": revision_id,
+        "snapshot_id": baseline.snapshot_id,
+        "approval_id": baseline.approval_id,
+        "change_id": baseline.change_id,
+        "evidence": baseline.evidence_json,
+    }
+
+
 @router.get("/items/{item_id}/revisions/{revision_id}/action-availability")
 def revision_action_availability(
     item_id: uuid.UUID, revision_id: uuid.UUID, db: Db, principal: Actor
@@ -1036,7 +980,8 @@ def revision_action_availability(
         "is_assigned_reviewer": assigned,
         "can_review": can_review,
         "can_release": revision.created_by == actor.id or principal.has_role("reviewer"),
-        "can_generate": principal.has_role("designer", "administrator"),
+        "can_generate": revision.lifecycle_state == "WORKING"
+        and principal.has_role("designer", "administrator"),
         "worker_configured": worker_configured,
         "model_state_selection": model_state_selection,
     }

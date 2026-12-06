@@ -253,6 +253,8 @@ def reprocess_revision_preview(
         raise HTTPException(
             status_code=403, detail="Designer role required to generate metadata and preview"
         )
+    if revision.lifecycle_state != "WORKING":
+        raise HTTPException(status_code=409, detail="Generate new previews on a working revision")
     from modelryx.api.items import revision_action_availability
 
     availability = revision_action_availability(revision.part_id, revision.id, db, principal)
@@ -352,6 +354,8 @@ def retry_processing_job(
     if revision is None:
         raise HTTPException(status_code=404, detail="Revision not found")
     _require_processing_control(db, revision, principal)
+    if revision.lifecycle_state != "WORKING":
+        raise HTTPException(status_code=409, detail="Retry processing on a working revision")
     if previous.state != "FAILED":
         raise HTTPException(status_code=409, detail="Only failed processing jobs can be retried")
     if previous.snapshot_id != latest_content_snapshot_id(db, revision.id):

@@ -21,6 +21,7 @@ from modelryx.models import (
 )
 from modelryx.services.processing import process_job
 from sqlalchemy import select
+from sqlalchemy.orm.attributes import set_committed_value
 
 client = TestClient(app)
 
@@ -38,8 +39,7 @@ def test_deterministic_assembly_bundle_contains_hash_manifest() -> None:
         bom=[("assembly.FCStd", "parts/child.FCStd", "child-1")],
     )
     revision_id = completed["revision_id"]
-    # Model a folder upload, where each authoritative native file retains the
-    # package-relative path used by the CAD references.
+    # The component retains its package-relative path. The root uses its filename.
     with SessionLocal() as db:
         files = list(
             db.scalars(
@@ -52,7 +52,7 @@ def test_deterministic_assembly_bundle_contains_hash_manifest() -> None:
         )
         for file in files:
             file.reference_name = (
-                "assembly.FCStd"
+                "MODEL"
                 if file.original_filename == "assembly.FCStd"
                 else "parts/child.FCStd"
             )
@@ -65,6 +65,13 @@ def test_deterministic_assembly_bundle_contains_hash_manifest() -> None:
         job.state = "RUNNING"
         job.attempt_count = 1
         db.commit()
+        # PostgreSQL JSONB can return the component keys before the root key.
+        snapshots = bundle.revision_snapshots_json
+        assert len(snapshots) > 1
+        components = {key: value for key, value in snapshots.items() if key != revision_id}
+        set_committed_value(
+            bundle, "revision_snapshots_json", {**components, revision_id: snapshots[revision_id]}
+        )
         process_job(db, job, get_settings())
         db.refresh(bundle)
         assert bundle.source_signature == cad_source_signature(db, uuid.UUID(revision_id))

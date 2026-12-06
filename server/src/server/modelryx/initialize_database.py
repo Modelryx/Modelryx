@@ -19,11 +19,13 @@ LOGGER = logging.getLogger(__name__)
 INITIALIZATION_LOCK = 72895643680769
 
 
-def schema_fingerprint() -> str:
+def schema_fingerprint(*, exclude_tables: frozenset[str] = frozenset()) -> str:
     """Hash declarative database rules in a process-independent order."""
     dialect = postgresql.dialect()
     tables = {}
     for name, table in sorted(Base.metadata.tables.items()):
+        if name in exclude_tables:
+            continue
         constraints = []
         for constraint in table.constraints:
             rule = {

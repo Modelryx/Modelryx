@@ -1,0 +1,98 @@
+.change-order-page {
+  max-width: 1100px;
+  margin: 0 auto;
+}
+
+.change-order-heading,
+.change-order-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.change-order-heading {
+  justify-content: space-between;
+  margin: 1rem 0;
+}
+
+.change-order-form,
+.change-order-entry {
+  display: grid;
+  gap: 0.9rem;
+  margin: 1rem 0;
+}
+
+.change-order-entry {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  padding: 1rem;
+}
+
+.change-order-entry legend {
+  font-weight: 600;
+}
+
+.change-order-actions {
+  align-items: end;
+}
+
+.change-order-form > button,
+.change-order-entry > button {
+  justify-self: start;
+}
+
+.change-order-form label,
+.change-order-filter {
+  display: grid;
+  gap: 0.3rem;
+  font-weight: 600;
+}
+
+.change-order-form :is(input, select, textarea),
+.change-order-filter select {
+  width: 100%;
+  min-width: 0;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.45rem;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.change-order-form textarea {
+  min-height: 4.5rem;
+  resize: vertical;
+}
+
+.change-order-grid {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+}
+
+.change-order-filter {
+  max-width: 14rem;
+}
+
+.change-order-records {
+  list-style: none;
+  padding: 0;
+}
+
+.change-order-records li {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.change-order-records li button {
+  justify-self: start;
+}
+
+.change-order-page .status-badge,
+.change-order-records li > span {
+  text-transform: capitalize;
+}

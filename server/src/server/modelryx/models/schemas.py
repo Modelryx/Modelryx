@@ -143,6 +143,8 @@ class ItemRevisionResponse(BaseModel):
     committed_at: datetime | None
     released_by: uuid.UUID | None
     released_at: datetime | None
+    released_snapshot_id: uuid.UUID | None = None
+    engineering_change_id: uuid.UUID | None = None
     current_metadata_extraction_id: uuid.UUID | None
     checkout_status: str = "AVAILABLE"
     approval_status: str | None = None

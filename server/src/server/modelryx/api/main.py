@@ -29,6 +29,7 @@ from modelryx.api.bundles import router as bundles_router
 from modelryx.api.cad import router as cad_router
 from modelryx.api.checkouts import router as checkouts_router
 from modelryx.api.duplicate_checks import router as duplicate_checks_router
+from modelryx.api.engineering_changes import router as engineering_changes_router
 from modelryx.api.engineering_search import router as engineering_search_router
 from modelryx.api.index_generations import router as index_generations_router
 from modelryx.api.item_number_templates import router as item_number_templates_router
@@ -101,6 +102,7 @@ app.include_router(personal_router)
 app.include_router(assemblies_router)
 app.include_router(checkouts_router)
 app.include_router(duplicate_checks_router)
+app.include_router(engineering_changes_router)
 app.include_router(engineering_search_router)
 app.include_router(previews_router)
 app.include_router(revision_approvals_router)

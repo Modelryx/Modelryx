@@ -9,7 +9,14 @@ from modelryx.api.items import item_response, item_revision_response, revision_c
 from modelryx.core.audit import user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.db import get_db
-from modelryx.models import BomLine, BomViewRevision, Part, Revision, RevisionContentSnapshot
+from modelryx.models import (
+    BomLine,
+    BomViewRevision,
+    Part,
+    Revision,
+    RevisionContentSnapshot,
+    RevisionRelease,
+)
 from modelryx.models.schemas import (
     BomOccurrenceResponse,
     BomResponse,
@@ -63,15 +70,20 @@ def build_occurrences(
     remaining_depth: int,
     ancestors: set[uuid.UUID],
     snapshot_id: uuid.UUID | None = None,
+    pinned_revisions: dict | None = None,
 ) -> list[BomOccurrenceResponse]:
     if revision_id in ancestors:
         raise HTTPException(status_code=409, detail="Stored assembly BOM contains a cycle")
-    bom = (
-        db.scalar(select(BomViewRevision).where(
+    if pinned_revisions is not None:
+        view_id = pinned_revisions[str(revision_id)]["bom_view_id"]
+        bom = db.get(BomViewRevision, uuid.UUID(view_id)) if view_id else None
+    elif snapshot_id is not None:
+        bom = db.scalar(select(BomViewRevision).where(
             BomViewRevision.revision_id == revision_id,
             BomViewRevision.snapshot_id == snapshot_id,
-        )) if snapshot_id is not None else latest_bom(db, revision_id)
-    )
+        ))
+    else:
+        bom = latest_bom(db, revision_id)
     if bom is None:
         return []
     lines = list(
@@ -91,12 +103,18 @@ def build_occurrences(
             raise HTTPException(status_code=403, detail="A referenced component is not authorized")
         children = []
         if remaining_depth > 1 and child_part.part_type == "ASSEMBLY":
+            child_pins = pinned_revisions
+            if child_pins is None and child_revision.lifecycle_state != "WORKING":
+                child_release = db.get(RevisionRelease, child_revision.id)
+                if child_release is not None:
+                    child_pins = child_release.evidence_json["revisions"]
             children = build_occurrences(
                 db,
                 child_revision.id,
                 principal,
                 remaining_depth - 1,
                 ancestors | {revision_id},
+                pinned_revisions=child_pins,
             )
         result.append(
             BomOccurrenceResponse(
@@ -185,7 +203,13 @@ def read_bom(
     part = db.get(Part, revision.part_id)
     if part is None or part.part_type != "ASSEMBLY":
         raise HTTPException(status_code=409, detail="Revision does not belong to an assembly")
-    if snapshot_id is not None:
+    released = (
+        db.get(RevisionRelease, revision.id) if revision.lifecycle_state != "WORKING" else None
+    )
+    pinned_revisions = None
+    if released is not None and snapshot_id in {None, released.snapshot_id}:
+        pinned_revisions = released.evidence_json["revisions"]
+    elif snapshot_id is not None:
         snapshot = db.get(RevisionContentSnapshot, snapshot_id)
         if snapshot is None or snapshot.revision_id != revision.id:
             raise HTTPException(status_code=404, detail="Revision version not found")
@@ -193,7 +217,9 @@ def read_bom(
         if current_bom is None or current_bom.snapshot_id != snapshot_id:
             # Older root BOMs are exact, but child revisions do not pin content snapshots.
             depth = 1
-    occurrences = build_occurrences(db, revision.id, principal, depth, set(), snapshot_id)
+    occurrences = build_occurrences(
+        db, revision.id, principal, depth, set(), snapshot_id, pinned_revisions
+    )
     if view != "engineering":
         occurrences = _manufacturing_occurrences(
             occurrences, parts_only=view == "parts_only"

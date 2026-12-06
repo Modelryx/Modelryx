@@ -1,0 +1,572 @@
+"""Engineering change intake, implementation tasks, and coordinated revision release."""
+
+import uuid
+from datetime import UTC, date, datetime
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from modelryx.api.items import item_revision_response, readable_item_revision
+from modelryx.api.parts import require_engineer
+from modelryx.comparison.service import create_comparison
+from modelryx.core.audit import record_audit, user_for_principal
+from modelryx.core.auth import Principal, current_principal
+from modelryx.core.db import get_db
+from modelryx.models import (
+    EngineeringChange,
+    EngineeringChangeRevision,
+    Item,
+    Revision,
+    RevisionContentSnapshot,
+    User,
+)
+from modelryx.services.artifact_content import latest_content_snapshot_id
+from modelryx.services.release_evidence import capture_evidence, evidence_hash, validation_evidence
+from modelryx.services.revision_release import release_revision
+
+router = APIRouter(prefix="/api/v1/engineering-changes", tags=["engineering-changes"])
+Db = Annotated[Session, Depends(get_db)]
+Actor = Annotated[Principal, Depends(current_principal)]
+Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Notes = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+Priority = Literal["LOW", "NORMAL", "HIGH", "URGENT"]
+ChangeStatus = Literal["DRAFT", "IN_REVIEW", "RELEASED", "CLOSED", "CANCELLED"]
+
+
+class Payload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class RevisionTarget(Payload):
+    item_id: uuid.UUID
+    before_revision_id: uuid.UUID | None = None
+    after_revision_id: uuid.UUID
+    impact: Notes
+
+
+class TaskDraft(Payload):
+    id: uuid.UUID | None = None
+    title: Title
+    assignee_id: uuid.UUID
+    due_on: date | None = None
+
+
+class ChangeDraft(Payload):
+    title: Title
+    reason: Notes
+    priority: Priority = "NORMAL"
+    owner_id: uuid.UUID | None = None
+    effective_on: date | None = None
+    effectivity_note: Notes | None = None
+    stock_disposition: Notes | None = None
+    revisions: list[RevisionTarget] = Field(default_factory=list, max_length=32)
+    tasks: list[TaskDraft] = Field(default_factory=list, max_length=50)
+
+
+class Verification(Payload):
+    note: Notes
+
+
+def _load(db: Session, change_id: uuid.UUID, *, lock: bool = False) -> EngineeringChange:
+    change = db.get(EngineeringChange, change_id, with_for_update=lock)
+    if change is None:
+        raise HTTPException(status_code=404, detail="Engineering change not found")
+    return change
+
+
+def _targets(db: Session, change_id: uuid.UUID) -> list[EngineeringChangeRevision]:
+    return list(
+        db.scalars(
+            select(EngineeringChangeRevision)
+            .where(EngineeringChangeRevision.change_id == change_id)
+            .order_by(EngineeringChangeRevision.item_id)
+        )
+    )
+
+
+def _read_targets(db: Session, change_id: uuid.UUID, principal: Principal):
+    result = []
+    for target in _targets(db, change_id):
+        after = readable_item_revision(db, target.item_id, target.after_revision_id, principal)
+        before = (
+            readable_item_revision(db, target.item_id, target.before_revision_id, principal)
+            if target.before_revision_id
+            else None
+        )
+        result.append((target, before, after))
+    return result
+
+
+def _can_manage(change: EngineeringChange, principal: Principal, actor: User) -> bool:
+    return principal.has_role("administrator") or actor.id in {change.owner_id, change.created_by}
+
+
+def _require_manager(change: EngineeringChange, principal: Principal, actor: User) -> None:
+    require_engineer(principal)
+    if not _can_manage(change, principal, actor):
+        raise HTTPException(
+            status_code=403, detail="Only the change owner or requester can edit it"
+        )
+
+
+def _participant(db: Session, user_id: uuid.UUID) -> User:
+    user = db.get(User, user_id)
+    if (
+        user is None
+        or not user.is_active
+        or user.role
+        not in {
+            "engineer",
+            "reviewer",
+            "administrator",
+        }
+    ):
+        raise HTTPException(status_code=422, detail="Select an active engineering user")
+    return user
+
+
+def _event(
+    db: Session,
+    request: Request,
+    change: EngineeringChange,
+    actor: User,
+    action: str,
+    details: dict | None = None,
+) -> None:
+    record_audit(
+        db,
+        actor_id=actor.id,
+        action=f"engineering_change.{action}",
+        entity_type="engineering_change",
+        entity_id=change.id,
+        request_id=request.state.request_id,
+        details={"number": change.number, "status": change.status, **(details or {})},
+    )
+
+
+def _summary(change: EngineeringChange) -> dict:
+    return {
+        "id": change.id,
+        "number": change.number,
+        "title": change.title,
+        "priority": change.priority,
+        "status": change.status,
+        "owner_id": change.owner_id,
+        "created_by": change.created_by,
+        "updated_at": change.updated_at,
+        "effective_on": change.effective_on,
+    }
+
+
+def _detail(db: Session, change: EngineeringChange, principal: Principal, actor: User) -> dict:
+    revisions = []
+    for target, before, after in _read_targets(db, change.id, principal):
+        item = db.get(Item, target.item_id)
+        snapshot = (
+            db.get(RevisionContentSnapshot, target.after_snapshot_id)
+            if target.after_snapshot_id
+            else None
+        )
+        revisions.append(
+            {
+                "item_id": target.item_id,
+                "item_number": item.part_number,
+                "item_name": item.name,
+                "impact": target.impact,
+                "before_revision_id": target.before_revision_id,
+                "before_revision_code": before.revision_code if before else None,
+                "before_snapshot_id": target.before_snapshot_id,
+                "after_revision_id": target.after_revision_id,
+                "after_revision_code": after.revision_code,
+                "after_snapshot_id": target.after_snapshot_id,
+                "comparison_id": target.comparison_id,
+                "validation": validation_evidence(db, snapshot) if snapshot else None,
+                "approval_status": item_revision_response(after, db=db).approval_status,
+                "snapshot_changed": target.after_snapshot_id is not None
+                and latest_content_snapshot_id(db, after.id) != target.after_snapshot_id,
+            }
+        )
+    return {
+        **_summary(change),
+        "reason": change.reason,
+        "effectivity_note": change.effectivity_note,
+        "stock_disposition": change.stock_disposition,
+        "verification_note": change.verification_note,
+        "created_at": change.created_at,
+        "submitted_at": change.submitted_at,
+        "released_at": change.released_at,
+        "closed_at": change.closed_at,
+        "revisions": revisions,
+        "tasks": [
+            {
+                **task,
+                "can_complete": str(actor.id) == task["assignee_id"]
+                or principal.has_role("administrator"),
+            }
+            for task in change.tasks_json
+        ],
+        "can_manage": _can_manage(change, principal, actor),
+        "can_release": principal.has_role("reviewer")
+        or (
+            _can_manage(change, principal, actor)
+            and bool(revisions)
+            and all(
+                db.get(Revision, entry["after_revision_id"]).created_by == actor.id
+                for entry in revisions
+            )
+        ),
+    }
+
+
+def _write_draft(
+    db: Session, change: EngineeringChange, payload: ChangeDraft, principal: Principal, actor: User
+) -> None:
+    item_ids = {row.item_id for row in payload.revisions}
+    if len(item_ids) != len(payload.revisions):
+        raise HTTPException(status_code=422, detail="Choose one resulting revision per item")
+    targets = []
+    for entry in payload.revisions:
+        after = readable_item_revision(db, entry.item_id, entry.after_revision_id, principal)
+        if after.lifecycle_state != "WORKING":
+            raise HTTPException(status_code=409, detail="Choose a working resulting revision")
+        if entry.before_revision_id == entry.after_revision_id:
+            raise HTTPException(
+                status_code=422, detail="Before and resulting revisions must differ"
+            )
+        if entry.before_revision_id is not None:
+            readable_item_revision(db, entry.item_id, entry.before_revision_id, principal)
+        targets.append(EngineeringChangeRevision(change_id=change.id, **entry.model_dump()))
+
+    prior_tasks = {task["id"]: task for task in change.tasks_json or []}
+    tasks = []
+    task_ids: set[str] = set()
+    for task in payload.tasks:
+        assignee = _participant(db, task.assignee_id)
+        values = task.model_dump(mode="json")
+        task_id = str(task.id or uuid.uuid4())
+        if task_id in task_ids or (task.id is not None and task_id not in prior_tasks):
+            raise HTTPException(status_code=422, detail="Invalid or duplicate task identity")
+        task_ids.add(task_id)
+        prior = prior_tasks.get(task_id, {})
+        same_assignment = prior.get("title") == task.title and prior.get("assignee_id") == str(
+            task.assignee_id
+        )
+        tasks.append(
+            {
+                **values,
+                "id": task_id,
+                "assignee_name": assignee.display_name,
+                "completed_at": prior.get("completed_at") if same_assignment else None,
+                "completed_by": prior.get("completed_by") if same_assignment else None,
+            }
+        )
+
+    change.owner_id = _participant(db, payload.owner_id or change.owner_id or actor.id).id
+    change.title = payload.title
+    change.reason = payload.reason
+    change.priority = payload.priority
+    change.effective_on = payload.effective_on
+    change.effectivity_note = payload.effectivity_note
+    change.stock_disposition = payload.stock_disposition
+    change.tasks_json = tasks
+    change.updated_at = datetime.now(UTC)
+    for previous in _targets(db, change.id):
+        db.delete(previous)
+    db.flush()
+    db.add_all(targets)
+    db.flush()
+
+
+@router.get("/assignees")
+def assignees(db: Db, principal: Actor) -> list[dict]:
+    require_engineer(principal)
+    return [
+        {"id": user.id, "display_name": user.display_name}
+        for user in db.scalars(
+            select(User)
+            .where(
+                User.is_active.is_(True), User.role.in_(["engineer", "reviewer", "administrator"])
+            )
+            .order_by(User.display_name, User.id)
+        )
+    ]
+
+
+@router.get("")
+def list_changes(
+    db: Db,
+    principal: Actor,
+    status_filter: Annotated[ChangeStatus | None, Query(alias="status")] = None,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> list[dict]:
+    require_engineer(principal)
+    query = select(EngineeringChange).order_by(
+        EngineeringChange.updated_at.desc(), EngineeringChange.id
+    )
+    if status_filter:
+        query = query.where(EngineeringChange.status == status_filter)
+    result = []
+    for change in db.scalars(query.limit(limit).offset(offset)):
+        try:
+            _read_targets(db, change.id, principal)
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                continue
+            raise
+        result.append(_summary(change))
+    return result
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+def create_change(payload: ChangeDraft, request: Request, db: Db, principal: Actor) -> dict:
+    require_engineer(principal)
+    actor = user_for_principal(db, principal)
+    identifier = uuid.uuid4()
+    change = EngineeringChange(
+        id=identifier,
+        number=f"ECO-{identifier.hex[:16].upper()}",
+        title=payload.title,
+        reason=payload.reason,
+        priority=payload.priority,
+        owner_id=actor.id,
+        created_by=actor.id,
+        tasks_json=[],
+    )
+    db.add(change)
+    db.flush()
+    _write_draft(db, change, payload, principal, actor)
+    _event(db, request, change, actor, "created")
+    db.commit()
+    return _detail(db, change, principal, actor)
+
+
+@router.get("/{change_id}")
+def read_change(change_id: uuid.UUID, db: Db, principal: Actor) -> dict:
+    require_engineer(principal)
+    return _detail(db, _load(db, change_id), principal, user_for_principal(db, principal))
+
+
+@router.put("/{change_id}")
+def update_change(
+    change_id: uuid.UUID, payload: ChangeDraft, request: Request, db: Db, principal: Actor
+) -> dict:
+    change = _load(db, change_id, lock=True)
+    actor = user_for_principal(db, principal)
+    _require_manager(change, principal, actor)
+    if change.status != "DRAFT":
+        raise HTTPException(status_code=409, detail="Return the change to draft before editing it")
+    _read_targets(db, change.id, principal)
+    _write_draft(db, change, payload, principal, actor)
+    _event(db, request, change, actor, "updated")
+    db.commit()
+    return _detail(db, change, principal, actor)
+
+
+@router.post("/{change_id}/submit")
+def submit_change(change_id: uuid.UUID, request: Request, db: Db, principal: Actor) -> dict:
+    change = _load(db, change_id, lock=True)
+    actor = user_for_principal(db, principal)
+    _require_manager(change, principal, actor)
+    if change.status != "DRAFT":
+        raise HTTPException(status_code=409, detail="Only a draft change can be submitted")
+    targets = _read_targets(db, change.id, principal)
+    if not targets:
+        raise HTTPException(status_code=409, detail="Add a resulting revision before submission")
+    revisions = {
+        revision.id: revision
+        for _, before, after in targets
+        for revision in (before, after)
+        if revision is not None
+    }
+    for revision_id in sorted(revisions):
+        db.refresh(revisions[revision_id], with_for_update=True)
+    for target, before, after in targets:
+        item = db.get(Item, target.item_id)
+        if (
+            after.lifecycle_state != "WORKING"
+            or after.state not in {"READY", "READY_WITH_WARNINGS"}
+            or item.current_revision_id != after.id
+        ):
+            raise HTTPException(
+                status_code=409, detail="Resulting revisions must be current, working and ready"
+            )
+        other = db.scalar(
+            select(EngineeringChangeRevision.id)
+            .join(EngineeringChange, EngineeringChange.id == EngineeringChangeRevision.change_id)
+            .where(
+                EngineeringChangeRevision.after_revision_id == after.id,
+                EngineeringChange.status == "IN_REVIEW",
+                EngineeringChange.id != change.id,
+            )
+            .limit(1)
+        )
+        if other is not None:
+            raise HTTPException(status_code=409, detail="A revision is in another active change")
+        target.after_snapshot_id = latest_content_snapshot_id(db, after.id)
+        target.before_snapshot_id = latest_content_snapshot_id(db, before.id) if before else None
+        if target.after_snapshot_id is None or (before and target.before_snapshot_id is None):
+            raise HTTPException(
+                status_code=409, detail="Change revisions must have content snapshots"
+            )
+        snapshot = db.get(RevisionContentSnapshot, target.after_snapshot_id)
+        target.after_evidence_hash = evidence_hash(capture_evidence(db, after, snapshot))
+        if before is not None:
+            comparison, _ = create_comparison(
+                db,
+                principal,
+                target.item_id,
+                before.id,
+                after.id,
+                [
+                    "METADATA",
+                    "PHYSICAL_PROPERTIES",
+                    "FILES",
+                    "GEOMETRY",
+                    "FEATURES",
+                    "BOM",
+                    "DRAWING",
+                ],
+            )
+            target.comparison_id = comparison.id
+
+    change.status = "IN_REVIEW"
+    change.submitted_at = change.updated_at = datetime.now(UTC)
+    _event(
+        db,
+        request,
+        change,
+        actor,
+        "submitted",
+        {
+            "revisions": [
+                {
+                    "before_snapshot_id": str(target.before_snapshot_id)
+                    if target.before_snapshot_id
+                    else None,
+                    "after_snapshot_id": str(target.after_snapshot_id),
+                    "comparison_id": str(target.comparison_id) if target.comparison_id else None,
+                }
+                for target, _, _ in targets
+            ],
+        },
+    )
+    db.commit()
+    return _detail(db, change, principal, actor)
+
+
+@router.post("/{change_id}/tasks/{task_id}/complete")
+def complete_task(
+    change_id: uuid.UUID, task_id: uuid.UUID, request: Request, db: Db, principal: Actor
+) -> dict:
+    require_engineer(principal)
+    change = _load(db, change_id, lock=True)
+    actor = user_for_principal(db, principal)
+    _read_targets(db, change.id, principal)
+    if change.status not in {"DRAFT", "IN_REVIEW"}:
+        raise HTTPException(status_code=409, detail="Implementation tasks are closed")
+    task = next((row for row in change.tasks_json if row["id"] == str(task_id)), None)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if task["assignee_id"] != str(actor.id) and not principal.has_role("administrator"):
+        raise HTTPException(status_code=403, detail="Only the assignee can complete this task")
+    if not task["completed_at"]:
+        now = datetime.now(UTC)
+        completed = {**task, "completed_at": now.isoformat(), "completed_by": str(actor.id)}
+        change.tasks_json = [
+            completed if row["id"] == str(task_id) else row for row in change.tasks_json
+        ]
+        change.updated_at = now
+        _event(db, request, change, actor, "task_completed", {"task_id": str(task_id)})
+        db.commit()
+    return _detail(db, change, principal, actor)
+
+
+@router.post("/{change_id}/release")
+def release_change(change_id: uuid.UUID, request: Request, db: Db, principal: Actor) -> dict:
+    require_engineer(principal)
+    change = _load(db, change_id, lock=True)
+    actor = user_for_principal(db, principal)
+    if not principal.has_role("reviewer"):
+        _require_manager(change, principal, actor)
+    if change.status in {"RELEASED", "CLOSED"}:
+        return _detail(db, change, principal, actor)
+    if change.status != "IN_REVIEW":
+        raise HTTPException(status_code=409, detail="Submit the change before release")
+    if any(not task["completed_at"] for task in change.tasks_json):
+        raise HTTPException(
+            status_code=409, detail="Complete all implementation tasks before release"
+        )
+    targets = _read_targets(db, change.id, principal)
+    if not targets:
+        raise HTTPException(status_code=409, detail="The change has no resulting revisions")
+    for target, _, after in sorted(targets, key=lambda entry: entry[0].after_revision_id):
+        release_revision(
+            db,
+            target.item_id,
+            after.id,
+            principal,
+            actor.id,
+            request.state.request_id,
+            require_approval=True,
+            expected_snapshot_id=target.after_snapshot_id,
+            expected_evidence_hash=target.after_evidence_hash,
+            change_id=change.id,
+        )
+    change.status = "RELEASED"
+    change.released_at = change.updated_at = datetime.now(UTC)
+    _event(db, request, change, actor, "released")
+    db.commit()
+    return _detail(db, change, principal, actor)
+
+
+@router.post("/{change_id}/close")
+def close_change(
+    change_id: uuid.UUID, payload: Verification, request: Request, db: Db, principal: Actor
+) -> dict:
+    change = _load(db, change_id, lock=True)
+    actor = user_for_principal(db, principal)
+    _require_manager(change, principal, actor)
+    _read_targets(db, change.id, principal)
+    if change.status != "RELEASED":
+        raise HTTPException(status_code=409, detail="Release the change before closing it")
+    change.status = "CLOSED"
+    change.verification_note = payload.note
+    change.closed_at = change.updated_at = datetime.now(UTC)
+    _event(db, request, change, actor, "closed")
+    db.commit()
+    return _detail(db, change, principal, actor)
+
+
+@router.post("/{change_id}/{action}")
+def return_or_cancel_change(
+    change_id: uuid.UUID,
+    action: Literal["return-to-draft", "cancel"],
+    request: Request,
+    db: Db,
+    principal: Actor,
+) -> dict:
+    change = _load(db, change_id, lock=True)
+    actor = user_for_principal(db, principal)
+    _require_manager(change, principal, actor)
+    _read_targets(db, change.id, principal)
+    valid_statuses = {"IN_REVIEW"} if action == "return-to-draft" else {"DRAFT", "IN_REVIEW"}
+    if change.status not in valid_statuses:
+        raise HTTPException(status_code=409, detail="This change can no longer be modified")
+    change.status = "DRAFT" if action == "return-to-draft" else "CANCELLED"
+    change.updated_at = datetime.now(UTC)
+    if change.status == "DRAFT":
+        change.submitted_at = None
+        for target in _targets(db, change.id):
+            target.before_snapshot_id = None
+            target.after_snapshot_id = None
+            target.comparison_id = None
+            target.after_evidence_hash = None
+    _event(
+        db, request, change, actor, "returned_to_draft" if change.status == "DRAFT" else "cancelled"
+    )
+    db.commit()
+    return _detail(db, change, principal, actor)

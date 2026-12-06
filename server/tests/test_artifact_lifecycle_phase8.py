@@ -9,12 +9,13 @@ from modelryx.core.db import SessionLocal
 from modelryx.models import (
     Artifact,
     ArtifactFile,
+    ProcessingJob,
     Revision,
     RevisionArtifactRelation,
     RevisionContentSnapshot,
     RevisionContentSnapshotArtifact,
 )
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 client = TestClient(app)
 
@@ -29,6 +30,10 @@ def _released_item() -> dict:
     with SessionLocal() as db:
         revision = db.get(Revision, uuid.UUID(committed["revision_id"]))
         revision.state = "READY"
+        db.execute(
+            update(ProcessingJob).where(ProcessingJob.revision_id == revision.id)
+            .values(state="SUCCEEDED", stage="COMPLETED")
+        )
         db.commit()
     response = client.post(
         f"/api/v1/items/{committed['item_id']}/revisions/{committed['revision_id']}/release",
@@ -84,6 +89,10 @@ def test_revise_copies_reuses_and_regenerates_by_relation_type() -> None:
     with SessionLocal() as db:
         revision = db.get(Revision, uuid.UUID(committed["revision_id"]))
         revision.state = "READY"
+        db.execute(
+            update(ProcessingJob).where(ProcessingJob.revision_id == revision.id)
+            .values(state="SUCCEEDED", stage="COMPLETED")
+        )
         snapshot = db.scalar(
             select(RevisionContentSnapshot).where(
                 RevisionContentSnapshot.revision_id == revision.id

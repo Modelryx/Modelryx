@@ -7,7 +7,7 @@ from modelryx.models import Part, Revision, RevisionContentSnapshot
 
 def test_historical_bom_limits_expansion_to_recorded_root(monkeypatch) -> None:
     item_id, revision_id, historical, current = (uuid.uuid4() for _ in range(4))
-    revision = SimpleNamespace(id=revision_id, part_id=item_id)
+    revision = SimpleNamespace(id=revision_id, part_id=item_id, lifecycle_state="WORKING")
     part = SimpleNamespace(id=item_id, part_type="ASSEMBLY")
     snapshot = SimpleNamespace(id=historical, revision_id=revision_id)
 

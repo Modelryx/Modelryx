@@ -58,6 +58,9 @@ Database setup supports fresh-schema initialization and matching-schema checks.
 Automatic schema upgrades and built-in backup/restore are outside the initial
 release scope. A public release version and date have not yet been assigned.
 
+Existing installations on the immediately preceding schema can use the
+[additive engineering change upgrade](docs/development/engineering-changes.md).
+
 ## Quick Start
 
 ### Prerequisites

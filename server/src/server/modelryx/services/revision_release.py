@@ -1,0 +1,189 @@
+"""Shared, transactional release rules for revisions and engineering changes."""
+
+import uuid
+from datetime import UTC, datetime
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from modelryx.core.audit import record_audit
+from modelryx.core.auth import Principal
+from modelryx.models import (
+    Artifact,
+    ArtifactFile,
+    Checkout,
+    EngineeringChange,
+    EngineeringChangeRevision,
+    Item,
+    ProcessingJob,
+    Revision,
+    RevisionArtifactRelation,
+    RevisionContentSnapshot,
+    RevisionContentSnapshotArtifact,
+    RevisionRelease,
+)
+from modelryx.services.cad_routing import NATIVE_JOB_TYPES, NEUTRAL_JOB_TYPES
+from modelryx.services.release_evidence import (
+    capture_evidence,
+    evidence_hash,
+    latest_review,
+    review_evidence_matches,
+)
+
+
+def release_revision(
+    db: Session,
+    item_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    principal: Principal,
+    actor_id: uuid.UUID,
+    request_id: str,
+    *,
+    require_approval: bool,
+    expected_snapshot_id: uuid.UUID | None = None,
+    expected_evidence_hash: str | None = None,
+    change_id: uuid.UUID | None = None,
+) -> Revision:
+    revision = db.get(Revision, revision_id, with_for_update=True)
+    item = db.get(Item, item_id, with_for_update=True)
+    if item is None or revision is None or revision.part_id != item_id:
+        raise HTTPException(status_code=404, detail="Item revision not found")
+    if revision.created_by != actor_id and not principal.has_role("reviewer"):
+        raise HTTPException(
+            status_code=403, detail="Only the revision creator or a reviewer can release it"
+        )
+    if revision.lifecycle_state == "RELEASED" and change_id is None:
+        return revision
+    if revision.lifecycle_state != "WORKING":
+        raise HTTPException(status_code=409, detail="Only a working revision can be released")
+    if item.current_revision_id != revision.id:
+        raise HTTPException(
+            status_code=409, detail="Only the current Item Revision can be released"
+        )
+    if revision.state not in {"READY", "READY_WITH_WARNINGS"}:
+        raise HTTPException(
+            status_code=409, detail="Revision processing must finish before release"
+        )
+    open_change_ids = set(
+        db.scalars(
+            select(EngineeringChangeRevision.change_id)
+            .join(EngineeringChange, EngineeringChange.id == EngineeringChangeRevision.change_id)
+            .where(
+                EngineeringChangeRevision.after_revision_id == revision.id,
+                EngineeringChange.status == "IN_REVIEW",
+            )
+        )
+    )
+    if open_change_ids - {change_id}:
+        raise HTTPException(
+            status_code=409, detail="Release this revision through its change order"
+        )
+    now = datetime.now(UTC)
+    active_checkout = db.scalar(
+        select(Checkout.id).where(Checkout.revision_id == revision.id, Checkout.expires_at > now)
+    )
+    if active_checkout is not None:
+        raise HTTPException(
+            status_code=409, detail="Check in or cancel the checkout before release"
+        )
+    snapshot = db.scalar(
+        select(RevisionContentSnapshot)
+        .where(RevisionContentSnapshot.revision_id == revision.id)
+        .order_by(RevisionContentSnapshot.sequence.desc())
+        .limit(1)
+    )
+    if snapshot is None:
+        raise HTTPException(status_code=409, detail="Revision has no committed content snapshot")
+    if expected_snapshot_id is not None and expected_snapshot_id != snapshot.id:
+        raise HTTPException(status_code=409, detail="The content version changed before release")
+    active_job = db.scalar(
+        select(ProcessingJob.id)
+        .where(
+            ProcessingJob.revision_id == revision.id,
+            ProcessingJob.snapshot_id == snapshot.id,
+            ProcessingJob.type.in_(NATIVE_JOB_TYPES | NEUTRAL_JOB_TYPES),
+            ProcessingJob.state.in_(["PENDING", "RUNNING"]),
+        )
+        .limit(1)
+    )
+    if active_job is not None:
+        raise HTTPException(
+            status_code=409, detail="Revision processing must finish before release"
+        )
+
+    evidence = capture_evidence(db, revision, snapshot)
+    if expected_evidence_hash is not None and evidence_hash(evidence) != expected_evidence_hash:
+        raise HTTPException(
+            status_code=409, detail="Review evidence changed after change submission"
+        )
+    approval = latest_review(db, revision.id)
+    current_approval = (
+        approval if approval is not None and approval.snapshot_id == snapshot.id else None
+    )
+    approved = (
+        current_approval is not None
+        and current_approval.status == "APPROVED"
+        and review_evidence_matches(current_approval, evidence)
+    )
+    review_required = require_approval or (
+        current_approval is not None and current_approval.status != "WITHDRAWN"
+    )
+    if review_required and not approved:
+        raise HTTPException(
+            status_code=409,
+            detail="Current revision content snapshot requires approval before release",
+        )
+    invalid_authoritative = db.scalar(
+        select(Artifact.id)
+        .join(RevisionArtifactRelation, RevisionArtifactRelation.artifact_id == Artifact.id)
+        .join(
+            RevisionContentSnapshotArtifact,
+            RevisionContentSnapshotArtifact.relation_id == RevisionArtifactRelation.id,
+        )
+        .outerjoin(ArtifactFile, ArtifactFile.artifact_id == Artifact.id)
+        .where(
+            RevisionContentSnapshotArtifact.snapshot_id == snapshot.id,
+            Artifact.classification == "AUTHORITATIVE",
+            (ArtifactFile.id.is_(None) | (ArtifactFile.state != "VERIFIED")),
+        )
+        .limit(1)
+    )
+    if invalid_authoritative is not None:
+        raise HTTPException(status_code=409, detail="All authoritative files must be verified")
+    for previous in db.scalars(
+        select(Revision).where(
+            Revision.part_id == item.id,
+            Revision.id != revision.id,
+            Revision.lifecycle_state == "RELEASED",
+        )
+    ):
+        previous.lifecycle_state = "SUPERSEDED"
+    revision.lifecycle_state = "RELEASED"
+    revision.released_by = actor_id
+    revision.released_at = now
+    approval_id = current_approval.id if approved else None
+    db.add(
+        RevisionRelease(
+            revision_id=revision.id,
+            snapshot_id=snapshot.id,
+            approval_id=approval_id,
+            change_id=change_id,
+            evidence_json=evidence,
+        )
+    )
+    record_audit(
+        db,
+        actor_id=actor_id,
+        action="revision.released",
+        entity_type="revision",
+        entity_id=revision.id,
+        request_id=request_id,
+        details={
+            "item_id": str(item.id),
+            "snapshot_id": str(snapshot.id),
+            "approval_id": str(approval_id) if approval_id else None,
+            "change_id": str(change_id) if change_id else None,
+        },
+    )
+    return revision

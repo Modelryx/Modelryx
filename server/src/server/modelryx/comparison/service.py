@@ -17,6 +17,7 @@ from modelryx.metadata.array_quality import ARRAY_GEOMETRY_WARNING, has_unverifi
 from modelryx.models import (
     ArtifactFile,
     BomLine,
+    BomViewRevision,
     Item,
     Revision,
     RevisionComparison,
@@ -24,6 +25,7 @@ from modelryx.models import (
     RevisionComparisonDomain,
 )
 from modelryx.services.artifact_content import current_artifact_files
+from modelryx.services.release_evidence import released_evidence
 
 from .models import (
     BomComparisonResult,
@@ -111,8 +113,14 @@ def _bom_occurrences(db: Session, revision: Revision, principal: Principal) -> l
         parent_revision: Revision,
         parent_path: str | None,
         ancestor_revision_ids: frozenset[uuid.UUID],
+        inherited_evidence: dict | None = None,
     ) -> bool:
-        bom_view = latest_bom(db, parent_revision.id)
+        pinned = inherited_evidence or released_evidence(db, parent_revision)
+        if pinned is None:
+            bom_view = latest_bom(db, parent_revision.id)
+        else:
+            view_id = pinned[str(parent_revision.id)]["bom_view_id"]
+            bom_view = db.get(BomViewRevision, uuid.UUID(view_id)) if view_id else None
         if bom_view is None:
             return False
         rows = db.execute(
@@ -157,6 +165,7 @@ def _bom_occurrences(db: Session, revision: Revision, principal: Principal) -> l
                     child_revision,
                     hierarchy_path,
                     ancestor_revision_ids | {child_revision.id},
+                    pinned,
                 )
         return True
 

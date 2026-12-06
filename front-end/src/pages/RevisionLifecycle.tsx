@@ -175,14 +175,26 @@ export function RevisionLifecyclePanel({
     let body: unknown;
     if (action === 'approval') {
       endpoint = `${path}/approval-requests`;
-      body = { comment: comment.trim() || null, reviewer_group_id: group || null };
+      body = {
+        comment: comment.trim() || null,
+        reviewer_group_id: group || null,
+        expected_snapshot_id: current?.id,
+      };
     }
     if (action === 'emergency') {
       if (!incident.trim() || !comment.trim()) return;
       endpoint = `${path}/approval-requests`;
-      body = { comment: comment.trim(), emergency: true, incident_reference: incident.trim() };
+      body = {
+        comment: comment.trim(),
+        emergency: true,
+        incident_reference: incident.trim(),
+        expected_snapshot_id: current?.id,
+      };
     }
-    if (action === 'release') endpoint = `${path}/release`;
+    if (action === 'release') {
+      endpoint = `${path}/release`;
+      body = { expected_snapshot_id: current?.id };
+    }
     if (action === 'withdraw')
       endpoint = `/approval-requests/${encodeURIComponent(pending!.id)}/withdraw`;
     setBusy(true);

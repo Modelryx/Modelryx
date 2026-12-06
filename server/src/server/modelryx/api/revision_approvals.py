@@ -29,6 +29,12 @@ from modelryx.services.approval_notifications import (
     notify_requester_of_decision,
     notify_reviewers,
 )
+from modelryx.services.release_evidence import (
+    APPROVAL_EVIDENCE_KEY,
+    capture_evidence,
+    effective_review_status,
+    review_evidence_matches,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["revision-approvals"])
 Db = Annotated[Session, Depends(get_db)]
@@ -37,6 +43,7 @@ Config = Annotated[Settings, Depends(get_settings)]
 
 
 class ApprovalRequestCreate(BaseModel):
+    expected_snapshot_id: uuid.UUID | None = None
     comment: str | None = Field(default=None, max_length=2000)
     reviewer_group_id: uuid.UUID | None = None
     emergency: bool = False
@@ -98,7 +105,11 @@ def approval_response(
         reviewer_group_name=value.reviewer_group_name,
         status=effective_status or value.status,
         policy_version=value.policy_version,
-        policy=value.policy_json,
+        policy={
+            key: value
+            for key, value in value.policy_json.items()
+            if key != APPROVAL_EVIDENCE_KEY
+        },
         required_approvals=value.required_approvals,
         approval_count=approval_count,
         due_at=value.due_at,
@@ -117,16 +128,19 @@ def approval_response(
 def actor_is_eligible(
     approval: RevisionApprovalRequest, actor_id: uuid.UUID, role: str
 ) -> bool:
-    if role not in {"reviewer", "administrator"} or actor_id == approval.requested_by:
+    roles = approval.policy_json.get("eligible_roles", ["reviewer", "administrator"])
+    if role not in roles or actor_id == approval.requested_by:
         return False
     eligible_user_ids = approval.policy_json.get("eligible_user_ids")
     return eligible_user_ids is None or str(actor_id) in eligible_user_ids
 
 
-def revision_for_item(db: Session, item_id: uuid.UUID, revision_id: uuid.UUID) -> Revision:
+def revision_for_item(
+    db: Session, item_id: uuid.UUID, revision_id: uuid.UUID, *, lock: bool = False
+) -> Revision:
     if db.get(Item, item_id) is None:
         raise HTTPException(status_code=404, detail="Item not found")
-    revision = db.get(Revision, revision_id)
+    revision = db.get(Revision, revision_id, with_for_update=lock)
     if revision is None or revision.part_id != item_id:
         raise HTTPException(status_code=404, detail="Item revision not found")
     return revision
@@ -192,7 +206,7 @@ def submit_approval_request(
         raise HTTPException(status_code=422, detail="Emergency review requires a justification")
     if payload.emergency and payload.reviewer_group_id is not None:
         raise HTTPException(status_code=422, detail="Emergency review cannot use a reviewer group")
-    revision = revision_for_item(db, item_id, revision_id)
+    revision = revision_for_item(db, item_id, revision_id, lock=True)
     actor = user_for_principal(db, principal)
     if not payload.emergency and revision.created_by != actor.id:
         raise HTTPException(
@@ -208,6 +222,9 @@ def submit_approval_request(
             status_code=409, detail="Only the current Item Revision can be submitted"
         )
     snapshot = latest_snapshot(db, revision.id)
+    if payload.expected_snapshot_id is not None and payload.expected_snapshot_id != snapshot.id:
+        raise HTTPException(status_code=409, detail="The content version changed before submission")
+    review_evidence = capture_evidence(db, revision, snapshot)
     pending = db.scalar(
         select(RevisionApprovalRequest)
         .where(
@@ -217,7 +234,7 @@ def submit_approval_request(
         .with_for_update()
     )
     if pending is not None:
-        if pending.snapshot_id == snapshot.id:
+        if pending.snapshot_id == snapshot.id and review_evidence_matches(pending, review_evidence):
             raise HTTPException(status_code=409, detail="Revision already has a pending review")
         mark_stale(db, pending, snapshot, request, actor.id)
     required_approvals = 1 if payload.emergency else (
@@ -318,6 +335,7 @@ def submit_approval_request(
         ),
         policy_json={
             "version": "emergency-1" if payload.emergency else "1",
+            APPROVAL_EVIDENCE_KEY: review_evidence,
             "eligible_roles": ["administrator"]
             if payload.emergency
             else ["reviewer", "administrator"],
@@ -384,7 +402,7 @@ def list_approval_requests(
     db: Db,
     principal: Actor,
 ) -> list[ApprovalResponse]:
-    revision_for_item(db, item_id, revision_id)
+    revision = revision_for_item(db, item_id, revision_id)
     values = list(
         db.scalars(
             select(RevisionApprovalRequest)
@@ -408,14 +426,12 @@ def list_approval_requests(
     return [
         approval_response(
             value,
-            "STALE"
-            if value.status == "PENDING" and value.snapshot_id != snapshot.id
-            else None,
+            effective_review_status(db, revision, value, snapshot),
             approval_count=approval_counts.get(value.id, 0),
             can_withdraw=value.status == "PENDING" and value.requested_by == actor.id,
             can_decide=(
                 value.status == "PENDING"
-                and value.snapshot_id == snapshot.id
+                and effective_review_status(db, revision, value, snapshot) == "PENDING"
                 and actor_is_eligible(value, actor.id, principal.role)
             ),
         )
@@ -465,9 +481,12 @@ def review_inbox(db: Db, principal: Actor) -> list[ReviewInboxEntry]:
         ReviewInboxEntry(
             approval=approval_response(
                 approval,
-                "STALE"
-                if latest_snapshot_ids.get(revision.id) != approval.snapshot_id
-                else None,
+                effective_review_status(
+                    db,
+                    revision,
+                    approval,
+                    snapshot if latest_snapshot_ids.get(revision.id) == snapshot.id else None,
+                ),
                 approval_count=approval_counts.get(approval.id, 0),
                 can_decide=actor_is_eligible(approval, actor.id, principal.role),
             ),
@@ -493,6 +512,14 @@ def decide_approval_request(
 ) -> ApprovalResponse:
     if principal.role not in {"reviewer", "administrator"}:
         raise HTTPException(status_code=403, detail="Reviewer role required")
+    revision_id = db.scalar(
+        select(RevisionApprovalRequest.revision_id).where(RevisionApprovalRequest.id == approval_id)
+    )
+    if revision_id is None:
+        raise HTTPException(status_code=404, detail="Approval request not found")
+    revision = db.get(Revision, revision_id, with_for_update=True)
+    if revision is None:
+        raise HTTPException(status_code=409, detail="Approval target no longer exists")
     approval = db.scalar(
         select(RevisionApprovalRequest)
         .where(RevisionApprovalRequest.id == approval_id)
@@ -524,16 +551,15 @@ def decide_approval_request(
     if prior_decision is not None:
         raise HTTPException(status_code=409, detail="Reviewer already decided this request")
     current_snapshot = latest_snapshot(db, approval.revision_id)
-    if current_snapshot.id != approval.snapshot_id:
+    if effective_review_status(db, revision, approval, current_snapshot) == "STALE":
         mark_stale(db, approval, current_snapshot, request, actor.id)
         db.commit()
         raise HTTPException(
-            status_code=409, detail="Approval request is stale after content changed"
+            status_code=409,
+            detail="Approval request is stale after its content or evidence changed",
         )
-    revision = db.get(Revision, approval.revision_id)
     if (
         payload.decision == "APPROVED"
-        and revision is not None
         and revision.state == "READY_WITH_WARNINGS"
         and not payload.warnings_acknowledged
     ):

@@ -37,6 +37,7 @@ from modelryx.services.processing import (
     store_output,
     update_stage,
 )
+from modelryx.services.release_evidence import released_evidence
 from modelryx.services.storage import LocalStorageProvider
 
 router = APIRouter(prefix="/api/v1", tags=["downloads"])
@@ -233,7 +234,11 @@ def process_bundle_job(db: Session, job: ProcessingJob, settings: Settings) -> N
         db.flush()
     if selected.get(bundle.revision_id) != bundle.snapshot_id:
         raise RuntimeError("download bundle root version is inconsistent")
-    revisions = [db.get(Revision, revision_id) for revision_id in selected]
+    # The stored JSON object does not preserve traversal order. Package the root first
+    # so its original paths and source hashes take precedence over component copies.
+    root_id = bundle.revision_id
+    revision_ids = [root_id, *(revision_id for revision_id in selected if revision_id != root_id)]
+    revisions = [db.get(Revision, revision_id) for revision_id in revision_ids]
     if any(revision is None for revision in revisions):
         raise RuntimeError("assembly bundle references a missing Item Revision")
     storage = LocalStorageProvider(settings.storage_root)
@@ -380,7 +385,15 @@ def create_download_bundle(
     if snapshot is None or snapshot.revision_id != revision.id:
         raise HTTPException(status_code=404, detail="Revision version not found")
     try:
-        selected = collect_revision_snapshots(db, revision.id, snapshot_id)
+        pinned = released_evidence(db, revision, snapshot_id)
+        selected = (
+            {
+                uuid.UUID(revision_id): uuid.UUID(node["snapshot_id"])
+                for revision_id, node in pinned.items()
+            }
+            if pinned is not None
+            else collect_revision_snapshots(db, revision.id, snapshot_id)
+        )
     except RuntimeError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     for component_revision_id in selected:

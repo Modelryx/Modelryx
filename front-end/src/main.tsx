@@ -33,6 +33,11 @@ const AdvancedSearch = lazy(() =>
 const Reviews = lazy(() =>
   import('./pages/ReviewInbox').then((module) => ({ default: module.ReviewInbox }))
 );
+const EngineeringChanges = lazy(() =>
+  import('./pages/EngineeringChanges').then((module) => ({
+    default: module.EngineeringChangesPage,
+  }))
+);
 const Notifications = lazy(() =>
   import('./pages/Notifications').then((module) => ({ default: module.Notifications }))
 );
@@ -1242,6 +1247,9 @@ function Shell({ session, signOut }: { session: Session; signOut: () => void }) 
           {session.roles.some((role) =>
             ['designer', 'engineer', 'reviewer', 'administrator'].includes(role)
           ) && <NavLink to="/checkin">New Item</NavLink>}
+          {['engineer', 'reviewer', 'administrator'].includes(session.role) && (
+            <NavLink to="/engineering-changes">Engineering changes</NavLink>
+          )}
           <NavLink to="/stages">Stages</NavLink>
           <NavLink to="/notifications">Notifications{unread > 0 && ` (${unread})`}</NavLink>
           {session.roles.some((role) => ['reviewer', 'administrator'].includes(role)) && (
@@ -1336,6 +1344,30 @@ function Shell({ session, signOut }: { session: Session; signOut: () => void }) 
               element={
                 <Suspense fallback={<p>Loading…</p>}>
                   <AttachmentEditor />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/engineering-changes"
+              element={
+                <Suspense fallback={<p>Loading…</p>}>
+                  <EngineeringChanges />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/engineering-changes/new"
+              element={
+                <Suspense fallback={<p>Loading…</p>}>
+                  <EngineeringChanges create />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/engineering-changes/:changeId"
+              element={
+                <Suspense fallback={<p>Loading…</p>}>
+                  <EngineeringChanges />
                 </Suspense>
               }
             />

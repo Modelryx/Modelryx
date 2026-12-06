@@ -30,7 +30,7 @@ def test_retry_reuses_only_a_current_job_with_the_same_model_state(
         type="EXTERNAL_CAD_TO_MODELRYX",
         diagnostics_json={"requested_model_state": requested_state} if requested_state else None,
     )
-    revision = SimpleNamespace(id=previous.revision_id, state="READY")
+    revision = SimpleNamespace(id=previous.revision_id, state="READY", lifecycle_state="WORKING")
     db = Mock()
     db.get.side_effect = [previous, revision]
     active = SimpleNamespace(

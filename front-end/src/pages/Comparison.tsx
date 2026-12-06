@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { ResourceState, useResource } from '../components/ResourceState';
 import {
   api,
   authorizationHeader,
@@ -143,6 +144,25 @@ export function ComparisonPage({ embedded = false }: { embedded?: boolean } = {}
   const { itemId = '', revisionId = '' } = useParams();
   return (
     <ComparisonWorkspace key={`${itemId}:${embedded ? revisionId : ''}`} embedded={embedded} />
+  );
+}
+
+export function SavedRevisionComparison({ id }: { id: string }) {
+  const resource = useResource<RevisionComparison>(
+    `/revision-comparisons/${encodeURIComponent(id)}`
+  );
+  if (!resource.data) return <ResourceState state={resource} />;
+  return (
+    <div>
+      {resource.data.domains.map((domain) => (
+        <details key={domain.id} className="change-order-entry">
+          <summary>
+            {domainLabels[domain.domain] ?? domain.domain} · {visibleChanges(domain).length} changes
+          </summary>
+          <DomainPanel domain={domain} />
+        </details>
+      ))}
+    </div>
   );
 }
 

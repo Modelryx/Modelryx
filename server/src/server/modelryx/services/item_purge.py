@@ -4,10 +4,11 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+from fastapi import HTTPException
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from modelryx.models import Item
+from modelryx.models import EngineeringChangeRevision, Item
 
 
 @dataclass(frozen=True)
@@ -256,6 +257,12 @@ def item_storage_keys(db: Session, item_id: uuid.UUID) -> tuple[list[str], list[
 def purge_item_records(db: Session, item: Item) -> None:
     """Delete an unreferenced item's complete owned graph in dependency order."""
     item_id = item.id
+    if db.scalar(
+        select(EngineeringChangeRevision.id)
+        .where(EngineeringChangeRevision.item_id == item_id)
+        .limit(1)
+    ) is not None:
+        raise HTTPException(status_code=409, detail="This item belongs to an engineering change")
     artifact_container_ids = list(
         db.scalars(
             text("""
@@ -286,6 +293,8 @@ def purge_item_records(db: Session, item: Item) -> None:
             {"artifact_ids": artifact_container_ids},
         )
     statements = [
+        """DELETE FROM revision_releases WHERE revision_id IN
+             (SELECT id FROM revisions WHERE part_id = :item_id)""",
         "UPDATE parts SET current_revision_id = NULL WHERE id = :item_id",
         "UPDATE revisions SET current_metadata_extraction_id = NULL WHERE part_id = :item_id",
         """DELETE FROM duplicate_feedback WHERE duplicate_check_id IN
