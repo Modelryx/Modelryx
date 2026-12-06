@@ -171,7 +171,7 @@ function interpretationChips(request?: EngineeringSearchRequest): Chip[] {
   request.relationships.forEach((value, index) =>
     chips.push({
       key: `relationship:${index}`,
-      label: `${value.type.replaceAll('_', ' ')}: ${value.depth}`,
+      label: `${value.type.replaceAll('_', ' ')}: ${value.depth} · ${value.scope ?? (filters.lifecycle === 'RELEASED' ? 'released' : 'current')}`,
     })
   );
   if (request.similarity) chips.push({ key: 'similarity', label: 'metadata similarity' });

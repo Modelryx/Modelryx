@@ -244,11 +244,13 @@ def deterministic_interpret(
             recursive = bool(
                 re.search(r"\b(?:indirectly|recursive|top-level|all levels)\b", lowered)
             )
+            released = bool(re.search(r"\b(released|production)\b", lowered))
             relationships.append(
                 {
                     "type": relationship_type,
                     "target_item_id": payload.context.current_item_id,
                     "depth": "recursive" if recursive else "direct",
+                    **({"scope": "released"} if released else {}),
                 }
             )
             entity_type = "assembly"
@@ -476,6 +478,10 @@ def deterministic_interpret(
         approval_state = "PENDING"
     elif re.search(r"\brejected (?:changes|reviews?|parts?|items?)\b", lowered):
         approval_state = "REJECTED"
+    elif re.search(r"\bapproved (?:revisions?|parts?|items?)\b", lowered):
+        approval_state = "APPROVED"
+    elif re.search(r"\bstale (?:approvals?|reviews?)\b", lowered):
+        approval_state = "STALE"
     approval_assigned_to_me = bool(
         re.search(r"\b(?:what do i need to review|my (?:reviews?|review inbox))\b", lowered)
     )

@@ -49,6 +49,7 @@ class AssistantContext(StrictModel):
     selection: SelectionContext | None = None
     validation: ValidationContext | None = None
     search: SearchContext | None = None
+    where_used_scope: Literal["current", "released"] | None = None
 
 
 class AssistantMessageRequest(StrictModel):

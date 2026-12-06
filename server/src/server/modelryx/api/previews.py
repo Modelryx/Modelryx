@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from modelryx.api.assemblies import read_item_bom
+from modelryx.api.items import readable_item_revision, revision_worker_capabilities
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
@@ -255,10 +256,9 @@ def reprocess_revision_preview(
         )
     if revision.lifecycle_state != "WORKING":
         raise HTTPException(status_code=409, detail="Generate new previews on a working revision")
-    from modelryx.api.items import revision_action_availability
-
-    availability = revision_action_availability(revision.part_id, revision.id, db, principal)
-    if not availability["worker_configured"]:
+    readable_item_revision(db, revision.part_id, revision.id, principal)
+    worker_configured, _ = revision_worker_capabilities(db, revision)
+    if not worker_configured:
         raise HTTPException(status_code=409, detail="No matching CAD worker is configured")
     snapshot_id = latest_content_snapshot_id(db, revision.id)
     if snapshot_id is None:

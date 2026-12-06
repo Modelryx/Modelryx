@@ -2,9 +2,26 @@ import time
 from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
-from sqlalchemy import Float, String, and_, case, cast, func, literal, literal_column, or_, select
+from sqlalchemy import (
+    Float,
+    Integer,
+    String,
+    and_,
+    any_,
+    case,
+    cast,
+    func,
+    literal,
+    literal_column,
+    or_,
+    select,
+)
+from sqlalchemy import column as sql_column
+from sqlalchemy import values as sql_values
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import Session, aliased
 
+from modelryx.api.assemblies import find_where_used
 from modelryx.core.audit import user_for_principal
 from modelryx.core.auth import Principal
 from modelryx.engineering_search.catalog_loader import active_scenario_catalog
@@ -26,7 +43,6 @@ from modelryx.metadata.array_quality import (
 )
 from modelryx.models import (
     AiDocument,
-    ApprovalReviewerGroupMember,
     Artifact,
     ArtifactFile,
     BomLine,
@@ -35,11 +51,17 @@ from modelryx.models import (
     Item,
     MetadataExtraction,
     Revision,
+    RevisionApprovalDecision,
     RevisionApprovalRequest,
     RevisionArtifactRelation,
     RevisionContentSnapshot,
     RevisionContentSnapshotArtifact,
     User,
+)
+from modelryx.services.release_evidence import (
+    LATEST_REVIEW_ORDER,
+    actor_is_eligible,
+    effective_review_status,
 )
 
 
@@ -205,6 +227,54 @@ def _relationship_matches(relationship):
     )
 
 
+def _matching_approvals(db, principal, filters, base, conditions):
+    order = select(
+        RevisionApprovalRequest.id.label("approval_id"),
+        func.row_number().over(
+            partition_by=RevisionApprovalRequest.revision_id, order_by=LATEST_REVIEW_ORDER
+        ).label("position"),
+    ).subquery()
+    snapshot = (
+        select(RevisionContentSnapshot.id)
+        .where(RevisionContentSnapshot.revision_id == Revision.id)
+        .order_by(RevisionContentSnapshot.sequence.desc())
+        .correlate(Revision)
+        .limit(1)
+        .scalar_subquery()
+    )
+    actor = user_for_principal(db, principal) if filters.approval_assigned_to_me else None
+    statement = (
+        select(Revision, RevisionApprovalRequest, RevisionContentSnapshot)
+        .select_from(base)
+        .join(RevisionApprovalRequest, RevisionApprovalRequest.revision_id == Revision.id)
+        .join(order, and_(order.c.approval_id == RevisionApprovalRequest.id, order.c.position == 1))
+        .outerjoin(RevisionContentSnapshot, RevisionContentSnapshot.id == snapshot)
+        .where(*conditions)
+    )
+    expected = filters.approval_state
+    if filters.approval_due_before:
+        statement = statement.where(RevisionApprovalRequest.due_at < filters.approval_due_before)
+    actionable = actor is not None or filters.approval_due_before is not None
+    if actionable:
+        statement = statement.where(RevisionApprovalRequest.status == "PENDING")
+    elif expected != "STALE":
+        statement = statement.where(RevisionApprovalRequest.status == expected)
+    if actor:
+        statement = statement.where(~select(RevisionApprovalDecision.id).where(
+            RevisionApprovalDecision.approval_request_id == RevisionApprovalRequest.id,
+            RevisionApprovalDecision.decided_by == actor.id,
+        ).exists())
+
+    matches = []
+    for revision, approval, version in db.execute(statement):
+        if actor and not actor_is_eligible(approval, actor.id, principal.role):
+            continue
+        effective = effective_review_status(db, revision, approval, version)
+        if (not actionable or effective == "PENDING") and (not expected or effective == expected):
+            matches.append(revision.id)
+    return Revision.id == any_(cast(matches, ARRAY(UUID(as_uuid=True))))
+
+
 def execute_search(
     db: Session,
     principal: Principal,
@@ -216,6 +286,10 @@ def execute_search(
 ) -> EngineeringSearchResponse:
     started = time.monotonic()
     filters = request.filters
+    output_warnings = list(warnings or [])
+    production_search = filters.lifecycle == "RELEASED" or any(
+        relationship.scope == "released" for relationship in request.relationships
+    )
     # AUTO identities are unresolved assembly components, not Library entries.
     # They remain available through their assembly structure and direct Item APIs.
     conditions = [Item.status == "ACTIVE", ~Item.part_number.startswith("AUTO-")]
@@ -422,27 +496,6 @@ def execute_search(
         if filters.modified.before:
             conditions.append(Item.updated_at <= filters.modified.before)
 
-    if filters.approval_state or filters.approval_assigned_to_me or filters.approval_due_before:
-        approval_conditions = [RevisionApprovalRequest.revision_id == Revision.id]
-        if filters.approval_state:
-            approval_conditions.append(RevisionApprovalRequest.status == filters.approval_state)
-        if filters.approval_due_before:
-            approval_conditions.append(RevisionApprovalRequest.due_at < filters.approval_due_before)
-        if filters.approval_assigned_to_me:
-            if current_user is None:
-                current_user = user_for_principal(db, principal)
-            approval_conditions.extend(
-                [
-                    RevisionApprovalRequest.requested_by != current_user.id,
-                    RevisionApprovalRequest.reviewer_group_id.in_(
-                        select(ApprovalReviewerGroupMember.group_id).where(
-                            ApprovalReviewerGroupMember.user_id == current_user.id
-                        )
-                    ),
-                ]
-            )
-        conditions.append(select(RevisionApprovalRequest.id).where(*approval_conditions).exists())
-        coverage_rules.add("snapshot_relation")
     if filters.checkout_owner:
         if filters.checkout_owner == "$me":
             if current_user is None:
@@ -613,8 +666,12 @@ def execute_search(
         coverage_rules.add("successful_extraction")
 
     candidate_document = aliased(AiDocument)
+    revision_join = (
+        and_(Revision.part_id == Item.id, Revision.lifecycle_state == "RELEASED")
+        if production_search else Revision.id == Item.current_revision_id
+    )
     base = (
-        Item.__table__.outerjoin(Revision, Revision.id == Item.current_revision_id)
+        Item.__table__.outerjoin(Revision, revision_join)
         .outerjoin(
             MetadataExtraction,
             MetadataExtraction.id == Revision.current_metadata_extraction_id,
@@ -676,6 +733,9 @@ def execute_search(
         )
     relationship_matches = []
     for relationship in request.relationships:
+        released = (relationship.scope or (
+            "released" if filters.lifecycle == "RELEASED" else "current"
+        )) == "released"
         target_visibility = [
             Item.id == relationship.target_item_id,
             Item.status == "ACTIVE",
@@ -689,17 +749,33 @@ def execute_search(
                     Item.created_by == current_user.id,
                 )
             )
-        target_exists = db.scalar(
-            select(Item.id)
-            .join(Revision, Revision.id == Item.current_revision_id)
-            .where(*target_visibility)
+        target_join = (
+            Revision.part_id == Item.id if released else Revision.id == Item.current_revision_id
         )
-        if target_exists is None:
+        targets = list(db.scalars(
+            select(Revision).join(Item, target_join).where(*target_visibility)
+        ))
+        if not targets:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Relationship target item was not found",
             )
-        matches = _relationship_matches(relationship)
+        if released:
+            depth = 1 if relationship.depth == "direct" else relationship.max_depth
+            parents, limitations = find_where_used(db, principal, targets, depth, "released")
+            output_warnings.extend(
+                warning for warning in limitations if warning not in output_warnings
+            )
+            matches = (
+                sql_values(
+                    sql_column("revision_id", UUID(as_uuid=True)), sql_column("depth", Integer)
+                )
+                .data([(row.parent_revision.id, row.depth) for row in parents]).cte()
+                if parents else select(Revision.id.label("revision_id"), literal(1).label("depth"))
+                .where(literal(False)).subquery()
+            )
+        else:
+            matches = _relationship_matches(relationship)
         relationship_matches.append(matches)
         conditions.append(Revision.id.in_(select(matches.c.revision_id)))
     if relationship_matches:
@@ -710,6 +786,9 @@ def execute_search(
             .scalar_subquery()
         )
         relationship_score = 1.0 / relationship_depth
+    if filters.approval_state or filters.approval_assigned_to_me or filters.approval_due_before:
+        conditions.append(_matching_approvals(db, principal, filters, base, conditions))
+        coverage_rules.add("snapshot_relation")
     # Facets are evaluated under the same visibility and search conditions as
     # results. Each omits only its own multi-select so choices remain available.
     facet_columns = {
@@ -798,7 +877,6 @@ def execute_search(
     )
 
     results: list[EngineeringSearchItem] = []
-    output_warnings = list(warnings or [])
     for (
         item,
         revision,

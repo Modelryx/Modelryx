@@ -32,7 +32,7 @@ export function RevisionImpactPanel({
     `/revisions/${encodeURIComponent(revisionId)}/processing-jobs`
   );
   const whereUsed = useResource<WhereUsed>(
-    `/items/${encodeURIComponent(itemId)}/revisions/${encodeURIComponent(revisionId)}/where-used`
+    `/items/${encodeURIComponent(itemId)}/revisions/${encodeURIComponent(revisionId)}/where-used?scope=released`
   );
   const relevantJobs = (jobs.data ?? []).filter(
     (job) => !snapshotId || job.snapshot_id === snapshotId
@@ -80,7 +80,7 @@ export function RevisionImpactPanel({
         ))}
       {!whereUsed.loading && !whereUsed.error && (
         <div>
-          <strong>Referenced by</strong>
+          <strong>Referenced by released assemblies</strong>
           <span>
             {parents.size} parent revision{parents.size === 1 ? '' : 's'}
           </span>

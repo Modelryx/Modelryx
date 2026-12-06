@@ -370,7 +370,7 @@ export type EngineeringSearchRequest = {
     owner?: string | null;
     created?: { after?: string | null; before?: string | null } | null;
     modified?: { after?: string | null; before?: string | null } | null;
-    approval_state?: 'PENDING' | 'APPROVED' | 'REJECTED' | null;
+    approval_state?: 'PENDING' | 'APPROVED' | 'REJECTED' | 'STALE' | 'WITHDRAWN' | null;
     approval_assigned_to_me?: boolean | null;
     approval_due_before?: string | null;
     checkout_owner?: string | null;
@@ -384,6 +384,7 @@ export type EngineeringSearchRequest = {
     target_item_id: string;
     depth: 'direct' | 'recursive';
     max_depth: number;
+    scope?: 'current' | 'released' | null;
   }[];
   similarity: {
     source_item_revision_id: string;

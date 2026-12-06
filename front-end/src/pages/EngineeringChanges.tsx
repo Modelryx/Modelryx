@@ -76,6 +76,7 @@ type Change = ChangeSummary & {
   tasks: Task[];
   can_manage: boolean;
   can_release: boolean;
+  release_blocker: string | null;
   can_review_package: boolean;
   package_review: {
     submission_id: string;
@@ -567,11 +568,15 @@ function ChangeDetails({ id }: { id: string }) {
       </>
     );
 
-  const run = async (action: string, body?: unknown) => {
+  const run = async (action?: string, body?: unknown) => {
     setBusy(true);
     setError('');
     try {
-      setSaved(await api<Change>(`${changePath(change.id)}/${action}`, 'POST', body));
+      setSaved(
+        await (action
+          ? api<Change>(`${changePath(change.id)}/${action}`, 'POST', body)
+          : api<Change>(changePath(change.id)))
+      );
       if (action === 'package-review') setReviewNote('');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to update the change');
@@ -796,6 +801,14 @@ function ChangeDetails({ id }: { id: string }) {
           {error}
         </p>
       )}
+      {change.status === 'IN_REVIEW' && change.release_blocker && (
+        <div className="change-order-actions">
+          <span role="status">Release blocked · {change.release_blocker}</span>
+          <button type="button" disabled={busy} onClick={() => void run()}>
+            Refresh release status
+          </button>
+        </div>
+      )}
       <div className="change-order-actions">
         {change.status === 'DRAFT' && change.can_manage && (
           <>
@@ -823,7 +836,9 @@ function ChangeDetails({ id }: { id: string }) {
               <button
                 type="button"
                 className="primary-button"
-                disabled={busy || packageReview?.status !== 'APPROVED'}
+                disabled={
+                  busy || Boolean(change.release_blocker) || packageReview?.status !== 'APPROVED'
+                }
                 onClick={() => void run('release')}
               >
                 Release change

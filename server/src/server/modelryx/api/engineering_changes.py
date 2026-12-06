@@ -28,7 +28,11 @@ from modelryx.models import (
 )
 from modelryx.services.artifact_content import latest_content_snapshot_id
 from modelryx.services.release_evidence import capture_evidence, evidence_hash, validation_evidence
-from modelryx.services.revision_release import release_revision
+from modelryx.services.revision_release import (
+    can_release_revision,
+    check_revision_release,
+    release_revision,
+)
 
 router = APIRouter(prefix="/api/v1/engineering-changes", tags=["engineering-changes"])
 Db = Annotated[Session, Depends(get_db)]
@@ -207,6 +211,20 @@ def _production_baseline(db: Session, item_id: uuid.UUID) -> dict | None:
     }
 
 
+def _package_release_blocker(
+    change: EngineeringChange, submission: EngineeringChangeSubmission | None,
+) -> str | None:
+    if change.status != "IN_REVIEW":
+        return "Submit the change before release"
+    if submission is None:
+        return "Return the change to draft and submit a package"
+    if submission.decision != "APPROVED":
+        return "The change package needs independent approval"
+    if any(not task["completed_at"] for task in change.tasks_json):
+        return "Complete all implementation tasks before release"
+    return None
+
+
 def _detail(db: Session, change: EngineeringChange, principal: Principal, actor: User) -> dict:
     submission = _submission(db, change)
     owner = db.get(User, change.owner_id)
@@ -223,8 +241,31 @@ def _detail(db: Session, change: EngineeringChange, principal: Principal, actor:
             "note": submission.decision_note,
         }
     revisions = []
-    for target, before, after in _read_targets(db, change.id, principal):
+    targets = _read_targets(db, change.id, principal)
+    can_release = principal.has_role("reviewer") or (
+        _can_manage(change, principal, actor)
+        and bool(targets)
+        and all(can_release_revision(after, principal, actor.id) for _, _, after in targets)
+    )
+    release_blocker = None
+    if can_release and change.status == "IN_REVIEW":
+        release_blocker = _package_release_blocker(change, submission)
+        if not targets:
+            release_blocker = "The change has no resulting revisions"
+    for target, before, after in targets:
         item = db.get(Item, target.item_id)
+        if can_release and change.status == "IN_REVIEW" and release_blocker is None:
+            try:
+                check_revision_release(
+                    db, item, after, require_approval=True,
+                    expected_snapshot_id=target.after_snapshot_id,
+                    expected_evidence_hash=target.after_evidence_hash,
+                    change_id=change.id,
+                )
+            except HTTPException as exc:
+                release_blocker = (
+                    f"{item.part_number} · Revision {after.revision_code}: {exc.detail}"
+                )
         snapshot = (
             db.get(RevisionContentSnapshot, target.after_snapshot_id)
             if target.after_snapshot_id
@@ -288,15 +329,8 @@ def _detail(db: Session, change: EngineeringChange, principal: Principal, actor:
             for task in change.tasks_json
         ],
         "can_manage": _can_manage(change, principal, actor),
-        "can_release": principal.has_role("reviewer")
-        or (
-            _can_manage(change, principal, actor)
-            and bool(revisions)
-            and all(
-                db.get(Revision, entry["after_revision_id"]).created_by == actor.id
-                for entry in revisions
-            )
-        ),
+        "can_release": can_release,
+        "release_blocker": release_blocker,
     }
 
 
@@ -676,19 +710,10 @@ def release_change(change_id: uuid.UUID, request: Request, db: Db, principal: Ac
         _require_manager(change, principal, actor)
     if change.status in {"RELEASED", "CLOSED"}:
         return _detail(db, change, principal, actor)
-    if change.status != "IN_REVIEW":
-        raise HTTPException(status_code=409, detail="Submit the change before release")
     submission = _submission(db, change)
-    if submission is None:
-        raise HTTPException(
-            status_code=409, detail="Return the change to draft and submit a package"
-        )
-    if submission.decision != "APPROVED":
-        raise HTTPException(status_code=409, detail="The change package needs independent approval")
-    if any(not task["completed_at"] for task in change.tasks_json):
-        raise HTTPException(
-            status_code=409, detail="Complete all implementation tasks before release"
-        )
+    blocker = _package_release_blocker(change, submission)
+    if blocker:
+        raise HTTPException(status_code=409, detail=blocker)
     targets = _read_targets(db, change.id, principal)
     if not targets:
         raise HTTPException(status_code=409, detail="The change has no resulting revisions")

@@ -31,6 +31,7 @@ from modelryx.services.approval_notifications import (
 )
 from modelryx.services.release_evidence import (
     APPROVAL_EVIDENCE_KEY,
+    actor_is_eligible,
     capture_evidence,
     effective_review_status,
     review_evidence_matches,
@@ -123,16 +124,6 @@ def approval_response(
         can_withdraw=can_withdraw,
         can_decide=can_decide,
     )
-
-
-def actor_is_eligible(
-    approval: RevisionApprovalRequest, actor_id: uuid.UUID, role: str
-) -> bool:
-    roles = approval.policy_json.get("eligible_roles", ["reviewer", "administrator"])
-    if role not in roles or actor_id == approval.requested_by:
-        return False
-    eligible_user_ids = approval.policy_json.get("eligible_user_ids")
-    return eligible_user_ids is None or str(actor_id) in eligible_user_ids
 
 
 def revision_for_item(

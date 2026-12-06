@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.orm import Session
 
 from modelryx.api.items import item_response, item_revision_response, revision_checkout_status
@@ -368,17 +369,12 @@ def _released_parent_lines(
     return parents
 
 
-@router.get("/revisions/{revision_id}/where-used", response_model=WhereUsedResponse)
-def where_used(
-    revision_id: uuid.UUID,
-    db: Db,
-    principal: Actor,
-    depth: Annotated[int, Query(ge=1, le=20)] = 20,
-    scope: WhereUsedScope = "current",
-) -> WhereUsedResponse:
-    revision = db.get(Revision, revision_id)
-    if revision is None or not can_read_revision(db, revision, principal):
-        raise HTTPException(status_code=404, detail="Revision not found")
+def find_where_used(
+    db: Session, principal: Principal, revisions: list[Revision], depth: int, scope: WhereUsedScope
+) -> tuple[list[WhereUsedItemResponse], list[str]]:
+    revisions = [revision for revision in revisions if can_read_revision(db, revision, principal)]
+    if not revisions:
+        return [], []
     items: list[WhereUsedItemResponse] = []
     warnings: set[str] = set()
 
@@ -444,32 +440,34 @@ def where_used(
                 ancestors | {parent_revision.id},
             )
 
-    initial_path = (revision, [], 1, depth, frozenset({revision.id}))
-
     @cache
     def latest_parents(child_id: uuid.UUID) -> list[ParentLine]:
         return _direct_parent_lines(db, child_id, principal, current_only=scope == "current")
 
     if scope == "current":
-        visit(latest_parents, lambda _: True, *initial_path)
+        for revision in revisions:
+            visit(latest_parents, lambda _: True, revision, [], 1, depth, frozenset({revision.id}))
     else:
+        revision_keys = [str(revision.id) for revision in revisions]
         for baseline in db.scalars(
             select(RevisionRelease)
             .join(Revision, Revision.id == RevisionRelease.revision_id)
             .where(
                 Revision.lifecycle_state == "RELEASED",
-                RevisionRelease.revision_id != revision_id,
-                RevisionRelease.evidence_json["revisions"].has_key(str(revision_id)),
+                RevisionRelease.evidence_json["revisions"].has_any(array(revision_keys)),
             )
             .order_by(RevisionRelease.revision_id)
         ):
             root_id = baseline.revision_id
             parents = _released_parent_lines(db, baseline, principal)
-            visit(
-                lambda child, parents=parents: parents.get(child, []),
-                lambda parent, root_id=root_id: parent.id == root_id,
-                *initial_path,
-            )
+            for revision in revisions:
+                if revision.id == root_id or revision.id not in parents:
+                    continue
+                visit(
+                    lambda child, parents=parents: parents.get(child, []),
+                    lambda parent, root_id=root_id: parent.id == root_id,
+                    revision, [], 1, depth, frozenset({revision.id}),
+                )
             if len(items) >= MAX_WHERE_USED_PATHS:
                 break
 
@@ -485,7 +483,11 @@ def where_used(
         ))
         if legacy_root_ids and len(items) < MAX_WHERE_USED_PATHS:
             count = len(items)
-            visit(latest_parents, lambda parent: parent.id in legacy_root_ids, *initial_path)
+            for revision in revisions:
+                visit(
+                    latest_parents, lambda parent: parent.id in legacy_root_ids,
+                    revision, [], 1, depth, frozenset({revision.id}),
+                )
             if len(items) > count:
                 warnings.add("Released assemblies without baselines use their latest stored BOM")
     grouped_items: dict[uuid.UUID, WhereUsedItemResponse] = {}
@@ -513,7 +515,22 @@ def where_used(
             item.occurrence_key,
         )
     )
-    return WhereUsedResponse(revision_id=revision_id, items=items, warnings=sorted(warnings))
+    return items, sorted(warnings)
+
+
+@router.get("/revisions/{revision_id}/where-used", response_model=WhereUsedResponse)
+def where_used(
+    revision_id: uuid.UUID,
+    db: Db,
+    principal: Actor,
+    depth: Annotated[int, Query(ge=1, le=20)] = 20,
+    scope: WhereUsedScope = "current",
+) -> WhereUsedResponse:
+    revision = db.get(Revision, revision_id)
+    if revision is None or not can_read_revision(db, revision, principal):
+        raise HTTPException(status_code=404, detail="Revision not found")
+    items, warnings = find_where_used(db, principal, [revision], depth, scope)
+    return WhereUsedResponse(revision_id=revision_id, items=items, warnings=warnings)
 
 
 def canonical_occurrence(

@@ -21,6 +21,7 @@ import {
   RevisionLifecycle,
   RevisionLifecyclePanel,
   type RevisionLifecycleAction,
+  type RevisionReleaseBlocker,
 } from './RevisionLifecycle';
 import type { ProcessingJob as StageJob } from './revisionProperties/types';
 import { StagesPanel } from './Stages';
@@ -758,6 +759,7 @@ function RevisionActionChoices({
         canEdit={canEdit}
         isAdmin={isAdmin}
         canRelease={!!availability?.can_release}
+        releaseBlocker={availability?.release_blocker}
         isCreator={!!availability?.is_creator}
         closeMenu={closeMenu}
         activeSection={activeSection}
@@ -770,6 +772,7 @@ type RevisionActionAvailability = {
   is_assigned_reviewer: boolean;
   can_review: boolean;
   can_release: boolean;
+  release_blocker: RevisionReleaseBlocker | null;
   can_generate: boolean;
   worker_configured: boolean;
 };
@@ -1176,6 +1179,7 @@ export function ItemWorkspace({
                     canEdit={canEdit}
                     isAdmin={isAdmin}
                     canRelease={!!actionAvailability.data?.can_release}
+                    releaseBlocker={actionAvailability.data?.release_blocker}
                     isCreator={!!actionAvailability.data?.is_creator}
                     onChanged={() => {
                       revision.retry();

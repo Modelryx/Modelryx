@@ -24,6 +24,9 @@ from modelryx.services.artifact_content import (
 )
 
 APPROVAL_EVIDENCE_KEY = "review_evidence"
+LATEST_REVIEW_ORDER = (
+    RevisionApprovalRequest.requested_at.desc(), RevisionApprovalRequest.id.desc()
+)
 
 
 def evidence_hash(evidence: dict) -> str:
@@ -153,9 +156,18 @@ def latest_review(db: Session, revision_id: uuid.UUID) -> RevisionApprovalReques
     return db.scalar(
         select(RevisionApprovalRequest)
         .where(RevisionApprovalRequest.revision_id == revision_id)
-        .order_by(RevisionApprovalRequest.requested_at.desc(), RevisionApprovalRequest.id.desc())
+        .order_by(*LATEST_REVIEW_ORDER)
         .limit(1)
     )
+
+
+def actor_is_eligible(approval: RevisionApprovalRequest, actor_id: uuid.UUID, role: str) -> bool:
+    policy = approval.policy_json or {}
+    roles = policy.get("eligible_roles", ["reviewer", "administrator"])
+    if role not in roles or actor_id == approval.requested_by:
+        return False
+    eligible_user_ids = policy.get("eligible_user_ids")
+    return eligible_user_ids is None or str(actor_id) in eligible_user_ids
 
 
 def review_evidence_matches(approval: RevisionApprovalRequest, evidence: dict) -> bool:

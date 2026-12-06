@@ -19,6 +19,9 @@ with assignees and due dates as needed.
 3. Complete the assigned tasks and release the change. All resulting revisions release in a
    single database transaction. A change in any submitted content or review evidence requires
    returning the order to draft and submitting it again.
+   The change page shows the first release blocker and can refresh it after a reviewer or task
+   assignee acts. A resulting revision in an active change links back to the change order from
+   its release actions.
 4. Record the implementation verification and close the change. The effective date and
    applicability record the intended implementation scope. Release itself is an explicit action.
 

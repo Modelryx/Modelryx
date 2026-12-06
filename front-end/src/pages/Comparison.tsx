@@ -27,6 +27,7 @@ type ImpactCandidate = {
   path: WhereUsedPathSegment[];
 };
 type WhereUsed = { revision_id: string; items: ImpactCandidate[]; warnings: string[] };
+type ImpactLookup = { title: string; results?: WhereUsed; error?: string };
 type ComparisonMode = 'from' | 'to' | 'overlay';
 
 const requestedDomains = [
@@ -276,7 +277,7 @@ function ComparisonWorkspace({ embedded }: { embedded: boolean }) {
   const [selectedSection, setSelectedSection] = useState('OVERVIEW');
   const [selectedBomChanges, setSelectedBomChanges] = useState<ComparisonChange[]>();
   const [explanation, setExplanation] = useState<ComparisonExplanation>();
-  const [impacts, setImpacts] = useState<ImpactCandidate[]>([]);
+  const [impacts, setImpacts] = useState<ImpactLookup[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const lastQuery = useRef({ fromItemId: queryFromItemId, from: queryFrom, to: queryTo });
@@ -407,6 +408,7 @@ function ComparisonWorkspace({ embedded }: { embedded: boolean }) {
     setExplanation(undefined);
     setSelectedBomChanges(undefined);
     setSelectedSection('OVERVIEW');
+    setImpacts([]);
     try {
       const result = await api<RevisionComparison>(
         `/items/${itemId}/revision-comparisons`,
@@ -429,13 +431,30 @@ function ComparisonWorkspace({ embedded }: { embedded: boolean }) {
           : `/items/${encodeURIComponent(itemId)}/compare?${params}`,
         { replace: true }
       );
-      api<WhereUsed>(`/items/${itemId}/revisions/${toId}/where-used`)
-        .then((response) => {
-          if (requestId === comparisonRequest.current) setImpacts(response.items);
+      const lookups = [
+        {
+          title: 'Released assemblies using the source revision',
+          path: `/items/${fromItemId || itemId}/revisions/${fromId}/where-used?scope=released`,
+        },
+        {
+          title: 'Current assemblies using the target revision',
+          path: `/items/${itemId}/revisions/${toId}/where-used?scope=current`,
+        },
+      ];
+      void Promise.all(
+        lookups.map(async ({ title, path }) => {
+          try {
+            return { title, results: await api<WhereUsed>(path) };
+          } catch (reason) {
+            return {
+              title,
+              error: reason instanceof Error ? reason.message : 'Where-used is unavailable',
+            };
+          }
         })
-        .catch(() => {
-          if (requestId === comparisonRequest.current) setImpacts([]);
-        });
+      ).then((responses) => {
+        if (requestId === comparisonRequest.current) setImpacts(responses);
+      });
     } catch (reason) {
       if (requestId === comparisonRequest.current)
         setError(reason instanceof Error ? reason.message : 'Unable to compare revisions');
@@ -693,7 +712,7 @@ function ComparisonOverview({
   comparison: RevisionComparison;
   changes: VisibleChange[];
   majorCount: number;
-  impacts: ImpactCandidate[];
+  impacts: ImpactLookup[];
   explanation?: ComparisonExplanation;
   requestExplanation: (level: ComparisonExplanation['level']) => Promise<void>;
 }) {
@@ -746,31 +765,41 @@ function ComparisonOverview({
         {impacts.length > 0 && (
           <div className="impact-hints">
             <h3>Potential downstream impact</h3>
-            <p>
-              These assemblies use the target revision directly or through nested subassemblies.
-              Compatibility impact is not proven.
-            </p>
-            <ul>
-              {impacts.map((impact) => (
-                <li
-                  key={
-                    impact.path.map((row) => row.occurrence_id).join('/') || impact.occurrence_id
-                  }
-                >
-                  <Link
-                    to={`/items/${impact.parent_item.id}/revisions/${impact.parent_revision.id}`}
-                  >
-                    {impact.parent_item.item_number} revision {impact.parent_revision.revision_code}
-                  </Link>{' '}
-                  — {impact.direct ? 'direct' : `indirect · ${impact.depth} levels`} · quantity{' '}
-                  {impact.total_quantity}
-                  <small>
-                    {impact.path.map((row) => row.occurrence_key).join(' › ') ||
-                      impact.occurrence_key}
-                  </small>
-                </li>
-              ))}
-            </ul>
+            {impacts.map(({ title, results, error }) => (
+              <section key={title}>
+                <h4>{title}</h4>
+                {error && <p role="status">{error}</p>}
+                {results?.items.length === 0 && <p>No assemblies found.</p>}
+                {results?.warnings.map((warning) => (
+                  <p key={warning}>{warning}</p>
+                ))}
+                {Boolean(results?.items.length) && (
+                  <ul>
+                    {results?.items.map((impact) => (
+                      <li
+                        key={
+                          impact.path.map((row) => row.occurrence_id).join('/') ||
+                          impact.occurrence_id
+                        }
+                      >
+                        <Link
+                          to={`/items/${impact.parent_item.id}/revisions/${impact.parent_revision.id}`}
+                        >
+                          {impact.parent_item.item_number} revision{' '}
+                          {impact.parent_revision.revision_code}
+                        </Link>{' '}
+                        — {impact.direct ? 'direct' : `indirect · ${impact.depth} levels`} ·
+                        quantity {impact.total_quantity}
+                        <small>
+                          {impact.path.map((row) => row.occurrence_key).join(' › ') ||
+                            impact.occurrence_key}
+                        </small>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            ))}
           </div>
         )}
         {explanation && (

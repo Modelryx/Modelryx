@@ -26,6 +26,14 @@ def revision_url(record):
     return f"/api/v1/items/{record['item_id']}/revisions/{record['revision_id']}"
 
 
+def search_approval(state, headers=AUTH, **filters):
+    response = client.post("/api/v1/search", headers=headers, json={
+        "filters": {"approval_state": state, **filters}, "include_facets": True,
+    })
+    assert response.status_code == 200, response.text
+    return {row["revision_id"] for row in response.json()["results"]}
+
+
 def review(record, decision="APPROVED"):
     submitted = submit(record)
     assert submitted.status_code == 201, submitted.text
@@ -79,6 +87,19 @@ def test_latest_rejection_blocks_release(monkeypatch):
     response = client.post(revision_url(item) + "/release", headers=AUTH)
     assert response.status_code == 409
     assert client.get(revision_url(item), headers=AUTH).json()["approval_status"] == "REJECTED"
+    assert item["revision_id"] not in search_approval("APPROVED")
+    assert item["revision_id"] in search_approval("REJECTED")
+
+
+def test_my_approval_search_uses_the_pending_review_policy():
+    item = ready_item()
+    assert submit(item).status_code == 201
+    reader = role_auth("reader")
+    reviewer = role_auth("reviewer")
+    assert item["revision_id"] not in search_approval(
+        "PENDING", reader, approval_assigned_to_me=True
+    )
+    assert item["revision_id"] in search_approval("PENDING", reviewer, approval_assigned_to_me=True)
 
 
 def test_regeneration_invalidates_review_and_release_freezes_the_outputs(monkeypatch):
@@ -96,6 +117,8 @@ def test_regeneration_invalidates_review_and_release_freezes_the_outputs(monkeyp
 
     version = revision_url(item)
     assert client.get(version, headers=AUTH).json()["approval_status"] == "STALE"
+    assert item["revision_id"] not in search_approval("APPROVED")
+    assert item["revision_id"] in search_approval("STALE")
     assert client.post(version + "/release", headers=AUTH).status_code == 409
     final = review(item)
     release = client.post(version + "/release", headers=AUTH)
@@ -177,6 +200,56 @@ def test_released_bom_preserves_the_nested_content_snapshot(monkeypatch):
             released.json()["items"]] == [(str(root_id), 1)]
 
 
+def test_search_and_assistant_use_the_released_relationship_graph(monkeypatch):
+    monkeypatch.setattr(get_settings(), "require_release_approval", False)
+    monkeypatch.setattr(get_settings(), "ai_tool_calling_enabled", False)
+    root, subassembly, leaf, replacement = [ready_item() for _ in range(4)]
+    root_id, sub_id, leaf_id, replacement_id = (
+        uuid.UUID(row["revision_id"]) for row in (root, subassembly, leaf, replacement)
+    )
+    with SessionLocal() as db:
+        root_rev, sub = (db.get(Revision, value) for value in (root_id, sub_id))
+        for revision in (root_rev, sub):
+            db.get(Item, revision.part_id).part_type = "ASSEMBLY"
+        add_bom(db, root_rev, sub_id, 1, 1, latest_content_snapshot_id(db, root_id))
+        add_bom(db, sub, leaf_id, 1, 1, latest_content_snapshot_id(db, sub_id))
+        db.commit()
+    assert client.post(revision_url(root) + "/release", headers=AUTH).status_code == 200
+    ready_copy(root)
+    with SessionLocal() as db:
+        sub = db.get(Revision, sub_id)
+        version = RevisionContentSnapshot(
+            revision_id=sub_id, sequence=2, commit_id=uuid.uuid4(), created_by=sub.created_by,
+        )
+        db.add(version)
+        db.flush()
+        add_bom(db, sub, replacement_id, 2, 1, version.id)
+        db.commit()
+
+    relationship = {"type": "where_used", "depth": "recursive", "target_item_id": leaf["item_id"]}
+    for filters, scope in (({"lifecycle": "RELEASED"}, None), ({}, "released")):
+        search = client.post("/api/v1/search", headers=AUTH, json={
+            "entity_type": "assembly", "filters": filters,
+            "relationships": [{**relationship, "scope": scope}],
+        })
+        assert search.status_code == 200, search.text
+        assert [row["revision_id"] for row in search.json()["results"]] == [str(root_id)]
+    relationship["target_item_id"] = replacement["item_id"]
+    none = client.post("/api/v1/search", headers=AUTH, json={
+        "relationships": [{**relationship, "scope": "released"}],
+    })
+    assert none.status_code == 200 and none.json()["results"] == []
+
+    result = client.post("/api/v1/ai/assistant/messages", headers=AUTH, json={
+        "message": "Where is this used in released assemblies?",
+        "context": {"item": {"item_id": leaf["item_id"], "revision_id": str(leaf_id)}},
+    })
+    assert result.status_code == 201, result.text
+    assert result.json()["intent"] == "WHERE_USED"
+    assert "1 released assembly" in result.json()["answer"]
+    assert [row["revision_id"] for row in result.json()["references"]] == [str(root_id)]
+
+
 def test_conflicting_baselines_block_release_in_either_occurrence_order(monkeypatch):
     monkeypatch.setattr(get_settings(), "require_release_approval", False)
     child, parent, root_a, root_b = [ready_item() for _ in range(4)]
@@ -232,22 +305,28 @@ def test_change_requires_tasks_and_all_approvals_and_releases_atomically():
     submitted = client.post(url + "/submit", headers=AUTH)
     assert submitted.status_code == 200, submitted.text
     assert all(row["after_snapshot_id"] for row in submitted.json()["revisions"])
+    assert "independent approval" in submitted.json()["release_blocker"]
+    availability = client.get(revision_url(records[0]) + "/action-availability", headers=AUTH)
+    assert availability.json()["release_blocker"]["change_id"] == change["id"]
     assert client.post(revision_url(records[0]) + "/release", headers=AUTH).status_code == 409
     assert client.post(url + "/release", headers=AUTH).status_code == 409
     assert decide_package(url, submitted.json(), headers=AUTH).status_code == 403
     package = decide_package(url, submitted.json())
     assert package.status_code == 200, package.text
     assert package.json()["package_review"]["status"] == "APPROVED"
+    assert "implementation tasks" in package.json()["release_blocker"]
     assert client.post(url + "/release", headers=AUTH).status_code == 409
     task = change["tasks"][0]
     completed = client.post(url + f"/tasks/{task['id']}/complete", headers=AUTH)
     assert completed.status_code == 200, completed.text
+    assert "requires approval" in completed.json()["release_blocker"]
     review(records[0])
     denied = client.post(url + "/release", headers=AUTH)
     assert denied.status_code == 409, denied.text
     for row in records:
         assert client.get(revision_url(row), headers=AUTH).json()["lifecycle_state"] == "WORKING"
     review(records[1])
+    assert client.get(url, headers=AUTH).json()["release_blocker"] is None
     released = client.post(url + "/release", headers=AUTH)
     assert released.status_code == 200, released.text
     assert released.json()["status"] == "RELEASED"
@@ -310,6 +389,7 @@ def test_submitted_change_defaults_to_the_release_and_requires_the_same_evidence
         db.get(Revision, after_id).derived_metadata_json = {"new_extraction": True}
         db.commit()
     review(after)
+    assert "evidence changed" in client.get(url, headers=AUTH).json()["release_blocker"].lower()
     release = client.post(url + "/release", headers=AUTH)
     assert release.status_code == 409
     assert "Review evidence changed" in release.json()["detail"]

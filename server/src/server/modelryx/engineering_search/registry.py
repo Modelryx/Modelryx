@@ -70,7 +70,9 @@ SEARCH_CAPABILITIES = {
         "owner": {"type": "text", "operators": ["eq"]},
         "created": {"type": "date", "operators": ["after", "before", "range"]},
         "modified": {"type": "date", "operators": ["after", "before", "range"]},
-        "approval_state": {"type": "enum", "values": ["PENDING", "APPROVED", "REJECTED"]},
+        "approval_state": {
+            "type": "enum", "values": ["PENDING", "APPROVED", "REJECTED", "STALE", "WITHDRAWN"],
+        },
         "approval_assigned_to_me": {"type": "boolean"},
         "approval_due_before": {"type": "date"},
         "checkout_owner": {"type": "text", "operators": ["eq"]},
@@ -119,6 +121,7 @@ SEARCH_CAPABILITIES = {
         "types": ["contains", "where_used", "parent_assembly"],
         "target": "item",
         "depth": ["direct", "recursive"],
+        "scope": ["current", "released"],
         "maximum_depth": 20,
     },
     "ranking": {

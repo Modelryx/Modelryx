@@ -48,8 +48,17 @@ from modelryx.models.schemas import (
     RevisionCopyCreate,
     RevisionCreate,
 )
-from modelryx.services.release_evidence import effective_review_status, latest_review
-from modelryx.services.revision_release import release_revision
+from modelryx.services.release_evidence import (
+    actor_is_eligible,
+    effective_review_status,
+    latest_review,
+)
+from modelryx.services.revision_release import (
+    ChangeOrderRequired,
+    can_release_revision,
+    check_revision_release,
+    release_revision,
+)
 from modelryx.services.storage import LocalStorageProvider
 
 router = APIRouter(prefix="/api/v1", tags=["items"])
@@ -928,11 +937,7 @@ def read_release_baseline(item_id: uuid.UUID, revision_id: uuid.UUID, db: Db, pr
     }
 
 
-@router.get("/items/{item_id}/revisions/{revision_id}/action-availability")
-def revision_action_availability(
-    item_id: uuid.UUID, revision_id: uuid.UUID, db: Db, principal: Actor
-) -> dict:
-    from modelryx.api.revision_approvals import actor_is_eligible
+def revision_worker_capabilities(db: Session, revision: Revision) -> tuple[bool, bool]:
     from modelryx.services.artifact_content import current_artifact_files
     from modelryx.services.external_workers import (
         AmbiguousWorkerError,
@@ -940,18 +945,6 @@ def revision_action_availability(
         supports_model_state,
     )
 
-    revision = readable_item_revision(db, item_id, revision_id, principal)
-    actor = user_for_principal(db, principal)
-    snapshot = db.scalar(select(RevisionContentSnapshot).where(
-        RevisionContentSnapshot.revision_id == revision.id
-    ).order_by(RevisionContentSnapshot.sequence.desc()))
-    approvals = list(db.scalars(select(RevisionApprovalRequest).where(
-        RevisionApprovalRequest.revision_id == revision.id,
-        RevisionApprovalRequest.snapshot_id == (snapshot.id if snapshot else None),
-    )))
-    assigned = any(actor_is_eligible(approval, actor.id, principal.role) for approval in approvals)
-    can_review = any(approval.status == "PENDING" and actor_is_eligible(
-        approval, actor.id, principal.role) for approval in approvals)
     source_files = current_artifact_files(
         db,
         revision.id,
@@ -975,11 +968,45 @@ def revision_action_availability(
                     break
     except AmbiguousWorkerError:
         worker_configured = False
+    return worker_configured, model_state_selection
+
+
+@router.get("/items/{item_id}/revisions/{revision_id}/action-availability")
+def revision_action_availability(
+    item_id: uuid.UUID, revision_id: uuid.UUID, db: Db, principal: Actor, settings: Config
+) -> dict:
+    revision = readable_item_revision(db, item_id, revision_id, principal)
+    actor = user_for_principal(db, principal)
+    snapshot = db.scalar(select(RevisionContentSnapshot).where(
+        RevisionContentSnapshot.revision_id == revision.id
+    ).order_by(RevisionContentSnapshot.sequence.desc()))
+    approvals = list(db.scalars(select(RevisionApprovalRequest).where(
+        RevisionApprovalRequest.revision_id == revision.id,
+        RevisionApprovalRequest.snapshot_id == (snapshot.id if snapshot else None),
+    )))
+    assigned = any(actor_is_eligible(approval, actor.id, principal.role) for approval in approvals)
+    can_review = any(approval.status == "PENDING" and actor_is_eligible(
+        approval, actor.id, principal.role) for approval in approvals)
+    worker_configured, model_state_selection = revision_worker_capabilities(db, revision)
+    can_release = can_release_revision(revision, principal, actor.id)
+    release_blocker = None
+    if can_release and revision.lifecycle_state == "WORKING":
+        try:
+            check_revision_release(
+                db, db.get(Item, item_id), revision,
+                require_approval=settings.require_release_approval,
+            )
+        except HTTPException as exc:
+            release_blocker = {
+                "message": exc.detail,
+                "change_id": exc.change_id if isinstance(exc, ChangeOrderRequired) else None,
+            }
     return {
         "is_creator": revision.created_by == actor.id,
         "is_assigned_reviewer": assigned,
         "can_review": can_review,
-        "can_release": revision.created_by == actor.id or principal.has_role("reviewer"),
+        "can_release": can_release,
+        "release_blocker": release_blocker,
         "can_generate": revision.lifecycle_state == "WORKING"
         and principal.has_role("designer", "administrator"),
         "worker_configured": worker_configured,

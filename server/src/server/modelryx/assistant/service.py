@@ -210,7 +210,7 @@ class AssistantToolGateway:
             result = self._bom(item, revision)
         elif intent == "WHERE_USED":
             tool_name = "get_where_used"
-            result = self._where_used(item, revision)
+            result = self._where_used(item, revision, self._where_used_scope(context, message))
         elif intent == "SELECTED_COMPONENT":
             tool_name = "get_selected_component"
             result = self._selected_component(item, revision, context)
@@ -234,7 +234,9 @@ class AssistantToolGateway:
             result = self._viewer_modified_components(item, revision)
         elif intent == "SELECTED_WHERE_USED":
             tool_name = "get_selected_component_where_used"
-            result = self._selected_where_used(item, revision, context)
+            result = self._selected_where_used(
+                item, revision, context, self._where_used_scope(context, message)
+            )
         else:
             tool_name = "get_item"
             result = self._item_summary(item, revision)
@@ -571,8 +573,18 @@ class AssistantToolGateway:
             },
         )
 
-    def _where_used(self, item: Item, revision: Revision) -> ToolResult:
-        result = where_used(revision.id, self.db, self.principal)
+    @staticmethod
+    def _where_used_scope(
+        context: AssistantContext, message: str,
+    ) -> Literal["current", "released"]:
+        if context.where_used_scope:
+            return context.where_used_scope
+        return "released" if re.search(r"\b(released|production)\b", message, re.I) else "current"
+
+    def _where_used(
+        self, item: Item, revision: Revision, scope: Literal["current", "released"]
+    ) -> ToolResult:
+        result = where_used(revision.id, self.db, self.principal, scope=scope)
         lines = [
             f"- {row.parent_part.part_number} — {row.parent_part.name}, "
             f"revision {row.parent_revision.revision_code}"
@@ -580,8 +592,9 @@ class AssistantToolGateway:
         ]
         answer = (
             f"Revision {revision.revision_code} of {item.part_number} is used in "
-            f"{len(result.items)} assembly occurrence(s)."
+            f"{len(result.items)} {scope} assembly revision(s)."
             + ("\n" + "\n".join(lines) if lines else "")
+            + ("\n" + "\n".join(result.warnings) if result.warnings else "")
         )
         references = [
             AssistantReference(
@@ -604,6 +617,8 @@ class AssistantToolGateway:
             {
                 "revision_id": str(revision.id),
                 "where_used_count": len(result.items),
+                "scope": scope,
+                "warnings": result.warnings,
                 "assembly_revision_ids": [str(row.parent_revision.id) for row in result.items],
             },
         )
@@ -830,7 +845,8 @@ class AssistantToolGateway:
         )
 
     def _selected_where_used(
-        self, item: Item, revision: Revision, context: AssistantContext
+        self, item: Item, revision: Revision, context: AssistantContext,
+        scope: Literal["current", "released"],
     ) -> ToolResult:
         if item.part_type != "ASSEMBLY":
             raise HTTPException(status_code=409, detail="Current item is not an assembly")
@@ -850,7 +866,7 @@ class AssistantToolGateway:
                 status_code=404,
                 detail="Selected occurrence is not in the current readable assembly",
             )
-        result = self._where_used(selected.child_part, selected.child_revision)
+        result = self._where_used(selected.child_part, selected.child_revision, scope)
         result.summary["selected_occurrence_id"] = str(selected.id)
         return result
 

@@ -15,6 +15,7 @@ type Approval = {
 };
 type Group = { id: string; name: string; eligible_member_count: number };
 type Snapshot = { id: string; sequence: number };
+export type RevisionReleaseBlocker = { message: string; change_id: string | null };
 export type RevisionLifecycleAction = 'approval' | 'emergency' | 'release' | 'withdraw';
 
 const actionLabel: Record<RevisionLifecycleAction, string> = {
@@ -30,6 +31,7 @@ type LifecycleProps = {
   canEdit: boolean;
   isAdmin: boolean;
   canRelease: boolean;
+  releaseBlocker?: RevisionReleaseBlocker | null;
   isCreator: boolean;
 };
 const revisionPath = (itemId: string, revisionId: string) =>
@@ -40,6 +42,7 @@ export function RevisionLifecycle({
   revision,
   canEdit,
   canRelease,
+  releaseBlocker,
   isCreator,
   closeMenu,
   activeSection,
@@ -79,7 +82,22 @@ export function RevisionLifecycle({
           'approval',
           canEdit && !unavailable && !pending && !approved && !groups.loading && !groups.error
         )}
-      {canRelease && choice('release', !unavailable)}
+      {canRelease && choice('release', !unavailable && !releaseBlocker)}
+      {releaseBlocker && (
+        <div className="revision-action-status">
+          {releaseBlocker.change_id ? (
+            <Link
+              role="menuitem"
+              to={`/engineering-changes/${encodeURIComponent(releaseBlocker.change_id)}`}
+              onClick={closeMenu}
+            >
+              Open change order to release
+            </Link>
+          ) : (
+            <span>{releaseBlocker.message}</span>
+          )}
+        </div>
+      )}
       {pending?.can_withdraw && choice('withdraw', true)}
       <div className="revision-action-status">
         {approvals.loading ? (
@@ -129,6 +147,7 @@ export function RevisionLifecyclePanel({
   canEdit,
   isAdmin,
   canRelease,
+  releaseBlocker,
   isCreator,
   action,
   onChanged,
@@ -160,7 +179,7 @@ export function RevisionLifecyclePanel({
         ? canEdit && isAdmin && eligible && !pending && revision.approval_status !== 'APPROVED'
         : action === 'approval'
           ? isCreator && canEdit && eligible && !pending && revision.approval_status !== 'APPROVED'
-          : canRelease && eligible;
+          : canRelease && eligible && !releaseBlocker;
   const ready =
     !approvals.loading &&
     !approvals.error &&
@@ -314,8 +333,20 @@ export function RevisionLifecyclePanel({
           )}
           {ready && !permitted && (
             <p className="lifecycle-action-unavailable" role="status">
-              This action is not available for the current revision state, review status, or your
-              permissions.
+              {action === 'release' && releaseBlocker ? (
+                <>
+                  {releaseBlocker.message}.{' '}
+                  {releaseBlocker.change_id && (
+                    <Link
+                      to={`/engineering-changes/${encodeURIComponent(releaseBlocker.change_id)}`}
+                    >
+                      Open change order
+                    </Link>
+                  )}
+                </>
+              ) : (
+                'This action is unavailable for the current revision state, review status, or your permissions.'
+              )}
             </p>
           )}
           {error && (

@@ -113,6 +113,10 @@ case that must be preserved permanently.
 - Identifiers, text, classification, material, geometry, mass, CAD system, revision, lifecycle,
   ownership, and date filters.
 - Similarity and BOM/where-used relationship intents already exposed by the capability registry.
+- Relationship filters accept `scope: "released"` to query pinned production BOMs. A `RELEASED`
+  lifecycle filter also selects production revisions and uses released relationships by default.
+- Approval filters use the latest effective review for each matching revision. Pending assignments
+  use the reviewer policy saved with the request and exclude decisions already recorded by the caller.
 - Follow-up queries that modify a previous validated request.
 - LLM interpretation, schema validation, deterministic fallback, and conflict resolution.
 - Search execution, ranking, pagination, and stable ordering.

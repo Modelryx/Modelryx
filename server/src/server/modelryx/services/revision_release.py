@@ -32,29 +32,28 @@ from modelryx.services.release_evidence import (
 )
 
 
-def release_revision(
+class ChangeOrderRequired(HTTPException):
+    def __init__(self, change_id: uuid.UUID):
+        super().__init__(status_code=409, detail="Release this revision through its change order")
+        self.change_id = change_id
+
+
+def can_release_revision(revision: Revision, principal: Principal, actor_id: uuid.UUID) -> bool:
+    return principal.role in {"engineer", "reviewer", "administrator"} and (
+        revision.created_by == actor_id or principal.has_role("reviewer")
+    )
+
+
+def check_revision_release(
     db: Session,
-    item_id: uuid.UUID,
-    revision_id: uuid.UUID,
-    principal: Principal,
-    actor_id: uuid.UUID,
-    request_id: str,
+    item: Item,
+    revision: Revision,
     *,
     require_approval: bool,
     expected_snapshot_id: uuid.UUID | None = None,
     expected_evidence_hash: str | None = None,
     change_id: uuid.UUID | None = None,
-) -> Revision:
-    revision = db.get(Revision, revision_id, with_for_update=True)
-    item = db.get(Item, item_id, with_for_update=True)
-    if item is None or revision is None or revision.part_id != item_id:
-        raise HTTPException(status_code=404, detail="Item revision not found")
-    if revision.created_by != actor_id and not principal.has_role("reviewer"):
-        raise HTTPException(
-            status_code=403, detail="Only the revision creator or a reviewer can release it"
-        )
-    if revision.lifecycle_state == "RELEASED" and change_id is None:
-        return revision
+) -> tuple[RevisionContentSnapshot, dict, uuid.UUID | None]:
     if revision.lifecycle_state != "WORKING":
         raise HTTPException(status_code=409, detail="Only a working revision can be released")
     if item.current_revision_id != revision.id:
@@ -75,10 +74,9 @@ def release_revision(
             )
         )
     )
-    if open_change_ids - {change_id}:
-        raise HTTPException(
-            status_code=409, detail="Release this revision through its change order"
-        )
+    other_changes = open_change_ids - {change_id}
+    if other_changes:
+        raise ChangeOrderRequired(min(other_changes))
     now = datetime.now(UTC)
     active_checkout = db.scalar(
         select(Checkout.id).where(Checkout.revision_id == revision.id, Checkout.expires_at > now)
@@ -151,6 +149,37 @@ def release_revision(
     )
     if invalid_authoritative is not None:
         raise HTTPException(status_code=409, detail="All authoritative files must be verified")
+    return snapshot, evidence, current_approval.id if approved else None
+
+
+def release_revision(
+    db: Session,
+    item_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    principal: Principal,
+    actor_id: uuid.UUID,
+    request_id: str,
+    *,
+    require_approval: bool,
+    expected_snapshot_id: uuid.UUID | None = None,
+    expected_evidence_hash: str | None = None,
+    change_id: uuid.UUID | None = None,
+) -> Revision:
+    revision = db.get(Revision, revision_id, with_for_update=True)
+    item = db.get(Item, item_id, with_for_update=True)
+    if item is None or revision is None or revision.part_id != item_id:
+        raise HTTPException(status_code=404, detail="Item revision not found")
+    if not can_release_revision(revision, principal, actor_id):
+        raise HTTPException(
+            status_code=403, detail="Only the revision creator or a reviewer can release it"
+        )
+    if revision.lifecycle_state == "RELEASED" and change_id is None:
+        return revision
+    snapshot, evidence, approval_id = check_revision_release(
+        db, item, revision, require_approval=require_approval,
+        expected_snapshot_id=expected_snapshot_id, expected_evidence_hash=expected_evidence_hash,
+        change_id=change_id,
+    )
     for previous in db.scalars(
         select(Revision).where(
             Revision.part_id == item.id,
@@ -161,8 +190,7 @@ def release_revision(
         previous.lifecycle_state = "SUPERSEDED"
     revision.lifecycle_state = "RELEASED"
     revision.released_by = actor_id
-    revision.released_at = now
-    approval_id = current_approval.id if approved else None
+    revision.released_at = datetime.now(UTC)
     db.add(
         RevisionRelease(
             revision_id=revision.id,

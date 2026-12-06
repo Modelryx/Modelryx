@@ -130,7 +130,7 @@ class SearchFilters(StrictModel):
     owner: str | None = Field(default=None, max_length=255)
     created: DatePredicate | None = None
     modified: DatePredicate | None = None
-    approval_state: Literal["PENDING", "APPROVED", "REJECTED"] | None = None
+    approval_state: Literal["PENDING", "APPROVED", "REJECTED", "STALE", "WITHDRAWN"] | None = None
     approval_assigned_to_me: bool | None = None
     approval_due_before: datetime | None = None
     checkout_owner: str | None = Field(default=None, max_length=255)
@@ -173,6 +173,7 @@ class RelationshipSearch(StrictModel):
     target_item_id: uuid.UUID
     depth: Literal["direct", "recursive"] = "direct"
     max_depth: int = Field(default=10, ge=1, le=20)
+    scope: Literal["current", "released"] | None = None
 
 
 class SearchRequest(StrictModel):
