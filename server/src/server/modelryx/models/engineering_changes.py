@@ -64,12 +64,38 @@ class EngineeringChangeRevision(Base):
     comparison_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("revision_comparisons.id"))
     after_evidence_hash: Mapped[str | None] = mapped_column(String(64))
     impact: Mapped[str] = mapped_column(Text)
+    baseline_override_reason: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (
         UniqueConstraint("change_id", "item_id", name="uq_engineering_change_revisions_item"),
         CheckConstraint(
             "before_revision_id IS NULL OR before_revision_id <> after_revision_id",
             name="ck_engineering_change_revisions_distinct",
+        ),
+    )
+
+
+class EngineeringChangeSubmission(Base):
+    __tablename__ = "engineering_change_submissions"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    change_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("engineering_changes.id"))
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    submitted_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    package_json: Mapped[dict] = mapped_column(JSONB)
+    decision: Mapped[str | None] = mapped_column(String(16))
+    decision_note: Mapped[str | None] = mapped_column(Text)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+
+    __table_args__ = (
+        UniqueConstraint("change_id", "submitted_at", name="uq_engineering_change_submitted_at"),
+        CheckConstraint(
+            "(decision IS NULL AND decided_by IS NULL AND decided_at IS NULL "
+            "AND decision_note IS NULL) "
+            "OR (decision IS NOT NULL AND decision IN ('APPROVED', 'REJECTED') "
+            "AND decided_by IS NOT NULL AND decided_at IS NOT NULL AND decision_note IS NOT NULL)",
+            name="ck_engineering_change_package_decision",
         ),
     )
 

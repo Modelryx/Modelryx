@@ -1,4 +1,7 @@
 import uuid
+from collections import defaultdict
+from collections.abc import Callable
+from functools import cache
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -44,6 +47,8 @@ IDENTITY_TRANSFORM = [
     0.0, 0.0, 0.0, 1.0,
 ]
 MAX_WHERE_USED_PATHS = 1000
+WhereUsedScope = Literal["current", "released"]
+ParentLine = tuple[BomLine, Revision, Part]
 
 
 def can_read_revision(db: Session, revision: Revision, principal: Principal) -> bool:
@@ -316,15 +321,15 @@ def read_native_bom(
 
 
 def _direct_parent_lines(
-    db: Session, child_revision_id: uuid.UUID, principal: Principal
-) -> list[tuple[BomLine, BomViewRevision, Revision, Part]]:
+    db: Session, child_revision_id: uuid.UUID, principal: Principal, *, current_only: bool
+) -> list[ParentLine]:
     rows = db.execute(
         select(BomLine, BomViewRevision)
         .join(BomViewRevision, BomViewRevision.id == BomLine.bom_view_revision_id)
         .where(BomLine.child_revision_id == child_revision_id)
         .order_by(BomLine.occurrence_key, BomLine.id)
     ).all()
-    result: list[tuple[BomLine, BomViewRevision, Revision, Part]] = []
+    result: list[ParentLine] = []
     for line, bom in rows:
         latest = latest_bom(db, bom.revision_id)
         if latest is None or latest.id != bom.id:
@@ -334,12 +339,33 @@ def _direct_parent_lines(
         if (
             parent_revision is None
             or parent_part is None
-            or parent_part.current_revision_id != parent_revision.id
+            or (current_only and parent_part.current_revision_id != parent_revision.id)
             or not can_read_revision(db, parent_revision, principal)
         ):
             continue
-        result.append((line, bom, parent_revision, parent_part))
+        result.append((line, parent_revision, parent_part))
     return result
+
+
+def _released_parent_lines(
+    db: Session, baseline: RevisionRelease, principal: Principal
+) -> dict[uuid.UUID, list[ParentLine]]:
+    view_ids = [
+        uuid.UUID(node["bom_view_id"])
+        for node in baseline.evidence_json["revisions"].values()
+        if node["bom_view_id"] is not None
+    ]
+    parents: dict[uuid.UUID, list[ParentLine]] = defaultdict(list)
+    for line, revision, part in db.execute(
+        select(BomLine, Revision, Part)
+        .join(Revision, Revision.id == BomLine.parent_revision_id)
+        .join(Part, Part.id == Revision.part_id)
+        .where(BomLine.bom_view_revision_id.in_(view_ids))
+        .order_by(BomLine.occurrence_key, BomLine.id)
+    ):
+        if can_read_revision(db, revision, principal):
+            parents[line.child_revision_id].append((line, revision, part))
+    return parents
 
 
 @router.get("/revisions/{revision_id}/where-used", response_model=WhereUsedResponse)
@@ -348,6 +374,7 @@ def where_used(
     db: Db,
     principal: Actor,
     depth: Annotated[int, Query(ge=1, le=20)] = 20,
+    scope: WhereUsedScope = "current",
 ) -> WhereUsedResponse:
     revision = db.get(Revision, revision_id)
     if revision is None or not can_read_revision(db, revision, principal):
@@ -356,6 +383,8 @@ def where_used(
     warnings: set[str] = set()
 
     def visit(
+        parents: Callable[[uuid.UUID], list[ParentLine]],
+        include: Callable[[Revision], bool],
         child_revision: Revision,
         path: list[WhereUsedPathSegmentResponse],
         total_quantity: int,
@@ -368,12 +397,10 @@ def where_used(
             )
             return
         if remaining_depth == 0:
-            if _direct_parent_lines(db, child_revision.id, principal):
+            if parents(child_revision.id):
                 warnings.add(f"Where-used traversal stopped at the requested depth of {depth}")
             return
-        for line, _, parent_revision, parent_part in _direct_parent_lines(
-            db, child_revision.id, principal
-        ):
+        for line, parent_revision, parent_part in parents(child_revision.id):
             if len(items) >= MAX_WHERE_USED_PATHS:
                 warnings.add(
                     f"Where-used traversal was limited to {MAX_WHERE_USED_PATHS} assembly paths"
@@ -393,20 +420,23 @@ def where_used(
             )
             next_path = [segment, *path]
             next_quantity = total_quantity * line.quantity
-            items.append(
-                WhereUsedItemResponse(
-                    occurrence_id=line.id,
-                    occurrence_key="/".join(row.occurrence_key for row in next_path),
-                    parent_part=PartResponse.model_validate(parent_part),
-                    parent_revision=RevisionResponse.model_validate(parent_revision),
-                    direct=len(next_path) == 1,
-                    depth=len(next_path),
-                    total_quantity=next_quantity,
-                    path=next_path,
-                    paths=[next_path],
+            if include(parent_revision):
+                items.append(
+                    WhereUsedItemResponse(
+                        occurrence_id=line.id,
+                        occurrence_key="/".join(row.occurrence_key for row in next_path),
+                        parent_part=PartResponse.model_validate(parent_part),
+                        parent_revision=RevisionResponse.model_validate(parent_revision),
+                        direct=len(next_path) == 1,
+                        depth=len(next_path),
+                        total_quantity=next_quantity,
+                        path=next_path,
+                        paths=[next_path],
+                    )
                 )
-            )
             visit(
+                parents,
+                include,
                 parent_revision,
                 next_path,
                 next_quantity,
@@ -414,7 +444,50 @@ def where_used(
                 ancestors | {parent_revision.id},
             )
 
-    visit(revision, [], 1, depth, frozenset({revision.id}))
+    initial_path = (revision, [], 1, depth, frozenset({revision.id}))
+
+    @cache
+    def latest_parents(child_id: uuid.UUID) -> list[ParentLine]:
+        return _direct_parent_lines(db, child_id, principal, current_only=scope == "current")
+
+    if scope == "current":
+        visit(latest_parents, lambda _: True, *initial_path)
+    else:
+        for baseline in db.scalars(
+            select(RevisionRelease)
+            .join(Revision, Revision.id == RevisionRelease.revision_id)
+            .where(
+                Revision.lifecycle_state == "RELEASED",
+                RevisionRelease.revision_id != revision_id,
+                RevisionRelease.evidence_json["revisions"].has_key(str(revision_id)),
+            )
+            .order_by(RevisionRelease.revision_id)
+        ):
+            root_id = baseline.revision_id
+            parents = _released_parent_lines(db, baseline, principal)
+            visit(
+                lambda child, parents=parents: parents.get(child, []),
+                lambda parent, root_id=root_id: parent.id == root_id,
+                *initial_path,
+            )
+            if len(items) >= MAX_WHERE_USED_PATHS:
+                break
+
+        legacy_root_ids = set(db.scalars(
+            select(Revision.id)
+            .join(Part, Part.id == Revision.part_id)
+            .outerjoin(RevisionRelease, RevisionRelease.revision_id == Revision.id)
+            .where(
+                Part.part_type == "ASSEMBLY",
+                Revision.lifecycle_state == "RELEASED",
+                RevisionRelease.revision_id.is_(None),
+            )
+        ))
+        if legacy_root_ids and len(items) < MAX_WHERE_USED_PATHS:
+            count = len(items)
+            visit(latest_parents, lambda parent: parent.id in legacy_root_ids, *initial_path)
+            if len(items) > count:
+                warnings.add("Released assemblies without baselines use their latest stored BOM")
     grouped_items: dict[uuid.UUID, WhereUsedItemResponse] = {}
     for item in items:
         key = item.parent_revision.id
@@ -498,11 +571,12 @@ def item_where_used(
     db: Db,
     principal: Actor,
     depth: Annotated[int, Query(ge=1, le=20)] = 20,
+    scope: WhereUsedScope = "current",
 ) -> ItemWhereUsedResponse:
     revision = db.get(Revision, revision_id)
     if revision is None or revision.part_id != item_id:
         raise HTTPException(status_code=404, detail="Item revision not found")
-    legacy = where_used(revision_id, db, principal, depth)
+    legacy = where_used(revision_id, db, principal, depth, scope)
     return ItemWhereUsedResponse(
         revision_id=revision_id,
         items=[

@@ -32,6 +32,7 @@ from modelryx.models.duplicates import DuplicateCandidate, DuplicateCheck, Dupli
 from modelryx.models.engineering_changes import (
     EngineeringChange,
     EngineeringChangeRevision,
+    EngineeringChangeSubmission,
     RevisionRelease,
 )
 from modelryx.models.identity import User, UserRole
@@ -71,6 +72,7 @@ __all__ = [
     "RevisionApprovalDecision",
     "EngineeringChange",
     "EngineeringChangeRevision",
+    "EngineeringChangeSubmission",
     "RevisionRelease",
     "AuditLog",
     "Item",

@@ -8,8 +8,12 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from modelryx.core.db import Base, engine
 from modelryx.initialize_database import initialize_database, schema_fingerprint
-from modelryx.models import DatabaseSchema, Item, ItemNumberTemplate, User
-from modelryx.upgrade_change_management import CHANGE_MANAGEMENT_TABLES, upgrade_change_management
+from modelryx.models import DatabaseSchema, EngineeringChange, Item, ItemNumberTemplate, User
+from modelryx.upgrade_change_management import (
+    CHANGE_MANAGEMENT_TABLES,
+    INITIAL_CHANGE_SCHEMA,
+    upgrade_change_management,
+)
 from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 
@@ -84,6 +88,37 @@ def test_reinitialization_preserves_configuration_and_counters(empty_database):
         row = connection.execute(select(ItemNumberTemplate.__table__)).mappings().one()
         assert row["part_next_value"] == 42
         assert row["is_enabled"] is False
+
+
+def test_existing_change_orders_survive_the_package_review_upgrade(empty_database):
+    initialize_database(empty_database)
+    with empty_database.begin() as connection:
+        user_id = connection.scalar(User.__table__.insert().values(
+            external_subject="change-upgrade", display_name="Reviewer", role="reviewer",
+        ).returning(User.id))
+        change_id = connection.scalar(EngineeringChange.__table__.insert().values(
+            number="ECO-UPGRADE", title="Existing change", reason="Test the additive upgrade",
+            owner_id=user_id, created_by=user_id, status="IN_REVIEW", priority="NORMAL",
+        ).returning(EngineeringChange.id))
+        connection.execute(text("DROP TABLE engineering_change_submissions"))
+        connection.execute(text("ALTER TABLE engineering_change_revisions "
+                                "DROP COLUMN baseline_override_reason"))
+        connection.execute(DatabaseSchema.__table__.update().values(
+            fingerprint=INITIAL_CHANGE_SCHEMA,
+        ))
+    assert upgrade_change_management(empty_database) is True
+    assert upgrade_change_management(empty_database) is False
+    assert initialize_database(empty_database) is False
+    with empty_database.connect() as connection:
+        assert connection.scalar(select(EngineeringChange.title).where(
+            EngineeringChange.id == change_id
+        )) == "Existing change"
+        assert connection.scalar(text("SELECT count(*) FROM engineering_change_submissions")) == 0
+        assert "baseline_override_reason" in {
+            column["name"] for column in inspect(connection).get_columns(
+                "engineering_change_revisions"
+            )
+        }
 
 
 def test_nonempty_unrecognized_database_is_not_modified(empty_database):

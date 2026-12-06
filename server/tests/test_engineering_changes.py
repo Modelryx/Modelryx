@@ -6,6 +6,7 @@ from modelryx.core.db import SessionLocal
 from modelryx.models import (
     BomLine,
     BomViewRevision,
+    EngineeringChangeSubmission,
     Item,
     ProcessingJob,
     Revision,
@@ -36,6 +37,37 @@ def review(record, decision="APPROVED"):
     assert response.status_code == 200, response.text
     assert response.json()["status"] == decision
     return response.json()
+
+
+def decide_package(url, submitted, decision="APPROVED", headers=None):
+    return client.post(
+        url + "/package-review",
+        headers=headers or role_auth("reviewer"),
+        json={
+            "submission_id": submitted["package_review"]["submission_id"],
+            "decision": decision,
+            "note": "Reviewed the impact and rollout plan",
+        },
+    )
+
+
+def ready_copy(record, revision_code="B"):
+    copy = client.post(
+        f"/api/v1/items/{record['item_id']}/revisions/copy",
+        headers=AUTH,
+        json={"source_revision_id": record["revision_id"], "revision_code": revision_code},
+    )
+    assert copy.status_code == 201, copy.text
+    with SessionLocal() as db:
+        revision = db.get(Revision, uuid.UUID(copy.json()["id"]))
+        revision.state = "READY"
+        db.execute(
+            update(ProcessingJob)
+            .where(ProcessingJob.revision_id == revision.id)
+            .values(state="SUCCEEDED", stage="COMPLETED")
+        )
+        db.commit()
+    return {"item_id": record["item_id"], "revision_id": copy.json()["id"]}
 
 
 def test_latest_rejection_blocks_release(monkeypatch):
@@ -103,6 +135,7 @@ def add_bom(db, parent, child_id, sequence, quantity, snapshot_id):
             sequence=0,
         )
     )
+    return view
 
 
 def test_released_bom_preserves_the_nested_content_snapshot(monkeypatch):
@@ -134,6 +167,45 @@ def test_released_bom_preserves_the_nested_content_snapshot(monkeypatch):
     bom = client.get(f"/api/v1/revisions/{root_id}/bom?snapshot_id={root_snapshot}", headers=AUTH)
     assert bom.status_code == 200, bom.text
     assert bom.json()["occurrences"][0]["children"][0]["quantity"] == 1
+    ready_copy(root)
+    path = revision_url(leaf) + "/where-used"
+    current = client.get(path, headers=AUTH).json()["items"]
+    assert str(root_id) not in {entry["parent_revision"]["id"] for entry in current}
+    released = client.get(path + "?scope=released", headers=AUTH)
+    assert released.status_code == 200, released.text
+    assert [(row["parent_revision"]["id"], row["total_quantity"]) for row in
+            released.json()["items"]] == [(str(root_id), 1)]
+
+
+def test_conflicting_baselines_block_release_in_either_occurrence_order(monkeypatch):
+    monkeypatch.setattr(get_settings(), "require_release_approval", False)
+    child, parent, root_a, root_b = [ready_item() for _ in range(4)]
+    child_id, parent_id = (uuid.UUID(row["revision_id"]) for row in (child, parent))
+    with SessionLocal() as db:
+        revision = db.get(Revision, parent_id)
+        db.get(Item, revision.part_id).part_type = "ASSEMBLY"
+        add_bom(db, revision, child_id, 1, 1, latest_content_snapshot_id(db, revision.id))
+        db.commit()
+    assert client.post(revision_url(parent) + "/release", headers=AUTH).status_code == 200
+    with SessionLocal() as db:
+        child_revision = db.get(Revision, child_id)
+        db.add(RevisionContentSnapshot(
+            revision_id=child_id, sequence=2, commit_id=uuid.uuid4(),
+            created_by=child_revision.created_by,
+        ))
+        for root, first, second in ((root_a, parent_id, child_id), (root_b, child_id, parent_id)):
+            revision = db.get(Revision, uuid.UUID(root["revision_id"]))
+            db.get(Item, revision.part_id).part_type = "ASSEMBLY"
+            view = add_bom(db, revision, first, 1, 1, latest_content_snapshot_id(db, revision.id))
+            db.add(BomLine(
+                bom_view_revision_id=view.id, parent_revision_id=revision.id,
+                child_revision_id=second, occurrence_key="second", quantity=1, sequence=1,
+            ))
+        db.commit()
+    for root in (root_a, root_b):
+        response = client.post(revision_url(root) + "/release", headers=AUTH)
+        assert response.status_code == 409, response.text
+        assert "incompatible content versions" in response.json()["detail"]
 
 
 def test_change_requires_tasks_and_all_approvals_and_releases_atomically():
@@ -162,6 +234,11 @@ def test_change_requires_tasks_and_all_approvals_and_releases_atomically():
     assert all(row["after_snapshot_id"] for row in submitted.json()["revisions"])
     assert client.post(revision_url(records[0]) + "/release", headers=AUTH).status_code == 409
     assert client.post(url + "/release", headers=AUTH).status_code == 409
+    assert decide_package(url, submitted.json(), headers=AUTH).status_code == 403
+    package = decide_package(url, submitted.json())
+    assert package.status_code == 200, package.text
+    assert package.json()["package_review"]["status"] == "APPROVED"
+    assert client.post(url + "/release", headers=AUTH).status_code == 409
     task = change["tasks"][0]
     completed = client.post(url + f"/tasks/{task['id']}/complete", headers=AUTH)
     assert completed.status_code == 200, completed.text
@@ -184,26 +261,23 @@ def test_change_requires_tasks_and_all_approvals_and_releases_atomically():
     assert closed.json()["status"] == "CLOSED"
 
 
-def test_submitted_change_saves_comparison_and_requires_the_same_evidence():
+def test_submitted_change_defaults_to_the_release_and_requires_the_same_evidence(monkeypatch):
+    monkeypatch.setattr(get_settings(), "require_release_approval", False)
     before = ready_item()
-    copy = client.post(
-        f"/api/v1/items/{before['item_id']}/revisions/copy",
-        headers=AUTH,
-        json={"source_revision_id": before["revision_id"], "revision_code": "B"},
-    )
-    assert copy.status_code == 201, copy.text
-    after = {"item_id": before["item_id"], "revision_id": copy.json()["id"]}
+    assert client.post(revision_url(before) + "/release", headers=AUTH).status_code == 200
+    after = ready_copy(before)
+    parent = ready_item()
     after_id = uuid.UUID(after["revision_id"])
     with SessionLocal() as db:
-        revision = db.get(Revision, after_id)
-        revision.state = "READY"
-        revision.metadata_json = {"material": "Aluminum"}
-        db.execute(
-            update(ProcessingJob)
-            .where(ProcessingJob.revision_id == after_id)
-            .values(state="SUCCEEDED", stage="COMPLETED")
+        db.get(Revision, after_id).metadata_json = {"material": "Aluminum"}
+        assembly = db.get(Revision, uuid.UUID(parent["revision_id"]))
+        db.get(Item, assembly.part_id).part_type = "ASSEMBLY"
+        add_bom(
+            db, assembly, uuid.UUID(before["revision_id"]), 1, 1,
+            latest_content_snapshot_id(db, assembly.id),
         )
         db.commit()
+    assert client.post(revision_url(parent) + "/release", headers=AUTH).status_code == 200
     created = client.post(
         "/api/v1/engineering-changes",
         headers=AUTH,
@@ -213,7 +287,6 @@ def test_submitted_change_saves_comparison_and_requires_the_same_evidence():
             "revisions": [
                 {
                     "item_id": after["item_id"],
-                    "before_revision_id": before["revision_id"],
                     "after_revision_id": after["revision_id"],
                     "impact": "Verify material substitution",
                 }
@@ -225,6 +298,10 @@ def test_submitted_change_saves_comparison_and_requires_the_same_evidence():
     submitted = client.post(url + "/submit", headers=AUTH)
     assert submitted.status_code == 200, submitted.text
     saved = submitted.json()["revisions"][0]
+    assert saved["before_revision_id"] == before["revision_id"]
+    assert saved["production_baseline"]["snapshot_id"] == saved["before_snapshot_id"]
+    assert saved["released_parents"][0]["revision_id"] == parent["revision_id"]
+    assert decide_package(url, submitted.json()).status_code == 200
     comparison_url = f"/api/v1/revision-comparisons/{saved['comparison_id']}"
     comparison = client.get(comparison_url, headers=AUTH)
     assert comparison.status_code == 200, comparison.text
@@ -237,3 +314,48 @@ def test_submitted_change_saves_comparison_and_requires_the_same_evidence():
     assert release.status_code == 409
     assert "Review evidence changed" in release.json()["detail"]
     assert client.get(comparison_url, headers=AUTH).json() == comparison.json()
+
+
+def test_override_requires_reason_and_resubmission_requires_a_new_package_decision(monkeypatch):
+    monkeypatch.setattr(get_settings(), "require_release_approval", False)
+    older = ready_item()
+    assert client.post(revision_url(older) + "/release", headers=AUTH).status_code == 200
+    production = ready_copy(older)
+    assert client.post(revision_url(production) + "/release", headers=AUTH).status_code == 200
+    after = ready_copy(production, "C")
+    review(after)
+    target = {
+        "item_id": after["item_id"], "before_revision_id": older["revision_id"],
+        "after_revision_id": after["revision_id"], "impact": "Requalify both designs",
+    }
+    payload = {"title": "Requalify bracket", "reason": "Update tooling", "revisions": [target]}
+    created = client.post("/api/v1/engineering-changes", json=payload, headers=AUTH)
+    assert created.status_code == 201, created.text
+    url = f"/api/v1/engineering-changes/{created.json()['id']}"
+    assert client.post(url + "/submit", headers=AUTH).status_code == 422
+    target["baseline_override_reason"] = "Requalification starts from the original design"
+    assert client.put(url, json=payload, headers=AUTH).status_code == 200
+    submitted = client.post(url + "/submit", headers=AUTH)
+    assert submitted.status_code == 200, submitted.text
+    row = submitted.json()["revisions"][0]
+    assert row["production_baseline"]["revision_id"] == production["revision_id"]
+    assert row["before_revision_id"] == older["revision_id"]
+    assert client.post(url + "/release", headers=AUTH).status_code == 409
+    assert decide_package(url, submitted.json(), "REJECTED").status_code == 200
+    assert client.post(url + "/release", headers=AUTH).status_code == 409
+    assert client.post(url + "/return-to-draft", headers=AUTH).status_code == 200
+    payload["reason"] = "Update tooling and inspection criteria"
+    assert client.put(url, json=payload, headers=AUTH).status_code == 200
+    next_submission = client.post(url + "/submit", headers=AUTH)
+    assert next_submission.status_code == 200, next_submission.text
+    assert decide_package(url, submitted.json()).status_code == 409
+    assert client.post(url + "/release", headers=AUTH).status_code == 409
+    assert decide_package(url, next_submission.json()).status_code == 200
+    released = client.post(url + "/release", headers=AUTH)
+    assert released.status_code == 200, released.text
+    with SessionLocal() as db:
+        first = db.get(EngineeringChangeSubmission, uuid.UUID(
+            submitted.json()["package_review"]["submission_id"]
+        ))
+        assert first.decision == "REJECTED"
+        assert first.package_json["reason"] == "Update tooling"

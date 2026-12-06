@@ -430,7 +430,8 @@ function References({ path }: { path: string }) {
   );
 }
 function WhereUsedSection({ path }: { path: string }) {
-  const state = useResource<WhereUsed>(path);
+  const [scope, setScope] = useState('current');
+  const state = useResource<WhereUsed>(`${path}?scope=${scope}`);
   const columns: ColumnDef<WhereUsed['items'][number]>[] = [
     {
       id: 'item',
@@ -461,6 +462,13 @@ function WhereUsedSection({ path }: { path: string }) {
     <section>
       <h3>Where used</h3>
       <p className="section-description">Parent assemblies that reference this exact revision.</p>
+      <label>
+        Assembly revisions{' '}
+        <select value={scope} onChange={(event) => setScope(event.target.value)}>
+          <option value="current">Current</option>
+          <option value="released">Released</option>
+        </select>
+      </label>
       <ResourceState state={state} />
       {!state.loading && !state.error && state.data && (
         <>

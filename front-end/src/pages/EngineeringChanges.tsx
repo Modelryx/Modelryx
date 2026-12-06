@@ -16,6 +16,7 @@ type TargetDraft = {
   item_label: string;
   before_revision_id: string;
   after_revision_id: string;
+  baseline_override_reason: string;
   impact: string;
 };
 type Target = {
@@ -32,6 +33,20 @@ type Target = {
   validation: { status: string; report_hash: string } | null;
   approval_status: string | null;
   snapshot_changed: boolean;
+  baseline_override_reason: string | null;
+  production_baseline: {
+    revision_id: string;
+    revision_code: string;
+    snapshot_id: string | null;
+  } | null;
+  released_parents: {
+    item_id: string;
+    item_number: string;
+    revision_id: string;
+    revision_code: string;
+    total_quantity: number;
+  }[];
+  impact_warnings: string[];
   impact: string;
 };
 type TaskDraft = { id?: string; title: string; assignee_id: string; due_on: string | null };
@@ -53,6 +68,7 @@ type ChangeSummary = {
 };
 type Change = ChangeSummary & {
   reason: string;
+  owner_name: string;
   effectivity_note: string | null;
   stock_disposition: string | null;
   verification_note: string | null;
@@ -60,6 +76,13 @@ type Change = ChangeSummary & {
   tasks: Task[];
   can_manage: boolean;
   can_release: boolean;
+  can_review_package: boolean;
+  package_review: {
+    submission_id: string;
+    status: 'PENDING' | 'APPROVED' | 'REJECTED';
+    decided_by_name: string | null;
+    note: string | null;
+  } | null;
 };
 
 const displayStatus = (value: string) => value.toLowerCase().replaceAll('_', ' ');
@@ -85,6 +108,10 @@ function AffectedItem({
   const [error, setError] = useState('');
   const revisions = useResource<Revision[]>(
     target.item_id ? `/items/${encodeURIComponent(target.item_id)}/revisions` : null
+  );
+  const released = revisions.data?.find((row) => row.lifecycle_state === 'RELEASED');
+  const overridesBaseline = Boolean(
+    released && target.before_revision_id && target.before_revision_id !== released.id
   );
 
   const search = async () => {
@@ -156,6 +183,7 @@ function AffectedItem({
                   item_label: `${item.item_number} · ${item.name}`,
                   before_revision_id: '',
                   after_revision_id: '',
+                  baseline_override_reason: '',
                 });
                 setMatches(undefined);
               }}
@@ -183,7 +211,9 @@ function AffectedItem({
                   onChange({ ...target, before_revision_id: event.target.value });
                 }}
               >
-                <option value="">None</option>
+                <option value="">
+                  {released ? `Released revision ${released.revision_code} (default)` : 'Automatic'}
+                </option>
                 {(revisions.data ?? [])
                   .filter((row) => row.id !== target.after_revision_id)
                   .map((row) => (
@@ -216,6 +246,19 @@ function AffectedItem({
               </select>
             </label>
           </div>
+          {overridesBaseline && (
+            <label>
+              Reason for using a different comparison baseline
+              <textarea
+                required
+                maxLength={4000}
+                value={target.baseline_override_reason}
+                onChange={(event) =>
+                  onChange({ ...target, baseline_override_reason: event.target.value })
+                }
+              />
+            </label>
+          )}
           <label>
             Impact and disposition
             <textarea
@@ -257,6 +300,7 @@ function ChangeForm({
       item_label: `${row.item_number} · ${row.item_name}`,
       before_revision_id: row.before_revision_id ?? '',
       after_revision_id: row.after_revision_id,
+      baseline_override_reason: row.baseline_override_reason ?? '',
       impact: row.impact,
     }))
   );
@@ -289,6 +333,9 @@ function ChangeForm({
             item_id: row.item_id,
             before_revision_id: row.before_revision_id || null,
             after_revision_id: row.after_revision_id,
+            baseline_override_reason: row.before_revision_id
+              ? row.baseline_override_reason.trim() || null
+              : null,
             impact: row.impact,
           })),
           tasks: tasks.map(({ id, title, assignee_id, due_on }) => ({
@@ -411,6 +458,7 @@ function ChangeForm({
               item_label: '',
               before_revision_id: '',
               after_revision_id: '',
+              baseline_override_reason: '',
               impact: '',
             },
           ])
@@ -499,9 +547,11 @@ function ChangeDetails({ id }: { id: string }) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
+  const [reviewNote, setReviewNote] = useState('');
   const [error, setError] = useState('');
   const change = saved ?? resource.data;
   if (!change) return <ResourceState state={resource} />;
+  const packageReview = change.package_review;
   if (editing)
     return (
       <>
@@ -522,6 +572,7 @@ function ChangeDetails({ id }: { id: string }) {
     setError('');
     try {
       setSaved(await api<Change>(`${changePath(change.id)}/${action}`, 'POST', body));
+      if (action === 'package-review') setReviewNote('');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to update the change');
     } finally {
@@ -539,6 +590,9 @@ function ChangeDetails({ id }: { id: string }) {
         <span className="status-badge">{displayStatus(change.status)}</span>
       </header>
       <p>{change.reason}</p>
+      <p>
+        Owner · {change.owner_name} · {displayStatus(change.priority)} priority
+      </p>
       {(change.effective_on || change.effectivity_note || change.stock_disposition) && (
         <dl>
           {change.effective_on && (
@@ -571,6 +625,23 @@ function ChangeDetails({ id }: { id: string }) {
                 {row.item_number} · {row.item_name}
               </strong>
               <p>{row.impact}</p>
+              {row.production_baseline && (
+                <p>
+                  Production baseline ·{' '}
+                  <Link
+                    to={revisionPath(
+                      row.item_id,
+                      row.production_baseline.revision_id,
+                      row.production_baseline.snapshot_id
+                    )}
+                  >
+                    {row.production_baseline.revision_code}
+                  </Link>
+                </p>
+              )}
+              {row.baseline_override_reason && (
+                <p>Comparison override · {row.baseline_override_reason}</p>
+              )}
               <div className="change-order-actions">
                 {row.before_revision_id && (
                   <Link
@@ -617,6 +688,25 @@ function ChangeDetails({ id }: { id: string }) {
               {row.validation && (
                 <p>Check-in validation · {displayStatus(row.validation.status)}</p>
               )}
+              {packageReview && row.production_baseline && (
+                <details>
+                  <summary>Released assemblies affected ({row.released_parents.length})</summary>
+                  {row.released_parents.length === 0 && <p>No released assemblies found.</p>}
+                  <ul>
+                    {row.released_parents.map((parent) => (
+                      <li key={parent.revision_id}>
+                        <Link to={revisionPath(parent.item_id, parent.revision_id)}>
+                          {parent.item_number} · Revision {parent.revision_code}
+                        </Link>{' '}
+                        · Quantity {parent.total_quantity}
+                      </li>
+                    ))}
+                  </ul>
+                  {row.impact_warnings.map((warning) => (
+                    <p key={warning}>{warning}</p>
+                  ))}
+                </details>
+              )}
               {row.comparison_id && openComparison === row.comparison_id && (
                 <Suspense fallback={<p role="status">Loading comparison…</p>}>
                   <SavedComparison id={row.comparison_id} />
@@ -626,6 +716,52 @@ function ChangeDetails({ id }: { id: string }) {
           ))}
         </ul>
       </section>
+      {(packageReview || change.status === 'IN_REVIEW') && (
+        <section className="item-revision-panel">
+          <h2>Change package review</h2>
+          {packageReview ? (
+            <>
+              <p>
+                {displayStatus(packageReview.status)}
+                {packageReview.decided_by_name && ` · ${packageReview.decided_by_name}`}
+              </p>
+              {packageReview.note && <p>{packageReview.note}</p>}
+              {change.can_review_package && (
+                <div className="change-order-form">
+                  <label>
+                    Review note
+                    <textarea
+                      maxLength={4000}
+                      value={reviewNote}
+                      onChange={(event) => setReviewNote(event.target.value)}
+                    />
+                  </label>
+                  <div className="change-order-actions">
+                    {(['APPROVED', 'REJECTED'] as const).map((decision) => (
+                      <button
+                        type="button"
+                        key={decision}
+                        disabled={busy || !reviewNote.trim()}
+                        onClick={() =>
+                          void run('package-review', {
+                            submission_id: packageReview.submission_id,
+                            decision,
+                            note: reviewNote,
+                          })
+                        }
+                      >
+                        {decision === 'APPROVED' ? 'Approve package' : 'Reject package'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <p>Return this change to draft and submit it for package review.</p>
+          )}
+        </section>
+      )}
       <section className="item-revision-panel">
         <h2>Implementation tasks</h2>
         {change.tasks.length === 0 && <p>No implementation tasks.</p>}
@@ -687,7 +823,7 @@ function ChangeDetails({ id }: { id: string }) {
               <button
                 type="button"
                 className="primary-button"
-                disabled={busy}
+                disabled={busy || packageReview?.status !== 'APPROVED'}
                 onClick={() => void run('release')}
               >
                 Release change

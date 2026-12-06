@@ -1,4 +1,4 @@
-"""Add engineering change management to the preceding Modelryx schema."""
+"""Install or update engineering change management on supported Modelryx schemas."""
 
 from sqlalchemy import inspect, select, text
 from sqlalchemy.engine import Engine
@@ -11,9 +11,12 @@ CHANGE_MANAGEMENT_TABLES = frozenset(
     {
         "engineering_changes",
         "engineering_change_revisions",
+        "engineering_change_submissions",
         "revision_releases",
     }
 )
+SUBMISSIONS_TABLE = "engineering_change_submissions"
+INITIAL_CHANGE_SCHEMA = "7b80878769e3cc4b5aedea23554d1216893c331fec3c7544a2795c013fca21a8"
 
 
 def upgrade_change_management(database_engine: Engine = engine) -> bool:
@@ -33,13 +36,19 @@ def upgrade_change_management(database_engine: Engine = engine) -> bool:
         if actual == full and installed == current:
             return False
         previous = schema_fingerprint(exclude_tables=CHANGE_MANAGEMENT_TABLES)
-        if actual != full - CHANGE_MANAGEMENT_TABLES or installed != previous:
-            raise RuntimeError("This upgrade requires the immediately preceding Modelryx schema")
-        Base.metadata.create_all(
-            connection,
-            tables=[Base.metadata.tables[name] for name in CHANGE_MANAGEMENT_TABLES],
-            checkfirst=False,
-        )
+        if actual == full - CHANGE_MANAGEMENT_TABLES and installed == previous:
+            Base.metadata.create_all(
+                connection,
+                tables=[Base.metadata.tables[name] for name in CHANGE_MANAGEMENT_TABLES],
+                checkfirst=False,
+            )
+        elif actual == full - {SUBMISSIONS_TABLE} and installed == INITIAL_CHANGE_SCHEMA:
+            connection.execute(text(
+                "ALTER TABLE engineering_change_revisions ADD COLUMN baseline_override_reason text"
+            ))
+            Base.metadata.tables[SUBMISSIONS_TABLE].create(connection)
+        else:
+            raise RuntimeError("This upgrade requires a recognized Modelryx schema")
         connection.execute(
             DatabaseSchema.__table__.update()
             .where(DatabaseSchema.id == 1)

@@ -6,10 +6,16 @@ affected item. Use a before revision when changing an existing design. Add imple
 with assignees and due dates as needed.
 
 1. Submit the change once the resulting revisions are ready. The order records the selected
-   content versions and saves each available before-and-after revision comparison. It also shows
-   any check-in validation tied to the resulting snapshot.
+   content versions and saves each available before-and-after revision comparison. The active
+   released revision is the default comparison baseline. An alternate baseline requires a reason
+   and the package still captures the released assemblies affected by the production revision.
+   The revision's Relationships page also offers a **Released** where-used view based on pinned
+   BOMs. Legacy releases without baselines use their latest stored BOM and show a warning.
 2. Request independent approval for each resulting revision through its revision review. A change
-   requires those approvals even when standalone release approval is optional.
+   requires those approvals even when standalone release approval is optional. A reviewer also
+   approves or rejects the submitted change package, including its impact, disposition, and tasks.
+   The requester, owner, and submitter cannot approve or reject their own package. Returning the
+   change to draft preserves the prior decision in the audit log and requires a fresh package review.
 3. Complete the assigned tasks and release the change. All resulting revisions release in a
    single database transaction. A change in any submitted content or review evidence requires
    returning the order to draft and submitting it again.
@@ -22,10 +28,10 @@ identities, metadata fingerprints and the effective approval. The API exposes th
 
 ## Upgrade an existing database
 
-Fresh installations create these tables normally. For an existing installation at the immediately
-preceding schema, stop application and worker writers, build the updated server image, and run the
-upgrade against the existing database. The explicit command creates only the three new tables in
-one transaction. It returns successfully if the upgrade was already applied.
+Fresh installations create these tables normally. The upgrade supports the first engineering
+change schema and the schema immediately before engineering changes. Stop application and worker
+writers, build the updated server image, and run the upgrade against the existing database.
+The upgrade is additive and returns successfully if the schema is current.
 
 ```powershell
 docker compose build api
@@ -35,3 +41,4 @@ docker compose run --rm --no-deps api python -m modelryx.upgrade_change_manageme
 The PostgreSQL service must be running. Start the updated application and workers after the
 command succeeds. The upgrade preserves existing records. It cannot reconstruct historical release
 evidence, and an older approval without captured evidence must be renewed for a new release.
+For an existing change in review, return it to draft and resubmit it to start package review.

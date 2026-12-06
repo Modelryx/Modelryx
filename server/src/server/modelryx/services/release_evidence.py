@@ -75,13 +75,22 @@ def capture_evidence(
     """Resolve one content version per revision, following any already released baselines."""
     nodes: dict[str, dict] = {}
     ancestors: set[uuid.UUID] = set()
+    resolved: set[uuid.UUID] = set()
+
+    def pin(key: str, node: dict) -> None:
+        if key in nodes and nodes[key] != node:
+            raise HTTPException(
+                status_code=409,
+                detail="Assembly dependencies require incompatible content versions",
+            )
+        nodes[key] = node
 
     def visit(revision_id: uuid.UUID) -> None:
         if revision_id in ancestors:
             raise HTTPException(status_code=409, detail="Cannot capture a cyclic assembly baseline")
-        key = str(revision_id)
-        if key in nodes:
+        if revision_id in resolved:
             return
+        resolved.add(revision_id)
         rev = revision if revision_id == revision.id else db.get(Revision, revision_id)
         if rev is None:
             raise HTTPException(status_code=409, detail="A BOM component revision is unavailable")
@@ -89,14 +98,11 @@ def capture_evidence(
             released = db.get(RevisionRelease, revision_id)
             if released is not None:
                 for pinned_id, node in released.evidence_json["revisions"].items():
-                    if (pinned_id in nodes and nodes[pinned_id] != node) or (
-                        uuid.UUID(pinned_id) in ancestors
-                    ):
+                    if uuid.UUID(pinned_id) in ancestors:
                         raise HTTPException(
-                            status_code=409,
-                            detail="Assembly dependencies require incompatible content versions",
+                            status_code=409, detail="Cannot capture a cyclic assembly baseline"
                         )
-                    nodes[pinned_id] = node
+                    pin(pinned_id, node)
                 return
         snapshot = root_snapshot
         if revision_id != revision.id:
@@ -108,7 +114,7 @@ def capture_evidence(
         files = artifact_files_for_snapshot(
             db, revision_id, snapshot.id, states={"VERIFIED", "READY"}
         )
-        nodes[key] = {
+        node = {
             "snapshot_id": str(snapshot.id),
             "bom_view_id": str(view.id) if view else None,
             "validation": validation_evidence(db, snapshot),
@@ -128,6 +134,7 @@ def capture_evidence(
                 key=lambda file: file["id"],
             ),
         }
+        pin(str(revision_id), node)
         if view is not None:
             ancestors.add(revision_id)
             for child_id in db.scalars(

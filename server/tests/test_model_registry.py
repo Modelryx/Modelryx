@@ -37,6 +37,7 @@ EXPECTED_TABLES = {
     "duplicate_feedback",
     "engineering_changes",
     "engineering_change_revisions",
+    "engineering_change_submissions",
     "favorites",
     "item_number_templates",
     "knowledge_chunks",

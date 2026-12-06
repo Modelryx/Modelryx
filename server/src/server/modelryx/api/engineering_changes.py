@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from modelryx.api.assemblies import can_read_revision, where_used
 from modelryx.api.items import item_revision_response, readable_item_revision
 from modelryx.api.parts import require_engineer
 from modelryx.comparison.service import create_comparison
@@ -18,9 +19,11 @@ from modelryx.core.db import get_db
 from modelryx.models import (
     EngineeringChange,
     EngineeringChangeRevision,
+    EngineeringChangeSubmission,
     Item,
     Revision,
     RevisionContentSnapshot,
+    RevisionRelease,
     User,
 )
 from modelryx.services.artifact_content import latest_content_snapshot_id
@@ -45,6 +48,7 @@ class RevisionTarget(Payload):
     before_revision_id: uuid.UUID | None = None
     after_revision_id: uuid.UUID
     impact: Notes
+    baseline_override_reason: Notes | None = None
 
 
 class TaskDraft(Payload):
@@ -67,6 +71,12 @@ class ChangeDraft(Payload):
 
 
 class Verification(Payload):
+    note: Notes
+
+
+class PackageDecision(Payload):
+    submission_id: uuid.UUID
+    decision: Literal["APPROVED", "REJECTED"]
     note: Notes
 
 
@@ -161,7 +171,57 @@ def _summary(change: EngineeringChange) -> dict:
     }
 
 
+def _submission(db: Session, change: EngineeringChange) -> EngineeringChangeSubmission | None:
+    if change.submitted_at is None:
+        return None
+    return db.scalar(select(EngineeringChangeSubmission).where(
+        EngineeringChangeSubmission.change_id == change.id,
+        EngineeringChangeSubmission.submitted_at == change.submitted_at,
+    ))
+
+
+def _can_review_package(
+    change: EngineeringChange, submission: EngineeringChangeSubmission, principal: Principal,
+    actor: User,
+) -> bool:
+    return principal.has_role("reviewer") and actor.id not in {
+        change.created_by, change.owner_id, submission.submitted_by,
+    }
+
+
+def _production_baseline(db: Session, item_id: uuid.UUID) -> dict | None:
+    released = db.scalar(
+        select(Revision)
+        .where(Revision.part_id == item_id, Revision.lifecycle_state == "RELEASED")
+        .order_by(Revision.released_at.desc().nulls_last(), Revision.id)
+        .limit(1)
+    )
+    if released is None:
+        return None
+    release = db.get(RevisionRelease, released.id)
+    snapshot_id = release.snapshot_id if release else latest_content_snapshot_id(db, released.id)
+    return {
+        "revision_id": str(released.id),
+        "revision_code": released.revision_code,
+        "snapshot_id": str(snapshot_id) if snapshot_id else None,
+    }
+
+
 def _detail(db: Session, change: EngineeringChange, principal: Principal, actor: User) -> dict:
+    submission = _submission(db, change)
+    owner = db.get(User, change.owner_id)
+    submitted = submission.package_json["revisions"] if submission else {}
+    package_review = None
+    if submission:
+        reviewer = db.get(User, submission.decided_by) if submission.decided_by else None
+        package_review = {
+            "submission_id": submission.id,
+            "status": submission.decision or "PENDING",
+            "submitted_at": submission.submitted_at,
+            "decided_at": submission.decided_at,
+            "decided_by_name": reviewer.display_name if reviewer else None,
+            "note": submission.decision_note,
+        }
     revisions = []
     for target, before, after in _read_targets(db, change.id, principal):
         item = db.get(Item, target.item_id)
@@ -170,12 +230,25 @@ def _detail(db: Session, change: EngineeringChange, principal: Principal, actor:
             if target.after_snapshot_id
             else None
         )
+        evidence = submitted.get(str(target.item_id), {})
+        parents = []
+        for parent in evidence.get("released_parents", []):
+            parent_revision = db.get(Revision, uuid.UUID(parent["revision_id"]))
+            if parent_revision and can_read_revision(db, parent_revision, principal):
+                parents.append(parent)
         revisions.append(
             {
                 "item_id": target.item_id,
                 "item_number": item.part_number,
                 "item_name": item.name,
                 "impact": target.impact,
+                "baseline_override_reason": target.baseline_override_reason,
+                "production_baseline": (
+                    _production_baseline(db, target.item_id) if change.status == "DRAFT"
+                    else evidence.get("production_baseline")
+                ),
+                "released_parents": parents,
+                "impact_warnings": evidence.get("impact_warnings", []),
                 "before_revision_id": target.before_revision_id,
                 "before_revision_code": before.revision_code if before else None,
                 "before_snapshot_id": target.before_snapshot_id,
@@ -191,6 +264,7 @@ def _detail(db: Session, change: EngineeringChange, principal: Principal, actor:
         )
     return {
         **_summary(change),
+        "owner_name": owner.display_name,
         "reason": change.reason,
         "effectivity_note": change.effectivity_note,
         "stock_disposition": change.stock_disposition,
@@ -199,6 +273,11 @@ def _detail(db: Session, change: EngineeringChange, principal: Principal, actor:
         "submitted_at": change.submitted_at,
         "released_at": change.released_at,
         "closed_at": change.closed_at,
+        "package_review": package_review,
+        "can_review_package": bool(
+            change.status == "IN_REVIEW" and submission and submission.decision is None
+            and _can_review_package(change, submission, principal, actor)
+        ),
         "revisions": revisions,
         "tasks": [
             {
@@ -384,6 +463,7 @@ def submit_change(change_id: uuid.UUID, request: Request, db: Db, principal: Act
     }
     for revision_id in sorted(revisions):
         db.refresh(revisions[revision_id], with_for_update=True)
+    submitted_revisions = {}
     for target, before, after in targets:
         item = db.get(Item, target.item_id)
         if (
@@ -406,8 +486,40 @@ def submit_change(change_id: uuid.UUID, request: Request, db: Db, principal: Act
         )
         if other is not None:
             raise HTTPException(status_code=409, detail="A revision is in another active change")
+        requested_before_id = target.before_revision_id
+        production = _production_baseline(db, target.item_id)
+        released_parents = []
+        impact_warnings = []
+        if production is not None:
+            production_id = uuid.UUID(production["revision_id"])
+            if before is None:
+                before = readable_item_revision(db, target.item_id, production_id, principal)
+                target.before_revision_id = production_id
+            if before.id != production_id and not target.baseline_override_reason:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Explain why {item.part_number} uses a different comparison baseline",
+                )
+            impact = where_used(production_id, db, principal, scope="released")
+            released_parents = [
+                {
+                    "item_id": str(row.parent_part.id),
+                    "item_number": row.parent_part.part_number,
+                    "revision_id": str(row.parent_revision.id),
+                    "revision_code": row.parent_revision.revision_code,
+                    "total_quantity": row.total_quantity,
+                }
+                for row in impact.items
+            ]
+            impact_warnings = impact.warnings
         target.after_snapshot_id = latest_content_snapshot_id(db, after.id)
         target.before_snapshot_id = latest_content_snapshot_id(db, before.id) if before else None
+        if production and str(target.before_revision_id) == production["revision_id"] and (
+            str(target.before_snapshot_id) != production["snapshot_id"]
+        ):
+            raise HTTPException(
+                status_code=409, detail=f"Released content for {item.part_number} is unavailable"
+            )
         if target.after_snapshot_id is None or (before and target.before_snapshot_id is None):
             raise HTTPException(
                 status_code=409, detail="Change revisions must have content snapshots"
@@ -432,9 +544,46 @@ def submit_change(change_id: uuid.UUID, request: Request, db: Db, principal: Act
                 ],
             )
             target.comparison_id = comparison.id
+        submitted_revisions[str(target.item_id)] = {
+            "production_baseline": production,
+            "requested_before_revision_id": (
+                str(requested_before_id) if requested_before_id else None
+            ),
+            "before_revision_id": str(before.id) if before else None,
+            "before_snapshot_id": str(target.before_snapshot_id) if before else None,
+            "after_revision_id": str(after.id),
+            "after_snapshot_id": str(target.after_snapshot_id),
+            "after_evidence_hash": target.after_evidence_hash,
+            "comparison_id": str(target.comparison_id) if target.comparison_id else None,
+            "baseline_override_reason": target.baseline_override_reason,
+            "impact": target.impact,
+            "released_parents": released_parents,
+            "impact_warnings": impact_warnings,
+        }
 
     change.status = "IN_REVIEW"
     change.submitted_at = change.updated_at = datetime.now(UTC)
+    submission = EngineeringChangeSubmission(
+        id=uuid.uuid4(),
+        change_id=change.id,
+        submitted_at=change.submitted_at,
+        submitted_by=actor.id,
+        package_json={
+            "title": change.title,
+            "reason": change.reason,
+            "priority": change.priority,
+            "owner_id": str(change.owner_id),
+            "effective_on": change.effective_on.isoformat() if change.effective_on else None,
+            "effectivity_note": change.effectivity_note,
+            "stock_disposition": change.stock_disposition,
+            "revisions": submitted_revisions,
+            "tasks": [
+                {key: task[key] for key in ("id", "title", "assignee_id", "due_on")}
+                for task in change.tasks_json
+            ],
+        },
+    )
+    db.add(submission)
     _event(
         db,
         request,
@@ -442,6 +591,8 @@ def submit_change(change_id: uuid.UUID, request: Request, db: Db, principal: Act
         actor,
         "submitted",
         {
+            "submission_id": str(submission.id),
+            "package_hash": evidence_hash(submission.package_json),
             "revisions": [
                 {
                     "before_snapshot_id": str(target.before_snapshot_id)
@@ -454,6 +605,37 @@ def submit_change(change_id: uuid.UUID, request: Request, db: Db, principal: Act
             ],
         },
     )
+    db.commit()
+    return _detail(db, change, principal, actor)
+
+
+@router.post("/{change_id}/package-review")
+def decide_package(
+    change_id: uuid.UUID, payload: PackageDecision, request: Request, db: Db, principal: Actor,
+) -> dict:
+    require_engineer(principal)
+    change = _load(db, change_id, lock=True)
+    actor = user_for_principal(db, principal)
+    _read_targets(db, change.id, principal)
+    submission = _submission(db, change)
+    if change.status != "IN_REVIEW" or submission is None or submission.id != payload.submission_id:
+        raise HTTPException(status_code=409, detail="This change package is no longer in review")
+    if not _can_review_package(change, submission, principal, actor):
+        raise HTTPException(
+            status_code=403, detail="An independent reviewer must decide the package"
+        )
+    if submission.decision is not None:
+        raise HTTPException(status_code=409, detail="This change package already has a decision")
+    submission.decision = payload.decision
+    submission.decision_note = payload.note
+    submission.decided_by = actor.id
+    submission.decided_at = change.updated_at = datetime.now(UTC)
+    _event(db, request, change, actor, "package_decided", {
+        "submission_id": str(submission.id),
+        "decision": payload.decision,
+        "note": payload.note,
+        "package_hash": evidence_hash(submission.package_json),
+    })
     db.commit()
     return _detail(db, change, principal, actor)
 
@@ -496,6 +678,13 @@ def release_change(change_id: uuid.UUID, request: Request, db: Db, principal: Ac
         return _detail(db, change, principal, actor)
     if change.status != "IN_REVIEW":
         raise HTTPException(status_code=409, detail="Submit the change before release")
+    submission = _submission(db, change)
+    if submission is None:
+        raise HTTPException(
+            status_code=409, detail="Return the change to draft and submit a package"
+        )
+    if submission.decision != "APPROVED":
+        raise HTTPException(status_code=409, detail="The change package needs independent approval")
     if any(not task["completed_at"] for task in change.tasks_json):
         raise HTTPException(
             status_code=409, detail="Complete all implementation tasks before release"
@@ -518,7 +707,7 @@ def release_change(change_id: uuid.UUID, request: Request, db: Db, principal: Ac
         )
     change.status = "RELEASED"
     change.released_at = change.updated_at = datetime.now(UTC)
-    _event(db, request, change, actor, "released")
+    _event(db, request, change, actor, "released", {"submission_id": str(submission.id)})
     db.commit()
     return _detail(db, change, principal, actor)
 
@@ -556,17 +745,25 @@ def return_or_cancel_change(
     valid_statuses = {"IN_REVIEW"} if action == "return-to-draft" else {"DRAFT", "IN_REVIEW"}
     if change.status not in valid_statuses:
         raise HTTPException(status_code=409, detail="This change can no longer be modified")
+    submission = _submission(db, change)
     change.status = "DRAFT" if action == "return-to-draft" else "CANCELLED"
     change.updated_at = datetime.now(UTC)
     if change.status == "DRAFT":
         change.submitted_at = None
         for target in _targets(db, change.id):
+            if submission:
+                requested = submission.package_json["revisions"][str(target.item_id)][
+                    "requested_before_revision_id"
+                ]
+                target.before_revision_id = uuid.UUID(requested) if requested else None
             target.before_snapshot_id = None
             target.after_snapshot_id = None
             target.comparison_id = None
             target.after_evidence_hash = None
     _event(
-        db, request, change, actor, "returned_to_draft" if change.status == "DRAFT" else "cancelled"
+        db, request, change, actor,
+        "returned_to_draft" if change.status == "DRAFT" else "cancelled",
+        {"submission_id": str(submission.id)} if submission else None,
     )
     db.commit()
     return _detail(db, change, principal, actor)
