@@ -163,7 +163,14 @@ components:
         sourceExtensions: {type: array, items: {type: string, pattern: "^\\."}}
         outputRoles: {type: array, items: {$ref: "#/components/schemas/Role"}}
         dependencyAnalysis: {type: boolean, description: Implements the optional authenticated POST /analyze endpoint; independent of local preprocessor installation}
-        modelStateSelection: {type: boolean, description: Inventor IPT and IAM jobs accept configuration.name as an exact native model state name}
+        modelStateSelection: {type: boolean, description: Supported jobs accept configuration.name as an exact native model state name. Without an explicit format list this applies to IPT and IAM sources.}
+        modelStateSourceExtensions:
+          type: array
+          minItems: 1
+          maxItems: 32
+          uniqueItems: true
+          items: {type: string, pattern: '^\.[A-Za-z0-9]{1,16}$'}
+          description: Formats that accept model state selection. Requires modelStateSelection and must be a subset of sourceExtensions.
         processingProfile: {$ref: "#/components/schemas/ProcessingProfile"}
     ProcessingProfile:
       description: >-

@@ -111,12 +111,11 @@ def classify_processing_failure(error: Exception) -> ProcessingFailure:
             False,
             "Start a new processing request if a preview is still required.",
         )
-    if "inventor model state" in message or "requested model state" in message:
+    if "model state" in message:
         return ProcessingFailure(
             "MODEL_STATE_UNAVAILABLE",
             False,
-            "Select a model state that exists in this Inventor part or assembly "
-            "and generate again.",
+            "Select a model state supported by this source and generate again.",
         )
     if isinstance(error, (subprocess.TimeoutExpired, TimeoutError, httpx.TimeoutException)):
         return ProcessingFailure(
@@ -1795,12 +1794,9 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
 
         validate_part_metadata(part_metadata)
         validate_engineering_metadata(part_metadata)
-        actual_model_state = (
-            (part_metadata.get("native") or {}).get("active_model_state")
-            if cad_system.casefold() == "inventor" else None
-        )
+        actual_model_state = (part_metadata.get("native") or {}).get("active_model_state")
         if model_state is not None and actual_model_state != model_state:
-            raise ValueError("The worker did not confirm the requested Inventor model state")
+            raise ValueError("The worker did not confirm the requested model state")
         glb_entry = downloaded.get("glb")
         preview_path = downloaded["model-preview"][0]
         preview_document = validate_model_preview(

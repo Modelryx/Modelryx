@@ -433,7 +433,7 @@ export function GeneratePreviewPage({ embedded = false }: { embedded?: boolean }
               {modelStateSupported && (
                 <div className="generation-model-state">
                   <label>
-                    Inventor model state
+                    Model state
                     <input
                       list={availableStates.length ? statesListId : undefined}
                       maxLength={128}

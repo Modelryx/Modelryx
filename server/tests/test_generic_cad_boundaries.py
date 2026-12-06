@@ -59,6 +59,30 @@ def test_every_native_system_requires_a_matching_worker(monkeypatch, system):
     assert cad_routing.processing_type_for_source("part.fcstd", system) is None
 
 
+def test_model_state_selection_uses_advertised_formats_and_preserves_legacy_support():
+    capabilities = caps()
+    capabilities.update(modelStateSelection=True, sourceExtensions=[".ipt", ".iam", ".ipn"])
+    worker = {"capabilities": external_workers.validate_capabilities(capabilities)}
+    assert external_workers.supports_model_state("part.IPT", worker)
+    assert external_workers.supports_model_state("assembly.iam", worker)
+    assert not external_workers.supports_model_state("presentation.ipn", worker)
+
+    capabilities.update(
+        sourceExtensions=[".custom", ".assembly"], modelStateSourceExtensions=[".CUSTOM"]
+    )
+    worker["capabilities"] = external_workers.validate_capabilities(capabilities)
+    assert external_workers.supports_model_state("part.custom", worker)
+    assert not external_workers.supports_model_state("assembly.assembly", worker)
+    assert not external_workers.supports_model_state("part.ipt", worker)
+
+    with pytest.raises(ValueError, match="advertised formats"):
+        external_workers.validate_capabilities({
+            **capabilities, "modelStateSourceExtensions": [".unknown"],
+        })
+    with pytest.raises(ValueError, match="requires model state support"):
+        external_workers.validate_capabilities({**capabilities, "modelStateSelection": False})
+
+
 @pytest.mark.parametrize(
     "system", ["FreeCAD", "Inventor", "AutoCAD", "NX", "solidworks", "Acme CAD"]
 )

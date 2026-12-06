@@ -16,6 +16,8 @@ PREFIX = "external_worker."
 JOB_TYPE = "EXTERNAL_CAD_TO_MODELRYX"
 REQUIRED_OUTPUTS = frozenset({"native-snapshot", "part-metadata", "model-preview"})
 DOCUMENT_KINDS = frozenset({"part", "assembly", "drawing", "model", "presentation"})
+# The original boolean capability covered these two formats.
+LEGACY_MODEL_STATE_EXTENSIONS = frozenset({".ipt", ".iam"})
 
 
 class AmbiguousWorkerError(ValueError):
@@ -86,15 +88,30 @@ def validate_capabilities(value: object) -> dict:
         if type(value["modelStateSelection"]) is not bool:
             raise ValueError("Worker modelStateSelection must be a boolean")
         capabilities["modelStateSelection"] = value["modelStateSelection"]
+    if "modelStateSourceExtensions" in value:
+        declared = strings("modelStateSourceExtensions", r"\.[A-Za-z0-9]{1,16}")
+        model_state_extensions = {ext.casefold() for ext in declared}
+        if not capabilities.get("modelStateSelection") or not model_state_extensions.issubset(
+            extensions
+        ):
+            raise ValueError(
+                "Worker modelStateSourceExtensions requires model state support "
+                "and advertised formats"
+            )
+        capabilities["modelStateSourceExtensions"] = sorted(model_state_extensions)
     return capabilities
 
 
 def supports_model_state(filename: str, worker: dict | None) -> bool:
-    return bool(
-        worker
-        and worker["capabilities"]["cadSystem"].casefold() == "inventor"
-        and worker["capabilities"].get("modelStateSelection") is True
-        and Path(filename).suffix.casefold() in {".ipt", ".iam"}
+    capabilities = worker["capabilities"] if worker else {}
+    extension = Path(filename).suffix.casefold()
+    supported_formats = capabilities.get(
+        "modelStateSourceExtensions", LEGACY_MODEL_STATE_EXTENSIONS
+    )
+    return (
+        capabilities.get("modelStateSelection") is True
+        and extension in capabilities["sourceExtensions"]
+        and extension in supported_formats
     )
 
 

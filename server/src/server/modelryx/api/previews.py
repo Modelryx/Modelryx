@@ -284,7 +284,7 @@ def reprocess_revision_preview(
 
         model_state = model_state.strip()
         if not model_state or not model_state.isprintable():
-            raise HTTPException(status_code=422, detail="Enter a valid Inventor model state name")
+            raise HTTPException(status_code=422, detail="Enter a valid model state name")
         worker = matching_worker(db, native.original_filename, revision.cad_system)
         if not supports_model_state(native.original_filename, worker):
             raise HTTPException(
