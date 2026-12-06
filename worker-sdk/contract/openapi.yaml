@@ -190,7 +190,7 @@ components:
             component-geometry: {enum: [component-geometry-step-v1, component-geometry-stl-v1]}
             drawing-representations: {const: related-drawing-v1}
             manufacturing-outputs: {const: manufacturing-outputs-v1}
-            presentation-representations: {const: presentation-images-v1}
+            presentation-representations: {enum: [presentation-images-v1, saved-views-v1]}
         includeRelatedDrawings:
           type: boolean
           default: false

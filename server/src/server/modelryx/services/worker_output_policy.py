@@ -4,7 +4,7 @@ BUNDLE_CONTRACTS = {
     "component-geometry": ("component-geometry-step-v1", "component-geometry-stl-v1"),
     "drawing-representations": ("related-drawing-v1",),
     "manufacturing-outputs": ("manufacturing-outputs-v1",),
-    "presentation-representations": ("presentation-images-v1",),
+    "presentation-representations": ("presentation-images-v1", "saved-views-v1"),
 }
 BASE_OUTPUTS = {
     "native-snapshot": ("application/json", "metadata"),

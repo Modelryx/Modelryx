@@ -13,6 +13,7 @@ def validate_worker_bundle(path, role, max_bytes, max_pdf_bytes, *, contract=Non
 
     if contract not in BUNDLE_CONTRACTS.get(role, ()):
         raise RuntimeError("Unsupported worker bundle contract")
+    saved_views = contract == "saved-views-v1"
     with zipfile.ZipFile(path) as archive:
         entries = archive.infolist()
         if not 1 <= len(entries) <= 501:
@@ -56,10 +57,9 @@ def validate_worker_bundle(path, role, max_bytes, max_pdf_bytes, *, contract=Non
         if not isinstance(records, list) or len(records) > 10000:
             raise RuntimeError("Worker bundle has invalid output records")
         if not records:
-            # An explicit completed drawing search can have zero matches. This is
-            # distinct from a missing preferred output or an incomplete inventory.
+            # Completed drawing and saved-view discovery can have zero matches.
             if (
-                role != "drawing-representations"
+                (role != "drawing-representations" and not saved_views)
                 or manifest.get("discoveryComplete") is not True
                 or not isinstance(manifest.get("failures"), list)
                 or len(manifest["failures"]) > 100
@@ -93,6 +93,36 @@ def validate_worker_bundle(path, role, max_bytes, max_pdf_bytes, *, contract=Non
                 data = archive.read(entry)
                 if not data.startswith(b"%PDF-") or not data[-8192:].rstrip().endswith(b"%%EOF"):
                     raise RuntimeError("Worker drawing PDF is incomplete")
+            elif role == "presentation-representations":
+                if (
+                    filename.casefold() in used
+                    or extension != ".png"
+                    or (saved_views and entry.file_size > max_pdf_bytes)
+                ):
+                    raise RuntimeError("Worker presentation output is invalid or oversized")
+                with archive.open(entry) as stream:
+                    header = stream.read(24)
+                    tail = b""
+                    while chunk := stream.read(1024 * 1024):
+                        tail = (tail + chunk)[-12:]
+                if (
+                    len(header) != 24
+                    or not header.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+                    or tail != b"\x00\x00\x00\x00IEND\xaeB\x60\x82"
+                ):
+                    raise RuntimeError("Worker presentation PNG is incomplete")
+                width, height = struct.unpack(">II", header[16:])
+                if not width or not height:
+                    raise RuntimeError("Worker presentation PNG dimensions are invalid")
+                if saved_views and (
+                    entry.file_size < 45
+                    or width > 8192
+                    or height > 8192
+                    or not isinstance(record.get("viewName"), str)
+                    or not record["viewName"]
+                    or record.get("viewType") not in {"saved", "exploded"}
+                ):
+                    raise RuntimeError("Worker saved-view PNG or camera identity is invalid")
             elif role == "component-geometry":
                 stl = contract == "component-geometry-stl-v1"
                 expected_types = ("body",) if stl else ("part", "assembly")
@@ -138,21 +168,6 @@ def validate_worker_bundle(path, role, max_bytes, max_pdf_bytes, *, contract=Non
                         or b"END-ISO-10303-21;" not in tail
                     ):
                         raise RuntimeError("Worker component STEP is incomplete")
-            elif role == "presentation-representations":
-                if filename.casefold() in used or extension != ".png":
-                    raise RuntimeError("Worker presentation output is invalid")
-                with archive.open(entry) as stream:
-                    header = stream.read(24)
-                    tail = b""
-                    while chunk := stream.read(1024 * 1024):
-                        tail = (tail + chunk)[-12:]
-                if (
-                    len(header) != 24
-                    or not header.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
-                    or not all(struct.unpack(">II", header[16:]))
-                    or tail != b"\x00\x00\x00\x00IEND\xaeB\x60\x82"
-                ):
-                    raise RuntimeError("Worker presentation PNG is incomplete")
             elif role == "manufacturing-outputs":
                 if filename.casefold() in used or extension not in {".json", ".dxf"}:
                     raise RuntimeError("Invalid Worker manufacturing output")

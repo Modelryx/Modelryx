@@ -288,7 +288,8 @@ def reprocess_revision_preview(
         worker = matching_worker(db, native.original_filename, revision.cad_system)
         if not supports_model_state(native.original_filename, worker):
             raise HTTPException(
-                status_code=422, detail="The registered worker cannot select a model state for this source"
+                status_code=422,
+                detail="The registered worker cannot select a model state for this source",
             )
     active = db.scalar(
         select(ProcessingJob).where(
@@ -300,14 +301,18 @@ def reprocess_revision_preview(
     )
     if active is not None:
         if (active.diagnostics_json or {}).get("requested_model_state") != model_state:
-            raise HTTPException(status_code=409, detail="A job for a different model state is already running")
+            raise HTTPException(
+                status_code=409, detail="A job for a different model state is already running"
+            )
         return active
     job = ProcessingJob(
         revision_id=revision.id,
         snapshot_id=snapshot_id,
         type=processing_type,
         idempotency_key=f"regenerate:{processing_type.lower()}:{snapshot_id}:{uuid.uuid4()}",
-        diagnostics_json={"requested_model_state": model_state} if model_state is not None else None,
+        diagnostics_json=(
+            {"requested_model_state": model_state} if model_state is not None else None
+        ),
     )
     db.add(job)
     user = user_for_principal(db, principal)
@@ -319,7 +324,11 @@ def reprocess_revision_preview(
         entity_type="revision",
         entity_id=revision.id,
         request_id=request.state.request_id,
-        details={"job_id": str(job.id), "processing_type": processing_type, "model_state": model_state},
+        details={
+            "job_id": str(job.id),
+            "processing_type": processing_type,
+            "model_state": model_state,
+        },
     )
     db.commit()
     db.refresh(job)
@@ -364,14 +373,18 @@ def retry_processing_job(
     model_state = (previous.diagnostics_json or {}).get("requested_model_state")
     if active is not None:
         if (active.diagnostics_json or {}).get("requested_model_state") != model_state:
-            raise HTTPException(status_code=409, detail="A job for a different model state is already running")
+            raise HTTPException(
+                status_code=409, detail="A job for a different model state is already running"
+            )
         return _job_response_with_files(db, active, can_control=True)
     job = ProcessingJob(
         revision_id=previous.revision_id,
         snapshot_id=previous.snapshot_id,
         type=previous.type,
         idempotency_key=f"retry:{previous.type.lower()}:{previous.id}:{uuid.uuid4()}",
-        diagnostics_json={"requested_model_state": model_state} if model_state is not None else None,
+        diagnostics_json=(
+            {"requested_model_state": model_state} if model_state is not None else None
+        ),
     )
     if revision.state not in {"READY", "READY_WITH_WARNINGS"}:
         revision.state = (

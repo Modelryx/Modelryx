@@ -100,6 +100,72 @@ def test_profile_requests_drawing_bundle_only_when_related_drawings_are_availabl
     ]
 
 
+@pytest.mark.parametrize("case", ["complete", "truncated", "missing-name", "oversized"])
+def test_saved_view_bundle_contract(tmp_path, case):
+    caps = capabilities()
+    caps["outputRoles"].append("presentation-representations")
+    caps["processingProfile"]["preferredOutputs"]["part"].append("presentation-representations")
+    caps["processingProfile"]["outputContracts"]["presentation-representations"] = "saved-views-v1"
+    profile = external_workers.validate_capabilities(caps)["processingProfile"]
+    assert "presentation-representations" in preferred_worker_outputs(
+        "part", False, caps["outputRoles"], profile
+    )
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwC"
+        "AAAAC0lEQVR42mP8/x8AAusB9Wl2ZpAAAAAASUVORK5CYII="
+    )
+    view = {"file": "view.png", "viewName": "Front", "viewType": "saved"}
+    if case == "truncated":
+        png = png[:-12]
+    if case == "missing-name":
+        del view["viewName"]
+    if case == "oversized":
+        png = png[:16] + (8193).to_bytes(4, "big") + png[20:]
+    path = tmp_path / "views.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(
+            "manifest.json",
+            json.dumps({
+                "views": [view],
+                "failures": [],
+                "discoveryComplete": True,
+            }),
+        )
+        archive.writestr("view.png", png)
+    if case != "complete":
+        with pytest.raises(RuntimeError, match="PNG"):
+            validate_worker_bundle(
+                path, "presentation-representations", 10000, 10000, contract="saved-views-v1"
+            )
+    else:
+        manifest = validate_worker_bundle(
+            path, "presentation-representations", 10000, 10000, contract="saved-views-v1"
+        )
+        assert manifest["views"][0]["viewName"] == "Front"
+
+
+@pytest.mark.parametrize("discovery_complete", [True, False])
+def test_empty_saved_view_inventory_requires_completed_discovery(tmp_path, discovery_complete):
+    path = tmp_path / "views.zip"
+    manifest = {"views": [], "discoveryComplete": discovery_complete, "failures": []}
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+
+    with pytest.raises(RuntimeError, match="empty"):
+        validate_worker_bundle(
+            path, "presentation-representations", 10000, 10000, contract="presentation-images-v1"
+        )
+    if discovery_complete:
+        assert validate_worker_bundle(
+            path, "presentation-representations", 10000, 10000, contract="saved-views-v1"
+        ) == manifest
+    else:
+        with pytest.raises(RuntimeError, match="empty"):
+            validate_worker_bundle(
+                path, "presentation-representations", 10000, 10000, contract="saved-views-v1"
+            )
+
+
 def test_bundle_publication_requires_an_exact_supported_contract():
     settings = SimpleNamespace(
         max_preview_bom_bytes=10,
@@ -171,10 +237,14 @@ def test_autocad_stl_bundle_requires_complete_binary_mesh(tmp_path):
             archive.writestr("manifest.json", json.dumps(manifest))
             archive.writestr("part.stl", payload)
         if payload == triangle:
-            assert validate_worker_bundle(path, "component-geometry", 100000, 100000, contract=contract) == manifest
+            assert validate_worker_bundle(
+                path, "component-geometry", 100000, 100000, contract=contract
+            ) == manifest
         else:
             with pytest.raises(RuntimeError, match="STL is incomplete"):
-                validate_worker_bundle(path, "component-geometry", 100000, 100000, contract=contract)
+                validate_worker_bundle(
+                    path, "component-geometry", 100000, 100000, contract=contract
+                )
 
 
 def test_inventor_presentation_bundle_requires_complete_png(tmp_path):

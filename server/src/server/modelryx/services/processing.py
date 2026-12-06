@@ -115,7 +115,8 @@ def classify_processing_failure(error: Exception) -> ProcessingFailure:
         return ProcessingFailure(
             "MODEL_STATE_UNAVAILABLE",
             False,
-            "Select a model state that exists in this Inventor part or assembly and generate again.",
+            "Select a model state that exists in this Inventor part or assembly "
+            "and generate again.",
         )
     if isinstance(error, (subprocess.TimeoutExpired, TimeoutError, httpx.TimeoutException)):
         return ProcessingFailure(
@@ -1529,7 +1530,9 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
         raise RuntimeError("No unique enabled external worker matches the source")
     cad_system = external_worker["capabilities"]["cadSystem"]
     model_state = (job.diagnostics_json or {}).get("requested_model_state")
-    if model_state is not None and not supports_model_state(primary.original_filename, external_worker):
+    if model_state is not None and not supports_model_state(
+        primary.original_filename, external_worker
+    ):
         raise ValueError("The registered worker cannot select a model state for this source")
     processing_profile = external_worker["capabilities"].get("processingProfile")
     server_url = external_worker["url"]
@@ -1991,7 +1994,11 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
         job.diagnostics_json = {
             "warnings": worker_warnings,
             **({"requested_model_state": model_state} if model_state is not None else {}),
-            **({"active_model_state": actual_model_state} if isinstance(actual_model_state, str) else {}),
+            **(
+                {"active_model_state": actual_model_state}
+                if isinstance(actual_model_state, str)
+                else {}
+            ),
             "remote": {"cad_system": cad_system, "server": base_url, "job_id": str(remote_job_id)},
         }
         job.finished_at = datetime.now(UTC)

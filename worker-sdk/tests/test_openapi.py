@@ -66,3 +66,13 @@ def test_openapi_required_endpoints_and_security():
         "sourceExtensions": [".fcstd"],
         "outputRoles": ["modelryx-preview"],
     })
+
+
+@pytest.mark.parametrize("contract", ["presentation-images-v1", "saved-views-v1"])
+def test_openapi_accepts_both_presentation_contracts(contract):
+    spec = yaml.safe_load(SPEC_PATH.read_text(encoding="utf-8"))
+    schema = {"$ref": "#/components/schemas/ProcessingProfile", "components": spec["components"]}
+    jsonschema.Draft202012Validator(schema).validate({
+        "preferredOutputs": {"part": ["presentation-representations"]},
+        "outputContracts": {"presentation-representations": contract},
+    })

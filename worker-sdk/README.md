@@ -65,7 +65,7 @@ Modelryx intersects these preferences with supported publication formats. Legacy
 a profile keep their existing GLB/PDF preferences; advertising bundle roles alone does not enable them.
 
 Supported bundle contracts include `component-geometry-step-v1`, `component-geometry-stl-v1`,
-`related-drawing-v1`, `presentation-images-v1` and
+`related-drawing-v1`, `presentation-images-v1`, `saved-views-v1` and
 `manufacturing-outputs-v1` on their corresponding roles. Component STEP bundles declare millimetre
 geometry, explicit occurrence/definition identities and finite row-major world affine transforms.
 Related drawings contain PDFs with sheet counts; manufacturing bundles contain DXF/JSON files.
@@ -256,13 +256,16 @@ support remain separate qualification requirements.
 
 `component-geometry-stl-v1` stores binary STL meshes, with `geometryUnits` and the translation
 cells of each `transform` in millimeters. Component records use `nodeType: "body"` and may share
-a mesh filename across distinct occurrences. `presentation-images-v1` lists exported PNG files
-under `views` in `manifest.json`. `xref-dependencies` is a JSON role with `schemaVersion: 1`,
+a mesh filename across distinct occurrences. Both presentation contracts list exported PNG files
+under `views` in `manifest.json`. Each `saved-views-v1` record adds a nonempty `viewName` and a
+`viewType` of `saved` or `exploded`. PNG dimensions are limited to 8192 pixels per axis.
+`xref-dependencies` is a JSON role with `schemaVersion: 1`,
 `dependencyCount`, and a `dependencies` array.
 
 A `related-drawing-v1` manifest contains `drawings` and optional per-source `failures`. A completed
 search with no drawings may return only `manifest.json`, with `drawings: []`,
-`discoveryComplete: true` and a bounded `failures` array. Other bundle types still require outputs.
+`discoveryComplete: true` and a bounded `failures` array. A completed `saved-views-v1` inventory
+can use the same manifest-only format with `views: []`.
 Individual drawing failures must also be reported as job warnings, producing `Partial` success;
 an empty successful search does not require a missing-preferred-output warning. Deploy the updated
 generic validator before advertising this behavior.

@@ -861,7 +861,9 @@ def test_external_worker_dispatch_validates_and_publishes(
             state="RUNNING",
             attempt_count=1,
             idempotency_key=str(uuid.uuid4()),
-            diagnostics_json={"requested_model_state": selected_model_state} if selected_model_state else None,
+            diagnostics_json=(
+                {"requested_model_state": selected_model_state} if selected_model_state else None
+            ),
         )
         db.add(job)
         db.commit()
@@ -910,7 +912,9 @@ def test_inventor_model_state_generation_preserves_selection_on_retry(monkeypatc
     monkeypatch.setattr(admin.httpx, "AsyncClient", lambda **_kwargs: InventorWorker())
     worker_id = f"inventor_{uuid.uuid4().hex}"
     worker_route = f"/api/v1/admin/external-workers/{worker_id}"
-    registered = client.put(worker_route, headers=AUTH, json={"url": "https://worker.example", "enabled": True})
+    registered = client.put(
+        worker_route, headers=AUTH, json={"url": "https://worker.example", "enabled": True}
+    )
     assert registered.status_code == 200, registered.text
     try:
         committed = commit_item(
@@ -919,7 +923,9 @@ def test_inventor_model_state_generation_preserves_selection_on_retry(monkeypatc
         )
         revision_id = committed["revision_id"]
         with SessionLocal() as db:
-            original = db.scalar(select(ProcessingJob).where(ProcessingJob.revision_id == uuid.UUID(revision_id)))
+            original = db.scalar(
+                select(ProcessingJob).where(ProcessingJob.revision_id == uuid.UUID(revision_id))
+            )
             original.state = "SUCCEEDED"
             db.commit()
         route = f"/api/v1/revisions/{revision_id}/preview/reprocess"
