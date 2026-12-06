@@ -16,6 +16,7 @@ from modelryx.models import (
     BomViewRevision,
     Item,
     Revision,
+    RevisionComparison,
     RevisionContentSnapshot,
     User,
     WorkingVersion,
@@ -177,7 +178,7 @@ def test_phase51_creates_idempotent_structured_comparison() -> None:
     assert created.status_code == 201, created.text
     body = created.json()
     assert body["status"] == "COMPLETED"
-    assert body["comparison_engine_version"] == "phase5-v6"
+    assert body["comparison_engine_version"] == "phase5-v7"
     domains = {row["domain"]: row for row in body["domains"]}
     assert domains["GEOMETRY"]["status"] == "COMPLETED"
     assert domains["GEOMETRY"]["result"]["comparison_level"] == "METADATA_METRICS"
@@ -188,6 +189,12 @@ def test_phase51_creates_idempotent_structured_comparison() -> None:
     assert domains["GEOMETRY"]["result"]["added_volume_mm3"] is None
     assert domains["GEOMETRY"]["result"]["limitations"]
     assert domains["FILES"]["changes"][0]["provenance"] == "EXACT_HASH"
+    classification = next(
+        row for row in domains["METADATA"]["changes"]
+        if row["property_path"] == "classification.family"
+    )
+    assert classification["old_value"] == "housing"
+    assert classification["new_value"] == "housing-v2"
     physical = domains["PHYSICAL_PROPERTIES"]["changes"]
     volume = next(row for row in physical if row["property_path"] == "geometry.volume_mm3")
     assert volume["unit"] == "mm3"
@@ -283,6 +290,69 @@ def test_phase51_compare_previous_and_reauthorizes_both_revisions() -> None:
     assert denied.status_code == 404
 
 
+def test_cross_item_comparison_uses_exact_revisions_and_checks_both_items() -> None:
+    source_item, source_revision, _ = _comparison_revisions()
+    target_item, _, target_revision = _comparison_revisions()
+    url = f"/api/v1/items/{target_item}/revision-comparisons"
+    body = {
+        "from_revision_id": source_revision,
+        "to_revision_id": target_revision,
+        "domains": ["PHYSICAL_PROPERTIES"],
+    }
+    assert client.post(url, headers=AUTH, json=body).status_code == 404
+    assert client.post(
+        url, headers=AUTH, json={**body, "from_item_id": target_item}
+    ).status_code == 404
+    assert client.post(
+        url,
+        headers=AUTH,
+        json={**body, "from_item_id": source_item, "to_revision_id": source_revision},
+    ).status_code == 422
+
+    payload = {**body, "from_item_id": source_item}
+    response = client.post(url, headers=AUTH, json=payload)
+    assert response.status_code == 201, response.text
+    comparison = response.json()
+    assert comparison["from_item_id"] == source_item
+    assert comparison["to_item_id"] == comparison["item_id"] == target_item
+    assert comparison["from_revision_id"] == source_revision
+    assert comparison["to_revision_id"] == target_revision
+    volume = next(
+        change for change in comparison["domains"][0]["changes"]
+        if change["property_path"] == "geometry.volume_mm3"
+    )
+    assert volume["delta"] == 100
+    assert client.post(url, headers=AUTH, json=payload).json()["id"] == comparison["id"]
+
+    reverse = client.post(
+        f"/api/v1/items/{source_item}/revision-comparisons",
+        headers=AUTH,
+        json={
+            "from_item_id": target_item,
+            "from_revision_id": target_revision,
+            "to_revision_id": source_revision,
+            "domains": ["PHYSICAL_PROPERTIES"],
+        },
+    )
+    assert reverse.status_code == 201, reverse.text
+    assert reverse.json()["id"] != comparison["id"]
+    assert any(change["delta"] == -100 for change in reverse.json()["domains"][0]["changes"])
+    read_url = f"/api/v1/revision-comparisons/{comparison['id']}"
+    assert client.get(read_url, headers=AUTH).json() == comparison
+    assert client.post(f"{read_url}/explanations", headers=AUTH, json={}).status_code == 201
+
+    reader_subject = f"cross-item-reader-{uuid.uuid4()}"
+    with SessionLocal() as db:
+        db.add(User(external_subject=reader_subject, display_name="Item Reader", role="reader"))
+        db.get(Revision, uuid.UUID(source_revision)).state = "DRAFT"
+        db.commit()
+    reader = Principal(subject=reader_subject, display_name="Item Reader", role="reader")
+    reader_auth = {"Authorization": "Bearer " + create_access_token(reader)}
+    assert client.post(url, headers=reader_auth, json=payload).status_code == 404
+    assert client.get(read_url, headers=reader_auth).status_code == 404
+    assert client.post(f"{read_url}/explanations", headers=reader_auth, json={}).status_code == 404
+
+
 def test_phase53_matches_individual_features_with_explicit_confidence() -> None:
     item_id, before_id, after_id = _comparison_revisions()
     with SessionLocal() as db:
@@ -350,6 +420,80 @@ def test_phase53_matches_individual_features_with_explicit_confidence() -> None:
     assert added["metadata"]["feature_type"] == "HOLE"
     possible = next(row for row in domain["changes"] if row["confidence"] == 0.65)
     assert possible["provenance"] == "MATCH_TYPE_ONLY"
+
+
+def test_bom_comparison_rechecks_access_to_saved_component_revisions() -> None:
+    item_id, before_id, after_id = _comparison_revisions()
+    _, component_id, _ = _comparison_revisions()
+    reader_subject = f"comparison-reader-{uuid.uuid4()}"
+    with SessionLocal() as db:
+        item = db.get(Item, uuid.UUID(item_id))
+        item.part_type = "ASSEMBLY"
+        db.add(User(external_subject=reader_subject, display_name="BOM Reader", role="reader"))
+        for revision_id in (before_id, after_id):
+            snapshot = RevisionContentSnapshot(
+                revision_id=uuid.UUID(revision_id),
+                sequence=1,
+                commit_id=uuid.uuid4(),
+                created_by=item.created_by,
+            )
+            db.add(snapshot)
+            db.flush()
+            view = BomViewRevision(
+                revision_id=snapshot.revision_id,
+                snapshot_id=snapshot.id,
+                sequence=1,
+                created_by=item.created_by,
+            )
+            db.add(view)
+            db.flush()
+            if revision_id == after_id:
+                db.add(
+                    BomLine(
+                        bom_view_revision_id=view.id,
+                        parent_revision_id=view.revision_id,
+                        child_revision_id=uuid.UUID(component_id),
+                        occurrence_key="restricted-component",
+                        quantity=1,
+                        sequence=0,
+                    )
+                )
+        db.commit()
+
+    reader_auth = {
+        "Authorization": "Bearer "
+        + create_access_token(
+            Principal(subject=reader_subject, display_name="BOM Reader", role="reader")
+        )
+    }
+    create_url = f"/api/v1/items/{item_id}/revision-comparisons"
+    payload = {"from_revision_id": before_id, "to_revision_id": after_id, "domains": ["BOM"]}
+    created = client.post(create_url, headers=AUTH, json=payload)
+    assert created.status_code == 201, created.text
+    result = created.json()
+    comparison_id = result["id"]
+    assert "_bom_component_revision_ids" not in result["summary"]
+    assert result["domains"][0]["changes"][0]["change_type"] == "ADDED"
+    assert client.post(create_url, headers=reader_auth, json=payload).json()["id"] == comparison_id
+    read_url = f"/api/v1/revision-comparisons/{comparison_id}"
+    assert client.get(read_url, headers=reader_auth).status_code == 200
+
+    with SessionLocal() as db:
+        db.get(Revision, uuid.UUID(component_id)).state = "DRAFT"
+        db.commit()
+    assert client.post(create_url, headers=reader_auth, json=payload).status_code == 403
+    assert client.get(read_url, headers=reader_auth).status_code == 403
+    assert client.post(f"{read_url}/explanations", headers=reader_auth, json={}).status_code == 403
+    assert client.get(read_url, headers=AUTH).status_code == 200
+    metadata_only = {**payload, "domains": ["METADATA"]}
+    assert client.post(create_url, headers=reader_auth, json=metadata_only).status_code == 201
+
+    with SessionLocal() as db:
+        saved = db.get(RevisionComparison, uuid.UUID(comparison_id))
+        saved.comparison_engine_version = "phase5-v6"
+        saved.summary_json = result["summary"]
+        db.commit()
+    assert client.get(read_url, headers=AUTH).status_code == 409
 
 
 def test_phase54_compares_authoritative_bom_occurrences() -> None:
@@ -663,6 +807,8 @@ def test_phase54_compares_authoritative_bom_occurrences() -> None:
 
 def test_phase55_compares_drawing_file_text_and_structured_entities() -> None:
     item_id, before_id, after_id = _comparison_revisions()
+    drawing_id = "D" * 255
+    tolerance_id = "T" * 255
     with SessionLocal() as db:
         before = db.get(Revision, uuid.UUID(before_id))
         after = db.get(Revision, uuid.UUID(after_id))
@@ -696,7 +842,7 @@ def test_phase55_compares_drawing_file_text_and_structured_entities() -> None:
             **before.derived_metadata_json,
             "drawings": [
                 {
-                    "stable_id": "main-drawing",
+                    "stable_id": drawing_id,
                     "artifact_id": str(before_artifact.id),
                     "filename": "housing.pdf",
                     "page_count": 1,
@@ -717,7 +863,7 @@ def test_phase55_compares_drawing_file_text_and_structured_entities() -> None:
                     ],
                     "entities": [
                         {
-                            "stable_id": "tol-1",
+                            "stable_id": tolerance_id,
                             "type": "TOLERANCE",
                             "page": 1,
                             "value": 0.2,
@@ -731,7 +877,7 @@ def test_phase55_compares_drawing_file_text_and_structured_entities() -> None:
             **after.derived_metadata_json,
             "drawings": [
                 {
-                    "stable_id": "main-drawing",
+                    "stable_id": drawing_id,
                     "artifact_id": str(after_artifact.id),
                     "filename": "housing.pdf",
                     "page_count": 2,
@@ -752,7 +898,7 @@ def test_phase55_compares_drawing_file_text_and_structured_entities() -> None:
                     ],
                     "entities": [
                         {
-                            "stable_id": "tol-1",
+                            "stable_id": tolerance_id,
                             "type": "TOLERANCE",
                             "page": 1,
                             "value": 0.1,
@@ -784,8 +930,12 @@ def test_phase55_compares_drawing_file_text_and_structured_entities() -> None:
     assert domain["result"]["limitations"] == ["Visual page diff is not implemented"]
     assert not any("sections.notes" in row["property_path"] for row in domain["changes"])
     tolerance = next(
-        row for row in domain["changes"] if row["property_path"].endswith("entities.tol-1")
+        row for row in domain["changes"]
+        if row["property_path"] == f"drawings.{drawing_id}.entities.{tolerance_id}"
     )
+    assert len(tolerance["property_path"]) > 512
+    assert len(tolerance["change_key"]) <= 512
+    assert "_full_property_path" not in tolerance["metadata"]
     assert tolerance["significance"] == "MAJOR"
     assert tolerance["unit"] == "mm"
     assert tolerance["metadata"]["page"] == 1

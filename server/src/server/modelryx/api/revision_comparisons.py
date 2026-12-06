@@ -34,7 +34,7 @@ def _audit_comparison(
     db: Session,
     request: Request,
     principal: Principal,
-    comparison: RevisionComparison,
+    comparison: RevisionComparisonResponse,
     created: bool,
 ) -> None:
     user = user_for_principal(db, principal)
@@ -47,6 +47,7 @@ def _audit_comparison(
         request_id=request.state.request_id,
         details={
             "item_id": str(comparison.item_id),
+            "from_item_id": str(comparison.from_item_id),
             "from_revision_id": str(comparison.from_revision_id),
             "to_revision_id": str(comparison.to_revision_id),
             "status": comparison.status,
@@ -73,10 +74,12 @@ def create_revision_comparison(
         payload.from_revision_id,
         payload.to_revision_id,
         payload.domains,
+        from_item_id=payload.from_item_id,
     )
-    _audit_comparison(db, request, principal, comparison, created)
+    result = comparison_response(db, comparison)
+    _audit_comparison(db, request, principal, result, created)
     db.commit()
-    return comparison_response(db, comparison)
+    return result
 
 
 @router.post(
@@ -96,9 +99,10 @@ def compare_previous_revision(
     comparison, created = create_comparison(
         db, principal, item_id, previous.id, revision_id, payload.domains
     )
-    _audit_comparison(db, request, principal, comparison, created)
+    result = comparison_response(db, comparison)
+    _audit_comparison(db, request, principal, result, created)
     db.commit()
-    return comparison_response(db, comparison)
+    return result
 
 
 @router.get("/revision-comparisons/{comparison_id}", response_model=RevisionComparisonResponse)

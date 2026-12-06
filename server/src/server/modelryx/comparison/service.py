@@ -2,12 +2,14 @@ import hashlib
 import json
 import math
 import uuid
+from collections import defaultdict
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from modelryx.api.assemblies import can_read_revision, latest_bom
 from modelryx.api.items import readable_item_revision
 from modelryx.core.audit import user_for_principal
 from modelryx.core.auth import Principal
@@ -15,7 +17,6 @@ from modelryx.metadata.array_quality import ARRAY_GEOMETRY_WARNING, has_unverifi
 from modelryx.models import (
     ArtifactFile,
     BomLine,
-    BomViewRevision,
     Item,
     Revision,
     RevisionComparison,
@@ -40,7 +41,7 @@ from .models import (
     RevisionComparisonResponse,
 )
 
-COMPARISON_ENGINE_VERSION = "phase5-v6"
+COMPARISON_ENGINE_VERSION = "phase5-v7"
 METADATA_SCHEMA_VERSION = "part-metadata-v1"
 RULES_VERSION = "phase5-rules-v1"
 SYNC_DOMAINS = {
@@ -53,6 +54,9 @@ SYNC_DOMAINS = {
     "DRAWING",
 }
 TRANSFORM_TOLERANCE = 1e-6
+CHANGE_FIELD_LIMIT = 512
+FULL_PROPERTY_PATH_KEY = "_full_property_path"
+BOM_REVISION_IDS_KEY = "_bom_component_revision_ids"
 REASON_FIELDS = {"change_reason", "revision_reason", "reason", "comment"}
 PHYSICAL_TOKENS = {
     "material",
@@ -92,22 +96,25 @@ def _artifacts(db: Session, revision_id: uuid.UUID) -> list[ArtifactFile]:
     )
 
 
-def _bom_occurrences(db: Session, revision: Revision) -> list[dict]:
+def _require_readable_bom_component(
+    db: Session, principal: Principal, revision: Revision
+) -> None:
+    if not can_read_revision(db, revision, principal):
+        raise HTTPException(status_code=403, detail="A referenced component is not authorized")
+
+
+def _bom_occurrences(db: Session, revision: Revision, principal: Principal) -> list[dict] | None:
     occurrences: list[dict] = []
+    checked_components = {revision.id}
 
     def visit(
         parent_revision: Revision,
         parent_path: str | None,
         ancestor_revision_ids: frozenset[uuid.UUID],
-    ) -> None:
-        bom_view = db.scalar(
-            select(BomViewRevision)
-            .where(BomViewRevision.revision_id == parent_revision.id)
-            .order_by(BomViewRevision.sequence.desc())
-            .limit(1)
-        )
+    ) -> bool:
+        bom_view = latest_bom(db, parent_revision.id)
         if bom_view is None:
-            return
+            return False
         rows = db.execute(
             select(BomLine, Revision, Item)
             .join(Revision, Revision.id == BomLine.child_revision_id)
@@ -116,6 +123,9 @@ def _bom_occurrences(db: Session, revision: Revision) -> list[dict]:
             .order_by(BomLine.sequence, BomLine.occurrence_key, BomLine.id)
         ).all()
         for line, child_revision, component in rows:
+            if child_revision.id not in checked_components:
+                _require_readable_bom_component(db, principal, child_revision)
+                checked_components.add(child_revision.id)
             hierarchy_path = (
                 f"{parent_path}/{line.occurrence_key}"
                 if parent_path
@@ -148,18 +158,12 @@ def _bom_occurrences(db: Session, revision: Revision) -> list[dict]:
                     hierarchy_path,
                     ancestor_revision_ids | {child_revision.id},
                 )
+        return True
 
-    visit(revision, None, frozenset({revision.id}))
-    return occurrences
-
-
-def _has_bom_view(db: Session, revision_id: uuid.UUID) -> bool:
-    return db.scalar(
-        select(BomViewRevision.id).where(BomViewRevision.revision_id == revision_id).limit(1)
-    ) is not None
+    return occurrences if visit(revision, None, frozenset({revision.id})) else None
 
 
-def revision_fingerprint(db: Session, revision: Revision) -> str:
+def revision_fingerprint(db: Session, revision: Revision, bom_rows: list[dict] | None) -> str:
     artifacts = [
         {
             "id": str(row.id),
@@ -180,7 +184,7 @@ def revision_fingerprint(db: Session, revision: Revision) -> str:
             "package_sha256": revision.package_sha256,
             "metadata_status": revision.metadata_status,
             "artifacts": artifacts,
-            "bom": _bom_occurrences(db, revision),
+            "bom": bom_rows,
         }
     )
 
@@ -204,6 +208,17 @@ def _revision_metadata(revision: Revision) -> dict:
     value = revision.derived_metadata_json or revision.metadata_json or {}
     nested = value.get("partMetadata") if isinstance(value, dict) else None
     return nested if isinstance(nested, dict) else value
+
+
+def _comparison_metadata(revision: Revision) -> dict[str, object]:
+    supplied = revision.metadata_json or {}
+    nested = supplied.get("partMetadata")
+    values = _flatten(nested) if isinstance(nested, dict) else {}
+    revision_fields = {key: value for key, value in supplied.items() if key != "partMetadata"}
+    values.update(_flatten(revision_fields))
+    # Extracted values are authoritative where both sources supply the same field.
+    values.update(_flatten(_revision_metadata(revision)))
+    return values
 
 
 def _uncertain_array_measurements(before: Revision, after: Revision) -> bool:
@@ -250,11 +265,14 @@ def _change_values(
 
 
 def _metadata_changes(before: Revision, after: Revision, domain: str) -> list[dict]:
-    old = _flatten(_revision_metadata(before))
-    new = _flatten(_revision_metadata(after))
+    old = _comparison_metadata(before)
+    new = _comparison_metadata(after)
     uncertain = _uncertain_array_measurements(before, after)
     rows = []
     for path in sorted(old.keys() | new.keys()):
+        if path.split(".", 1)[0] in {"features", "drawings"}:
+            # Their dedicated domains account for extraction coverage on both revisions.
+            continue
         if uncertain and path.startswith("geometry."):
             continue
         physical = _is_physical(path)
@@ -390,9 +408,17 @@ def _feature_type(value: object) -> str:
     return normalized if normalized in allowed else "UNKNOWN_FEATURE"
 
 
-def _normalized_features(revision: Revision) -> list[NormalizedFeature]:
-    features = _revision_metadata(revision).get("features", {})
-    items = features.get("items", []) if isinstance(features, dict) else []
+def _normalized_features(revision: Revision) -> list[NormalizedFeature] | None:
+    metadata = _revision_metadata(revision)
+    features = metadata.get("features")
+    quality = metadata.get("quality")
+    if isinstance(quality, dict) and quality.get("features") in {
+        "partial", "unavailable", "unsupported", "not_applicable",
+    }:
+        return None
+    items = features.get("items") if isinstance(features, dict) else None
+    if not isinstance(items, list) or any(not isinstance(row, dict) for row in items):
+        return None
     return [
         NormalizedFeature(
             persistent_id=str(row["persistent_id"]) if row.get("persistent_id") else None,
@@ -403,7 +429,6 @@ def _normalized_features(revision: Revision) -> list[NormalizedFeature]:
             ),
         )
         for row in items
-        if isinstance(row, dict)
     ]
 
 
@@ -418,34 +443,49 @@ def _feature_signature(feature: NormalizedFeature) -> str:
 
 
 def _match_features(
-    before: list[NormalizedFeature], after: list[NormalizedFeature]
+    before: list[NormalizedFeature], after: list[NormalizedFeature], *, same_item: bool
 ) -> tuple[list[tuple[NormalizedFeature, NormalizedFeature, str, float]], list, list]:
     matches = []
     remaining_before = list(before)
     remaining_after = list(after)
 
-    def match_by(key, method: str, confidence: float) -> None:
+    def match_by(
+        key, method: str, confidence: float, *, identical_duplicates: bool = False
+    ) -> None:
         nonlocal remaining_before, remaining_after
-        after_by_key: dict[str, list[NormalizedFeature]] = {}
-        for feature in remaining_after:
-            value = key(feature)
-            if value:
-                after_by_key.setdefault(value, []).append(feature)
-        consumed_before = []
-        consumed_after = []
-        for feature in remaining_before:
-            value = key(feature)
-            candidates = after_by_key.get(value, []) if value else []
-            if len(candidates) != 1:
-                continue
-            candidate = candidates.pop()
-            matches.append((feature, candidate, method, confidence))
-            consumed_before.append(feature)
-            consumed_after.append(candidate)
-        remaining_before = [row for row in remaining_before if row not in consumed_before]
-        remaining_after = [row for row in remaining_after if row not in consumed_after]
+        before_by_key: dict[str, list[int]] = defaultdict(list)
+        after_by_key: dict[str, list[int]] = defaultdict(list)
+        for index, feature in enumerate(remaining_before):
+            if value := key(feature):
+                before_by_key[value].append(index)
+        for index, feature in enumerate(remaining_after):
+            if value := key(feature):
+                after_by_key[value].append(index)
+        consumed_before: set[int] = set()
+        consumed_after: set[int] = set()
+        for value, left in before_by_key.items():
+            right = after_by_key.get(value, [])
+            if identical_duplicates or len(left) == len(right) == 1:
+                for i, j in zip(left, right, strict=False):
+                    matches.append((remaining_before[i], remaining_after[j], method, confidence))
+                    consumed_before.add(i)
+                    consumed_after.add(j)
+        remaining_before = [
+            row for index, row in enumerate(remaining_before) if index not in consumed_before
+        ]
+        remaining_after = [
+            row for index, row in enumerate(remaining_after) if index not in consumed_after
+        ]
 
-    match_by(lambda row: row.persistent_id, "PERSISTENT_ID", 1.0)
+    if same_item:
+        match_by(lambda row: row.persistent_id, "PERSISTENT_ID", 1.0)
+    # Fully equal records can cancel one-for-one even when no unique identity is available.
+    match_by(
+        lambda row: _canonical_hash(row.model_dump(mode="json")),
+        "SIGNATURE",
+        1.0,
+        identical_duplicates=True,
+    )
     match_by(_feature_signature, "SIGNATURE", 1.0)
     match_by(
         lambda row: f"{row.type}:{row.name.casefold()}" if row.name else None,
@@ -464,11 +504,16 @@ def _feature_changes(
     old_metadata = _revision_metadata(before).get("features", {})
     new_metadata = _revision_metadata(after).get("features", {})
     source = new_metadata.get("source") if isinstance(new_metadata, dict) else None
-    if not old_features and not new_features:
+    if old_features is None or new_features is None:
         old_summary = old_metadata.get("summary", {}) if isinstance(old_metadata, dict) else {}
         new_summary = new_metadata.get("summary", {}) if isinstance(new_metadata, dict) else {}
+        shared_fields = (
+            old_summary.keys() & new_summary.keys()
+            if isinstance(old_summary, dict) and isinstance(new_summary, dict)
+            else set()
+        )
         changes = []
-        for key in sorted(old_summary.keys() | new_summary.keys()):
+        for key in sorted(shared_fields):
             if old_summary.get(key) == new_summary.get(key):
                 continue
             change_type, delta, percent = _change_values(old_summary.get(key), new_summary.get(key))
@@ -489,7 +534,7 @@ def _feature_changes(
                     "metadata": {"feature_type": key.removesuffix("_count").upper()},
                 }
             )
-        level = "SUMMARY" if old_summary or new_summary else "UNAVAILABLE"
+        level = "SUMMARY" if shared_fields else "UNAVAILABLE"
         return changes, FeatureComparisonResult(
             comparison_level=level,
             source=source,
@@ -499,15 +544,17 @@ def _feature_changes(
                     "individual features were not matched"
                 ]
                 if level == "SUMMARY"
-                else ["Normalized feature data is unavailable for both revisions"]
+                else ["Comparable feature data is unavailable for one or both revisions"]
             ),
         )
 
-    matches, removed, added = _match_features(old_features, new_features)
+    matches, removed, added = _match_features(
+        old_features, new_features, same_item=before.part_id == after.part_id
+    )
     changes = []
     result_matches = []
     modified_count = 0
-    for old, new, method, confidence in matches:
+    for index, (old, new, method, confidence) in enumerate(matches):
         result_matches.append(
             FeatureMatch(
                 from_persistent_id=old.persistent_id,
@@ -522,7 +569,7 @@ def _feature_changes(
         key = old.persistent_id or new.persistent_id or _feature_signature(old)
         changes.append(
             {
-                "change_key": f"features:modified:{key}",
+                "change_key": f"features:modified:{index}:{key}",
                 "change_type": "MODIFIED",
                 "property_path": f"features.{new.type}.{new.name or key}",
                 "old_value": old.model_dump(mode="json"),
@@ -612,11 +659,9 @@ def _transform_changed(before: object, after: object) -> bool:
 
 
 def _bom_changes(
-    db: Session, before: Revision, after: Revision
+    old_rows: list[dict] | None, new_rows: list[dict] | None, *, same_item: bool = True
 ) -> tuple[list[dict], BomComparisonResult]:
-    old_rows = _bom_occurrences(db, before)
-    new_rows = _bom_occurrences(db, after)
-    if not _has_bom_view(db, before.id) or not _has_bom_view(db, after.id):
+    if old_rows is None or new_rows is None:
         return [], BomComparisonResult(
             comparison_level="UNAVAILABLE",
             limitations=["A committed BOM is unavailable for one or both revisions"],
@@ -628,53 +673,51 @@ def _bom_changes(
     consumed_old: set[str] = set()
     consumed_new: set[str] = set()
     for key in sorted(old_by_key.keys() & new_by_key.keys()):
-        matches.append((old_by_key[key], new_by_key[key], "OCCURRENCE_KEY", 1.0))
+        old, new = old_by_key[key], new_by_key[key]
+        if not same_item and old["component_item_id"] != new["component_item_id"]:
+            continue
+        matches.append((old, new, "OCCURRENCE_KEY", 1.0))
         consumed_old.add(key)
         consumed_new.add(key)
 
     remaining_old = [row for row in old_rows if row["occurrence_key"] not in consumed_old]
     remaining_new = [row for row in new_rows if row["occurrence_key"] not in consumed_new]
+    # Worker grouped BOM rows retain the source occurrence IDs even when a
+    # block definition, hierarchy path, or display label is renamed. Match an
+    # exact ID set only when it is unique on both sides so repeated components
+    # can be resolved without guessing.
+    if same_item:
+        old_native: dict[str, list[dict]] = {}
+        new_native: dict[str, list[dict]] = {}
+        for row in remaining_old:
+            if key := _bom_native_occurrence_key(row):
+                old_native.setdefault(key, []).append(row)
+        for row in remaining_new:
+            if key := _bom_native_occurrence_key(row):
+                new_native.setdefault(key, []).append(row)
+        for key in sorted(old_native.keys() & new_native.keys()):
+            old_candidates = old_native[key]
+            new_candidates = new_native[key]
+            if len(old_candidates) == len(new_candidates) == 1:
+                old_row, new_row = old_candidates[0], new_candidates[0]
+                matches.append((old_row, new_row, "NATIVE_OCCURRENCE_IDS", 0.95))
+                consumed_old.add(old_row["occurrence_key"])
+                consumed_new.add(new_row["occurrence_key"])
+
     old_fallback: dict[str, list[dict]] = {}
     new_fallback: dict[str, list[dict]] = {}
     for row in remaining_old:
-        if key := _bom_match_key(row):
+        if row["occurrence_key"] not in consumed_old and (key := _bom_match_key(row)):
             old_fallback.setdefault(key, []).append(row)
     for row in remaining_new:
-        if key := _bom_match_key(row):
+        if row["occurrence_key"] not in consumed_new and (key := _bom_match_key(row)):
             new_fallback.setdefault(key, []).append(row)
-
-    ambiguous: list[tuple[str, list[dict], list[dict]]] = []
     for key in sorted(old_fallback.keys() & new_fallback.keys()):
         old_candidates = old_fallback[key]
         new_candidates = new_fallback[key]
         if len(old_candidates) == len(new_candidates) == 1:
             old_row, new_row = old_candidates[0], new_candidates[0]
             matches.append((old_row, new_row, "COMPONENT_AND_REFERENCE", 0.85))
-            consumed_old.add(old_row["occurrence_key"])
-            consumed_new.add(new_row["occurrence_key"])
-        # Repeated component/reference pairs are not declared ambiguous yet.
-        # A stronger native occurrence-ID match may still resolve them below.
-
-    # Worker grouped BOM rows retain the source occurrence IDs even when a
-    # block definition, hierarchy path, or display label is renamed. Match an
-    # exact ID set only when it is unique on both sides so repeated components
-    # can be resolved without guessing.
-    remaining_old = [row for row in old_rows if row["occurrence_key"] not in consumed_old]
-    remaining_new = [row for row in new_rows if row["occurrence_key"] not in consumed_new]
-    old_native: dict[str, list[dict]] = {}
-    new_native: dict[str, list[dict]] = {}
-    for row in remaining_old:
-        if key := _bom_native_occurrence_key(row):
-            old_native.setdefault(key, []).append(row)
-    for row in remaining_new:
-        if key := _bom_native_occurrence_key(row):
-            new_native.setdefault(key, []).append(row)
-    for key in sorted(old_native.keys() & new_native.keys()):
-        old_candidates = old_native[key]
-        new_candidates = new_native[key]
-        if len(old_candidates) == len(new_candidates) == 1:
-            old_row, new_row = old_candidates[0], new_candidates[0]
-            matches.append((old_row, new_row, "NATIVE_OCCURRENCE_IDS", 0.95))
             consumed_old.add(old_row["occurrence_key"])
             consumed_new.add(new_row["occurrence_key"])
 
@@ -693,6 +736,7 @@ def _bom_changes(
     for row in remaining_new:
         if key := _bom_component_key(row):
             new_components.setdefault(key, []).append(row)
+    ambiguous: list[tuple[str, list[dict], list[dict]]] = []
     for key in sorted(old_components.keys() & new_components.keys()):
         old_candidates = old_components[key]
         new_candidates = new_components[key]
@@ -901,19 +945,19 @@ def _drawing_records(db: Session, revision: Revision) -> list[dict]:
                 "byte_size": artifact.byte_size,
                 "page_count": (drawing or {}).get("page_count"),
                 "worker_contract_version": (drawing or {}).get("worker_contract_version"),
-                "sections": (drawing or {}).get("sections", []),
-                "entities": (drawing or {}).get("entities", []),
+                "sections": (drawing or {}).get("sections"),
+                "entities": (drawing or {}).get("entities"),
             }
         )
     for drawing in metadata:
         if id(drawing) in seen_metadata:
             continue
-        stable_id = drawing.get("stable_id") or drawing.get("filename")
+        stable_id = drawing.get("stable_id") or str(drawing.get("filename") or "").casefold()
         if not stable_id:
             continue
         records.append(
             {
-                "identity": str(stable_id).casefold(),
+                "identity": str(stable_id),
                 "artifact_id": drawing.get("artifact_id"),
                 "filename": drawing.get("filename"),
                 "sha256": drawing.get("sha256"),
@@ -921,8 +965,8 @@ def _drawing_records(db: Session, revision: Revision) -> list[dict]:
                 "byte_size": drawing.get("byte_size"),
                 "page_count": drawing.get("page_count"),
                 "worker_contract_version": drawing.get("worker_contract_version"),
-                "sections": drawing.get("sections", []),
-                "entities": drawing.get("entities", []),
+                "sections": drawing.get("sections"),
+                "entities": drawing.get("entities"),
             }
         )
     return sorted(records, key=lambda row: (row["identity"], str(row.get("artifact_id") or "")))
@@ -930,6 +974,25 @@ def _drawing_records(db: Session, revision: Revision) -> list[dict]:
 
 def _normalized_drawing_text(value: object) -> str:
     return " ".join(str(value or "").split())
+
+
+def _drawing_entries(records: list[dict]) -> dict[str, dict]:
+    return {
+        str(row["stable_id"]): row
+        for row in records
+        if isinstance(row, dict) and row.get("stable_id")
+    }
+
+
+def _unmatched_drawing_filenames(
+    records: dict[str, dict], matched_ids: set[str]
+) -> dict[str, list[str]]:
+    by_filename: dict[str, list[str]] = defaultdict(list)
+    for identity in records.keys() - matched_ids:
+        filename = str(records[identity].get("filename") or "").strip().casefold()
+        if filename:
+            by_filename[filename].append(identity)
+    return by_filename
 
 
 def _drawing_changes(
@@ -945,6 +1008,13 @@ def _drawing_changes(
         )
     old_by_id = {row["identity"]: row for row in old_records}
     new_by_id = {row["identity"]: row for row in new_records}
+    matched_ids = old_by_id.keys() & new_by_id.keys()
+    old_filenames = _unmatched_drawing_filenames(old_by_id, matched_ids)
+    new_filenames = _unmatched_drawing_filenames(new_by_id, matched_ids)
+    for filename in old_filenames.keys() & new_filenames.keys():
+        left, right = old_filenames[filename], new_filenames[filename]
+        if len(left) == len(right) == 1:
+            old_by_id[right[0]] = old_by_id.pop(left[0])
     changes: list[dict] = []
     file_count = 0
     text_count = 0
@@ -952,6 +1022,8 @@ def _drawing_changes(
     matched_count = 0
     has_text = False
     has_structured = False
+    incomplete_text = False
+    incomplete_structured = False
 
     def append_change(
         identity: str,
@@ -965,7 +1037,7 @@ def _drawing_changes(
     ) -> None:
         changes.append(
             {
-                "change_key": f"drawing:{identity}:{field}",
+                "change_key": f"drawing:{_canonical_hash((identity, field))}",
                 "change_type": change_type,
                 "property_path": f"drawings.{identity}.{field}",
                 "old_value": old_value,
@@ -1000,12 +1072,13 @@ def _drawing_changes(
             continue
         matched_count += 1
         for field in ("sha256", "mime_type", "byte_size", "page_count"):
-            if old.get(field) != new.get(field):
+            left, right = old.get(field), new.get(field)
+            if left is not None and right is not None and left != right:
                 append_change(
                     identity,
                     field,
-                    old.get(field),
-                    new.get(field),
+                    left,
+                    right,
                     "MODIFIED",
                     (
                         "EXACT_DRAWING_ARTIFACT"
@@ -1016,17 +1089,13 @@ def _drawing_changes(
                 )
                 file_count += 1
 
-        old_sections = {
-            str(row.get("stable_id")): row
-            for row in old.get("sections", [])
-            if isinstance(row, dict) and row.get("stable_id")
-        }
-        new_sections = {
-            str(row.get("stable_id")): row
-            for row in new.get("sections", [])
-            if isinstance(row, dict) and row.get("stable_id")
-        }
-        has_text = has_text or bool(old_sections or new_sections)
+        left, right = old["sections"], new["sections"]
+        if isinstance(left, list) and isinstance(right, list):
+            has_text = True
+            old_sections, new_sections = _drawing_entries(left), _drawing_entries(right)
+        else:
+            incomplete_text |= isinstance(left, list) or isinstance(right, list)
+            old_sections, new_sections = {}, {}
         for section_id in sorted(old_sections.keys() | new_sections.keys()):
             old_section, new_section = old_sections.get(section_id), new_sections.get(section_id)
             old_text = _normalized_drawing_text((old_section or {}).get("text"))
@@ -1053,17 +1122,13 @@ def _drawing_changes(
             )
             text_count += 1
 
-        old_entities = {
-            str(row.get("stable_id")): row
-            for row in old.get("entities", [])
-            if isinstance(row, dict) and row.get("stable_id")
-        }
-        new_entities = {
-            str(row.get("stable_id")): row
-            for row in new.get("entities", [])
-            if isinstance(row, dict) and row.get("stable_id")
-        }
-        has_structured = has_structured or bool(old_entities or new_entities)
+        left, right = old["entities"], new["entities"]
+        if isinstance(left, list) and isinstance(right, list):
+            has_structured = True
+            old_entities, new_entities = _drawing_entries(left), _drawing_entries(right)
+        else:
+            incomplete_structured |= isinstance(left, list) or isinstance(right, list)
+            old_entities, new_entities = {}, {}
         for entity_id in sorted(old_entities.keys() | new_entities.keys()):
             old_entity, new_entity = old_entities.get(entity_id), new_entities.get(entity_id)
             if old_entity == new_entity:
@@ -1101,6 +1166,12 @@ def _drawing_changes(
     )
     level = "STRUCTURED" if has_structured else "TEXT" if has_text else "FILE"
     limitations = ["Visual page diff is not implemented"]
+    if incomplete_text:
+        limitations.append("Extracted text is unavailable on one side of some matched drawings")
+    if incomplete_structured:
+        limitations.append(
+            "Structured entities are unavailable on one side of some matched drawings"
+        )
     if not has_structured:
         limitations.append(
             "Dimensions, tolerances, annotations, views, GD&T, weld, and finish "
@@ -1193,12 +1264,19 @@ def _store_domain(
     db.add(domain)
     db.flush()
     for row in changes:
+        change_key = row["change_key"]
+        property_path = row["property_path"]
+        metadata = row["metadata"]
+        if len(change_key) > CHANGE_FIELD_LIMIT:
+            change_key = f"sha256:{_canonical_hash(change_key)}"
+        if len(property_path) > CHANGE_FIELD_LIMIT:
+            metadata = {**metadata, FULL_PROPERTY_PATH_KEY: property_path}
         db.add(
             RevisionComparisonChange(
                 domain_id=domain.id,
-                change_key=row["change_key"],
+                change_key=change_key,
                 change_type=row["change_type"],
-                property_path=row["property_path"],
+                property_path=property_path[:CHANGE_FIELD_LIMIT],
                 old_value_json=row["old_value"],
                 new_value_json=row["new_value"],
                 unit=row["unit"],
@@ -1208,7 +1286,7 @@ def _store_domain(
                 categories_json=row["categories"],
                 confidence=row["confidence"],
                 provenance=row["provenance"],
-                metadata_json=row["metadata"],
+                metadata_json=metadata,
             )
         )
     return domain
@@ -1221,14 +1299,18 @@ def create_comparison(
     from_revision_id: uuid.UUID,
     to_revision_id: uuid.UUID,
     domains: list[ComparisonDomainName],
+    *,
+    from_item_id: uuid.UUID | None = None,
 ) -> tuple[RevisionComparison, bool]:
     if from_revision_id == to_revision_id:
         raise HTTPException(status_code=422, detail="Comparison revisions must differ")
-    before = readable_item_revision(db, item_id, from_revision_id, principal)
+    before = readable_item_revision(db, from_item_id or item_id, from_revision_id, principal)
     after = readable_item_revision(db, item_id, to_revision_id, principal)
     requested = sorted(set(domains))
-    before_hash = revision_fingerprint(db, before)
-    after_hash = revision_fingerprint(db, after)
+    old_bom = _bom_occurrences(db, before, principal) if "BOM" in requested else None
+    new_bom = _bom_occurrences(db, after, principal) if "BOM" in requested else None
+    before_hash = revision_fingerprint(db, before, old_bom)
+    after_hash = revision_fingerprint(db, after, new_bom)
     cache_key = _canonical_hash(
         {
             "item_id": str(item_id),
@@ -1344,7 +1426,9 @@ def create_comparison(
                     warnings=feature_result.limitations,
                 )
         elif domain == "BOM":
-            bom_changes, bom_result = _bom_changes(db, before, after)
+            bom_changes, bom_result = _bom_changes(
+                old_bom, new_bom, same_item=before.part_id == after.part_id
+            )
             if bom_result.comparison_level == "UNAVAILABLE":
                 result = bom_result.model_dump(mode="json")
                 db.add(
@@ -1425,6 +1509,10 @@ def create_comparison(
         "completed_domains": sorted(supported),
         "unsupported_domains": sorted(set(requested) - supported),
     }
+    if "BOM" in requested:
+        comparison.summary_json[BOM_REVISION_IDS_KEY] = sorted(
+            {row["component_revision_id"] for rows in (old_bom, new_bom) for row in rows or []}
+        )
     db.flush()
     return comparison, True
 
@@ -1432,8 +1520,30 @@ def create_comparison(
 def authorize_comparison(
     db: Session, principal: Principal, comparison: RevisionComparison
 ) -> RevisionComparison:
-    readable_item_revision(db, comparison.item_id, comparison.from_revision_id, principal)
+    from_revision = db.get(Revision, comparison.from_revision_id)
+    if from_revision is None:
+        raise HTTPException(status_code=404, detail="Item revision not found")
+    readable_item_revision(db, from_revision.part_id, from_revision.id, principal)
     readable_item_revision(db, comparison.item_id, comparison.to_revision_id, principal)
+    if "BOM" in comparison.requested_domains_json:
+        saved_ids = comparison.summary_json.get(BOM_REVISION_IDS_KEY)
+        if saved_ids is None:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "This saved BOM comparison predates component access checks. "
+                    "Compare the revisions again."
+                ),
+            )
+        component_ids = {uuid.UUID(value) for value in saved_ids}
+        if component_ids:
+            components = list(db.scalars(select(Revision).where(Revision.id.in_(component_ids))))
+            if len(components) != len(component_ids):
+                raise HTTPException(
+                    status_code=403, detail="A referenced component is not authorized"
+                )
+            for component in components:
+                _require_readable_bom_component(db, principal, component)
     return comparison
 
 
@@ -1460,6 +1570,9 @@ def previous_revision(
 
 
 def comparison_response(db: Session, comparison: RevisionComparison) -> RevisionComparisonResponse:
+    from_revision = db.get(Revision, comparison.from_revision_id)
+    if from_revision is None:
+        raise HTTPException(status_code=404, detail="Item revision not found")
     domains = list(
         db.scalars(
             select(RevisionComparisonDomain)
@@ -1492,7 +1605,9 @@ def comparison_response(db: Session, comparison: RevisionComparison) -> Revision
                         id=row.id,
                         change_key=row.change_key,
                         change_type=row.change_type,
-                        property_path=row.property_path,
+                        property_path=row.metadata_json.get(
+                            FULL_PROPERTY_PATH_KEY, row.property_path
+                        ),
                         old_value=row.old_value_json,
                         new_value=row.new_value_json,
                         unit=row.unit,
@@ -1502,7 +1617,11 @@ def comparison_response(db: Session, comparison: RevisionComparison) -> Revision
                         categories=row.categories_json,
                         confidence=row.confidence,
                         provenance=row.provenance,
-                        metadata=row.metadata_json,
+                        metadata={
+                            key: value
+                            for key, value in row.metadata_json.items()
+                            if key != FULL_PROPERTY_PATH_KEY
+                        },
                     )
                     for row in changes
                 ],
@@ -1511,6 +1630,8 @@ def comparison_response(db: Session, comparison: RevisionComparison) -> Revision
     return RevisionComparisonResponse(
         id=comparison.id,
         item_id=comparison.item_id,
+        from_item_id=from_revision.part_id,
+        to_item_id=comparison.item_id,
         from_revision_id=comparison.from_revision_id,
         to_revision_id=comparison.to_revision_id,
         status=comparison.status,
@@ -1518,7 +1639,11 @@ def comparison_response(db: Session, comparison: RevisionComparison) -> Revision
         metadata_schema_version=comparison.metadata_schema_version,
         rules_version=comparison.rules_version,
         requested_domains=comparison.requested_domains_json,
-        summary=comparison.summary_json,
+        summary={
+            key: value
+            for key, value in comparison.summary_json.items()
+            if key != BOM_REVISION_IDS_KEY
+        },
         error_detail=comparison.error_detail,
         created_at=comparison.created_at,
         started_at=comparison.started_at,

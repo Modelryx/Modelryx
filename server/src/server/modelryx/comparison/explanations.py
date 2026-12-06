@@ -24,6 +24,7 @@ from .models import (
     ExplanationCause,
     ExplanationFact,
     ExplanationLevel,
+    RevisionComparisonResponse,
 )
 from .service import authorize_comparison, comparison_response
 
@@ -61,7 +62,7 @@ def _evidence(
     db: Session,
     principal: Principal,
     settings: Settings,
-    comparison: RevisionComparison,
+    comparison: RevisionComparisonResponse,
     paths: list[str],
 ):
     revision = db.get(Revision, comparison.to_revision_id)
@@ -82,7 +83,7 @@ def _evidence(
         KnowledgeSearchRequest(
             query=query[:4000],
             filters=KnowledgeFilter(
-                item_ids=[comparison.item_id],
+                item_ids=list(dict.fromkeys((comparison.from_item_id, comparison.to_item_id))),
                 revision_ids=[comparison.from_revision_id, comparison.to_revision_id],
             ),
             limit=min(settings.ai_retrieval_limit, 8),
@@ -231,7 +232,7 @@ def explain_comparison(
         db,
         principal,
         settings,
-        comparison,
+        structured,
         [change.property_path for change in completed_changes],
     )
     result_hash = _result_hash(db, comparison)

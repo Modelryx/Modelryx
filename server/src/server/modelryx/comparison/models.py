@@ -28,6 +28,9 @@ class StrictModel(BaseModel):
 
 
 class RevisionComparisonRequest(StrictModel):
+    from_item_id: uuid.UUID | None = Field(
+        default=None, description="Item owning the source revision. Defaults to the target item."
+    )
     from_revision_id: uuid.UUID
     to_revision_id: uuid.UUID
     domains: list[ComparisonDomainName] = Field(
@@ -226,6 +229,8 @@ class ComparisonExplanationResponse(StrictModel):
 class RevisionComparisonResponse(StrictModel):
     id: uuid.UUID
     item_id: uuid.UUID
+    from_item_id: uuid.UUID
+    to_item_id: uuid.UUID
     from_revision_id: uuid.UUID
     to_revision_id: uuid.UUID
     status: ComparisonStatus

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   api,
@@ -13,6 +13,7 @@ import {
 import './Comparison.css';
 
 type Revision = { id: string; revision_code: string; state: string; created_at: string };
+type ItemRevisions = { item: Item; revisions: Revision[] };
 type WhereUsedPathSegment = { occurrence_id: string; occurrence_key: string; quantity: number };
 type ImpactCandidate = {
   occurrence_id: string;
@@ -145,6 +146,90 @@ export function ComparisonPage({ embedded = false }: { embedded?: boolean } = {}
   );
 }
 
+function SourceItemPicker({ onSelect }: { onSelect: (itemId: string) => void }) {
+  const [query, setQuery] = useState('');
+  const [matches, setMatches] = useState<Item[]>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const search = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const term = query.trim();
+    if (!term || loading) return;
+    const pattern = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    setLoading(true);
+    setError('');
+    setMatches(undefined);
+    try {
+      const results = await Promise.all(
+        ['item_number_regex', 'name_regex'].map((field) =>
+          api<{ items: Item[] }>(
+            `/items?${new URLSearchParams({
+              limit: '25',
+              include_incomplete: 'true',
+              [field]: pattern,
+            })}`
+          )
+        )
+      );
+      setMatches([
+        ...new Map(results.flatMap(({ items }) => items.map((row) => [row.id, row]))).values(),
+      ]);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to search for items');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <details className="comparison-item-picker">
+      <summary>Choose another item</summary>
+      <form onSubmit={(event) => void search(event)} role="search" aria-label="Find a source item">
+        <label>
+          Item number or name
+          <input
+            type="search"
+            value={query}
+            maxLength={50}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setMatches(undefined);
+            }}
+            readOnly={loading}
+          />
+        </label>
+        <button type="submit" disabled={!query.trim() || loading}>
+          {loading ? 'Searching…' : 'Search'}
+        </button>
+      </form>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {matches &&
+        (matches.length ? (
+          <ul aria-label="Matching items">
+            {matches.map((row) => (
+              <li key={row.id}>
+                <button type="button" onClick={() => onSelect(row.id)}>
+                  {row.item_number} — {row.name}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p role="status">No matching items</p>
+        ))}
+    </details>
+  );
+}
+
+function previousSelection(revisions: Revision[], targetId: string): string {
+  const targetIndex = revisions.findIndex((row) => row.id === targetId);
+  return revisions[targetIndex + 1]?.id ?? revisions.find((row) => row.id !== targetId)?.id ?? '';
+}
+
 function ComparisonWorkspace({ embedded }: { embedded: boolean }) {
   const { itemId, revisionId: selectedRevisionId } = useParams();
   const [searchParams] = useSearchParams();
@@ -152,9 +237,16 @@ function ComparisonWorkspace({ embedded }: { embedded: boolean }) {
   const comparisonRequest = useRef(0);
   const [item, setItem] = useState<Item>();
   const [revisions, setRevisions] = useState<Revision[]>([]);
-  const [{ fromId, toId }, setSelectedRevisions] = useState(() => ({
-    fromId: searchParams.get('from') ?? '',
-    toId: searchParams.get('to') ?? (embedded ? (selectedRevisionId ?? '') : ''),
+  const [source, setSource] = useState<ItemRevisions>();
+  const [sourceError, setSourceError] = useState('');
+  const queryFromItem = searchParams.get('fromItem') ?? '';
+  const queryFromItemId = queryFromItem === itemId ? '' : queryFromItem;
+  const queryFrom = searchParams.get('from') ?? '';
+  const queryTo = searchParams.get('to') ?? '';
+  const [{ fromItemId, fromId, toId }, setSelectedRevisions] = useState(() => ({
+    fromItemId: queryFromItemId,
+    fromId: queryFrom,
+    toId: queryTo || (embedded ? (selectedRevisionId ?? '') : ''),
   }));
   const setFromId = (value: string) =>
     setSelectedRevisions((current) => ({ ...current, fromId: value }));
@@ -167,9 +259,26 @@ function ComparisonWorkspace({ embedded }: { embedded: boolean }) {
   const [impacts, setImpacts] = useState<ImpactCandidate[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const queryFrom = searchParams.get('from') ?? '';
-  const queryTo = searchParams.get('to') ?? '';
-  const lastQuery = useRef({ from: queryFrom, to: queryTo });
+  const lastQuery = useRef({ fromItemId: queryFromItemId, from: queryFrom, to: queryTo });
+  const sourceItem = fromItemId ? (source?.item.id === fromItemId ? source.item : undefined) : item;
+  const fromRevisions = fromItemId
+    ? source?.item.id === fromItemId
+      ? source.revisions
+      : []
+    : revisions;
+  const readyToCompare =
+    Boolean(fromId && toId && fromId !== toId) &&
+    fromRevisions.some((row) => row.id === fromId) &&
+    revisions.some((row) => row.id === toId);
+
+  const clearComparison = useCallback(() => {
+    comparisonRequest.current += 1;
+    setComparison(undefined);
+    setExplanation(undefined);
+    setImpacts([]);
+    setError('');
+    setLoading(false);
+  }, []);
 
   useEffect(
     () => () => {
@@ -178,19 +287,33 @@ function ComparisonWorkspace({ embedded }: { embedded: boolean }) {
     []
   );
   useEffect(() => {
-    if (lastQuery.current.from === queryFrom && lastQuery.current.to === queryTo) return;
-    lastQuery.current = { from: queryFrom, to: queryTo };
-    if (queryFrom === fromId && queryTo === toId) return;
-    comparisonRequest.current += 1;
-    setComparison(undefined);
-    setExplanation(undefined);
-    setImpacts([]);
+    if (
+      lastQuery.current.fromItemId === queryFromItemId &&
+      lastQuery.current.from === queryFrom &&
+      lastQuery.current.to === queryTo
+    )
+      return;
+    lastQuery.current = { fromItemId: queryFromItemId, from: queryFrom, to: queryTo };
+    if (queryFromItemId === fromItemId && queryFrom === fromId && queryTo === toId) return;
+    clearComparison();
     const target = queryTo || (embedded ? selectedRevisionId : revisions[0]?.id) || '';
-    const targetIndex = revisions.findIndex((row) => row.id === target);
-    setFromId(queryFrom || revisions[targetIndex + 1]?.id || '');
-    setToId(target);
-    setLoading(false);
-  }, [queryFrom, queryTo, fromId, toId, embedded, selectedRevisionId, revisions]);
+    setSelectedRevisions({
+      fromItemId: queryFromItemId,
+      fromId: queryFrom || (queryFromItemId ? '' : previousSelection(revisions, target)),
+      toId: target,
+    });
+  }, [
+    queryFromItemId,
+    queryFrom,
+    queryTo,
+    fromItemId,
+    fromId,
+    toId,
+    embedded,
+    selectedRevisionId,
+    revisions,
+    clearComparison,
+  ]);
 
   useEffect(() => {
     if (!itemId) return;
@@ -203,14 +326,12 @@ function ComparisonWorkspace({ embedded }: { embedded: boolean }) {
         setRevisions(loadedRevisions);
         setSelectedRevisions((current) => {
           const targetId = current.toId || loadedRevisions[0]?.id || '';
-          const targetIndex = loadedRevisions.findIndex((row) => row.id === targetId);
           return {
+            ...current,
             toId: targetId,
             fromId:
               current.fromId ||
-              loadedRevisions[targetIndex + 1]?.id ||
-              loadedRevisions[1]?.id ||
-              '',
+              (current.fromItemId ? '' : previousSelection(loadedRevisions, targetId)),
           };
         });
       })
@@ -225,8 +346,41 @@ function ComparisonWorkspace({ embedded }: { embedded: boolean }) {
     };
   }, [itemId]);
 
+  useEffect(() => {
+    setSourceError('');
+    if (!fromItemId) return;
+    let live = true;
+    Promise.all([
+      api<Item>(`/items/${encodeURIComponent(fromItemId)}`),
+      api<Revision[]>(`/items/${encodeURIComponent(fromItemId)}/revisions`),
+    ])
+      .then(([loadedItem, loadedRevisions]) => {
+        if (live) setSource({ item: loadedItem, revisions: loadedRevisions });
+      })
+      .catch((reason) => {
+        if (live)
+          setSourceError(
+            reason instanceof Error ? reason.message : 'Unable to load the source item'
+          );
+      });
+    return () => {
+      live = false;
+    };
+  }, [fromItemId]);
+
+  const chooseSourceItem = (chosenId: string) => {
+    const newId = chosenId === itemId ? '' : chosenId;
+    if (newId === fromItemId) return;
+    clearComparison();
+    setSelectedRevisions({
+      fromItemId: newId,
+      fromId: newId ? '' : previousSelection(revisions, toId),
+      toId,
+    });
+  };
+
   const runComparison = useCallback(async () => {
-    if (!itemId || !fromId || !toId || fromId === toId) return;
+    if (!itemId || !readyToCompare) return;
     const requestId = ++comparisonRequest.current;
     setLoading(true);
     setError('');
@@ -237,14 +391,22 @@ function ComparisonWorkspace({ embedded }: { embedded: boolean }) {
       const result = await api<RevisionComparison>(
         `/items/${itemId}/revision-comparisons`,
         'POST',
-        { from_revision_id: fromId, to_revision_id: toId, domains: requestedDomains }
+        {
+          ...(fromItemId ? { from_item_id: fromItemId } : {}),
+          from_revision_id: fromId,
+          to_revision_id: toId,
+          domains: requestedDomains,
+        }
       );
       if (requestId !== comparisonRequest.current) return;
       setComparison(result);
+      const params = new URLSearchParams({ from: fromId, to: toId });
+      if (fromItemId) params.set('fromItem', fromItemId);
+      if (embedded) params.set('section', 'compare');
       navigate(
         embedded && selectedRevisionId
-          ? `/items/${encodeURIComponent(itemId)}/revisions/${encodeURIComponent(selectedRevisionId)}?${new URLSearchParams({ section: 'compare', from: fromId, to: toId })}`
-          : `/items/${encodeURIComponent(itemId)}/compare?${new URLSearchParams({ from: fromId, to: toId })}`,
+          ? `/items/${encodeURIComponent(itemId)}/revisions/${encodeURIComponent(selectedRevisionId)}?${params}`
+          : `/items/${encodeURIComponent(itemId)}/compare?${params}`,
         { replace: true }
       );
       api<WhereUsed>(`/items/${itemId}/revisions/${toId}/where-used`)
@@ -260,10 +422,10 @@ function ComparisonWorkspace({ embedded }: { embedded: boolean }) {
     } finally {
       if (requestId === comparisonRequest.current) setLoading(false);
     }
-  }, [itemId, fromId, toId, navigate, embedded, selectedRevisionId]);
+  }, [itemId, fromItemId, fromId, toId, readyToCompare, navigate, embedded, selectedRevisionId]);
   useEffect(() => {
-    if (fromId && toId && fromId !== toId && !comparison) void runComparison();
-  }, [fromId, toId, comparison, runComparison]);
+    if (readyToCompare && !comparison) void runComparison();
+  }, [readyToCompare, comparison, runComparison]);
   const requestExplanation = async (level: ComparisonExplanation['level']) => {
     if (!comparison) return;
     const requestId = comparisonRequest.current;
@@ -318,52 +480,80 @@ function ComparisonWorkspace({ embedded }: { embedded: boolean }) {
         </p>
       )}
       <section className="comparison-selector" aria-label="Revision direction">
-        <label>
-          From revision
-          <select
-            value={fromId}
-            onChange={(event) => {
-              comparisonRequest.current += 1;
-              setLoading(false);
-              setExplanation(undefined);
-              setImpacts([]);
-              setComparison(undefined);
-              setFromId(event.target.value);
-            }}
-          >
-            {revisions.map((row) => (
-              <option key={row.id} value={row.id}>
-                {row.revision_code} — {row.state}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="comparison-selection">
+          <label>
+            From revision
+            <select
+              value={fromRevisions.some((row) => row.id === fromId) ? fromId : ''}
+              disabled={!fromRevisions.length}
+              onChange={(event) => {
+                clearComparison();
+                setFromId(event.target.value);
+              }}
+            >
+              <option value="">Choose a revision</option>
+              {fromRevisions.map((row) => (
+                <option key={row.id} value={row.id}>
+                  {row.revision_code} — {row.state}
+                </option>
+              ))}
+            </select>
+          </label>
+          {sourceItem && (
+            <span>
+              {sourceItem.item_number} — {sourceItem.name}
+            </span>
+          )}
+          {sourceError && (
+            <p className="error" role="alert">
+              {sourceError}
+            </p>
+          )}
+          {fromItemId && !sourceItem && !sourceError && (
+            <span role="status">Loading source item…</span>
+          )}
+          {fromItemId && sourceItem && !fromRevisions.length && (
+            <span role="status">This item has no available revisions.</span>
+          )}
+          <SourceItemPicker key={fromItemId} onSelect={chooseSourceItem} />
+          {fromItemId && itemId && (
+            <button type="button" onClick={() => chooseSourceItem(itemId)}>
+              Use the target item
+            </button>
+          )}
+        </div>
         <span className="comparison-arrow" aria-hidden="true">
           →
         </span>
-        <label>
-          To revision
-          <select
-            value={toId}
-            onChange={(event) => {
-              comparisonRequest.current += 1;
-              setLoading(false);
-              setExplanation(undefined);
-              setImpacts([]);
-              setComparison(undefined);
-              setToId(event.target.value);
-            }}
-          >
-            {revisions.map((row) => (
-              <option key={row.id} value={row.id}>
-                {row.revision_code} — {row.state}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="comparison-selection">
+          <label>
+            To revision
+            <select
+              value={revisions.some((row) => row.id === toId) ? toId : ''}
+              disabled={!revisions.length}
+              onChange={(event) => {
+                clearComparison();
+                setToId(event.target.value);
+              }}
+            >
+              <option value="">Choose a revision</option>
+              {revisions.map((row) => (
+                <option key={row.id} value={row.id}>
+                  {row.revision_code} — {row.state}
+                </option>
+              ))}
+            </select>
+          </label>
+          {item && (
+            <span>
+              {item.item_number} — {item.name}
+            </span>
+          )}
+        </div>
         <button
+          type="button"
           className="primary-button"
-          disabled={!fromId || !toId || fromId === toId || loading}
+          disabled={!readyToCompare || loading}
           onClick={() => void runComparison()}
         >
           {loading ? 'Comparing…' : 'Compare'}

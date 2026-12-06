@@ -102,6 +102,8 @@ export type ComparisonDomain = {
 export type RevisionComparison = {
   id: string;
   item_id: string;
+  from_item_id: string;
+  to_item_id: string;
   from_revision_id: string;
   to_revision_id: string;
   status: string;

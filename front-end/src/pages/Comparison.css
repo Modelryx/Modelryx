@@ -80,7 +80,7 @@
   color: var(--text-soft);
   font-weight: 600;
 }
-.comparison-selector select {
+.comparison-selector :is(select, input) {
   min-height: 42px;
   border: 1px solid var(--border-light);
   border-radius: 7px;
@@ -88,9 +88,59 @@
   background: var(--surface-2);
   color: var(--text);
 }
-.comparison-selector select:focus-visible {
+.comparison-selector :is(select, input):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+.comparison-selector {
+  align-items: start;
+}
+.comparison-selection {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 0.5rem;
+}
+.comparison-selection > span {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.comparison-selection > button {
+  justify-self: start;
+}
+.comparison-item-picker summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--accent);
+}
+.comparison-item-picker form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+.comparison-item-picker input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+.comparison-item-picker ul {
+  list-style: none;
+  max-height: 14rem;
+  overflow-y: auto;
+  margin: 0.5rem 0 0;
+  padding: 0;
+}
+.comparison-item-picker li + li {
+  margin-top: 0.25rem;
+}
+.comparison-item-picker li button {
+  width: 100%;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
 }
 .comparison-arrow {
   color: var(--accent);
