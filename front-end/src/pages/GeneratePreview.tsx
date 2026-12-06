@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, type Item, type Revision } from '../api';
 import { Button } from '../components/Button';
@@ -99,9 +99,11 @@ export function GeneratePreviewPage({ embedded = false }: { embedded?: boolean }
   const revisionPath = `/items/${encodeURIComponent(itemId)}/revisions/${encodeURIComponent(revisionId)}`;
   const item = useResource<Item>(itemId ? `/items/${encodeURIComponent(itemId)}` : null);
   const revision = useResource<Revision>(revisionId ? revisionPath : null);
-  const availability = useResource<{ can_generate: boolean; worker_configured: boolean }>(
-    revisionId ? `${revisionPath}/action-availability` : null
-  );
+  const availability = useResource<{
+    can_generate: boolean;
+    worker_configured: boolean;
+    model_state_selection?: boolean;
+  }>(revisionId ? `${revisionPath}/action-availability` : null);
   const snapshots = useResource<Snapshot[]>(
     revisionId ? `/item-revisions/${encodeURIComponent(revisionId)}/content-snapshots` : null
   );
@@ -112,6 +114,8 @@ export function GeneratePreviewPage({ embedded = false }: { embedded?: boolean }
   const [actionError, setActionError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [reload, setReload] = useState(0);
+  const [modelStateInput, setModelStateInput] = useState({ revisionId: '', value: '' });
+  const statesListId = useId();
   const submittingRef = useRef(false);
   const mountedRef = useRef(true);
   const revisionRef = useRef(revisionId);
@@ -156,6 +160,14 @@ export function GeneratePreviewPage({ embedded = false }: { embedded?: boolean }
   const previousJob = !job ? generationJobs[0] : undefined;
   const running = isActive(job);
   const jobId = job?.id;
+  const modelStateSupported = availability.data?.model_state_selection === true;
+  const modelState =
+    modelStateSupported && modelStateInput.revisionId === revisionId ? modelStateInput.value : '';
+  const native = revision.data?.derived_metadata_json?.partMetadata?.native;
+  const availableStates = Array.isArray(native?.available_model_states)
+    ? native.available_model_states.filter((value): value is string => typeof value === 'string')
+    : [];
+  const activeModelState = job?.diagnostics_json?.active_model_state ?? native?.active_model_state;
   const retrySnapshots = snapshots.retry;
   const retryRevision = revision.retry;
 
@@ -200,7 +212,11 @@ export function GeneratePreviewPage({ embedded = false }: { embedded?: boolean }
         retry && job
           ? `/processing-jobs/${encodeURIComponent(job.id)}/retry`
           : `/revisions/${encodeURIComponent(revisionId)}/preview/reprocess`;
-      const next = await api<GenerationJob>(path, 'POST');
+      const next = await api<GenerationJob>(
+        path,
+        'POST',
+        !retry && modelState.trim() ? { model_state: modelState.trim() } : undefined
+      );
       if (mountedRef.current && revisionRef.current === revisionId) {
         setJobs((rows) => [next, ...(rows ?? []).filter((row) => row.id !== next.id)]);
         setStatusError('');
@@ -219,7 +235,10 @@ export function GeneratePreviewPage({ embedded = false }: { embedded?: boolean }
     }
   };
 
-  const retryFailed = job?.state === 'FAILED' && job.can_control;
+  const retryFailed =
+    job?.state === 'FAILED' &&
+    job.can_control &&
+    (!modelState.trim() || modelState.trim() === job.diagnostics_json?.requested_model_state);
   const canRequest = !!availability.data?.can_generate && !!availability.data?.worker_configured;
   const showStatus = !!job && !jobsLoading && !jobsError;
   return (
@@ -410,6 +429,36 @@ export function GeneratePreviewPage({ embedded = false }: { embedded?: boolean }
                   The latest job belongs to an earlier content version ({label(previousJob.state)}).
                   Start a new job for Version {current.sequence}.
                 </p>
+              )}
+              {modelStateSupported && (
+                <div className="generation-model-state">
+                  <label>
+                    Inventor model state
+                    <input
+                      list={availableStates.length ? statesListId : undefined}
+                      maxLength={128}
+                      value={modelState}
+                      placeholder="Use the worker default"
+                      disabled={submitting || running || !canRequest}
+                      onChange={(event) =>
+                        setModelStateInput({
+                          revisionId,
+                          value: event.target.value,
+                        })
+                      }
+                    />
+                  </label>
+                  {availableStates.length > 0 && (
+                    <datalist id={statesListId}>
+                      {[...new Set(availableStates)].map((state) => (
+                        <option key={state} value={state} />
+                      ))}
+                    </datalist>
+                  )}
+                  {typeof activeModelState === 'string' && activeModelState && (
+                    <span>Published model state {activeModelState}</span>
+                  )}
+                </div>
               )}
               <div className="generation-actions">
                 <Button

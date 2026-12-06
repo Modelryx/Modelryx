@@ -3,6 +3,7 @@
 import json
 import math
 import stat
+import struct
 import zipfile
 from pathlib import PurePosixPath
 
@@ -10,7 +11,7 @@ from pathlib import PurePosixPath
 def validate_worker_bundle(path, role, max_bytes, max_pdf_bytes, *, contract=None):
     from modelryx.services.worker_output_policy import BUNDLE_CONTRACTS
 
-    if role not in BUNDLE_CONTRACTS or contract != BUNDLE_CONTRACTS[role]:
+    if contract not in BUNDLE_CONTRACTS.get(role, ()):
         raise RuntimeError("Unsupported worker bundle contract")
     with zipfile.ZipFile(path) as archive:
         entries = archive.infolist()
@@ -49,6 +50,7 @@ def validate_worker_bundle(path, role, max_bytes, max_pdf_bytes, *, contract=Non
             "drawing-representations": "drawings",
             "component-geometry": "components",
             "manufacturing-outputs": "files",
+            "presentation-representations": "views",
         }.get(role)
         records = manifest.get(key)
         if not isinstance(records, list) or len(records) > 10000:
@@ -92,12 +94,15 @@ def validate_worker_bundle(path, role, max_bytes, max_pdf_bytes, *, contract=Non
                 if not data.startswith(b"%PDF-") or not data[-8192:].rstrip().endswith(b"%%EOF"):
                     raise RuntimeError("Worker drawing PDF is incomplete")
             elif role == "component-geometry":
+                stl = contract == "component-geometry-stl-v1"
+                expected_types = ("body",) if stl else ("part", "assembly")
+                extensions = {".stl"} if stl else {".step", ".stp"}
                 occurrence = record.get("occurrenceId")
                 transform = record.get("transform")
                 if (
                     manifest.get("geometryUnits") != "millimeter"
                     or record.get("transformUnits") != "millimeter"
-                    or record.get("nodeType") not in {"part", "assembly"}
+                    or record.get("nodeType") not in expected_types
                     or not isinstance(record.get("partId"), str)
                     or not record["partId"]
                     or not isinstance(occurrence, str)
@@ -110,11 +115,19 @@ def validate_worker_bundle(path, role, max_bytes, max_pdf_bytes, *, contract=Non
                         for value in transform
                     )
                     or transform[12:] != [0, 0, 0, 1]
-                    or extension not in {".step", ".stp"}
+                    or extension not in extensions
                 ):
                     raise RuntimeError("Worker component identity or placement is invalid")
                 occurrences.add(occurrence)
-                if filename.casefold() not in used:
+                if filename.casefold() not in used and stl:
+                    with archive.open(entry) as stream:
+                        header = stream.read(84)
+                    if len(header) != 84:
+                        raise RuntimeError("Worker component STL is incomplete")
+                    triangles, = struct.unpack_from("<I", header, 80)
+                    if triangles < 1 or 84 + 50 * triangles != entry.file_size:
+                        raise RuntimeError("Worker component STL is incomplete")
+                elif filename.casefold() not in used:
                     with archive.open(entry) as stream:
                         head = stream.read(1024 * 1024)
                         tail = head[-8192:]
@@ -125,6 +138,21 @@ def validate_worker_bundle(path, role, max_bytes, max_pdf_bytes, *, contract=Non
                         or b"END-ISO-10303-21;" not in tail
                     ):
                         raise RuntimeError("Worker component STEP is incomplete")
+            elif role == "presentation-representations":
+                if filename.casefold() in used or extension != ".png":
+                    raise RuntimeError("Worker presentation output is invalid")
+                with archive.open(entry) as stream:
+                    header = stream.read(24)
+                    tail = b""
+                    while chunk := stream.read(1024 * 1024):
+                        tail = (tail + chunk)[-12:]
+                if (
+                    len(header) != 24
+                    or not header.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+                    or not all(struct.unpack(">II", header[16:]))
+                    or tail != b"\x00\x00\x00\x00IEND\xaeB\x60\x82"
+                ):
+                    raise RuntimeError("Worker presentation PNG is incomplete")
             elif role == "manufacturing-outputs":
                 if filename.casefold() in used or extension not in {".json", ".dxf"}:
                     raise RuntimeError("Invalid Worker manufacturing output")

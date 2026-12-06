@@ -111,6 +111,12 @@ def classify_processing_failure(error: Exception) -> ProcessingFailure:
             False,
             "Start a new processing request if a preview is still required.",
         )
+    if "inventor model state" in message or "requested model state" in message:
+        return ProcessingFailure(
+            "MODEL_STATE_UNAVAILABLE",
+            False,
+            "Select a model state that exists in this Inventor part or assembly and generate again.",
+        )
     if isinstance(error, (subprocess.TimeoutExpired, TimeoutError, httpx.TimeoutException)):
         return ProcessingFailure(
             "TIMEOUT",
@@ -722,6 +728,7 @@ def external_output_filename(role: str, cad_system: str, index: int) -> str:
         "drawing-pdf": "drawing.pdf",
         "component-geometry": "component-meshes.zip",
         "drawing-representations": "drawing-representations.zip",
+        "presentation-representations": "presentation-representations.zip",
         "manufacturing-outputs": "manufacturing-outputs.zip",
     }
     return names.get(role, f"output-{index}")
@@ -1500,6 +1507,8 @@ def preferred_cad_outputs(
 
 def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings) -> None:
     """Dispatch native processing to a standalone external CAD server and publish its result."""
+    from modelryx.services.external_workers import supports_model_state
+
     revision = db.get(Revision, job.revision_id)
     snapshot = db.get(RevisionContentSnapshot, job.snapshot_id)
     files = (
@@ -1519,6 +1528,9 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
     if external_worker is None:
         raise RuntimeError("No unique enabled external worker matches the source")
     cad_system = external_worker["capabilities"]["cadSystem"]
+    model_state = (job.diagnostics_json or {}).get("requested_model_state")
+    if model_state is not None and not supports_model_state(primary.original_filename, external_worker):
+        raise ValueError("The registered worker cannot select a model state for this source")
     processing_profile = external_worker["capabilities"].get("processingProfile")
     server_url = external_worker["url"]
     if not settings.internal_worker_key:
@@ -1610,7 +1622,7 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
                 "size": source_path.stat().st_size,
                 "rootPath": root_path,
             },
-            "configuration": None,
+            "configuration": {"name": model_state} if model_state is not None else None,
             "requiredOutputs": required_outputs,
             "preferredOutputs": preferred_outputs,
             "expiresAt": (
@@ -1751,6 +1763,15 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
                     settings.max_pdf_preview_bytes,
                     contract=contract,
                 )
+        if "xref-dependencies" in downloaded:
+            xrefs = json.loads(downloaded["xref-dependencies"][0].read_text(encoding="utf-8"))
+            if (
+                not isinstance(xrefs, dict)
+                or xrefs.get("schemaVersion") != 1
+                or not isinstance(xrefs.get("dependencies"), list)
+                or xrefs.get("dependencyCount") != len(xrefs["dependencies"])
+            ):
+                raise RuntimeError("External CAD worker produced an invalid Xref dependency report")
         required_roles = {"part-metadata", "native-snapshot", "model-preview"}
         if missing_roles := (required_roles - downloaded.keys()):
             raise RuntimeError(
@@ -1771,6 +1792,12 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
 
         validate_part_metadata(part_metadata)
         validate_engineering_metadata(part_metadata)
+        actual_model_state = (
+            (part_metadata.get("native") or {}).get("active_model_state")
+            if cad_system.casefold() == "inventor" else None
+        )
+        if model_state is not None and actual_model_state != model_state:
+            raise ValueError("The worker did not confirm the requested Inventor model state")
         glb_entry = downloaded.get("glb")
         preview_path = downloaded["model-preview"][0]
         preview_document = validate_model_preview(
@@ -1860,6 +1887,7 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
             ("drawing-pdf", "drawing.pdf", "PDF"),
             ("component-geometry", "component-meshes.zip", "BUNDLE"),
             ("manufacturing-outputs", "manufacturing-outputs.zip", "BUNDLE"),
+            ("presentation-representations", "presentation-representations.zip", "BUNDLE"),
             ("xref-dependencies", "xref-dependencies.json", "OTHER"),
         ):
             if role in downloaded:
@@ -1962,6 +1990,8 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
         job.converter_version = generator_version
         job.diagnostics_json = {
             "warnings": worker_warnings,
+            **({"requested_model_state": model_state} if model_state is not None else {}),
+            **({"active_model_state": actual_model_state} if isinstance(actual_model_state, str) else {}),
             "remote": {"cad_system": cad_system, "server": base_url, "job_id": str(remote_job_id)},
         }
         job.finished_at = datetime.now(UTC)
@@ -2014,6 +2044,10 @@ def fail_job(db: Session, job: ProcessingJob, error: Exception) -> None:
     job.error_detail = str(error)[-4000:]
     job.diagnostics_json = {
         "files": file_diagnostics,
+        **(
+            {"requested_model_state": previous_diagnostics["requested_model_state"]}
+            if "requested_model_state" in previous_diagnostics else {}
+        ),
         **(
             {"cancellation": previous_diagnostics["cancellation"]}
             if "cancellation" in previous_diagnostics

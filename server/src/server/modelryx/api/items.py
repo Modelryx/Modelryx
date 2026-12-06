@@ -990,7 +990,11 @@ def revision_action_availability(
 ) -> dict:
     from modelryx.api.revision_approvals import actor_is_eligible
     from modelryx.services.artifact_content import current_artifact_files
-    from modelryx.services.external_workers import AmbiguousWorkerError, matching_worker
+    from modelryx.services.external_workers import (
+        AmbiguousWorkerError,
+        matching_worker,
+        supports_model_state,
+    )
 
     revision = readable_item_revision(db, item_id, revision_id, principal)
     actor = user_for_principal(db, principal)
@@ -1015,10 +1019,16 @@ def revision_action_availability(
     built_in = any(
         Path(name).suffix.casefold() in {".step", ".stp"} for name in filenames
     )
+    model_state_selection = False
     try:
-        worker_configured = built_in or any(
-            matching_worker(db, name, revision.cad_system) is not None for name in filenames
-        )
+        worker_configured = built_in
+        if not built_in:
+            for name in filenames:
+                worker = matching_worker(db, name, revision.cad_system)
+                if worker is not None:
+                    worker_configured = True
+                    model_state_selection = supports_model_state(name, worker)
+                    break
     except AmbiguousWorkerError:
         worker_configured = False
     return {
@@ -1028,6 +1038,7 @@ def revision_action_availability(
         "can_release": revision.created_by == actor.id or principal.has_role("reviewer"),
         "can_generate": principal.has_role("designer", "administrator"),
         "worker_configured": worker_configured,
+        "model_state_selection": model_state_selection,
     }
 
 

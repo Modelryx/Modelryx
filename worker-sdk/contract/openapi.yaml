@@ -163,6 +163,7 @@ components:
         sourceExtensions: {type: array, items: {type: string, pattern: "^\\."}}
         outputRoles: {type: array, items: {$ref: "#/components/schemas/Role"}}
         dependencyAnalysis: {type: boolean, description: Implements the optional authenticated POST /analyze endpoint; independent of local preprocessor installation}
+        modelStateSelection: {type: boolean, description: Inventor IPT and IAM jobs accept configuration.name as an exact native model state name}
         processingProfile: {$ref: "#/components/schemas/ProcessingProfile"}
     ProcessingProfile:
       description: >-
@@ -183,12 +184,13 @@ components:
             items: {$ref: "#/components/schemas/Role"}
         outputContracts:
           type: object
-          maxProperties: 3
+          maxProperties: 4
           additionalProperties: false
           properties:
-            component-geometry: {const: component-geometry-step-v1}
+            component-geometry: {enum: [component-geometry-step-v1, component-geometry-stl-v1]}
             drawing-representations: {const: related-drawing-v1}
             manufacturing-outputs: {const: manufacturing-outputs-v1}
+            presentation-representations: {const: presentation-images-v1}
         includeRelatedDrawings:
           type: boolean
           default: false

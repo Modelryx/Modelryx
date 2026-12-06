@@ -662,7 +662,7 @@ def test_external_assembly_package_staging(monkeypatch):
 
 
 @pytest.mark.parametrize("tamper,package", [(False, False), (True, False), (False, True)])
-@pytest.mark.parametrize("system", ["example_cad", "freecad"])
+@pytest.mark.parametrize("system", ["example_cad", "freecad", "inventor"])
 def test_external_worker_dispatch_validates_and_publishes(
     monkeypatch, tmp_path, tamper, package, system
 ):
@@ -671,9 +671,17 @@ def test_external_worker_dispatch_validates_and_publishes(
         **CAPABILITIES, "cadSystem": system,
         "documentKinds": ["assembly"] if package else ["part"],
     }
+    selected_model_state = "Machined" if system == "inventor" else None
+    filename = {"freecad": "source.FCStd", "inventor": "source.ipt"}.get(system, "source.generic")
+    if selected_model_state is not None:
+        capabilities.update(sourceExtensions=[".ipt"], modelStateSelection=True)
     metadata = (
         Path(__file__).parent / "fixtures/external-worker/assembly.part-metadata.json"
     ).read_bytes()
+    if selected_model_state is not None:
+        model_metadata = json.loads(metadata)
+        model_metadata.setdefault("native", {})["active_model_state"] = selected_model_state
+        metadata = json.dumps(model_metadata).encode()
     preview = json.dumps(
         {
             "schemaVersion": 1,
@@ -780,7 +788,7 @@ def test_external_worker_dispatch_validates_and_publishes(
             part_id=item.id,
             revision_code="A",
             cad_system=system,
-            native_format="FCStd" if system == "freecad" else "GENERIC",
+            native_format=Path(filename).suffix[1:],
             metadata_json={},
             state="PROCESSING",
             created_by=user.id,
@@ -806,7 +814,7 @@ def test_external_worker_dispatch_validates_and_publishes(
                 role="PRIMARY",
                 kind="NATIVE",
                 storage_key=storage_key,
-                original_filename="source.FCStd" if system == "freecad" else "source.generic",
+                original_filename=filename,
                 mime_type="application/octet-stream",
                 byte_size=len(native),
                 sha256=hashlib.sha256(native).hexdigest(),
@@ -853,6 +861,7 @@ def test_external_worker_dispatch_validates_and_publishes(
             state="RUNNING",
             attempt_count=1,
             idempotency_key=str(uuid.uuid4()),
+            diagnostics_json={"requested_model_state": selected_model_state} if selected_model_state else None,
         )
         db.add(job)
         db.commit()
@@ -868,6 +877,11 @@ def test_external_worker_dispatch_validates_and_publishes(
                 processing.process_job(db, job, settings)
                 assert job.state == "SUCCEEDED"
                 assert observed["request"]["cadSystem"] == system
+                assert observed["request"]["configuration"] == (
+                    {"name": selected_model_state} if selected_model_state is not None else None
+                )
+                if selected_model_state is not None:
+                    assert job.diagnostics_json["active_model_state"] == selected_model_state
                 assert observed["downloads"] == 3
                 if package:
                     assert revision.state == "READY_WITH_WARNINGS"
@@ -881,3 +895,48 @@ def test_external_worker_dispatch_validates_and_publishes(
             if record:
                 db.delete(record)
                 db.commit()
+
+
+def test_inventor_model_state_generation_preserves_selection_on_retry(monkeypatch):
+    capabilities = {
+        **CAPABILITIES, "cadSystem": "inventor", "sourceExtensions": [".ipt"],
+        "modelStateSelection": True,
+    }
+
+    class InventorWorker(CapabilityClient):
+        async def get(self, url, *, headers):
+            return httpx.Response(200, json=capabilities, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(admin.httpx, "AsyncClient", lambda **_kwargs: InventorWorker())
+    worker_id = f"inventor_{uuid.uuid4().hex}"
+    worker_route = f"/api/v1/admin/external-workers/{worker_id}"
+    registered = client.put(worker_route, headers=AUTH, json={"url": "https://worker.example", "enabled": True})
+    assert registered.status_code == 200, registered.text
+    try:
+        committed = commit_item(
+            client, item_number=f"STATE-{uuid.uuid4().hex}", name="Inventor model state",
+            files=[("part.ipt", b"native")], cad_system="inventor", native_format="IPT",
+        )
+        revision_id = committed["revision_id"]
+        with SessionLocal() as db:
+            original = db.scalar(select(ProcessingJob).where(ProcessingJob.revision_id == uuid.UUID(revision_id)))
+            original.state = "SUCCEEDED"
+            db.commit()
+        route = f"/api/v1/revisions/{revision_id}/preview/reprocess"
+        queued = client.post(route, headers=AUTH, json={"model_state": "Machined"})
+        assert queued.status_code == 202, queued.text
+        job_id = uuid.UUID(queued.json()["id"])
+        assert queued.json()["diagnostics_json"]["requested_model_state"] == "Machined"
+        conflict = client.post(route, headers=AUTH, json={"model_state": "As cast"})
+        assert conflict.status_code == 409, conflict.text
+        with SessionLocal() as db:
+            job = db.get(ProcessingJob, job_id)
+            job.state, job.attempt_count = "RUNNING", 1
+            db.commit()
+            processing.fail_job(db, job, ValueError("Inventor model state was not found"))
+            assert job.state == "FAILED"
+        retried = client.post(f"/api/v1/processing-jobs/{job_id}/retry", headers=AUTH)
+        assert retried.status_code == 202, retried.text
+        assert retried.json()["diagnostics_json"]["requested_model_state"] == "Machined"
+    finally:
+        client.delete(worker_route, headers=AUTH)

@@ -32,6 +32,9 @@ export type Revision = {
   checkout_status: string;
   created_at: string;
   metadata_json?: Record<string, unknown> | null;
+  derived_metadata_json?: {
+    partMetadata?: { native?: { available_model_states?: unknown; active_model_state?: unknown } };
+  } | null;
 };
 export type Attachment = {
   id: string;

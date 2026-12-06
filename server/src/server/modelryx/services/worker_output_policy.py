@@ -1,9 +1,10 @@
 """CAD-neutral, bounded publication policy declared by external workers."""
 
 BUNDLE_CONTRACTS = {
-    "component-geometry": "component-geometry-step-v1",
-    "drawing-representations": "related-drawing-v1",
-    "manufacturing-outputs": "manufacturing-outputs-v1",
+    "component-geometry": ("component-geometry-step-v1", "component-geometry-stl-v1"),
+    "drawing-representations": ("related-drawing-v1",),
+    "manufacturing-outputs": ("manufacturing-outputs-v1",),
+    "presentation-representations": ("presentation-images-v1",),
 }
 BASE_OUTPUTS = {
     "native-snapshot": ("application/json", "metadata"),
@@ -12,6 +13,7 @@ BASE_OUTPUTS = {
     "glb": ("model/gltf-binary", "glb"),
     "drawing-pdf": ("application/pdf", "pdf"),
     "step": ("model/step", "package"),
+    "xref-dependencies": ("application/json", "metadata"),
 }
 
 
@@ -42,8 +44,7 @@ def validate_processing_profile(value, document_kinds, output_roles):
     for role, contract in contracts.items():
         if (
             role not in output_roles
-            or role not in BUNDLE_CONTRACTS
-            or contract != BUNDLE_CONTRACTS[role]
+            or contract not in BUNDLE_CONTRACTS.get(role, ())
         ):
             raise ValueError("Worker advertises an unsupported output contract")
     related = value.get("includeRelatedDrawings", False)
@@ -65,7 +66,7 @@ def allowed_worker_outputs(settings, profile=None):
     }
     outputs = {role: (media, limits[limit]) for role, (media, limit) in BASE_OUTPUTS.items()}
     for role, contract in (profile or {}).get("outputContracts", {}).items():
-        if role in BUNDLE_CONTRACTS and BUNDLE_CONTRACTS[role] == contract:
+        if contract in BUNDLE_CONTRACTS.get(role, ()):
             outputs[role] = ("application/zip", settings.max_preview_package_bytes)
     return outputs
 
@@ -86,7 +87,7 @@ def preferred_worker_outputs(
     publishable.update(
         role
         for role, contract in (profile or {}).get("outputContracts", {}).items()
-        if role in BUNDLE_CONTRACTS and BUNDLE_CONTRACTS[role] == contract
+        if contract in BUNDLE_CONTRACTS.get(role, ())
     )
     return [
         role

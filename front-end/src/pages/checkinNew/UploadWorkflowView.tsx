@@ -59,6 +59,8 @@ export function UploadWorkflowView({ controller }: { controller: CheckinControll
     renderEntryStatus,
     renderProperties,
   } = controller;
+  const cadIssues = dependencyReport?.validation_issues ?? [];
+  const hasCadErrors = cadIssues.some((issue) => issue.severity === 'ERROR');
   return (
     <section className="page checkin-new-page">
       <div className="checkin-header">
@@ -196,12 +198,12 @@ export function UploadWorkflowView({ controller }: { controller: CheckinControll
             {workerWarning}
           </p>
         )}
-        {dependencyReport?.validation_issues?.length ? (
-          <div className="dependency-report" role="alert">
-            <strong>FreeCAD dependency problems</strong>
-            <p>Resolve these document-reference problems before committing the assembly.</p>
+        {cadIssues.length ? (
+          <div className="dependency-report" role={hasCadErrors ? 'alert' : 'status'}>
+            <strong>{hasCadErrors ? 'CAD validation problems' : 'CAD check-in warnings'}</strong>
+            {hasCadErrors && <p>Resolve the errors before checking in the CAD files.</p>}
             <ul>
-              {dependencyReport.validation_issues.map((issue, index) => (
+              {cadIssues.map((issue, index) => (
                 <li key={`${issue.document}-${issue.object}-${issue.property}-${index}`}>
                   {issue.object && (
                     <code>

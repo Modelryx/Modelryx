@@ -64,7 +64,8 @@ contains advertised optional roles; it cannot duplicate the three required metad
 Modelryx intersects these preferences with supported publication formats. Legacy workers without
 a profile keep their existing GLB/PDF preferences; advertising bundle roles alone does not enable them.
 
-Supported bundle contracts are `component-geometry-step-v1`, `related-drawing-v1` and
+Supported bundle contracts include `component-geometry-step-v1`, `component-geometry-stl-v1`,
+`related-drawing-v1`, `presentation-images-v1` and
 `manufacturing-outputs-v1` on their corresponding roles. Component STEP bundles declare millimetre
 geometry, explicit occurrence/definition identities and finite row-major world affine transforms.
 Related drawings contain PDFs with sheet counts; manufacturing bundles contain DXF/JSON files.
@@ -252,6 +253,12 @@ bundles require a matching `processingProfile.outputContracts` declaration: comp
 related drawings and manufacturing outputs use the supported contracts listed above. Preferred
 outputs are selected from the worker's declared policy. Export support and server publication
 support remain separate qualification requirements.
+
+`component-geometry-stl-v1` stores binary STL meshes, with `geometryUnits` and the translation
+cells of each `transform` in millimeters. Component records use `nodeType: "body"` and may share
+a mesh filename across distinct occurrences. `presentation-images-v1` lists exported PNG files
+under `views` in `manifest.json`. `xref-dependencies` is a JSON role with `schemaVersion: 1`,
+`dependencyCount`, and a `dependencies` array.
 
 A `related-drawing-v1` manifest contains `drawings` and optional per-source `failures`. A completed
 search with no drawings may return only `manifest.json`, with `drawings: []`,

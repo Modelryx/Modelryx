@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -240,9 +240,13 @@ def revision_processing_jobs(
     status_code=status.HTTP_202_ACCEPTED,
 )
 def reprocess_revision_preview(
-    revision_id: uuid.UUID, request: Request, db: Db, principal: Actor
+    revision_id: uuid.UUID,
+    request: Request,
+    db: Db,
+    principal: Actor,
+    model_state: Annotated[str | None, Body(embed=True, max_length=128)] = None,
 ) -> ProcessingJob:
-    revision = db.get(Revision, revision_id)
+    revision = db.get(Revision, revision_id, with_for_update=True)
     if revision is None:
         raise HTTPException(status_code=404, detail="Revision not found")
     if not principal.has_role("designer", "administrator"):
@@ -275,6 +279,17 @@ def reprocess_revision_preview(
             status_code=409,
             detail="Revision has no supported native CAD source to regenerate",
         )
+    if model_state is not None:
+        from modelryx.services.external_workers import matching_worker, supports_model_state
+
+        model_state = model_state.strip()
+        if not model_state or not model_state.isprintable():
+            raise HTTPException(status_code=422, detail="Enter a valid Inventor model state name")
+        worker = matching_worker(db, native.original_filename, revision.cad_system)
+        if not supports_model_state(native.original_filename, worker):
+            raise HTTPException(
+                status_code=422, detail="The registered worker cannot select a model state for this source"
+            )
     active = db.scalar(
         select(ProcessingJob).where(
             ProcessingJob.revision_id == revision.id,
@@ -284,12 +299,15 @@ def reprocess_revision_preview(
         )
     )
     if active is not None:
+        if (active.diagnostics_json or {}).get("requested_model_state") != model_state:
+            raise HTTPException(status_code=409, detail="A job for a different model state is already running")
         return active
     job = ProcessingJob(
         revision_id=revision.id,
         snapshot_id=snapshot_id,
         type=processing_type,
         idempotency_key=f"regenerate:{processing_type.lower()}:{snapshot_id}:{uuid.uuid4()}",
+        diagnostics_json={"requested_model_state": model_state} if model_state is not None else None,
     )
     db.add(job)
     user = user_for_principal(db, principal)
@@ -301,7 +319,7 @@ def reprocess_revision_preview(
         entity_type="revision",
         entity_id=revision.id,
         request_id=request.state.request_id,
-        details={"job_id": str(job.id), "processing_type": processing_type},
+        details={"job_id": str(job.id), "processing_type": processing_type, "model_state": model_state},
     )
     db.commit()
     db.refresh(job)
@@ -321,7 +339,7 @@ def retry_processing_job(
         raise HTTPException(status_code=404, detail="Processing job not found")
     if previous.type == "CAD_SESSION_EXECUTE":
         raise HTTPException(status_code=409, detail="Controlled CAD editing is disabled")
-    revision = db.get(Revision, previous.revision_id)
+    revision = db.get(Revision, previous.revision_id, with_for_update=True)
     if revision is None:
         raise HTTPException(status_code=404, detail="Revision not found")
     _require_processing_control(db, revision, principal)
@@ -343,13 +361,17 @@ def retry_processing_job(
             ProcessingJob.state.in_(["PENDING", "RUNNING"]),
         )
     )
+    model_state = (previous.diagnostics_json or {}).get("requested_model_state")
     if active is not None:
+        if (active.diagnostics_json or {}).get("requested_model_state") != model_state:
+            raise HTTPException(status_code=409, detail="A job for a different model state is already running")
         return _job_response_with_files(db, active, can_control=True)
     job = ProcessingJob(
         revision_id=previous.revision_id,
         snapshot_id=previous.snapshot_id,
         type=previous.type,
         idempotency_key=f"retry:{previous.type.lower()}:{previous.id}:{uuid.uuid4()}",
+        diagnostics_json={"requested_model_state": model_state} if model_state is not None else None,
     )
     if revision.state not in {"READY", "READY_WITH_WARNINGS"}:
         revision.state = (

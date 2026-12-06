@@ -5,5 +5,6 @@ from modelryx.services.worker_output_policy import BUNDLE_CONTRACTS
 
 
 def validate_solidworks_bundle(path, role, max_bytes, max_pdf_bytes):
+    contract = next(iter(BUNDLE_CONTRACTS.get(role, ())), None)
     return validate_worker_bundle(path, role, max_bytes, max_pdf_bytes,
-                                  contract=BUNDLE_CONTRACTS.get(role))
+                                  contract=contract)

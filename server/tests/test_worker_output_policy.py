@@ -1,3 +1,4 @@
+import base64
 import copy
 import json
 import stat
@@ -155,6 +156,39 @@ def test_generic_bundle_validation_preserves_content_guards(tmp_path):
         validate_worker_bundle(
             path, "component-geometry", 1, 100000, contract="component-geometry-step-v1"
         )
+
+
+def test_autocad_stl_bundle_requires_complete_binary_mesh(tmp_path):
+    step_bundle = bundle(tmp_path)
+    with zipfile.ZipFile(step_bundle) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+    manifest["components"][0].update(file="part.stl", nodeType="body")
+    path = tmp_path / "stl-components.zip"
+    contract = "component-geometry-stl-v1"
+    triangle = bytes(80) + (1).to_bytes(4, "little") + bytes(50)
+    for payload in (triangle, triangle[:-1]):
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("manifest.json", json.dumps(manifest))
+            archive.writestr("part.stl", payload)
+        if payload == triangle:
+            assert validate_worker_bundle(path, "component-geometry", 100000, 100000, contract=contract) == manifest
+        else:
+            with pytest.raises(RuntimeError, match="STL is incomplete"):
+                validate_worker_bundle(path, "component-geometry", 100000, 100000, contract=contract)
+
+
+def test_inventor_presentation_bundle_requires_complete_png(tmp_path):
+    path = tmp_path / "presentation.zip"
+    image = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aP1sAAAAASUVORK5CYII="
+    )
+    manifest = {"views": [{"file": "view.png", "source": "assembly.ipn"}]}
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+        archive.writestr("view.png", image)
+    assert validate_worker_bundle(
+        path, "presentation-representations", 100000, 100000, contract="presentation-images-v1"
+    ) == manifest
 
 
 @pytest.mark.parametrize(

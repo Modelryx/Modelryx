@@ -82,7 +82,20 @@ def validate_capabilities(value: object) -> dict:
         capabilities["processingProfile"] = validate_processing_profile(
             value["processingProfile"], kinds, outputs
         )
+    if "modelStateSelection" in value:
+        if type(value["modelStateSelection"]) is not bool:
+            raise ValueError("Worker modelStateSelection must be a boolean")
+        capabilities["modelStateSelection"] = value["modelStateSelection"]
     return capabilities
+
+
+def supports_model_state(filename: str, worker: dict | None) -> bool:
+    return bool(
+        worker
+        and worker["capabilities"]["cadSystem"].casefold() == "inventor"
+        and worker["capabilities"].get("modelStateSelection") is True
+        and Path(filename).suffix.casefold() in {".ipt", ".iam"}
+    )
 
 
 def registered_workers(db: Session) -> list[dict]:
