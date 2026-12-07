@@ -57,6 +57,19 @@ Assert(advertisedFilter.Label == "Custom native server (*.fcnext;*.fcstd)",
     "picker name and every extension come from advertised capabilities");
 Assert(NativeFilePicker.SelectFile("part.fcnext", advertisedFilter).Worker?.Id == freecad.Id,
     "worker-provided additional extensions are selectable without client changes");
+var inventorPartWorker = new WorkerFormat("toronto-parts", "inventor", "Native part processing", "1.0",
+    [".ipt"], "inventor", "Autodesk Inventor");
+var inventorAssemblyWorker = new WorkerFormat("toronto-assembly", "Inventor Professional", "Assembly processing", "1.0",
+    [".iam"], "inventor", "Autodesk Inventor");
+var inventor = NativeFilePicker.BuildFilters([inventorPartWorker, inventorAssemblyWorker]).Single();
+Assert(inventor.Label == "Autodesk Inventor (*.iam;*.ipt)", "catalog aliases share one picker entry");
+Assert(NativeFilePicker.SelectFile("assembly.iam", inventor).Worker == inventorAssemblyWorker,
+    "picker preserves the worker registration ID and its original CAD system");
+var oldPayload = JsonSerializer.Deserialize<WorkerFormat>(
+    "{\"id\":\"legacy\",\"cadSystem\":\"FreeCAD\",\"workerName\":\"Native worker\",\"workerVersion\":\"1.0\",\"sourceExtensions\":[\".fcstd\"]}",
+    new JsonSerializerOptions(JsonSerializerDefaults.Web));
+Assert(oldPayload?.CadSystemId is null && oldPayload?.WorkerName == "Native worker",
+    "existing worker formats still deserialize without catalog fields");
 try
 {
     NativeFilePicker.SelectFile("model.part", filters[1]);

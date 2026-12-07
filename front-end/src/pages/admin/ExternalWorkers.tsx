@@ -5,6 +5,7 @@ type ExternalWorker = {
   id: string;
   url: string;
   enabled: boolean;
+  cadSystemLabel?: string;
   capabilities: {
     cadSystem: string;
     sourceExtensions: string[];
@@ -16,6 +17,7 @@ type ExternalWorker = {
 export type ExternalWorkerStatus = {
   id: string;
   cadSystem: string;
+  cadSystemLabel?: string;
   url: string;
   availability: 'ONLINE' | 'OFFLINE' | 'DISABLED' | 'CHANGED';
   checkedAt: string;
@@ -37,7 +39,7 @@ export function ExternalWorkerAvailability({ workers }: { workers: ExternalWorke
         <article className="worker-health-card" key={`external-${worker.id}`}>
           <div className="maintenance-title-row">
             <strong>
-              {worker.capabilities?.workerName ?? worker.cadSystem} · {worker.id}
+              {worker.cadSystemLabel ?? worker.cadSystem} · {worker.id}
             </strong>
             <span
               className={`maintenance-health ${worker.availability === 'ONLINE' ? 'healthy' : 'degraded'}`}
@@ -49,6 +51,10 @@ export function ExternalWorkerAvailability({ workers }: { workers: ExternalWorke
             <div>
               <dt>Endpoint</dt>
               <dd>{worker.url}</dd>
+            </div>
+            <div>
+              <dt>Reported worker name</dt>
+              <dd>{worker.capabilities?.workerName ?? '—'}</dd>
             </div>
             <div>
               <dt>Worker version</dt>
@@ -166,7 +172,8 @@ export function ExternalWorkers({ onChanged }: { onChanged: () => Promise<void> 
       </form>
       {workers.map((worker) => (
         <div key={worker.id}>
-          <strong>{worker.id}</strong> — {worker.capabilities.cadSystem} ({worker.url})
+          <strong>{worker.id}</strong> · {worker.cadSystemLabel ?? worker.capabilities.cadSystem} (
+          {worker.url})
           <p>
             {worker.enabled ? 'Enabled' : 'Disabled'} ·{' '}
             {worker.capabilities.sourceExtensions.join(', ')} ·{' '}

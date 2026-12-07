@@ -10,7 +10,8 @@ internal sealed record ExternalPreprocessor(
     string Id, string CadSystem, string Version, string Executable, string[] Extensions);
 
 public sealed record WorkerFormat(string Id, string CadSystem, string WorkerName,
-    string WorkerVersion, string[] SourceExtensions);
+    string WorkerVersion, string[] SourceExtensions, string? CadSystemId = null,
+    string? CadSystemLabel = null);
 
 internal sealed class AgentConfiguration
 {

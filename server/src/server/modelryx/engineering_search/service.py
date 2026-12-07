@@ -58,6 +58,7 @@ from modelryx.models import (
     RevisionContentSnapshotArtifact,
     User,
 )
+from modelryx.services.cad_systems import cad_system_id_expression, cad_system_identity
 from modelryx.services.release_evidence import (
     LATEST_REVIEW_ORDER,
     actor_is_eligible,
@@ -395,7 +396,11 @@ def execute_search(
     if filters.cad_system:
         # Treat the requested value as a CAD product family. For example, the
         # A system filter must include qualified variants of the recorded name.
-        conditions.append(func.lower(Revision.cad_system).contains(filters.cad_system.casefold()))
+        system_id = cad_system_identity(filters.cad_system).id
+        conditions.append(or_(
+            cad_system_id_expression(Revision.cad_system) == system_id,
+            func.lower(Revision.cad_system).contains(filters.cad_system.casefold()),
+        ))
     if filters.artifact_format:
         format_extensions = {
             "step": (".step", ".stp"),
@@ -801,7 +806,12 @@ def execute_search(
         values = getattr(filters, key)
         if values is not None:
             non_null = [value for value in values if value is not None]
-            choices = [column.in_(non_null)]
+            choices = [
+                cad_system_id_expression(column).in_(
+                    [cad_system_identity(value).id for value in non_null]
+                )
+                if key == "cad_systems" else column.in_(non_null)
+            ]
             if None in values:
                 choices.append(or_(column.is_(None), column == ""))
             facet_predicates[key] = or_(*choices)

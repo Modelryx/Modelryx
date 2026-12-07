@@ -247,6 +247,34 @@ def test_direct_search_pages_sorts_and_facets_across_all_matches() -> None:
     assert set(empty.json()["facets"]["cad_systems"]) == {"FreeCAD", "EXAMPLE_CAD"}
 
 
+@pytest.mark.parametrize(("system_id", "display_name", "recorded_names"), [
+    ("inventor", "Autodesk Inventor", ("Inventor", "Autodesk Inventor Professional")),
+    ("solidworks", "SOLIDWORKS", ("SolidWorks", "3DEXPERIENCE SOLIDWORKS")),
+    ("catia", "CATIA", ("CATIA V5", "Dassault CATIA")),
+    ("creo", "PTC Creo", ("Creo Parametric", "Pro/ENGINEER")),
+])
+def test_cad_product_filters_match_catalog_aliases_across_search_and_library(
+    system_id, display_name, recorded_names,
+):
+    prefix = f"CAD-NAMES-{uuid.uuid4().hex[:10]}"
+    expected = {
+        _phase22_item("CAD fixture", "", {}, cad_system=name, part_number=f"{prefix}-{index}")
+        for index, name in enumerate(recorded_names)
+    }
+    _phase22_item("Other fixture", "", {}, cad_system="EXAMPLE_CAD", part_number=f"{prefix}-other")
+    for name, value in (("cad_system", display_name), ("cad_systems", [system_id])):
+        result = client.post("/api/v1/search", headers=AUTH, json={
+            "filters": {"item_number_regex": f"^{prefix}-", name: value},
+        })
+        assert result.status_code == 200, result.text
+        assert {row["item_id"] for row in result.json()["results"]} == expected
+    result = client.get("/api/v1/items", headers=AUTH, params={
+        "item_number_regex": f"^{prefix}-", "cad_system": display_name,
+    })
+    assert result.status_code == 200, result.text
+    assert {row["id"] for row in result.json()["items"]} == expected
+
+
 def _phase22_item(
     name: str,
     description: str,

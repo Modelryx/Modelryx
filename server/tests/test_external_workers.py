@@ -94,6 +94,8 @@ def test_external_worker_availability_tracks_registration_and_readiness(monkeypa
         json={"url": "https://worker.example", "enabled": True},
     )
     assert registered.status_code == 200, registered.text
+    assert registered.json()["cadSystemId"] == "examplecad"
+    assert registered.json()["cadSystemLabel"] == "example_cad"
 
     def current():
         response = client.get("/api/v1/admin/external-workers/status", headers=AUTH)
@@ -105,7 +107,9 @@ def test_external_worker_availability_tracks_registration_and_readiness(monkeypa
         status["changed"] = True
         assert current()["availability"] == "CHANGED"
         status["offline"] = True
-        assert current()["availability"] == "OFFLINE"
+        offline = current()
+        assert offline["availability"] == "OFFLINE"
+        assert offline["cadSystemLabel"] == "example_cad"
         disabled = client.put(
             f"/api/v1/admin/external-workers/{worker_id}",
             headers=AUTH,

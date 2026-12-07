@@ -14,9 +14,12 @@ internal static class NativeFilePicker
 {
     internal static IReadOnlyList<CadFileFilter> BuildFilters(IReadOnlyList<WorkerFormat> formats)
     {
-        var filters = formats.GroupBy(worker => System.Text.RegularExpressions.Regex.Replace(
-                worker.CadSystem.ToLowerInvariant(), "[^a-z0-9]", ""))
-            .Select(group => new CadFileFilter(group.Key, group.First().WorkerName,
+        var filters = formats.GroupBy(worker => string.IsNullOrWhiteSpace(worker.CadSystemId)
+                ? System.Text.RegularExpressions.Regex.Replace(worker.CadSystem.ToLowerInvariant(), "[^a-z0-9]", "")
+                : worker.CadSystemId, StringComparer.OrdinalIgnoreCase)
+            .Select(group => new CadFileFilter(group.Key,
+                group.Select(worker => worker.CadSystemLabel)
+                    .FirstOrDefault(label => !string.IsNullOrWhiteSpace(label)) ?? group.First().WorkerName,
                 group.SelectMany(worker => worker.SourceExtensions)
                 .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(extension => extension, StringComparer.OrdinalIgnoreCase)
                 .ToArray(), group.ToArray())).ToList();

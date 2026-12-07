@@ -45,6 +45,7 @@ export function OperationsPanel({
 }: OperationsPanelProps) {
   const [externalStatuses, setExternalStatuses] = useState<ExternalWorkerStatus[]>([]);
   const [externalStatusError, setExternalStatusError] = useState('');
+  const defaultWorker = cadWorkerStatus?.worker;
   const refreshExternalStatuses = useCallback(async () => {
     try {
       setExternalStatuses(await api<ExternalWorkerStatus[]>('/admin/external-workers/status'));
@@ -118,7 +119,6 @@ export function OperationsPanel({
               <h3 id="worker-health-title">CAD server availability</h3>
               <p>
                 Queue workers use heartbeats. Standalone CAD servers use direct availability checks.
-                CAD preprocessors are checked through their HTTP services.
               </p>
             </div>
           </div>
@@ -189,62 +189,53 @@ export function OperationsPanel({
                 {worker.detail && <p className="maintenance-warning">{worker.detail}</p>}
               </article>
             ))}
-            {(['worker', 'analyzer'] as const).map((system) => {
-              const connection = cadWorkerStatus?.[system];
-              if (!connection?.url) return null;
-              return (
-                <article className="worker-health-card" key={system}>
-                  <div className="maintenance-title-row">
-                    <strong>
-                      {String(
-                        connection?.capabilities?.workerName ??
-                          connection?.capabilities?.cadSystem ??
-                          'CAD'
-                      )}
-                      {system === 'worker' ? ' worker' : ' preprocessor'}
-                    </strong>
-                    <span
-                      className={`maintenance-health ${connection?.availability === 'ONLINE' ? 'healthy' : 'degraded'}`}
-                    >
-                      {connection?.availability ?? 'CHECKING'}
-                    </span>
+            {defaultWorker?.url && (
+              <article className="worker-health-card">
+                <div className="maintenance-title-row">
+                  <strong>Default CAD worker</strong>
+                  <span
+                    className={`maintenance-health ${defaultWorker.availability === 'ONLINE' ? 'healthy' : 'degraded'}`}
+                  >
+                    {defaultWorker.availability}
+                  </span>
+                </div>
+                <dl>
+                  <div>
+                    <dt>Endpoint</dt>
+                    <dd>{defaultWorker.url}</dd>
                   </div>
-                  <dl>
+                  {(defaultWorker.cad_system_label || defaultWorker.availability === 'ONLINE') && (
                     <div>
-                      <dt>Endpoint</dt>
-                      <dd>{connection?.url ?? 'Not configured'}</dd>
+                      <dt>CAD system</dt>
+                      <dd>{defaultWorker.cad_system_label ?? defaultWorker.cad_system}</dd>
                     </div>
-                    <div>
-                      <dt>Worker version</dt>
-                      <dd>{String(connection?.capabilities?.workerVersion ?? '—')}</dd>
-                    </div>
-                    <div>
-                      <dt>File formats</dt>
-                      <dd>
-                        {Array.isArray(connection?.capabilities?.sourceExtensions)
-                          ? connection.capabilities.sourceExtensions.join(', ')
-                          : '—'}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Configuration</dt>
-                      <dd>
-                        {connection?.configuration_source?.replaceAll('_', ' ') ?? 'Checking'}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Last checked</dt>
-                      <dd>
-                        {connection?.checked_at
-                          ? new Date(connection.checked_at).toLocaleString()
-                          : 'Waiting'}
-                      </dd>
-                    </div>
-                  </dl>
-                  {connection?.detail && <p className="maintenance-warning">{connection.detail}</p>}
-                </article>
-              );
-            })}
+                  )}
+                  <div>
+                    <dt>Worker version</dt>
+                    <dd>{String(defaultWorker.capabilities.workerVersion ?? '—')}</dd>
+                  </div>
+                  <div>
+                    <dt>File formats</dt>
+                    <dd>
+                      {Array.isArray(defaultWorker.capabilities.sourceExtensions)
+                        ? defaultWorker.capabilities.sourceExtensions.join(', ')
+                        : '—'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Configuration</dt>
+                    <dd>{defaultWorker.configuration_source.replaceAll('_', ' ')}</dd>
+                  </div>
+                  <div>
+                    <dt>Last checked</dt>
+                    <dd>{new Date(defaultWorker.checked_at).toLocaleString()}</dd>
+                  </div>
+                </dl>
+                {defaultWorker.detail && (
+                  <p className="maintenance-warning">{defaultWorker.detail}</p>
+                )}
+              </article>
+            )}
             <ExternalWorkerAvailability workers={externalStatuses} />
           </div>
         </section>
@@ -254,9 +245,8 @@ export function OperationsPanel({
             <div>
               <h3 id="cad-servers-title">CAD server settings</h3>
               <p>
-                Configure a default external CAD worker and preprocessor. An enabled matching worker
-                registration takes precedence. Without a matching worker, native CAD processing is
-                unavailable. An empty preprocessor URL disables server-side analysis.
+                Configure the optional default external CAD worker. Enabled matching registrations
+                take precedence. Modelryx identifies the CAD system from advertised capabilities.
               </p>
             </div>
           </div>
@@ -277,28 +267,12 @@ export function OperationsPanel({
                 }}
               />
             </label>
-            <label>
-              CAD preprocessor URL
-              <input
-                name="cadAnalyzerUrl"
-                type="url"
-                placeholder="http://host.docker.internal:8090"
-                value={cadWorkerSettings.analyzer_url ?? ''}
-                onChange={(event) => {
-                  setCadWorkerSettings((current) => ({
-                    ...current,
-                    analyzer_url: event.target.value || null,
-                  }));
-                  setCadWorkerSettingsSaved(false);
-                }}
-              />
-            </label>
             <div className="cad-worker-settings-actions">
               <button
                 type="submit"
                 disabled={cadWorkerSettingsBusy || cadWorkerStatusBusy || loading}
               >
-                {cadWorkerSettingsBusy ? 'Saving…' : 'Save CAD server URLs'}
+                {cadWorkerSettingsBusy ? 'Saving…' : 'Save CAD worker URL'}
               </button>
               {cadWorkerSettingsSaved && <span role="status">Saved</span>}
               <button

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   BrowserRouter,
@@ -20,6 +20,7 @@ import type {
   VisibilityState,
 } from '@tanstack/react-table';
 import { Button } from './components/Button';
+import { useCadSystemCatalog } from './cad-systems';
 import { ItemWorkspace } from './pages/ItemWorkspace';
 import { AdminConsole } from './pages/admin/AdminConsole';
 const CheckinWorkflow = lazy(() =>
@@ -441,20 +442,16 @@ function Library({
   const [viewScope, setViewScope] = useState<'PERSONAL' | 'SHARED'>('PERSONAL');
   const [viewBusy, setViewBusy] = useState(false);
   const [viewError, setViewError] = useState('');
-  const [workerCadSystems, setWorkerCadSystems] = useState<string[]>([]);
-  useEffect(() => {
-    let active = true;
-    api<Array<{ cadSystem: string }>>('/workers/external-formats')
-      .then((workers) => {
-        if (active) setWorkerCadSystems(workers.map((worker) => worker.cadSystem).filter(Boolean));
-      })
-      .catch(() => {
-        if (active) setWorkerCadSystems([]);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const cadCatalog = useCadSystemCatalog();
+  const columns = useMemo(
+    () =>
+      searchColumns.map<ColumnDef<SearchRow>>((column) =>
+        column.id === 'cad'
+          ? { ...column, cell: ({ row }) => cadCatalog.label(row.original.cad_system) || '—' }
+          : column
+      ),
+    [cadCatalog]
+  );
   useEffect(() => {
     let active = true;
     api<SavedLibraryView[]>('/ui-views')
@@ -493,6 +490,14 @@ function Library({
   });
   const [sorting, setSorting] = useState<SortingState>([]);
   const [filters, setFilters] = useState<ColumnFiltersState>([]);
+  const displayFilters = filters.map((filter) =>
+    filter.id === 'cad' && Array.isArray(filter.value)
+      ? {
+          ...filter,
+          value: [...new Set(filter.value.map((value: string) => cadCatalog.label(value)))],
+        }
+      : filter
+  );
   const navigate = useNavigate();
   const appliedName = params.get('name') || '';
   const appliedQuery = params.get('q') || '';
@@ -559,7 +564,7 @@ function Library({
     setPagination((current) => ({ ...current, pageIndex: 0 }));
   };
   const changeFilters = (updater: Updater<ColumnFiltersState>) => {
-    setFilters(updater);
+    setFilters(typeof updater === 'function' ? updater(displayFilters) : updater);
     setSelectedView('');
     setPagination((current) => ({ ...current, pageIndex: 0 }));
   };
@@ -810,7 +815,7 @@ function Library({
           ))}
           <DataTable
             data={state.data.results}
-            columns={searchColumns}
+            columns={columns}
             filterColumnIds={['item_type', 'cad', 'status']}
             getRowId={(row) => `${row.item_id}:${row.revision_id ?? ''}`}
             loading={state.loading}
@@ -827,23 +832,18 @@ function Library({
               onPaginationChange: changePagination,
               sorting,
               onSortingChange: changeSorting,
-              filters,
+              filters: displayFilters,
               onFiltersChange: changeFilters,
               filterOptions: {
                 item_type: values(state.data.facets?.item_types),
-                cad: (() => {
-                  const existing = values(state.data.facets?.cad_systems);
-                  const seen = new Set(existing.map((value) => value.toLocaleLowerCase()));
-                  return [
-                    ...existing,
-                    ...workerCadSystems.filter((system) => {
-                      const key = system.toLocaleLowerCase();
-                      if (seen.has(key)) return false;
-                      seen.add(key);
-                      return true;
-                    }),
-                  ];
-                })(),
+                cad: [
+                  ...new Set([
+                    ...values(state.data.facets?.cad_systems).map(cadCatalog.label),
+                    ...cadCatalog.systems
+                      .filter((system) => system.hasWorker)
+                      .map((system) => system.label),
+                  ]),
+                ],
                 status: values(state.data.facets?.item_statuses),
               },
             }}

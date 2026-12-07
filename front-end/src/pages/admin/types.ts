@@ -65,11 +65,11 @@ export type WorkerStatus = {
 
 export type CadWorkerSettings = {
   worker_url: string | null;
-  analyzer_url: string | null;
 };
 
 export type CadWorkerConnectionStatus = {
   cad_system: string;
+  cad_system_label?: string | null;
   url: string | null;
   availability: 'ONLINE' | 'OFFLINE' | 'NOT_CONFIGURED';
   configuration_source:
@@ -84,7 +84,6 @@ export type CadWorkerConnectionStatus = {
 
 export type CadWorkerStatus = {
   worker: CadWorkerConnectionStatus;
-  analyzer: CadWorkerConnectionStatus;
 };
 
 export type AuditEntry = {

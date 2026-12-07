@@ -1353,6 +1353,8 @@ export function useCheckinWorkflowController({
         Array<{
           id: string;
           cadSystem: string;
+          cadSystemId?: string;
+          cadSystemLabel?: string;
           workerName: string;
           workerVersion: string;
           sourceExtensions: string[];
@@ -1367,7 +1369,12 @@ export function useCheckinWorkflowController({
         fetch(`${agentBase}/api/v1/selections`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(formats),
+          body: JSON.stringify(
+            formats.map((format) => ({
+              ...format,
+              workerName: format.cadSystemLabel ?? format.workerName,
+            }))
+          ),
         });
       const checkHealth = async (): Promise<'ready' | 'forbidden' | 'unavailable'> => {
         const controller = new AbortController();

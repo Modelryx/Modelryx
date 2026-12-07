@@ -48,12 +48,15 @@ source lineage and managed BOM identity are server-owned.
 
 ## Worker selection and availability
 
-- `GET /api/v1/workers/external-formats`: enabled format/identity discovery without credentials.
+- `GET /api/v1/workers/cad-systems`: catalog IDs, names, aliases, and configured worker coverage.
+- `GET /api/v1/workers/external-formats`: enabled worker formats with the catalog system ID and
+  label. The worker registration ID and advertised CAD system remain part of the upload contract.
 - `GET /api/v1/workers/preflight?worker_type=FREECAD`: availability of the selected FreeCAD path,
   including external registration and dedicated external URL; heartbeat alone cannot enable FreeCAD.
 - `GET /api/v1/admin/external-workers`: administrator-managed registrations.
 - `GET /api/v1/admin/external-workers/status`: registered-worker readiness/capability checks.
-- `GET /api/v1/admin/cad-workers/status`: dedicated endpoint status, including FreeCAD worker/analyzer URLs.
+- `GET /api/v1/admin/cad-workers/status`: availability of the configured default external processing
+  worker. Workstation preprocessors are accessed by the Local CAD Agent.
 
 Independent workers implement the [SDK](../../worker-sdk/README.md), with multipart files named
 `request`/`source`, scoped output manifests and `X-Modelryx-Worker-Key`. Client preprocessors use

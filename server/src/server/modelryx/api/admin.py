@@ -19,6 +19,7 @@ from modelryx.core.db import get_db
 from modelryx.core.roles import assign_roles, effective_role, roles_for_user, user_has_role
 from modelryx.models import ApplicationSetting, AuditLog, Item, Revision, User
 from modelryx.services.approval_escalations import create_overdue_approval_escalations
+from modelryx.services.cad_systems import cad_system_identity, worker_system_fields
 from modelryx.services.cad_worker_settings import (
     CAD_ANALYZER_KEY,
     CAD_WORKER_KEY,
@@ -180,6 +181,8 @@ class CadWorkerSettingsUpdate(BaseModel):
 
 class CadWorkerConnectionStatus(BaseModel):
     cad_system: str
+    cad_system_id: str | None = None
+    cad_system_label: str | None = None
     url: str | None
     availability: Literal["ONLINE", "OFFLINE", "NOT_CONFIGURED"]
     configuration_source: CadWorkerConfigurationSource = "NOT_CONFIGURED"
@@ -193,17 +196,11 @@ class CadWorkerConnectionStatus(BaseModel):
 
 class CadWorkerStatusResponse(BaseModel):
     worker: CadWorkerConnectionStatus
-    analyzer: CadWorkerConnectionStatus
 
     @computed_field
     @property
     def freecad(self) -> CadWorkerConnectionStatus:
         return self.worker
-
-    @computed_field
-    @property
-    def freecad_analyzer(self) -> CadWorkerConnectionStatus:
-        return self.analyzer
 
 
 CAD_WORKER_SETTING_KEYS = {
@@ -298,8 +295,11 @@ async def _probe_cad_worker(
                 advertised = validate_dependency_capabilities(capabilities)
             else:
                 advertised = validate_capabilities(capabilities)
+        system = cad_system_identity(advertised["cadSystem"])
         return CadWorkerConnectionStatus(
             cad_system=advertised["cadSystem"],
+            cad_system_id=system.id,
+            cad_system_label=system.label,
             url=url,
             availability="ONLINE",
             checked_at=checked_at,
@@ -340,22 +340,18 @@ async def get_cad_worker_status(
     db: Db, principal: Actor, settings: Config
 ) -> CadWorkerStatusResponse:
     require_admin(principal)
-    configurations = _cad_worker_configurations(db, settings)
-    worker, analyzer = await asyncio.gather(
-        _probe_cad_worker("worker", configurations["worker_url"][0], settings.internal_worker_key),
-        _probe_cad_worker(
-            "analyzer",
-            configurations["analyzer_url"][0],
-            settings.internal_worker_key,
-            dependency_analysis=True,
-        ),
-    )
-    return CadWorkerStatusResponse(
-        worker=worker.model_copy(update={"configuration_source": configurations["worker_url"][1]}),
-        analyzer=analyzer.model_copy(
-            update={"configuration_source": configurations["analyzer_url"][1]}
-        ),
-    )
+    url, source = _cad_worker_configurations(db, settings)["worker_url"]
+    worker = await _probe_cad_worker("worker", url, settings.internal_worker_key)
+    changes = {"configuration_source": source}
+    if url and worker.cad_system_id is None:
+        registered_systems = {
+            cad_system_identity(row["capabilities"]["cadSystem"])
+            for row in registered_workers(db) if row["url"].rstrip("/") == url.rstrip("/")
+        }
+        if len(registered_systems) == 1:
+            system = registered_systems.pop()
+            changes.update(cad_system_id=system.id, cad_system_label=system.label)
+    return CadWorkerStatusResponse(worker=worker.model_copy(update=changes))
 
 
 @router.put("/cad-workers", response_model=CadWorkerSettingsResponse)
@@ -414,7 +410,10 @@ class ExternalWorkerUpdate(BaseModel):
 @router.get("/external-workers")
 def list_external_workers(db: Db, principal: Actor) -> list[dict]:
     require_admin(principal)
-    return registered_workers(db)
+    return [
+        {**worker, **worker_system_fields(worker["capabilities"]["cadSystem"])}
+        for worker in registered_workers(db)
+    ]
 
 
 @router.get("/external-workers/status")
@@ -427,6 +426,7 @@ async def external_worker_status(db: Db, principal: Actor, settings: Config) -> 
         result = {
             "id": worker["id"],
             "cadSystem": worker["capabilities"]["cadSystem"],
+            **worker_system_fields(worker["capabilities"]["cadSystem"]),
             "url": worker["url"],
             "availability": "DISABLED" if not worker["enabled"] else "OFFLINE",
             "checkedAt": datetime.now(UTC).isoformat(),
@@ -520,7 +520,7 @@ async def register_external_worker(
         details={"worker_id": worker_id, "enabled": payload.enabled},
     )
     db.commit()
-    return {"id": worker_id, **value}
+    return {"id": worker_id, **value, **worker_system_fields(capabilities["cadSystem"])}
 
 
 @router.delete("/external-workers/{worker_id}", status_code=204)

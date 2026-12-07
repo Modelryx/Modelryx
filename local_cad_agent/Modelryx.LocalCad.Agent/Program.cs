@@ -120,6 +120,9 @@ internal static class Program
             formats = JsonSerializer.Deserialize<WorkerFormat[]>(body, JsonOptions) ?? [];
             if (formats.Length > 100 || formats.Any(worker => worker is null ||
                 string.IsNullOrWhiteSpace(worker.Id) || string.IsNullOrWhiteSpace(worker.CadSystem) ||
+                worker.CadSystemLabel is { Length: > 100 } ||
+                (worker.CadSystemId is { } systemId &&
+                    !System.Text.RegularExpressions.Regex.IsMatch(systemId, @"\A[a-z0-9]{1,64}\z")) ||
                 worker.SourceExtensions is null || worker.SourceExtensions.Length > 32 ||
                 worker.SourceExtensions.Any(extension => !System.Text.RegularExpressions.Regex.IsMatch(extension ?? "", @"^\.[A-Za-z0-9]{1,16}$"))))
                 throw new InvalidDataException("The registered worker format list is invalid.");

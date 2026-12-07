@@ -10,6 +10,10 @@ on each user's machine, including matching the server worker ID and restarting
 the agent after registration. Other CAD systems use independently installed preprocessors
 registered against an external worker ID; this repository contains no vendor SDK integration.
 
+The Open CAD File dialog groups formats by the platform's CAD system ID and displays the catalog
+name. It retains the worker registration ID and advertised system when matching the installed
+preprocessor.
+
 ## Installation
 
 Run the commands below from the repository root on the computer that holds the CAD

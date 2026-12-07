@@ -50,7 +50,6 @@ export function AdminConsole({
   const [status, setStatus] = useState<Status | null>(null);
   const [cadWorkerSettings, setCadWorkerSettings] = useState<CadWorkerSettings>({
     worker_url: null,
-    analyzer_url: null,
   });
   const [cadWorkerStatus, setCadWorkerStatus] = useState<CadWorkerStatus | null>(null);
   const [cadWorkerSettingsBusy, setCadWorkerSettingsBusy] = useState(false);
@@ -148,7 +147,6 @@ export function AdminConsole({
     try {
       const saved = await api<CadWorkerSettings>('/admin/cad-workers', 'PUT', {
         worker_url: String(data.get('cadWorkerUrl') ?? '').trim() || null,
-        analyzer_url: String(data.get('cadAnalyzerUrl') ?? '').trim() || null,
       });
       setCadWorkerSettings(saved);
       setCadWorkerSettingsSaved(true);

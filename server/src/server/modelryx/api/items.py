@@ -48,6 +48,7 @@ from modelryx.models.schemas import (
     RevisionCopyCreate,
     RevisionCreate,
 )
+from modelryx.services.cad_systems import cad_system_id_expression, cad_system_identity
 from modelryx.services.release_evidence import (
     actor_is_eligible,
     effective_review_status,
@@ -242,7 +243,9 @@ def list_items(
             predicate &= column.regexp_match(pattern, flags="i")
     if cad_system:
         predicate &= Item.current_revision_id.in_(
-            select(Revision.id).where(func.lower(Revision.cad_system) == cad_system.lower())
+            select(Revision.id).where(
+                cad_system_id_expression(Revision.cad_system) == cad_system_identity(cad_system).id
+            )
         )
     # Facets reflect the permitted, text-filtered population, before the multi-select
     # filters, so options remain available across pages and can be reselected.
@@ -252,10 +255,10 @@ def list_items(
     if item_statuses is not None:
         predicate &= func.lower(Item.status).in_([value.lower() for value in item_statuses])
     if cad_systems is not None:
-        named = [value.lower() for value in cad_systems if value]
+        named = [cad_system_identity(value).id for value in cad_systems if value]
         matches = [
             Item.current_revision_id.in_(
-                select(Revision.id).where(func.lower(Revision.cad_system).in_(named))
+                select(Revision.id).where(cad_system_id_expression(Revision.cad_system).in_(named))
             )
         ]
         if "" in cad_systems:

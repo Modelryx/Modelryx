@@ -14,11 +14,35 @@ from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
 from modelryx.models import WorkerHeartbeat
+from modelryx.services.cad_systems import CAD_SYSTEMS, cad_system_identity, worker_system_fields
 
 router = APIRouter(prefix="/api/v1/workers", tags=["worker-health"])
 Db = Annotated[Session, Depends(get_db)]
 Config = Annotated[Settings, Depends(get_settings)]
 Actor = Annotated[Principal, Depends(current_principal)]
+BUILT_IN_EXTENSIONS = {".step", ".stp"}
+
+
+@router.get("/cad-systems")
+def cad_system_catalog(db: Db, _: Actor, settings: Config) -> list[dict]:
+    """Expose CAD product names independently of processing endpoints."""
+    from modelryx.services.external_workers import discover_workers
+
+    systems = {system.id: system for system in CAD_SYSTEMS}
+    configured: set[str] = set()
+    for worker in discover_workers(db, settings):
+        if not worker["enabled"]:
+            continue
+        capabilities = worker["capabilities"]
+        system = cad_system_identity(capabilities["cadSystem"])
+        systems.setdefault(system.id, system)
+        if set(capabilities["sourceExtensions"]) - BUILT_IN_EXTENSIONS:
+            configured.add(system.id)
+    return [
+        {"id": system.id, "label": system.label, "aliases": system.aliases,
+         "hasWorker": system.id in configured}
+        for system in sorted(systems.values(), key=lambda entry: (entry.label.casefold(), entry.id))
+    ]
 
 
 @router.get("/external-formats")
@@ -27,17 +51,17 @@ def external_formats(db: Db, _: Actor, settings: Config) -> list[dict]:
     from modelryx.services.external_workers import discover_workers
 
     # STEP retains its built-in path. Native CAD formats use external registrations.
-    built_in_extensions = {".step", ".stp"}
     return [
         {
             "id": worker["id"],
             "cadSystem": worker["capabilities"]["cadSystem"],
+            **worker_system_fields(worker["capabilities"]["cadSystem"]),
             "workerName": worker["capabilities"]["workerName"],
             "workerVersion": worker["capabilities"]["workerVersion"],
             "sourceExtensions": [
                 extension
                 for extension in worker["capabilities"]["sourceExtensions"]
-                if extension not in built_in_extensions
+                if extension not in BUILT_IN_EXTENSIONS
             ],
             "documentKinds": worker["capabilities"]["documentKinds"],
             "dependencyAnalysis": worker["capabilities"]["dependencyAnalysis"],
@@ -45,7 +69,7 @@ def external_formats(db: Db, _: Actor, settings: Config) -> list[dict]:
         for worker in discover_workers(db, settings)
         if worker["enabled"]
         and any(
-            extension not in built_in_extensions
+            extension not in BUILT_IN_EXTENSIONS
             for extension in worker["capabilities"]["sourceExtensions"]
         )
     ]

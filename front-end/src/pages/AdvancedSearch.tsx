@@ -11,6 +11,7 @@ import {
 } from '../workflow-api';
 import { DataTable } from '../components/DataTable';
 import { SearchFeedbackForm } from '../components/SearchFeedbackForm';
+import { useCadSystemCatalog } from '../cad-systems';
 
 type Chip = { key: string; label: string };
 type LibraryUser = { id: string; username: string; display_name: string };
@@ -31,7 +32,6 @@ const libraryFilterDefaults: LibraryFilterSelection = {
   createdBy: '',
   checkedOutBy: '',
 };
-const libraryCadSystems = ['STEP', 'FreeCAD'];
 
 function libraryFilterStorageKey(): string {
   const username = localStorage.getItem('modelryx-username')?.trim() || 'anonymous';
@@ -72,14 +72,6 @@ function libraryFilterRequest(selection: LibraryFilterSelection) {
     },
     limit: 50,
   };
-}
-
-function cadSystemLabel(value?: string | null): string {
-  const normalized = value?.trim().toLowerCase() ?? '';
-  if (!normalized) return '—';
-  if (normalized === 'step') return 'STEP';
-  if (normalized.includes('freecad')) return 'FreeCAD';
-  return value?.trim() || '—';
 }
 
 function numericValue(value: unknown, unit = '', digits = 2): string {
@@ -231,11 +223,12 @@ export function AdvancedSearch() {
   const [checkedOutBy, setCheckedOutBy] = useState(initialFilters.checkedOutBy);
   const [users, setUsers] = useState<LibraryUser[]>([]);
   const [response, setResponse] = useState<EngineeringSearchResponse>();
+  const cadCatalog = useCadSystemCatalog();
   const cadSystemSuggestions = [
     ...new Set([
-      ...libraryCadSystems,
-      ...((response?.results ?? []).map((row) => row.cad_system).filter(Boolean) as string[]),
-      ...(cadSystem ? [cadSystem] : []),
+      ...cadCatalog.systems.map((system) => system.label),
+      ...(response?.results ?? []).map((row) => cadCatalog.label(row.cad_system)).filter(Boolean),
+      ...(cadSystem ? [cadCatalog.label(cadSystem)] : []),
     ]),
   ].sort();
   const [loading, setLoading] = useState(true);
@@ -380,7 +373,7 @@ export function AdvancedSearch() {
       id: 'cad_system',
       header: 'CAD System',
       accessorFn: (row) => row.cad_system ?? '—',
-      cell: ({ row }) => cadSystemLabel(row.original.cad_system),
+      cell: ({ row }) => cadCatalog.label(row.original.cad_system) || '—',
     },
     {
       id: 'revision',
