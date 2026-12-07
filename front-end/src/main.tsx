@@ -1255,7 +1255,7 @@ function Shell({ session, signOut }: { session: Session; signOut: () => void }) 
           {session.roles.some((role) => ['reviewer', 'administrator'].includes(role)) && (
             <NavLink to="/reviews">Reviews</NavLink>
           )}
-          <NavLink to="/ai">AI Assistant</NavLink>
+          <NavLink to="/ai">Ask Modelryx</NavLink>
           {session.roles.includes('administrator') && (
             <>
               <div className="sidebar-label">SYSTEM</div>

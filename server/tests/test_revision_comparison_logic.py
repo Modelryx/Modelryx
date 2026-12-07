@@ -1,7 +1,16 @@
 import uuid
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import Mock
 
-from modelryx.comparison import service
-from modelryx.models import ArtifactFile, Revision
+import pytest
+from fastapi import HTTPException
+from modelryx.comparison import explanations, service
+from modelryx.comparison.models import (
+    ComparisonChangeResponse,
+    ComparisonDomainResponse,
+)
+from modelryx.models import ArtifactFile, Revision, RevisionComparison
 
 
 def _fillet(name: str, radius: int) -> dict:
@@ -11,6 +20,112 @@ def _fillet(name: str, radius: int) -> dict:
         "persistent_id": "shared-id",
         "properties": {"radius_mm": radius},
     }
+
+
+def test_saved_comparison_returns_recorded_snapshots_without_resolving_latest():
+    item_id = uuid.uuid4()
+    before = Revision(id=uuid.uuid4(), part_id=item_id, revision_code="A")
+    after = Revision(id=uuid.uuid4(), part_id=item_id, revision_code="B")
+    saved = RevisionComparison(
+        id=uuid.uuid4(),
+        item_id=item_id,
+        from_revision_id=before.id,
+        to_revision_id=after.id,
+        status="COMPLETED",
+        comparison_engine_version="test",
+        metadata_schema_version="test",
+        rules_version="test",
+        requested_domains_json=[],
+        summary_json={},
+        created_at=datetime.now(UTC),
+    )
+    db = Mock()
+    db.get.side_effect = lambda _model, revision_id: {before.id: before, after.id: after}[
+        revision_id
+    ]
+    db.scalars.return_value = []
+    assert service.comparison_response(db, saved).from_snapshot_id is None
+
+    before_snapshot, after_snapshot = uuid.uuid4(), uuid.uuid4()
+    saved.summary_json[service.CONTENT_SNAPSHOTS_KEY] = [str(before_snapshot), str(after_snapshot)]
+    result = service.comparison_response(db, saved)
+    assert (result.from_snapshot_id, result.to_snapshot_id) == (before_snapshot, after_snapshot)
+    assert (result.from_revision_code, result.to_revision_code) == ("A", "B")
+    assert service.CONTENT_SNAPSHOTS_KEY not in result.summary
+
+
+@pytest.mark.parametrize("provider_unavailable", [False, True])
+def test_comparison_only_uses_verified_changes_even_with_provider_output(
+    monkeypatch, provider_unavailable
+):
+    change = ComparisonChangeResponse(
+        id=uuid.uuid4(),
+        change_key="mass",
+        change_type="MODIFIED",
+        property_path="mass_kg",
+        old_value=1,
+        new_value=2,
+        unit="kg",
+        delta=1,
+        percent_change=100,
+        significance="MODERATE",
+        categories=[],
+        confidence=1,
+        provenance="EXACT_METADATA",
+        metadata={},
+    )
+    domain = ComparisonDomainResponse(
+        id=uuid.uuid4(),
+        domain="PHYSICAL_PROPERTIES",
+        status="COMPLETED",
+        engine_version="test",
+        result={},
+        result_hash="test",
+        change_count=1,
+        warnings=[],
+        error_detail=None,
+        changes=[change],
+    )
+    comparison = RevisionComparison(id=uuid.uuid4(), comparison_engine_version="test")
+    monkeypatch.setattr(explanations, "authorize_comparison", Mock())
+    monkeypatch.setattr(
+        explanations, "comparison_response", Mock(return_value=SimpleNamespace(domains=[domain]))
+    )
+    monkeypatch.setattr(explanations, "_result_hash", Mock(return_value="test"))
+    lookup = Mock(side_effect=AssertionError("comparison-only work must skip knowledge retrieval"))
+    monkeypatch.setattr(explanations, "_evidence", lookup)
+    monkeypatch.setattr(
+        explanations, "AiGateway", Mock(return_value=SimpleNamespace(chat_enabled=True))
+    )
+    monkeypatch.setattr(
+        explanations, "user_for_principal", Mock(return_value=SimpleNamespace(id=uuid.uuid4()))
+    )
+    generate = Mock(
+        return_value={
+            "summary": "Generated summary",
+            "facts": [],
+            "cause": {"text": "No cause", "recorded": False, "source_ids": []},
+            "advisory": [],
+        }
+    )
+    if provider_unavailable:
+        generate.side_effect = HTTPException(503, "Provider unavailable")
+    monkeypatch.setattr(explanations, "_ai_output", generate)
+
+    db = Mock()
+    db.scalar.return_value = None
+    saved = explanations.explain_comparison(
+        db,
+        object(),
+        SimpleNamespace(ai_chat_model="test"),
+        comparison,
+        "QUICK",
+        comparison_only=True,
+    )
+    assert saved.mode == ("DETERMINISTIC" if provider_unavailable else "AI")
+    assert saved.output_json["verified_change_keys"] == [change.change_key]
+    assert generate.call_args.args[1]["evidence"] == []
+    lookup.assert_not_called()
 
 
 def _feature_revision(features: dict) -> Revision:

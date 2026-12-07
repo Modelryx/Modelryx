@@ -269,7 +269,70 @@
 .explanation-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: end;
   gap: 0.5rem;
+}
+.explanation-actions label {
+  display: grid;
+  gap: 0.35rem;
+  font-weight: 600;
+}
+.explanation-actions select {
+  min-height: 42px;
+  max-width: 100%;
+  padding: 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+}
+.comparison-explanation {
+  display: grid;
+  justify-items: start;
+  gap: 0.85rem;
+  margin: 1rem 0;
+}
+.comparison-explanation h2,
+.comparison-explanation p {
+  margin: 0;
+}
+.comparison-assistant-sources {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  width: 100%;
+  gap: 0.65rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.comparison-assistant-sources li,
+.comparison-assistant-result details {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem;
+  background: var(--surface);
+}
+.comparison-assistant-sources li,
+.comparison-assistant-result {
+  display: grid;
+  gap: 0.55rem;
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.comparison-assistant-result summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.comparison-assistant-result dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.4rem 0.85rem;
+  margin-bottom: 0;
+}
+.comparison-assistant-result dd {
+  margin: 0;
+  white-space: pre-wrap;
 }
 .comparison-explanation,
 .impact-hints {

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { Button } from '../components/Button';
@@ -36,6 +36,12 @@ type AiStatus = {
   feedback_retention_days: number;
 };
 
+const suggestedQuestions = [
+  'Find parts with holes',
+  'Find parts with pockets',
+  'Find parts with threads',
+];
+
 export function AiAssistant() {
   const status = useResource<AiStatus>('/ai/status');
   const [question, setQuestion] = useState('');
@@ -43,6 +49,8 @@ export function AiAssistant() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [retainForFeedback, setRetainForFeedback] = useState(false);
+  const questionRef = useRef<HTMLTextAreaElement>(null);
+  const inFlight = useRef(false);
   const retentionConfigured = Boolean(
     status.data &&
     status.data.assistant_retention_days >= 1 &&
@@ -51,7 +59,8 @@ export function AiAssistant() {
 
   const ask = async (event: FormEvent) => {
     event.preventDefault();
-    if (!question.trim()) return;
+    if (!question.trim() || inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setError('');
     try {
@@ -65,13 +74,15 @@ export function AiAssistant() {
       setResult(null);
       setError(reason instanceof Error ? reason.message : 'Unable to answer the question');
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
 
   const deleteRetained = async () => {
     const conversationId = result?.conversation_id;
-    if (!conversationId || busy) return;
+    if (!conversationId || inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setError('');
     try {
@@ -90,16 +101,17 @@ export function AiAssistant() {
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to delete the saved exchange');
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
 
   return (
     <section className="ai-assistant">
-      <h1>AI Assistant</h1>
+      <h1>Ask Modelryx</h1>
       <p className="ai-intro">
-        Search engineering data across revisions. For questions about one open revision, use the AI
-        Assistant button in its workspace. Feature searches include parent assemblies.
+        Search across revisions and open the evidence behind your answer. Use Ask Modelryx in a
+        revision workspace for questions about that revision.
       </p>
       {status.data && (
         <p className="ai-index-status" role="status">
@@ -121,36 +133,56 @@ export function AiAssistant() {
             and {status.data.failed_refresh_jobs} updates need attention.
           </p>
         )}
-      <form onSubmit={ask}>
+      <form className="ai-question-form" onSubmit={ask}>
         <label htmlFor="ai-question">Question</label>
         <textarea
           id="ai-question"
+          ref={questionRef}
           value={question}
           onChange={(event) => setQuestion(event.target.value)}
           placeholder="Find parts with holes"
           rows={4}
           maxLength={4000}
         />
-        <label className="ai-retain-choice">
-          <input
-            type="checkbox"
-            checked={retainForFeedback && retentionConfigured}
-            disabled={busy || !retentionConfigured}
-            onChange={(event) => setRetainForFeedback(event.target.checked)}
-          />
-          Keep this question, answer and evidence references privately so I can give feedback
-        </label>
+        <div className="ai-suggestions" role="group" aria-label="Suggested questions">
+          {suggestedQuestions.map((suggestion) => (
+            <Button
+              key={suggestion}
+              type="button"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => {
+                setQuestion(suggestion);
+                questionRef.current?.focus();
+              }}
+            >
+              {suggestion}
+            </Button>
+          ))}
+        </div>
         {retentionConfigured && status.data && (
-          <p className="ai-retention-policy">
-            Saved exchanges expire after {status.data.assistant_retention_days} days of inactivity;
-            feedback expires after {status.data.feedback_retention_days} days. You can delete the
-            saved exchange.
-          </p>
+          <div>
+            <label className="ai-retain-choice">
+              <input
+                type="checkbox"
+                checked={retainForFeedback}
+                disabled={busy}
+                onChange={(event) => setRetainForFeedback(event.target.checked)}
+              />
+              Save privately so I can submit feedback
+            </label>
+            <p className="ai-retention-policy">
+              The question, answer, and evidence references expire after{' '}
+              {status.data.assistant_retention_days} days of inactivity. Feedback expires after{' '}
+              {status.data.feedback_retention_days} days.
+            </p>
+          </div>
         )}
         <Button disabled={busy || !question.trim()} type="submit">
           {busy ? 'Searching…' : 'Ask Modelryx'}
         </Button>
       </form>
+      {busy && <p role="status">Working with Modelryx data…</p>}
       {error && (
         <p className="error" role="alert">
           {error}
@@ -181,10 +213,7 @@ export function AiAssistant() {
               </Button>
             </div>
           )}
-          {!result.message_id && (
-            <p>To submit feedback on a new answer, enable private retention before asking.</p>
-          )}
-          <h2>Evidence</h2>
+          <h3>Evidence</h3>
           <ol className="ai-sources">
             {result.sources.map((source) => (
               <li key={source.id}>

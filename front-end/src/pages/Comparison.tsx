@@ -143,18 +143,33 @@ export function bomOccurrenceIds(changes: ComparisonChange[]): string[] {
 
 export function ComparisonPage({ embedded = false }: { embedded?: boolean } = {}) {
   const { itemId = '', revisionId = '' } = useParams();
+  const [params] = useSearchParams();
+  const savedId = params.get('comparison');
+  if (!embedded && savedId) {
+    return (
+      <section className="page comparison-page">
+        <Link to={`/items/${encodeURIComponent(itemId)}/compare`}>Compare current revisions</Link>
+        <h1>Saved revision comparison</h1>
+        <SavedRevisionComparison key={savedId} id={savedId} itemId={itemId} />
+      </section>
+    );
+  }
   return (
     <ComparisonWorkspace key={`${itemId}:${embedded ? revisionId : ''}`} embedded={embedded} />
   );
 }
 
-export function SavedRevisionComparison({ id }: { id: string }) {
+export function SavedRevisionComparison({ id, itemId }: { id: string; itemId?: string }) {
   const resource = useResource<RevisionComparison>(
     `/revision-comparisons/${encodeURIComponent(id)}`
   );
   if (!resource.data) return <ResourceState state={resource} />;
+  if (itemId && resource.data.item_id !== itemId) {
+    return <p role="alert">This comparison is unavailable for this item.</p>;
+  }
   return (
     <div>
+      {itemId && <ComparisonAssistant key={resource.data.id} comparison={resource.data} saved />}
       {resource.data.domains.map((domain) => (
         <details key={domain.id} className="change-order-entry">
           <summary>
@@ -276,7 +291,6 @@ function ComparisonWorkspace({ embedded }: { embedded: boolean }) {
   const [comparison, setComparison] = useState<RevisionComparison>();
   const [selectedSection, setSelectedSection] = useState('OVERVIEW');
   const [selectedBomChanges, setSelectedBomChanges] = useState<ComparisonChange[]>();
-  const [explanation, setExplanation] = useState<ComparisonExplanation>();
   const [impacts, setImpacts] = useState<ImpactLookup[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -295,7 +309,6 @@ function ComparisonWorkspace({ embedded }: { embedded: boolean }) {
   const clearComparison = useCallback(() => {
     comparisonRequest.current += 1;
     setComparison(undefined);
-    setExplanation(undefined);
     setImpacts([]);
     setError('');
     setLoading(false);
@@ -405,7 +418,6 @@ function ComparisonWorkspace({ embedded }: { embedded: boolean }) {
     const requestId = ++comparisonRequest.current;
     setLoading(true);
     setError('');
-    setExplanation(undefined);
     setSelectedBomChanges(undefined);
     setSelectedSection('OVERVIEW');
     setImpacts([]);
@@ -465,21 +477,6 @@ function ComparisonWorkspace({ embedded }: { embedded: boolean }) {
   useEffect(() => {
     if (readyToCompare && !comparison) void runComparison();
   }, [readyToCompare, comparison, runComparison]);
-  const requestExplanation = async (level: ComparisonExplanation['level']) => {
-    if (!comparison) return;
-    const requestId = comparisonRequest.current;
-    try {
-      const result = await api<ComparisonExplanation>(
-        `/revision-comparisons/${comparison.id}/explanations`,
-        'POST',
-        { level }
-      );
-      if (requestId === comparisonRequest.current) setExplanation(result);
-    } catch (reason) {
-      if (requestId === comparisonRequest.current)
-        setError(reason instanceof Error ? reason.message : 'Unable to explain comparison');
-    }
-  };
   const changed = comparison?.domains.flatMap(visibleChanges) ?? [];
   const selectedDomain = comparison?.domains.find((domain) => domain.domain === selectedSection);
   const majorCount = changed.filter((row) =>
@@ -628,20 +625,21 @@ function ComparisonWorkspace({ embedded }: { embedded: boolean }) {
             </div>
           </nav>
           <div className="comparison-content">
-            {selectedSection === 'OVERVIEW' && (
+            <div hidden={selectedSection !== 'OVERVIEW'}>
               <ComparisonOverview
+                key={comparison.id}
                 comparison={comparison}
                 changes={changed}
                 majorCount={majorCount}
                 impacts={impacts}
-                explanation={explanation}
-                requestExplanation={requestExplanation}
               />
-            )}
+            </div>
             {selectedSection === 'THREE_D' && (
               <ComparisonViewer
                 fromId={fromId}
                 toId={toId}
+                fromSnapshotId={comparison.from_snapshot_id ?? undefined}
+                toSnapshotId={comparison.to_snapshot_id ?? undefined}
                 bomChanges={
                   selectedBomChanges ?? changed.filter((row) => row.categories.includes('BOM'))
                 }
@@ -706,15 +704,11 @@ function ComparisonOverview({
   changes,
   majorCount,
   impacts,
-  explanation,
-  requestExplanation,
 }: {
   comparison: RevisionComparison;
   changes: VisibleChange[];
   majorCount: number;
   impacts: ImpactLookup[];
-  explanation?: ComparisonExplanation;
-  requestExplanation: (level: ComparisonExplanation['level']) => Promise<void>;
 }) {
   return (
     <>
@@ -747,18 +741,12 @@ function ComparisonOverview({
           <span>Unavailable categories</span>
         </article>
       </section>
+      <ComparisonAssistant comparison={comparison} />
       <section className="comparison-review">
         <div className="comparison-review-heading">
           <div>
-            <h2>Review intelligence</h2>
+            <h2>Review changes</h2>
             <p>Select a category on the left for its detailed differences.</p>
-          </div>
-          <div className="explanation-actions">
-            <button onClick={() => void requestExplanation('QUICK')}>Quick summary</button>
-            <button onClick={() => void requestExplanation('ENGINEERING')}>
-              Engineering summary
-            </button>
-            <button onClick={() => void requestExplanation('DETAILED')}>Detailed summary</button>
           </div>
         </div>
         <ReviewChecklist changes={changes} />
@@ -802,30 +790,181 @@ function ComparisonOverview({
             ))}
           </div>
         )}
-        {explanation && (
-          <article className="comparison-explanation">
-            <div>
-              <strong>{explanation.level}</strong> · {explanation.mode}
-            </div>
-            <p>{explanation.summary}</p>
-            <ul>
-              {explanation.facts.map((fact) => (
-                <li key={fact.change_keys.join('|')}>{fact.text}</li>
-              ))}
-            </ul>
-            <p>{explanation.cause.text}</p>
-            {explanation.advisory.map((line) => (
-              <p key={line}>{line}</p>
-            ))}
-            {explanation.warnings.map((line) => (
-              <p className="domain-warning" key={line}>
-                {line}
-              </p>
-            ))}
-          </article>
-        )}
       </section>
     </>
+  );
+}
+
+function ComparisonAssistant({
+  comparison,
+  saved = false,
+}: {
+  comparison: RevisionComparison;
+  saved?: boolean;
+}) {
+  const [level, setLevel] = useState<ComparisonExplanation['level']>('QUICK');
+  const [explanation, setExplanation] = useState<ComparisonExplanation>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const inFlight = useRef(false);
+
+  const ask = async (event: FormEvent) => {
+    event.preventDefault();
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError('');
+    setExplanation(undefined);
+    try {
+      setExplanation(
+        await api<ComparisonExplanation>(
+          `/revision-comparisons/${encodeURIComponent(comparison.id)}/explanations`,
+          'POST',
+          { level, comparison_only: true }
+        )
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to explain comparison');
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  };
+
+  const scopes = [
+    {
+      label: 'Before',
+      itemId: comparison.from_item_id,
+      revisionId: comparison.from_revision_id,
+      code: comparison.from_revision_code,
+      snapshot: comparison.from_snapshot_id,
+    },
+    {
+      label: 'After',
+      itemId: comparison.to_item_id,
+      revisionId: comparison.to_revision_id,
+      code: comparison.to_revision_code,
+      snapshot: comparison.to_snapshot_id,
+    },
+  ];
+  const cited = new Set(explanation?.verified_change_keys ?? explanation?.cited_change_keys);
+  const evidence = explanation
+    ? comparison.domains
+        .filter((domain) => ['COMPLETED', 'UNCHANGED'].includes(domain.status))
+        .flatMap((domain) =>
+          domain.changes
+            .filter((change) => cited.has(change.change_key))
+            .map((change) => ({ domain: domain.domain, change }))
+        )
+    : [];
+
+  return (
+    <section className="comparison-explanation" aria-label="Ask about this comparison">
+      <div>
+        <h2>Ask Modelryx</h2>
+        <p>Explain the changes recorded in this comparison.</p>
+      </div>
+      <ul className="comparison-assistant-sources" aria-label="Compared content">
+        {scopes.map(({ label, itemId, revisionId, code, snapshot }) => {
+          const path = `/items/${encodeURIComponent(itemId)}/revisions/${encodeURIComponent(revisionId)}`;
+          return (
+            <li key={label}>
+              <strong>
+                {label}
+                {code ? ` · Revision ${code}` : ''}
+              </strong>
+              {snapshot ? (
+                <Link to={`${path}?${new URLSearchParams({ version: snapshot })}`}>
+                  Open content snapshot
+                </Link>
+              ) : (
+                <>
+                  <Link to={path}>Open revision</Link>
+                  <span>No content snapshot recorded</span>
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {!saved && (
+        <Link
+          to={`/items/${encodeURIComponent(comparison.item_id)}/compare?${new URLSearchParams({ comparison: comparison.id })}`}
+        >
+          Open saved comparison
+        </Link>
+      )}
+      <form className="explanation-actions" onSubmit={ask}>
+        <label>
+          Detail
+          <select
+            value={level}
+            onChange={(event) => setLevel(event.target.value as ComparisonExplanation['level'])}
+            disabled={busy}
+          >
+            <option value="QUICK">Quick summary</option>
+            <option value="ENGINEERING">Engineering summary</option>
+            <option value="DETAILED">Detailed summary</option>
+          </select>
+        </label>
+        <button type="submit" className="primary-button" disabled={busy}>
+          What changed?
+        </button>
+      </form>
+      {busy && <p role="status">Reading the saved comparison…</p>}
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {explanation && (
+        <article className="comparison-assistant-result" aria-label="Comparison answer">
+          <p role="status">
+            {evidence.length
+              ? `Showing ${evidence.length} recorded ${evidence.length === 1 ? 'change' : 'changes'}.`
+              : 'No recorded changes in the available comparison categories.'}
+          </p>
+          {evidence.map(({ domain, change }, index) => (
+            <details key={change.id} open={index === 0}>
+              <summary>
+                {domainLabels[domain] ?? domain} · {friendlyPath(change.property_path)}
+              </summary>
+              <dl>
+                <dt>Before</dt>
+                <dd>
+                  {displayValue(change.old_value)}
+                  {change.old_value != null && change.unit ? ` ${change.unit}` : ''}
+                </dd>
+                <dt>After</dt>
+                <dd>
+                  {displayValue(change.new_value)}
+                  {change.new_value != null && change.unit ? ` ${change.unit}` : ''}
+                </dd>
+              </dl>
+            </details>
+          ))}
+          {explanation.mode === 'AI' ? (
+            <details>
+              <summary>AI interpretation</summary>
+              <p>{explanation.summary}</p>
+              <ul>
+                {explanation.facts.map((fact, index) => (
+                  <li key={index}>{fact.text}</li>
+                ))}
+              </ul>
+              {explanation.advisory.map((line, index) => (
+                <p key={index}>{line}</p>
+              ))}
+            </details>
+          ) : (
+            <p>{explanation.summary}</p>
+          )}
+          {explanation.warnings.map((warning) => (
+            <p key={warning}>{warning}</p>
+          ))}
+        </article>
+      )}
+    </section>
   );
 }
 

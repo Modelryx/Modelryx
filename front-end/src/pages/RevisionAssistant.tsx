@@ -36,6 +36,7 @@ function referencePath(
 export function RevisionAssistant({
   itemId,
   revisionId,
+  revisionCode,
   itemNumber,
   isAssembly,
   selectedOccurrenceId,
@@ -44,6 +45,7 @@ export function RevisionAssistant({
 }: {
   itemId: string;
   revisionId: string;
+  revisionCode: string;
   itemNumber: string;
   isAssembly: boolean;
   selectedOccurrenceId?: string;
@@ -60,6 +62,7 @@ export function RevisionAssistant({
   const activeRef = useRef(true);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     activeRef.current = true;
     return () => {
@@ -67,8 +70,12 @@ export function RevisionAssistant({
     };
   }, []);
   useEffect(() => {
-    if (open) inputRef.current?.focus();
-  }, [open]);
+    if (open && !historical) inputRef.current?.focus();
+  }, [open, historical]);
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (open && body) body.scrollTop = body.scrollHeight;
+  }, [open, exchanges, busy, error]);
   const close = () => {
     setOpen(false);
     window.requestAnimationFrame(() => triggerRef.current?.focus());
@@ -147,7 +154,7 @@ export function RevisionAssistant({
         aria-controls="revision-assistant-panel"
         onClick={() => setOpen((value) => !value)}
       >
-        <span aria-hidden="true">✦</span> AI Assistant
+        <span aria-hidden="true">✦</span> Ask Modelryx
       </button>
       {open && (
         <aside
@@ -160,14 +167,22 @@ export function RevisionAssistant({
         >
           <header className="revision-assistant-header">
             <div>
-              <strong>AI Assistant</strong>
-              <span>{itemNumber} · Current revision</span>
+              <strong>Ask Modelryx</strong>
+              <span>
+                {itemNumber} · Revision {revisionCode} · {historical ? 'Historical' : 'Current'}{' '}
+                content
+              </span>
             </div>
             <button type="button" aria-label="Close AI Assistant" onClick={close}>
               ×
             </button>
           </header>
-          <div className="revision-assistant-body" aria-live="polite">
+          <div
+            className="revision-assistant-body"
+            ref={bodyRef}
+            role="log"
+            aria-label="Questions and answers"
+          >
             {historical && (
               <p className="revision-assistant-notice">
                 This assistant reads the current revision.{' '}
@@ -223,9 +238,9 @@ export function RevisionAssistant({
                       <Link
                         key={action.comparison_id}
                         className="revision-assistant-reference"
-                        to={`/items/${encodeURIComponent(action.item_id)}/compare?${new URLSearchParams({ from: action.from_revision_id, to: action.to_revision_id })}`}
+                        to={`/items/${encodeURIComponent(action.item_id)}/compare?${new URLSearchParams({ comparison: action.comparison_id })}`}
                       >
-                        Open revision comparison<span>Open →</span>
+                        Open saved revision comparison<span>Open →</span>
                       </Link>
                     ))}
                   {exchange.response.warnings.map((warning, index) => (

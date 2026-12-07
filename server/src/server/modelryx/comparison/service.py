@@ -24,7 +24,7 @@ from modelryx.models import (
     RevisionComparisonChange,
     RevisionComparisonDomain,
 )
-from modelryx.services.artifact_content import current_artifact_files
+from modelryx.services.artifact_content import current_artifact_files, latest_content_snapshot_id
 from modelryx.services.release_evidence import released_evidence
 
 from .models import (
@@ -59,6 +59,7 @@ TRANSFORM_TOLERANCE = 1e-6
 CHANGE_FIELD_LIMIT = 512
 FULL_PROPERTY_PATH_KEY = "_full_property_path"
 BOM_REVISION_IDS_KEY = "_bom_component_revision_ids"
+CONTENT_SNAPSHOTS_KEY = "_content_snapshot_ids"
 REASON_FIELDS = {"change_reason", "revision_reason", "reason", "comment"}
 PHYSICAL_TOKENS = {
     "material",
@@ -1315,6 +1316,9 @@ def create_comparison(
         raise HTTPException(status_code=422, detail="Comparison revisions must differ")
     before = readable_item_revision(db, from_item_id or item_id, from_revision_id, principal)
     after = readable_item_revision(db, item_id, to_revision_id, principal)
+    revision_ids = (before.id, after.id)
+    snapshots = tuple(latest_content_snapshot_id(db, rid) for rid in revision_ids)
+    snapshot_identity = [str(snapshot) if snapshot is not None else None for snapshot in snapshots]
     requested = sorted(set(domains))
     old_bom = _bom_occurrences(db, before, principal) if "BOM" in requested else None
     new_bom = _bom_occurrences(db, after, principal) if "BOM" in requested else None
@@ -1325,6 +1329,7 @@ def create_comparison(
             "item_id": str(item_id),
             "from": before_hash,
             "to": after_hash,
+            **({"content_snapshots": snapshot_identity} if any(snapshots) else {}),
             "domains": requested,
             "engine": COMPARISON_ENGINE_VERSION,
             "rules": RULES_VERSION,
@@ -1334,6 +1339,8 @@ def create_comparison(
         select(RevisionComparison).where(RevisionComparison.cache_key == cache_key)
     )
     if existing is not None:
+        if snapshots != tuple(latest_content_snapshot_id(db, rid) for rid in revision_ids):
+            raise HTTPException(409, "Revision content changed during comparison. Compare again.")
         return existing, False
     user = user_for_principal(db, principal)
     now = datetime.now(UTC)
@@ -1508,6 +1515,7 @@ def create_comparison(
     comparison.status = "PARTIAL" if len(supported) != len(requested) else "COMPLETED"
     comparison.finished_at = now
     comparison.summary_json = {
+        CONTENT_SNAPSHOTS_KEY: snapshot_identity,
         "has_changes": db.scalar(
             select(RevisionComparisonChange.id)
             .join(RevisionComparisonDomain)
@@ -1522,6 +1530,8 @@ def create_comparison(
         comparison.summary_json[BOM_REVISION_IDS_KEY] = sorted(
             {row["component_revision_id"] for rows in (old_bom, new_bom) for row in rows or []}
         )
+    if snapshots != tuple(latest_content_snapshot_id(db, rid) for rid in revision_ids):
+        raise HTTPException(409, "Revision content changed during comparison. Compare again.")
     db.flush()
     return comparison, True
 
@@ -1582,6 +1592,10 @@ def comparison_response(db: Session, comparison: RevisionComparison) -> Revision
     from_revision = db.get(Revision, comparison.from_revision_id)
     if from_revision is None:
         raise HTTPException(status_code=404, detail="Item revision not found")
+    to_revision = db.get(Revision, comparison.to_revision_id)
+    from_snapshot_id, to_snapshot_id = comparison.summary_json.get(
+        CONTENT_SNAPSHOTS_KEY, (None, None)
+    )
     domains = list(
         db.scalars(
             select(RevisionComparisonDomain)
@@ -1643,6 +1657,10 @@ def comparison_response(db: Session, comparison: RevisionComparison) -> Revision
         to_item_id=comparison.item_id,
         from_revision_id=comparison.from_revision_id,
         to_revision_id=comparison.to_revision_id,
+        from_revision_code=from_revision.revision_code,
+        to_revision_code=to_revision.revision_code if to_revision else None,
+        from_snapshot_id=from_snapshot_id,
+        to_snapshot_id=to_snapshot_id,
         status=comparison.status,
         comparison_engine_version=comparison.comparison_engine_version,
         metadata_schema_version=comparison.metadata_schema_version,
@@ -1651,7 +1669,7 @@ def comparison_response(db: Session, comparison: RevisionComparison) -> Revision
         summary={
             key: value
             for key, value in comparison.summary_json.items()
-            if key != BOM_REVISION_IDS_KEY
+            if key not in {BOM_REVISION_IDS_KEY, CONTENT_SNAPSHOTS_KEY}
         },
         error_detail=comparison.error_detail,
         created_at=comparison.created_at,

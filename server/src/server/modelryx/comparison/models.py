@@ -193,6 +193,7 @@ ExplanationLevel = Literal["QUICK", "ENGINEERING", "DETAILED"]
 
 class ComparisonExplanationRequest(StrictModel):
     level: ExplanationLevel = "ENGINEERING"
+    comparison_only: bool = False
 
 
 class ExplanationFact(StrictModel):
@@ -221,6 +222,7 @@ class ComparisonExplanationResponse(StrictModel):
     cause: ExplanationCause
     advisory: list[str]
     cited_change_keys: list[str]
+    verified_change_keys: list[str] = Field(default_factory=list)
     cited_source_ids: list[uuid.UUID]
     warnings: list[str]
     generated_at: datetime
@@ -233,6 +235,10 @@ class RevisionComparisonResponse(StrictModel):
     to_item_id: uuid.UUID
     from_revision_id: uuid.UUID
     to_revision_id: uuid.UUID
+    from_revision_code: str | None = None
+    to_revision_code: str | None = None
+    from_snapshot_id: uuid.UUID | None = None
+    to_snapshot_id: uuid.UUID | None = None
     status: ComparisonStatus
     comparison_engine_version: str
     metadata_schema_version: str

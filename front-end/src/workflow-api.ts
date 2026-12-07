@@ -106,6 +106,10 @@ export type RevisionComparison = {
   to_item_id: string;
   from_revision_id: string;
   to_revision_id: string;
+  from_revision_code?: string | null;
+  to_revision_code?: string | null;
+  from_snapshot_id?: string | null;
+  to_snapshot_id?: string | null;
   status: string;
   comparison_engine_version: string;
   metadata_schema_version: string;
@@ -129,6 +133,7 @@ export type ComparisonExplanation = {
   cause: { text: string; source_ids: string[]; recorded: boolean };
   advisory: string[];
   cited_change_keys: string[];
+  verified_change_keys?: string[];
   cited_source_ids: string[];
   warnings: string[];
   generated_at: string;

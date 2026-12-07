@@ -9,7 +9,11 @@ from sqlalchemy.orm import Session
 from modelryx.core.audit import user_for_principal
 from modelryx.core.auth import Principal
 from modelryx.core.config import Settings
-from modelryx.knowledge.models import KnowledgeFilter, KnowledgeSearchRequest
+from modelryx.knowledge.models import (
+    KnowledgeFilter,
+    KnowledgeSearchRequest,
+    KnowledgeSearchResponse,
+)
 from modelryx.knowledge.service import search_knowledge
 from modelryx.models import (
     Revision,
@@ -29,7 +33,7 @@ from .models import (
 from .service import authorize_comparison, comparison_response
 
 PROMPT_VERSION = "phase5-explanation-prompt-v1"
-CONTRACT_VERSION = "phase5-explanation-contract-v1"
+CONTRACT_VERSION = "phase5-explanation-contract-v2"
 LEVEL_LIMITS = {"QUICK": 8, "ENGINEERING": 30, "DETAILED": 100}
 
 
@@ -208,7 +212,7 @@ def _valid_ai_output(output: dict, change_keys: set[str], source_ids: set[str]) 
     ) or any(not isinstance(row, dict) for row in facts):
         return False
     cited_sources = set(cause.get("source_ids", []))
-    if cause.get("recorded") and (not cited_sources or not cited_sources.issubset(source_ids)):
+    if not cited_sources.issubset(source_ids) or bool(cited_sources) != cause.get("recorded"):
         return False
     return all(str(text).startswith("Advisory:") for text in advisory)
 
@@ -219,6 +223,8 @@ def explain_comparison(
     settings: Settings,
     comparison: RevisionComparison,
     level: ExplanationLevel,
+    *,
+    comparison_only: bool = False,
 ) -> RevisionComparisonExplanation:
     authorize_comparison(db, principal, comparison)
     structured = comparison_response(db, comparison)
@@ -228,23 +234,29 @@ def explain_comparison(
         if domain.status in {"COMPLETED", "UNCHANGED"}
         for change in domain.changes
     ]
-    evidence = _evidence(
-        db,
-        principal,
-        settings,
-        structured,
-        [change.property_path for change in completed_changes],
+    evidence = (
+        KnowledgeSearchResponse(results=[], total=0, parser="lexical")
+        if comparison_only
+        else _evidence(
+            db,
+            principal,
+            settings,
+            structured,
+            [change.property_path for change in completed_changes],
+        )
     )
     result_hash = _result_hash(db, comparison)
     evidence_hash = _hash(
         [(str(row.source_id), str(row.chunk_id), row.snippet) for row in evidence.results]
     )
     gateway = AiGateway(settings)
-    desired_mode = "AI" if gateway.chat_enabled else "DETERMINISTIC"
+    use_ai = gateway.chat_enabled and (not comparison_only or bool(completed_changes))
+    desired_mode = "AI" if use_ai else "DETERMINISTIC"
     cache_key = _hash(
         {
             "result": result_hash,
             "evidence": evidence_hash,
+            "comparison_only": comparison_only,
             "level": level,
             "prompt": PROMPT_VERSION,
             "contract": CONTRACT_VERSION,
@@ -264,7 +276,7 @@ def explain_comparison(
     output = fallback
     mode = "DETERMINISTIC"
     warnings = list(fallback["warnings"])
-    if gateway.chat_enabled:
+    if use_ai:
         limit = LEVEL_LIMITS[level]
         payload = {
             "comparison_id": str(comparison.id),
@@ -314,13 +326,17 @@ def explain_comparison(
                 warnings.append("AI output failed citation validation; deterministic summary used.")
         except HTTPException:
             warnings.append("AI generation failed; deterministic summary used.")
-    else:
+    elif not gateway.chat_enabled:
         warnings.append("AI gateway is disabled; deterministic summary used.")
     output["warnings"] = list(dict.fromkeys(warnings))
+    output["verified_change_keys"] = [
+        key for fact in fallback["facts"] for key in fact["change_keys"]
+    ]
     actual_cache_key = _hash(
         {
             "result": result_hash,
             "evidence": evidence_hash,
+            "comparison_only": comparison_only,
             "level": level,
             "prompt": PROMPT_VERSION,
             "contract": CONTRACT_VERSION,
@@ -383,6 +399,7 @@ def explanation_response(
         cause=ExplanationCause.model_validate(output["cause"]),
         advisory=output["advisory"],
         cited_change_keys=explanation.cited_change_keys_json,
+        verified_change_keys=output.get("verified_change_keys", explanation.cited_change_keys_json),
         cited_source_ids=explanation.cited_source_ids_json,
         warnings=explanation.warnings_json,
         generated_at=explanation.generated_at,

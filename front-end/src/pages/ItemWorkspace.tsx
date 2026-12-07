@@ -1193,9 +1193,10 @@ export function ItemWorkspace({
           </div>
           {revisionId && !revision.error && revision.data && versionReady && (
             <RevisionAssistant
-              key={`${revisionId}:${historicalSnapshotId ? 'historical' : 'current'}`}
+              key={`${revisionId}:${historicalSnapshotId ?? 'current'}`}
               itemId={itemId}
               revisionId={revisionId}
+              revisionCode={revision.data.revision_code}
               itemNumber={item.data.item_number}
               isAssembly={item.data.item_type === 'ASSEMBLY'}
               selectedOccurrenceId={selectedOccurrenceId}
