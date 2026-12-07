@@ -1,0 +1,216 @@
+import io
+import json
+import urllib.request
+import uuid
+from email.message import Message
+from urllib.response import addinfourl
+
+import pytest
+
+from scripts import benchmark_ai_pilot as pilot
+
+
+@pytest.fixture
+def profile():
+    profile = pilot._template()
+    profile.update(
+        commit="fixture", dataset="synthetic", hardware="fixture", configuration="test"
+    )
+    profile["cases"][0].update({key: str(uuid.uuid4()) for key in pilot.CASE_IDS})
+    return profile
+
+
+class FixtureClient:
+    def __init__(self, case, *, provider=False):
+        self.case = case
+        self.provider = provider
+        self.calls = []
+        self.execution_ms = 100
+
+    def request(self, path, payload, *, status):
+        self.calls.append((path, payload, status))
+        case = self.case
+        comparison_path = f"/revision-comparisons/{case['comparison_id']}"
+        if path in {"/ai/search", "/search"}:
+            released = "refine_from" in payload
+            revision_id = case[
+                "released_revision_id" if released else "current_revision_id"
+            ]
+            request = {"entity_type": "part", "filters": {"cad_system": "FreeCAD"}}
+            if released:
+                assert payload["query"] == "Only released"
+                assert payload["refine_from"] == request
+            elif path == "/search":
+                assert payload == request
+            else:
+                assert payload["query"] == case["query"]
+            return {
+                "trace": {
+                    "parser": (
+                        "direct"
+                        if path == "/search"
+                        else "llm"
+                        if self.provider and not released
+                        else "deterministic"
+                    ),
+                    "revision_scope": "released" if released else "current",
+                    "duration_ms": self.execution_ms,
+                },
+                "interpretation": request,
+                "results": [{"item_id": "fixture-item", "revision_id": revision_id}],
+                "total": 1,
+            }, 300
+        if path == comparison_path:
+            return {
+                "id": case["comparison_id"],
+                "from_revision_id": case["released_revision_id"],
+                "to_revision_id": case["current_revision_id"],
+                "from_snapshot_id": "released-snapshot",
+                "to_snapshot_id": "working-snapshot",
+                "domains": [
+                    {"status": "COMPLETED", "changes": [{"change_key": "clearance_mm"}]}
+                ],
+            }, 50
+        if path == comparison_path + "/explanations":
+            assert status == 201 and payload == {
+                "comparison_only": True,
+                "level": "QUICK",
+            }
+            return {
+                "id": "fixture-explanation",
+                "comparison_id": case["comparison_id"],
+                "mode": "AI" if self.provider else "DETERMINISTIC",
+                "verified_change_keys": ["clearance_mm"],
+            }, 350
+        assert path == f"/engineering-changes/{case['change_id']}"
+        return {
+            "id": case["change_id"],
+            "status": "IN_REVIEW",
+            "can_release": True,
+            "release_blocker": "Revision needs approval",
+            "release_blocker_source": {"section": "revisions"},
+            "revisions": [
+                {
+                    "comparison_id": case["comparison_id"],
+                    "before_revision_id": case["released_revision_id"],
+                    "after_revision_id": case["current_revision_id"],
+                }
+            ],
+        }, 125
+
+
+@pytest.mark.parametrize("provider", [True, False])
+def test_benchmark_times_each_workflow_and_excludes_warmups(profile, provider):
+    client = FixtureClient(profile["cases"][0], provider=provider)
+    profile["chat_mode"] = "provider" if provider else "deterministic"
+    report = pilot.benchmark(client, profile, iterations=20, warmups=2)
+    assert report["complete"] is True
+    assert len(client.calls) == 22 * len(pilot.OPERATIONS)
+    assert all(row["samples"] == 20 for row in report["operations"].values())
+    assert report["operations"]["structured_search"]["execution_p95_ms"] == 100
+    assert report["operations"]["structured_search"]["request_p95_ms"] == 300
+    assert report["operations"]["comparison_explanation"]["request_p95_ms"] == 350
+    assert report["operations"]["comparison_explanation"]["reused_within_run"] == 20
+    assert all(row["status"] == "pass" for row in report["targets"].values())
+    assert all(
+        value not in json.dumps(report) for value in profile["cases"][0].values()
+    )
+
+
+def test_provider_fallback_cannot_qualify_as_provider_latency(profile):
+    profile["chat_mode"] = "provider"
+    client = FixtureClient(profile["cases"][0])
+    report = pilot.benchmark(client, profile, iterations=1, warmups=0)
+    assert report["complete"] is False
+    operations = report["operations"]
+    assert operations["assisted_search"]["errors"] == {"parser_mismatch": 1}
+    assert operations["search_refinement"]["skipped"] == 1
+    assert operations["comparison_explanation"]["errors"] == {
+        "explanation_mode_mismatch": 1
+    }
+    assert operations["change_review"]["samples"] == 1
+    assert report["targets"]["assisted_search_request"]["status"] == "pending"
+
+
+def test_unlinked_change_fails_without_discarding_search_measurement(profile):
+    class WrongChange(FixtureClient):
+        def request(self, path, payload, *, status):
+            response, elapsed = super().request(path, payload, status=status)
+            if path.startswith("/engineering-changes/"):
+                response["revisions"][0]["before_revision_id"] = "unexpected"
+            return response, elapsed
+
+    report = pilot.benchmark(
+        WrongChange(profile["cases"][0]), profile, iterations=1, warmups=0
+    )
+    assert report["complete"] is False
+    assert report["operations"]["change_review"]["errors"] == {
+        "change_evidence_mismatch": 1
+    }
+    assert report["targets"]["structured_search_execution"]["status"] == "pass"
+
+
+def test_nearest_rank_p95_uses_the_ceiling_of_fractional_rank():
+    assert pilot._p95(list(range(1, 21))) == 19
+    assert pilot._p95(list(range(1, 20))) == 19
+    assert pilot._p95([]) is None
+
+
+def test_cli_reports_threshold_miss_with_strict_exit(
+    profile, tmp_path, monkeypatch, capsys
+):
+    path = tmp_path / "profile.json"
+    path.write_text(json.dumps(profile), encoding="utf-8-sig")
+    client = FixtureClient(profile["cases"][0])
+    client.execution_ms = 500
+    monkeypatch.setenv("MODELRYX_PILOT_TOKEN", "fixture-bearer-token")
+    monkeypatch.setattr(pilot, "Client", lambda *_: client)
+    assert pilot.main([str(path), "--iterations", "1", "--require-targets"]) == 1
+    output = capsys.readouterr().out
+    assert "fixture-bearer-token" not in output
+    report = json.loads(output)
+    assert report["complete"] is True
+    assert report["targets"]["structured_search_execution"]["status"] == "fail"
+
+
+def test_transport_does_not_follow_redirect_or_surface_response_body(monkeypatch):
+    urls = []
+
+    class RedirectFixture(urllib.request.HTTPHandler):
+        def http_open(self, request):
+            urls.append(request.full_url)
+            headers = Message()
+            headers["Location"] = "http://other.invalid/"
+            response = addinfourl(
+                io.BytesIO(b"private fixture body"), headers, request.full_url, 302
+            )
+            response.msg = "Fixture redirect"
+            return response
+
+    def fixture_opener(handler):
+        return base_opener(urllib.request.ProxyHandler({}), RedirectFixture(), handler)
+
+    base_opener = urllib.request.build_opener
+    monkeypatch.setattr(urllib.request, "build_opener", fixture_opener)
+    client = pilot.Client("http://pilot.invalid/prefix", "fixture-token")
+    with pytest.raises(pilot.ProbeError, match="^http_302$"):
+        client.request("/engineering-changes/example")
+    assert urls == ["http://pilot.invalid/prefix/api/v1/engineering-changes/example"]
+
+
+def test_transport_uses_the_configured_api_prefix_and_bearer_header(monkeypatch):
+    client = pilot.Client("https://pilot.invalid/prefix/", "fixture-token")
+
+    def response(request, *, timeout):
+        assert request.full_url == "https://pilot.invalid/prefix/api/v1/ai/search"
+        assert request.get_method() == "POST"
+        assert request.get_header("Authorization") == "Bearer fixture-token"
+        assert json.loads(request.data) == {"query": "Find bracket"}
+        assert timeout == 60
+        return addinfourl(
+            io.BytesIO(b'{"interpretation": {}}'), Message(), request.full_url, 200
+        )
+
+    monkeypatch.setattr(client.opener, "open", response)
+    body, elapsed = client.request("/ai/search", {"query": "Find bracket"})
+    assert body == {"interpretation": {}} and elapsed >= 0

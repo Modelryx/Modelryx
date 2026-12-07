@@ -97,7 +97,11 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: pip install "pytest>=8.3,<9" "pydantic-settings>=2.7,<3" "boto3>=1.35,<2" './worker-sdk[conformance]'
-      - run: python -m pytest -q worker-sdk/tests scripts/tests/test_configure_project.py scripts/tests/test_production_settings.py scripts/tests/test_s3_storage.py scripts/tests/test_license_notices.py scripts/tests/test_ci_changes.py
+      - run: >-
+          python -m pytest -q worker-sdk/tests scripts/tests/test_configure_project.py
+          scripts/tests/test_production_settings.py scripts/tests/test_s3_storage.py
+          scripts/tests/test_license_notices.py scripts/tests/test_ci_changes.py
+          scripts/tests/test_score_ai_pilot.py scripts/tests/test_benchmark_ai_pilot.py
   step-worker:
     name: STEP worker
     needs: changes

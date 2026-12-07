@@ -405,6 +405,145 @@ def test_submitted_change_defaults_to_the_release_and_requires_the_same_evidence
     assert client.get(comparison_url, headers=AUTH).json() == comparison.json()
 
 
+def test_ask_modelryx_pilot_keeps_release_and_comparison_evidence_linked(monkeypatch):
+    settings = get_settings()
+    for key, value in {
+        "require_release_approval": False,
+        "ai_chat_provider": "openai_compatible",
+        "ai_chat_base_url": "https://pilot.invalid/v1",
+        "ai_chat_model": "pilot-chat",
+        "ai_chat_allowed_origins": [],
+        "ai_gateway_base_url": "https://pilot.invalid/v1",
+        "ai_embedding_model": "pilot-embedding",
+        "ai_embedding_allowed_origins": [],
+    }.items():
+        monkeypatch.setattr(settings, key, value)
+
+    def unexpected_provider_call(*_args, **_kwargs):
+        raise AssertionError("The pilot must be usable with both provider workloads blocked")
+
+    monkeypatch.setattr(
+        "modelryx.services.ai_adapters._PROVIDER_OPENER.open", unexpected_provider_call
+    )
+
+    def result(response, status=200):
+        assert response.status_code == status, response.text
+        return response.json()
+
+    before, parent = ready_item(), ready_item()
+    item_id = uuid.UUID(before["item_id"])
+    before_id = uuid.UUID(before["revision_id"])
+    parent_id = uuid.UUID(parent["revision_id"])
+    keyword = f"pilot{uuid.uuid4().hex}"
+    with SessionLocal() as db:
+        db.get(Item, item_id).name = f"Bracket {keyword}"
+        db.get(Revision, before_id).metadata_json = {"inspection": {"clearance_mm": 2.0}}
+        assembly = db.get(Revision, parent_id)
+        db.get(Item, assembly.part_id).part_type = "ASSEMBLY"
+        add_bom(db, assembly, before_id, 1, 3, latest_content_snapshot_id(db, parent_id))
+        db.commit()
+    result(client.post(revision_url(before) + "/release", headers=AUTH))
+    result(client.post(revision_url(parent) + "/release", headers=AUTH))
+    parent_baseline = result(client.get(revision_url(parent) + "/release-baseline", headers=AUTH))
+    after = ready_copy(before)
+    after_id = uuid.UUID(after["revision_id"])
+    with SessionLocal() as db:
+        db.get(Revision, after_id).metadata_json = {"inspection": {"clearance_mm": 3.5}}
+        db.commit()
+
+    current = result(
+        client.post(
+            "/api/v1/ai/search",
+            headers=AUTH,
+            json={"query": f"Find part {keyword}"},
+        )
+    )
+    assert current["trace"]["revision_scope"] == "current"
+    assert current["trace"]["parser"] == "deterministic"
+    assert {row["revision_id"] for row in current["results"]} == {after["revision_id"]}
+    released = result(
+        client.post(
+            "/api/v1/ai/search",
+            headers=AUTH,
+            json={"query": "Only released", "refine_from": current["interpretation"]},
+        )
+    )
+    assert released["trace"]["revision_scope"] == "released"
+    assert released["interpretation"]["text"]["terms"] == [keyword]
+    assert {row["revision_id"] for row in released["results"]} == {before["revision_id"]}
+
+    change = result(
+        client.post(
+            "/api/v1/engineering-changes",
+            headers=AUTH,
+            json={
+                "title": "Adjust bracket clearance",
+                "reason": "Allow assembly tolerance",
+                "revisions": [
+                    {
+                        "item_id": after["item_id"],
+                        "after_revision_id": after["revision_id"],
+                        "impact": "Fit",
+                    }
+                ],
+            },
+        ),
+        201,
+    )
+    change_path = f"/api/v1/engineering-changes/{change['id']}"
+    submitted = result(client.post(change_path + "/submit", headers=AUTH))
+    target = submitted["revisions"][0]
+    assert submitted["release_blocker_source"] == {"section": "package", "revision_id": None}
+    assert target["production_baseline"]["revision_id"] == before["revision_id"]
+    assert [
+        (row["revision_id"], row["snapshot_id"], row["total_quantity"])
+        for row in target["released_parents"]
+    ] == [(parent["revision_id"], parent_baseline["snapshot_id"], 3)]
+    assert client.get(change_path, headers=role_auth("reader")).status_code == 403
+
+    comparison_path = f"/api/v1/revision-comparisons/{target['comparison_id']}"
+    comparison = result(client.get(comparison_path, headers=AUTH))
+    assert (comparison["from_revision_id"], comparison["to_revision_id"]) == (
+        before["revision_id"],
+        after["revision_id"],
+    )
+    assert (comparison["from_snapshot_id"], comparison["to_snapshot_id"]) == (
+        target["before_snapshot_id"],
+        target["after_snapshot_id"],
+    )
+    result(decide_package(change_path, submitted))
+    assert result(client.get(change_path, headers=AUTH))["release_blocker_source"] == {
+        "section": "revisions",
+        "revision_id": after["revision_id"],
+    }
+
+    with SessionLocal() as db:
+        db.get(Revision, after_id).metadata_json = {"inspection": {"clearance_mm": 7.0}}
+        db.commit()
+    answer = result(
+        client.post(
+            comparison_path + "/explanations",
+            headers=AUTH,
+            json={"level": "DETAILED", "comparison_only": True},
+        ),
+        201,
+    )
+    assert answer["mode"] == "DETERMINISTIC"
+    saved_values = {
+        row["change_key"]: row for domain in comparison["domains"] for row in domain["changes"]
+    }
+    cited = answer["verified_change_keys"]
+    assert cited and set(cited) <= saved_values.keys()
+    clearance = next(
+        row for row in saved_values.values() if row["property_path"] == "inspection.clearance_mm"
+    )
+    assert clearance["change_key"] in cited
+    assert (clearance["old_value"], clearance["new_value"], clearance["unit"]) == (2.0, 3.5, "mm")
+    assert result(client.get(comparison_path, headers=AUTH)) == comparison
+    blocker = result(client.get(change_path, headers=AUTH))["release_blocker"]
+    assert "Review evidence changed" in blocker
+
+
 def test_override_requires_reason_and_resubmission_requires_a_new_package_decision(monkeypatch):
     monkeypatch.setattr(get_settings(), "require_release_approval", False)
     older = ready_item()

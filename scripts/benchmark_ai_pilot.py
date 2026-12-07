@@ -1,0 +1,414 @@
+"""Measure Ask Modelryx workflows on a configured test deployment."""
+
+import argparse
+import json
+import math
+import os
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from collections import Counter
+from datetime import UTC, datetime
+from pathlib import Path
+
+OPERATIONS = (
+    "assisted_search",
+    "structured_search",
+    "search_refinement",
+    "saved_comparison",
+    "comparison_explanation",
+    "change_review",
+)
+CASE_IDS = ("current_revision_id", "released_revision_id", "comparison_id", "change_id")
+
+
+class ProbeError(Exception):
+    """Carry a short failure label for the aggregate report."""
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class Client:
+    def __init__(self, url, token):
+        target = urllib.parse.urlsplit(url)
+        port = target.port
+        if (
+            target.scheme not in {"http", "https"}
+            or not target.hostname
+            or port == 0
+            or any(char.isspace() for char in url)
+            or target.username is not None
+            or target.password is not None
+            or "?" in url
+            or "#" in url
+        ):
+            raise ValueError(
+                "Use an HTTP(S) server address without credentials, query, or fragment"
+            )
+        self.base = url.rstrip("/")
+        self.token = token
+        self.opener = urllib.request.build_opener(NoRedirect())
+
+    def request(self, path, payload=None, *, status=200):
+        body = None if payload is None else json.dumps(payload).encode()
+        request = urllib.request.Request(
+            f"{self.base}/api/v1{path}",
+            data=body,
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "Content-Type": "application/json",
+            },
+        )
+        started = time.perf_counter()
+        try:
+            with self.opener.open(request, timeout=60) as response:
+                if response.status != status:
+                    raise ProbeError(f"http_{response.status}")
+                data = response.read()
+        except urllib.error.HTTPError as error:
+            error.close()
+            raise ProbeError(f"http_{error.code}") from None
+        except (OSError, ValueError):
+            raise ProbeError("transport_error") from None
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        try:
+            result = json.loads(data)
+        except (UnicodeError, ValueError):
+            raise ProbeError("invalid_json") from None
+        if not isinstance(result, dict):
+            raise ProbeError("invalid_response")
+        return result, elapsed_ms
+
+
+def _template():
+    return {
+        "version": 1,
+        "commit": "",
+        "dataset": "",
+        "hardware": "",
+        "configuration": "",
+        "chat_mode": "deterministic",
+        "cases": [{"query": "Find part ABC-100", **dict.fromkeys(CASE_IDS, "")}],
+    }
+
+
+def _validate_profile(profile):
+    fields = {
+        "version",
+        "commit",
+        "dataset",
+        "hardware",
+        "configuration",
+        "chat_mode",
+        "cases",
+    }
+    if (
+        not isinstance(profile, dict)
+        or profile.keys() != fields
+        or type(profile["version"]) is not int
+        or profile["version"] != 1
+    ):
+        raise ValueError("Use a version 1 profile from --template")
+    for key in ("commit", "dataset", "hardware", "configuration"):
+        if not isinstance(profile[key], str) or not profile[key].strip():
+            raise ValueError(f"Fill in the profile's {key}")
+    if profile["chat_mode"] not in ("deterministic", "provider"):
+        raise ValueError("chat_mode must be deterministic or provider")
+    if not isinstance(profile["cases"], list) or not profile["cases"]:
+        raise ValueError("Provide at least one benchmark case")
+    for number, case in enumerate(profile["cases"], start=1):
+        if not isinstance(case, dict) or case.keys() != {"query", *CASE_IDS}:
+            raise ValueError(f"Case {number} must contain the query and all four IDs")
+        query = case["query"]
+        if not isinstance(query, str) or not 2 <= len(query.strip()) <= 2000:
+            raise ValueError(f"Case {number} needs a search query of 2–2000 characters")
+        for key in CASE_IDS:
+            try:
+                if str(uuid.UUID(case[key])) != case[key]:
+                    raise ValueError
+            except (TypeError, AttributeError, ValueError):
+                raise ValueError(
+                    f"Case {number} needs a canonical UUID for {key}"
+                ) from None
+        if case["current_revision_id"] == case["released_revision_id"]:
+            raise ValueError(
+                f"Case {number} needs distinct current and released revisions"
+            )
+    return profile
+
+
+def _check_search(response, revision_id, parser, scope):
+    trace = response["trace"]
+    if trace["parser"] != parser:
+        raise ProbeError("parser_mismatch")
+    if trace["revision_scope"] != scope or not any(
+        row["revision_id"] == revision_id for row in response["results"]
+    ):
+        raise ProbeError("search_evidence_mismatch")
+    if not isinstance(response["interpretation"], dict):
+        raise ProbeError("invalid_response")
+
+
+def _check_comparison(response, case):
+    if (
+        response["id"] != case["comparison_id"]
+        or response["from_revision_id"] != case["released_revision_id"]
+        or response["to_revision_id"] != case["current_revision_id"]
+        or not response["from_snapshot_id"]
+        or not response["to_snapshot_id"]
+    ):
+        raise ProbeError("comparison_evidence_mismatch")
+
+
+def _check_explanation(response, comparison, chat_mode):
+    mode = "AI" if chat_mode == "provider" else "DETERMINISTIC"
+    if response["mode"] != mode:
+        raise ProbeError("explanation_mode_mismatch")
+    valid_keys = {
+        change["change_key"]
+        for domain in comparison["domains"]
+        if domain["status"] in {"COMPLETED", "UNCHANGED"}
+        for change in domain["changes"]
+    }
+    keys = response["verified_change_keys"]
+    if (
+        response["comparison_id"] != comparison["id"]
+        or not isinstance(response["id"], str)
+        or not response["id"]
+        or not keys
+        or not set(keys) <= valid_keys
+    ):
+        raise ProbeError("comparison_evidence_mismatch")
+
+
+def _check_change(response, case):
+    if (
+        response["id"] != case["change_id"]
+        or response["status"] != "IN_REVIEW"
+        or not response["can_release"]
+        or not any(
+            target["comparison_id"] == case["comparison_id"]
+            and target["before_revision_id"] == case["released_revision_id"]
+            and target["after_revision_id"] == case["current_revision_id"]
+            for target in response["revisions"]
+        )
+    ):
+        raise ProbeError("change_evidence_mismatch")
+    if response["release_blocker"] and (response["release_blocker_source"] or {}).get(
+        "section"
+    ) not in {
+        "package",
+        "tasks",
+        "revisions",
+    }:
+        raise ProbeError("change_evidence_mismatch")
+
+
+def _new_samples():
+    return {
+        name: {"wall_ms": [], "execution_ms": [], "failures": Counter()}
+        for name in OPERATIONS
+    }
+
+
+def _iterate(client, case, chat_mode, samples):
+    def measure(name, path, check, payload=None, *, status=200):
+        try:
+            body, elapsed = client.request(path, payload, status=status)
+            check(body)
+            if name == "structured_search":
+                execution = body["trace"]["duration_ms"]
+                if (
+                    type(execution) not in (int, float)
+                    or not math.isfinite(execution)
+                    or execution < 0
+                ):
+                    raise ProbeError("invalid_response")
+                samples[name]["execution_ms"].append(execution)
+            samples[name]["wall_ms"].append(elapsed)
+            return body
+        except ProbeError as error:
+            samples[name]["failures"][str(error)] += 1
+        except (KeyError, TypeError, ValueError, OverflowError):
+            samples[name]["failures"]["invalid_response"] += 1
+        return None
+
+    parser = "llm" if chat_mode == "provider" else "deterministic"
+    initial = measure(
+        "assisted_search",
+        "/ai/search",
+        lambda body: _check_search(
+            body, case["current_revision_id"], parser, "current"
+        ),
+        {"query": case["query"], "limit": 50},
+    )
+    if initial is not None:
+
+        def check_structured(body):
+            _check_search(body, case["current_revision_id"], "direct", "current")
+            expected = {
+                (row["item_id"], row["revision_id"]) for row in initial["results"]
+            }
+            actual = {(row["item_id"], row["revision_id"]) for row in body["results"]}
+            if actual != expected or body["total"] != initial["total"]:
+                raise ProbeError("search_evidence_mismatch")
+
+        measure(
+            "structured_search", "/search", check_structured, initial["interpretation"]
+        )
+        measure(
+            "search_refinement",
+            "/ai/search",
+            lambda body: _check_search(
+                body, case["released_revision_id"], "deterministic", "released"
+            ),
+            {
+                "query": "Only released",
+                "refine_from": initial["interpretation"],
+                "limit": 50,
+            },
+        )
+
+    comparison_path = f"/revision-comparisons/{case['comparison_id']}"
+    comparison = measure(
+        "saved_comparison", comparison_path, lambda body: _check_comparison(body, case)
+    )
+    explanation = None
+    if comparison is not None:
+        explanation = measure(
+            "comparison_explanation",
+            comparison_path + "/explanations",
+            lambda body: _check_explanation(body, comparison, chat_mode),
+            {"comparison_only": True, "level": "QUICK"},
+            status=201,
+        )
+    measure(
+        "change_review",
+        f"/engineering-changes/{case['change_id']}",
+        lambda body: _check_change(body, case),
+    )
+    return explanation["id"] if explanation is not None else None
+
+
+def _p95(values):
+    return sorted(values)[math.ceil(len(values) * 0.95) - 1] if values else None
+
+
+def benchmark(client, profile, iterations, warmups):
+    if iterations < len(profile["cases"]):
+        raise ValueError("Use enough iterations to cover every benchmark case")
+    warmup_samples = _new_samples()
+    observed_explanations = set()
+    for index in range(warmups):
+        explanation_id = _iterate(
+            client,
+            profile["cases"][index % len(profile["cases"])],
+            profile["chat_mode"],
+            warmup_samples,
+        )
+        if explanation_id is not None:
+            observed_explanations.add(explanation_id)
+    samples = _new_samples()
+    reused = 0
+    for index in range(iterations):
+        explanation_id = _iterate(
+            client,
+            profile["cases"][index % len(profile["cases"])],
+            profile["chat_mode"],
+            samples,
+        )
+        if explanation_id is not None:
+            reused += explanation_id in observed_explanations
+            observed_explanations.add(explanation_id)
+    results = {}
+    for name, sample in samples.items():
+        count = len(sample["wall_ms"])
+        results[name] = {
+            "samples": count,
+            "errors": dict(sample["failures"]),
+            "skipped": iterations - count - sum(sample["failures"].values()),
+            "request_p95_ms": _p95(sample["wall_ms"]),
+        }
+        if name == "structured_search":
+            results[name]["execution_p95_ms"] = _p95(sample["execution_ms"])
+    results["comparison_explanation"]["reused_within_run"] = reused
+    warmup_errors = {
+        name: dict(sample["failures"])
+        for name, sample in warmup_samples.items()
+        if sample["failures"]
+    }
+    complete = not warmup_errors and all(
+        row["samples"] == iterations for row in results.values()
+    )
+    gate_values = {
+        "structured_search_execution": ("structured_search", "execution_p95_ms", 500),
+        "assisted_search_request": ("assisted_search", "request_p95_ms", 5000),
+    }
+    targets = {}
+    for name, (operation, metric, limit) in gate_values.items():
+        result = results[operation]
+        usable = result["samples"] == iterations and operation not in warmup_errors
+        targets[name] = {
+            "p95_limit_ms": limit,
+            "status": (
+                "pending"
+                if not usable
+                else "pass"
+                if result[metric] < limit
+                else "fail"
+            ),
+        }
+    return {
+        "version": 1,
+        "timestamp_utc": datetime.now(UTC).isoformat(),
+        **{
+            key: profile[key]
+            for key in ("commit", "dataset", "hardware", "configuration", "chat_mode")
+        },
+        "cases": len(profile["cases"]),
+        "iterations": iterations,
+        "warmups": warmups,
+        "warmup_errors": warmup_errors,
+        "operations": results,
+        "complete": complete,
+        "targets": targets,
+    }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("profile", type=Path, nargs="?")
+    parser.add_argument("--template", action="store_true")
+    parser.add_argument("--url", default="http://localhost:8000")
+    parser.add_argument("--iterations", type=int, default=20)
+    parser.add_argument("--warmups", type=int, default=1)
+    parser.add_argument("--require-targets", action="store_true")
+    args = parser.parse_args(argv)
+    if args.template:
+        print(json.dumps(_template(), indent=2))
+        return 0
+    if args.profile is None or args.iterations < 1 or args.warmups < 0:
+        parser.error("Provide a profile, positive iterations, and nonnegative warmups")
+    token = os.getenv("MODELRYX_PILOT_TOKEN", "").strip()
+    if not token:
+        parser.error("Set MODELRYX_PILOT_TOKEN to a test deployment token")
+    try:
+        with args.profile.open(encoding="utf-8-sig") as stream:
+            profile = _validate_profile(json.load(stream))
+        report = benchmark(
+            Client(args.url, token), profile, args.iterations, args.warmups
+        )
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    print(json.dumps(report, indent=2, allow_nan=False))
+    missed = any(target["status"] != "pass" for target in report["targets"].values())
+    return int(not report["complete"] or (args.require_targets and missed))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -78,6 +78,83 @@ dotnet local_cad_agent/tests/Modelryx.LocalCad.Agent.Tests/bin/Release/net8.0/Mo
 These check CAD-system routing and package/native integration seams. Real vendor SDK and licensing
 checks remain separate.
 
+## Ask Modelryx pilot
+
+Run the locked search corpus, provider fallback checks, and the linked search,
+comparison, and change-review journey on the isolated PostgreSQL test database.
+The journey sets both provider allowlists to empty and fails if any provider
+request is attempted. It uses synthetic parts, assemblies, and revisions.
+
+```powershell
+docker compose -p modelryx-ai-pilot --env-file .env.example --profile test run --build --rm test pytest -q `
+  tests/test_search_reliability_evaluation.py `
+  tests/test_ai_adapters.py `
+  tests/test_revision_comparison_logic.py `
+  tests/test_engineering_changes.py::test_ask_modelryx_pilot_keeps_release_and_comparison_evidence_linked
+docker compose -p modelryx-ai-pilot --env-file .env.example --profile test down
+```
+
+For a timed user pilot, prepare two equivalent sets of readable revisions and
+change orders with known answers. Give each participant one set with Ask Modelryx
+and the other with the standard workflow. Alternate the order across participants.
+
+| Task | Evidence that counts as complete |
+| --- | --- |
+| Find a part and refine to released revisions | Open the correct item revision and explain which applied filters identify it. |
+| Explain a revision change | Report the exact before and after value with its unit, and open both recorded content snapshots. |
+| Review a change order | Identify the affected released assembly and recorded quantity, and open the source of the first release blocker. |
+
+Generate a local observations template and fill in the commit, dataset, date,
+and provider configuration. Add both workflows for each task and use
+pseudonymous participant IDs. Record failed attempts with `completed: false`.
+For an incomplete trial, keep `completed` and `elapsed_seconds` as `null`.
+Use `review` to record the independent domain reviewer's counts for supported
+claims, reviewed claims, and unauthorized disclosures. Keep raw answers and
+credentials out of the observations file.
+
+```powershell
+python scripts/score_ai_pilot.py --template | Set-Content -Encoding utf8 pilot-observations.json
+python scripts/score_ai_pilot.py pilot-observations.json --require-targets
+```
+
+The JSON report includes per-task outcomes and sample sizes. Its time comparison
+uses participant-task pairs with a verified answer in both workflows. The pilot
+targets are at least 90% task completion, 30% lower median time, 98% factual-claim
+support, and zero observed unauthorized disclosures. Incomplete trial sets or
+evidence reviews leave the affected targets pending. `--require-targets` exits
+with status 1 when any target is pending or misses its threshold.
+
+Record the PostgreSQL integration result, production-like p95 latency, release
+authorization checks, and domain sign-off separately.
+
+### Pilot latency
+
+Fill in a benchmark profile with the deployed commit, dataset, hardware, provider
+configuration, and representative cases. Each case uses a query that finds the
+current revision, a distinct released revision of that item, their saved
+comparison with recorded snapshots and differences, and an in-review change
+order that references the comparison. Set `MODELRYX_PILOT_TOKEN` from a test
+user who can release the sampled change orders. Keep credentials out of the
+profile. The benchmark runs on a test
+deployment because search and explanation requests create AI history, cached
+explanations, and audit events.
+
+```powershell
+python scripts/benchmark_ai_pilot.py --template | Set-Content -Encoding utf8 pilot-benchmark.json
+python scripts/benchmark_ai_pilot.py pilot-benchmark.json --url http://localhost:8000 --iterations 20 --warmups 1 --require-targets
+```
+
+Use `chat_mode: "provider"` to qualify model-assisted search. The runner flags
+deterministic fallback in that mode. A `deterministic` profile measures operation
+with chat disabled. Cases run sequentially in profile order. Each measured
+iteration exercises assisted search, equivalent structured search, a released-only
+refinement, a saved comparison, its explanation, and change review. Reports
+show p95 request time, errors, and skipped steps per operation. The search gates
+require structured search execution under 500 ms and assisted search request
+time under 5 seconds. Comparison explanation timings include cache hits. The
+report counts responses that reuse an explanation observed earlier in the run,
+including during warmup. Record the cache conditions when comparing runs.
+
 ## External qualification
 
 Use the [SDK probe](../../worker-sdk/README.md#sdk-development) on a disposable real source.
