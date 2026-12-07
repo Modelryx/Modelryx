@@ -6,7 +6,7 @@ The phase labels below identify delivery increments; they are not separate runti
 ## Status
 
 Optional provider-driven read-only tools now share this endpoint. See
-[tool support](tools.md) for enablement, the initial two-tool catalog, and limits.
+[tool support](tools.md) for enablement, the tool catalog, and limits.
 The deterministic capabilities below remain the default.
 
 | Sub-phase | Status |

@@ -6,8 +6,8 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 from fastapi import HTTPException
-from modelryx.assistant.models import AssistantContext, AssistantMessageRequest
-from modelryx.assistant.tool_loop import run_tool_loop
+from modelryx.assistant.models import AssistantContext, AssistantMessageRequest, AssistantReference
+from modelryx.assistant.tool_loop import ToolRun, run_tool_loop
 from modelryx.assistant.tools import (
     EngineeringToolRegistry,
     EvidenceResult,
@@ -407,6 +407,175 @@ def test_compound_tool_answer_requires_where_used_citation(final_citation):
     else:
         assert "[T2] The bearing is used in MOTOR-1." in run.answer
         assert run.warnings == ["The model answer lacked a citation for assembly usage."]
+
+
+@pytest.mark.parametrize("invalid", [None, "scope", "revision", "same_batch", "unlisted_tool"])
+def test_assembly_impact_only_checks_prior_search_matches_in_selected_scope(invalid):
+    tools = registry()
+    domain = EngineeringToolRegistry(Mock(), Mock())
+    tools.tools.update(
+        {name: tool for name, tool in domain.tools.items() if name != "search_items"}
+    )
+    tools.definitions = [tool.definition for tool in tools.tools.values()]
+    args = WhereUsedArguments(item_id=uuid.uuid4(), revision_id=uuid.uuid4(), scope="released")
+    calls = args.model_dump(mode="json")
+    if invalid == "scope":
+        calls["scope"] = "current"
+    elif invalid == "revision":
+        calls["revision_id"] = str(uuid.uuid4())
+    lookup = (
+        call("c2", "get_item_revision", item_id=calls["item_id"], revision_id=calls["revision_id"])
+        if invalid == "unlisted_tool"
+        else call("c2", "get_where_used", **calls)
+    )
+    search = EvidenceResult(
+        {},
+        "Two matching revisions.",
+        versions=[(args.item_id, args.revision_id, None), (uuid.uuid4(), uuid.uuid4(), None)],
+    )
+    usage = EvidenceResult({}, "Usage confirmed.", where_used_check=WhereUsedCheck(args, "test"))
+    tools.execute.side_effect = [search, usage]
+    turns = (
+        [ToolTurn("", [call(), lookup])]
+        if invalid == "same_batch"
+        else [ToolTurn("", [call()]), ToolTurn("", [lookup])]
+    )
+    model = adapter(*turns, ToolTurn("The revision is used. [T2]"))
+    result = run_tool_loop(model, tools, config(), "Find bearings", {}, assembly_scope="released")
+
+    assert json.loads(model.initial_tool_messages.call_args.args[0])["assembly_scope"] == "released"
+    advertised = model.tool_turn.call_args_list[0].kwargs["tools"]
+    assert {tool.name for tool in advertised} == {"search_items", "get_where_used"}
+    if invalid is None:
+        assert tools.execute.call_count == 2
+        assert result.evidence == [("T1", search), ("T2", usage)]
+        assert result.answer == "The revision is used. [T2]"
+        checked_count = 1
+    else:
+        assert tools.execute.call_count == 1
+        assert result.evidence == [("T1", search)]
+        assert result.executions[-1].status == "FAILED"
+        assert "Assembly usage could not be verified." in result.answer
+        checked_count = 0
+    assert (
+        f"Assembly usage was checked for {checked_count} of 2 retrieved revisions."
+        in result.warnings
+    )
+
+
+@pytest.mark.parametrize("retain", [False, True])
+def test_global_assembly_query_returns_linked_tool_sources_and_respects_save_opt_in(
+    monkeypatch, retain
+):
+    import modelryx.api.ai as api
+
+    part = AssistantReference(
+        type="REVISION",
+        item_id=uuid.uuid4(),
+        revision_id=uuid.uuid4(),
+        item_number="BRG-23",
+        revision_code="A",
+        label="BRG-23 revision A",
+    )
+    assembly = AssistantReference(
+        type="ASSEMBLY",
+        item_id=uuid.uuid4(),
+        revision_id=uuid.uuid4(),
+        item_number="MOTOR",
+        revision_code="B",
+        label="MOTOR revision B",
+    )
+    result = EvidenceResult(
+        {
+            "assemblies": [
+                {"revision_id": str(assembly.revision_id), "direct": True, "total_quantity": 2}
+            ],
+            "item_number": part.item_number,
+            "revision_code": part.revision_code,
+        },
+        "Assembly usage",
+        [part, assembly],
+    )
+    run = ToolRun("Verified usage. [T2]", evidence=[("T2", result)])
+    db, principal = Mock(), Principal("reader", "Reader", "viewer")
+    loop = Mock(return_value=run)
+    capture = Mock()
+    save = Mock(side_effect=lambda *args, **kwargs: args[5])
+    monkeypatch.setattr(
+        api, "AiGateway", lambda _: SimpleNamespace(chat_enabled=True, chat_adapter=Mock())
+    )
+    monkeypatch.setattr(api, "run_tool_loop", loop)
+    monkeypatch.setattr(api, "capture_assembly_impact", capture)
+    monkeypatch.setattr(api, "retain_query", save)
+    response = api.query_modelryx(
+        api.AiQueryRequest(
+            question="Find bearings", assembly_scope="current", retain_for_feedback=retain
+        ),
+        Mock(),
+        db,
+        principal,
+        config(ai_tool_calling_enabled=True),
+    )
+    assert response.assembly_scope == "current" and response.answer.endswith("[T2]")
+    assert [(source.label, source.revision_id) for source in response.sources] == [
+        ("T2", part.revision_id),
+        ("T2", assembly.revision_id),
+    ]
+    assert "Recorded quantity 2" in response.sources[1].excerpt
+    assert loop.call_args.kwargs["assembly_scope"] == "current"
+    assert capture.called is retain and save.called is retain
+    db.add.assert_not_called()
+    db.commit.assert_not_called()
+
+
+@pytest.mark.parametrize("limits", [{"ai_tool_max_calls": 1}, {"ai_tool_max_rounds": 1}])
+def test_global_assembly_query_rejects_limits_that_prevent_dependent_tools(monkeypatch, limits):
+    import modelryx.api.ai as api
+
+    loop = Mock()
+    monkeypatch.setattr(api, "AiGateway", lambda _: SimpleNamespace(chat_enabled=True))
+    monkeypatch.setattr(api, "run_tool_loop", loop)
+    with pytest.raises(HTTPException, match="Assembly impact search is unavailable"):
+        api.query_modelryx(
+            api.AiQueryRequest(question="Find bearings", assembly_scope="released"),
+            Mock(),
+            Mock(),
+            Principal("reader", "Reader", "viewer"),
+            config(ai_tool_calling_enabled=True, **limits),
+        )
+    loop.assert_not_called()
+
+
+def test_assembly_impact_manifest_rechecks_the_saved_where_used_paths(monkeypatch):
+    from modelryx.assistant import query_feedback
+
+    db, principal = Mock(), Principal("reader", "Reader", "viewer")
+    args = WhereUsedArguments(item_id=uuid.uuid4(), revision_id=uuid.uuid4(), scope="released")
+    check = WhereUsedCheck(args, "fingerprint")
+    source = {
+        "item_id": str(args.item_id),
+        "revision_id": str(args.revision_id),
+        "snapshot_id": None,
+    }
+    run = ToolRun(
+        "Assembly usage",
+        where_used_checks=[check],
+        evidence=[
+            ("T1", EvidenceResult({}, "Usage", versions=[(args.item_id, args.revision_id, None)]))
+        ],
+    )
+    monkeypatch.setattr(query_feedback, "batch_sources", lambda *args, **kwargs: [source])
+    monkeypatch.setattr(query_feedback, "versions_available", lambda *_: True)
+    verify = Mock(return_value=True)
+    monkeypatch.setattr(query_feedback, "where_used_checks_available", verify)
+    manifest = query_feedback.capture_assembly_impact(db, principal, run)
+    assert manifest["mode"] == "assembly_impact" and manifest["where_used_checks"] == [
+        check.stored()
+    ]
+    assert query_feedback.evidence_available(db, principal, manifest)
+    verify.assert_called_once_with(db, principal, [check.stored()])
+    verify.return_value = False
+    assert not query_feedback.evidence_available(db, principal, manifest)
 
 
 def test_revision_handler_uses_existing_authorization_boundary(monkeypatch):

@@ -17,6 +17,8 @@ type Source = {
   excerpt: string;
 };
 
+type AssemblyScope = 'current' | 'released';
+
 type Answer = {
   answer: string;
   sources: Source[];
@@ -25,10 +27,12 @@ type Answer = {
   conversation_id: string | null;
   feedback_available: boolean;
   retained_until: string | null;
+  assembly_scope?: AssemblyScope | null;
 };
 type AiStatus = {
   gateway_configured: boolean;
   embeddings_configured: boolean;
+  assembly_impact_available?: boolean;
   chat_status?: 'available' | 'not_configured' | 'blocked';
   embedding_status?: 'available' | 'not_configured' | 'blocked';
   indexed_revisions: number;
@@ -43,6 +47,7 @@ const suggestedQuestions = [
   'Find parts with pockets',
   'Find parts with threads',
 ];
+const assemblyQuestions = ['Find aluminum parts heavier than 2 kg', 'Find stainless steel parts'];
 
 export function AiAssistant() {
   const status = useResource<AiStatus>('/ai/status');
@@ -51,6 +56,7 @@ export function AiAssistant() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [retainForFeedback, setRetainForFeedback] = useState(false);
+  const [assemblyScope, setAssemblyScope] = useState<AssemblyScope | null>(null);
   const questionRef = useRef<HTMLTextAreaElement>(null);
   const inFlight = useRef(false);
   const retentionConfigured = Boolean(
@@ -70,6 +76,7 @@ export function AiAssistant() {
         await api<Answer>('/ai/query', 'POST', {
           question: question.trim(),
           retain_for_feedback: retainForFeedback && retentionConfigured,
+          ...(assemblyScope ? { assembly_scope: assemblyScope } : {}),
         })
       );
     } catch (reason) {
@@ -139,18 +146,57 @@ export function AiAssistant() {
           </p>
         )}
       <form className="ai-question-form" onSubmit={ask}>
-        <label htmlFor="ai-question">Question</label>
+        {status.data?.assembly_impact_available && (
+          <div className="ai-query-modes" role="group" aria-label="Search mode">
+            <Button
+              type="button"
+              variant={assemblyScope ? 'secondary' : 'primary'}
+              aria-pressed={!assemblyScope}
+              disabled={busy}
+              onClick={() => setAssemblyScope(null)}
+            >
+              Ask a question
+            </Button>
+            <Button
+              type="button"
+              variant={assemblyScope ? 'primary' : 'secondary'}
+              aria-pressed={Boolean(assemblyScope)}
+              disabled={busy}
+              onClick={() => setAssemblyScope((scope) => scope ?? 'current')}
+            >
+              Check assembly impact
+            </Button>
+          </div>
+        )}
+        {assemblyScope && (
+          <label className="ai-assembly-scope">
+            Assemblies to check
+            <select
+              value={assemblyScope}
+              disabled={busy}
+              onChange={(event) =>
+                setAssemblyScope(event.target.value === 'released' ? 'released' : 'current')
+              }
+            >
+              <option value="current">Current assemblies</option>
+              <option value="released">Released assemblies</option>
+            </select>
+          </label>
+        )}
+        <label htmlFor="ai-question">{assemblyScope ? 'Parts to find' : 'Question'}</label>
         <textarea
           id="ai-question"
           ref={questionRef}
           value={question}
           onChange={(event) => setQuestion(event.target.value)}
-          placeholder="Find parts with holes"
+          placeholder={
+            assemblyScope ? 'Enter a part number or describe the parts' : 'Find parts with holes'
+          }
           rows={4}
           maxLength={4000}
         />
         <div className="ai-suggestions" role="group" aria-label="Suggested questions">
-          {suggestedQuestions.map((suggestion) => (
+          {(assemblyScope ? assemblyQuestions : suggestedQuestions).map((suggestion) => (
             <Button
               key={suggestion}
               type="button"
@@ -195,7 +241,13 @@ export function AiAssistant() {
       )}
       {result && (
         <div className="ai-result">
-          <h2>Answer</h2>
+          <h2>
+            {result.assembly_scope === 'released'
+              ? 'Released assembly impact'
+              : result.assembly_scope === 'current'
+                ? 'Current assembly impact'
+                : 'Answer'}
+          </h2>
           <p className="ai-answer">{result.answer}</p>
           {result.warnings?.map((warning) => (
             <p key={warning} role="status">
@@ -218,23 +270,27 @@ export function AiAssistant() {
               </Button>
             </div>
           )}
-          <h3>Evidence</h3>
-          <ol className="ai-sources">
-            {result.sources.map((source) => (
-              <li key={source.id}>
-                <div>
-                  <strong>[{source.label}]</strong>{' '}
-                  <Link
-                    to={`/items/${encodeURIComponent(source.item_id)}/revisions/${encodeURIComponent(source.revision_id)}`}
-                  >
-                    {source.item_number}, revision {source.revision_code}
-                  </Link>{' '}
-                  — {source.title}
-                </div>
-                <p>{source.excerpt}</p>
-              </li>
-            ))}
-          </ol>
+          {result.sources.length > 0 && (
+            <>
+              <h3>Evidence</h3>
+              <ol className="ai-sources">
+                {result.sources.map((source) => (
+                  <li key={`${source.label}:${source.id}`}>
+                    <div>
+                      <strong>[{source.label}]</strong>{' '}
+                      <Link
+                        to={`/items/${encodeURIComponent(source.item_id)}/revisions/${encodeURIComponent(source.revision_id)}`}
+                      >
+                        {source.item_number}, revision {source.revision_code}
+                      </Link>{' '}
+                      — {source.title}
+                    </div>
+                    {source.excerpt && <p>{source.excerpt}</p>}
+                  </li>
+                ))}
+              </ol>
+            </>
+          )}
         </div>
       )}
     </section>

@@ -1,5 +1,6 @@
 import uuid
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from auth_helpers import AUTH
@@ -13,17 +14,21 @@ from modelryx.models import (
     AiMessage,
     AiSearchFeedback,
     AiSearchSession,
+    AiToolExecution,
     AuditLog,
     BomLine,
+    Item,
     MetadataExtraction,
     Revision,
 )
 from modelryx.services.ai import AiGateway, index_revision
+from modelryx.services.ai_tool_protocol import ToolTurn
 from sqlalchemy import func, select
 from test_ai_feedback import identity
+from test_ai_tools import adapter, call
 from test_assembly_feature_search import _line, _node
 from test_assistant_feedback import candidate, review, submit
-from test_assistant_phase31a import _assistant_item
+from test_assistant_phase31a import _assembly_item, _assistant_item
 
 client = TestClient(app)
 
@@ -88,6 +93,67 @@ def test_default_global_query_remains_stateless(query_context):
     assert body["feedback_available"] is False
     assert body["retained_until"] is None
     assert_no_retained_exchange(query_context)
+
+
+def test_global_assembly_impact_rechecks_paths_in_private_history(monkeypatch):
+    from modelryx.api import ai
+
+    _, assembly_revision, part_id, part_revision, occurrence = _assembly_item()
+    with SessionLocal() as db:
+        part_number = db.get(Item, uuid.UUID(part_id)).part_number
+    user_id, _, headers = identity()
+    context = {"item_id": None, "user_id": user_id, "headers": headers}
+    turns = (
+        ToolTurn("", [call(request={"filters": {"identifiers": [part_number]}})]),
+        ToolTurn(
+            "",
+            [
+                call(
+                    "c2",
+                    "get_where_used",
+                    item_id=part_id,
+                    revision_id=part_revision,
+                    scope="current",
+                )
+            ],
+        ),
+        ToolTurn("The part is used in the assembly. [T2]"),
+    )
+    monkeypatch.setattr(
+        ai, "AiGateway", lambda _: SimpleNamespace(chat_enabled=True, chat_adapter=adapter(*turns))
+    )
+    settings = get_settings().model_copy(update={"ai_tool_calling_enabled": True})
+    monkeypatch.setitem(app.dependency_overrides, get_settings, lambda: settings)
+    body = {"question": f"Find {part_number}", "assembly_scope": "current"}
+    response = query(context, **body)
+    assert response.status_code == 200, response.text
+    assert any(
+        row["label"] == "T2" and row["revision_id"] == assembly_revision
+        for row in response.json()["sources"]
+    )
+    assert_no_retained_exchange(context)
+
+    exchange = retained(context, **body)
+    feedback = candidate(exchange, share_for_review=True)
+    path = f"/api/v1/ai/assistant/conversations/{exchange['conversation_id']}"
+    history = client.get(path, headers=headers)
+    assert history.status_code == 200, history.text
+    original = next(row for row in history.json()["messages"] if row["role"] == "assistant")
+    assert original["response"]["query_evidence"]["mode"] == "assembly_impact"
+    with SessionLocal() as db:
+        tools = db.scalars(
+            select(AiToolExecution.tool_name).where(
+                AiToolExecution.message_id == uuid.UUID(exchange["message_id"])
+            )
+        ).all()
+        assert sorted(tools) == ["get_where_used", "search_items"]
+        db.get(BomLine, uuid.UUID(occurrence)).quantity = 3
+        db.commit()
+
+    messages = client.get(path, headers=headers).json()["messages"]
+    assert all("withheld" in message["content"].lower() for message in messages)
+    assert submit(exchange).status_code == 409
+    assert review(feedback).status_code == 409
 
 
 def test_opt_in_retains_private_original_without_copying_index_excerpts(query_context):

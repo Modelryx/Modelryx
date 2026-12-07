@@ -9,6 +9,7 @@ from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
 from modelryx.api.admin import require_admin
+from modelryx.api.assemblies import WhereUsedScope
 from modelryx.api.items import readable_item_revision
 from modelryx.api.parts import require_engineer
 from modelryx.assistant.feature_search import (
@@ -16,7 +17,14 @@ from modelryx.assistant.feature_search import (
     requested_features,
     validate_feature_question,
 )
-from modelryx.assistant.query_feedback import capture_features, capture_indexed, retain_query
+from modelryx.assistant.query_feedback import (
+    capture_assembly_impact,
+    capture_features,
+    capture_indexed,
+    retain_query,
+)
+from modelryx.assistant.tool_loop import run_tool_loop
+from modelryx.assistant.tools import EngineeringToolRegistry
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import ProviderAvailability, Settings, get_settings
 from modelryx.core.db import get_db
@@ -47,6 +55,7 @@ class AiQueryRequest(BaseModel):
     revision_id: uuid.UUID | None = None
     limit: int | None = Field(default=None, ge=1, le=20)
     retain_for_feedback: StrictBool = False
+    assembly_scope: WhereUsedScope | None = None
 
 
 class AiSource(BaseModel):
@@ -71,12 +80,14 @@ class AiQueryResponse(BaseModel):
     message_id: uuid.UUID | None = None
     feedback_available: bool = False
     retained_until: datetime | None = None
+    assembly_scope: WhereUsedScope | None = None
 
 
 class AiStatusResponse(BaseModel):
     gateway_configured: bool
     embeddings_configured: bool
     chat_status: ProviderAvailability
+    assembly_impact_available: bool
     embedding_status: ProviderAvailability
     indexed_chunks: int
     indexed_revisions: int
@@ -86,6 +97,15 @@ class AiStatusResponse(BaseModel):
     failed_refresh_jobs: int
     assistant_retention_days: int
     feedback_retention_days: int
+
+
+def _assembly_impact_available(settings: Settings, gateway: AiGateway) -> bool:
+    return (
+        settings.ai_tool_calling_enabled
+        and gateway.chat_enabled
+        and settings.ai_tool_max_rounds >= 2
+        and settings.ai_tool_max_calls >= 2
+    )
 
 
 @router.get("/status", response_model=AiStatusResponse)
@@ -107,6 +127,7 @@ def ai_status(db: Db, _: Actor, settings: Config) -> AiStatusResponse:
         gateway_configured=gateway.chat_enabled,
         embeddings_configured=gateway.embeddings_enabled,
         chat_status=gateway.chat_status,
+        assembly_impact_available=_assembly_impact_available(settings, gateway),
         embedding_status=gateway.embedding_status,
         indexed_chunks=db.scalar(select(func.count()).select_from(AiDocument)) or 0,
         indexed_revisions=(
@@ -224,6 +245,79 @@ def authorize_query_sources(db, principal, sources):
             raise HTTPException(404, "Query evidence is unavailable") from None
 
 
+def _query_assembly_impact(
+    payload: AiQueryRequest, request: Request, db: Session, principal: Principal, settings: Settings
+) -> AiQueryResponse:
+    if payload.item_id is not None or payload.revision_id is not None or payload.limit is not None:
+        raise HTTPException(422, "Assembly impact searches use the question and assembly scope.")
+    if not payload.question.strip():
+        raise HTTPException(422, "Enter the part number or describe the parts to search for.")
+    gateway = AiGateway(settings)
+    if not _assembly_impact_available(settings, gateway):
+        raise HTTPException(
+            409, "Assembly impact search is unavailable. Open a revision to check where it is used."
+        )
+    run = run_tool_loop(
+        gateway.chat_adapter,
+        EngineeringToolRegistry(db, principal),
+        settings,
+        payload.question,
+        {},
+        assembly_scope=payload.assembly_scope,
+    )
+    sources = []
+    for label, result in run.evidence:
+        assembly_rows = {row["revision_id"]: row for row in result.data.get("assemblies", [])}
+        for ref in result.references:
+            row = assembly_rows.get(str(ref.revision_id))
+            if row:
+                title = "Assembly revision"
+                directness = "Direct" if row["direct"] else "Indirect"
+                excerpt = (
+                    f"{directness} usage of {result.data['item_number']} revision "
+                    f"{result.data['revision_code']} · Recorded quantity {row['total_quantity']}"
+                )
+            else:
+                title = "Checked revision" if result.where_used_check else "Search match"
+                excerpt = ""
+            sources.append(
+                AiSource(
+                    id=ref.revision_id,
+                    item_id=ref.item_id,
+                    revision_id=ref.revision_id,
+                    label=label,
+                    title=title,
+                    item_number=ref.item_number,
+                    revision_code=ref.revision_code,
+                    chunk_key="assembly-impact-tool",
+                    excerpt=excerpt,
+                    score=1.0,
+                    metadata={"reference_type": ref.type},
+                )
+            )
+    response = AiQueryResponse(
+        answer=run.answer,
+        sources=sources,
+        warnings=run.warnings,
+        assembly_scope=payload.assembly_scope,
+    )
+    if not payload.retain_for_feedback:
+        return response
+    if not run.evidence:
+        response.warnings.append("The exchange could not be saved without verified evidence.")
+        return response
+    return retain_query(
+        db,
+        principal,
+        settings,
+        request,
+        payload,
+        response,
+        capture_assembly_impact(db, principal, run),
+        executions=run.executions,
+    )
+
+
 @router.post("/query", response_model=AiQueryResponse)
 def query_modelryx(
     payload: AiQueryRequest,
@@ -232,6 +326,8 @@ def query_modelryx(
     principal: Actor,
     settings: Config,
 ) -> AiQueryResponse:
+    if payload.assembly_scope is not None:
+        return _query_assembly_impact(payload, request, db, principal, settings)
     features = requested_features(payload.question)
     if features and payload.item_id is None and payload.revision_id is None:
         validate_feature_question(payload.question, discovery=True)

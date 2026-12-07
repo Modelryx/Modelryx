@@ -38,6 +38,17 @@ list the released assemblies that use them” can combine search and where-used 
 one workspace assistant request. Where-used questions without item context can
 also use the tool endpoint. With tools disabled, open a revision and ask which
 current or released assemblies use it.
+
+On the main **Ask Modelryx** page, choose **Check assembly impact**, select current
+or released assemblies, and enter a part number or search criteria. The API
+uses `POST /api/v1/ai/query` with `question` and `assembly_scope` (`current` or
+`released`). The selected scope applies to the parent assemblies. Each
+where-used call must use an exact revision returned by an earlier search. The
+answer links to the inspected revisions and flags unchecked search matches.
+Queries are stateless unless the user opts in to private feedback retention.
+This workflow requires a chat provider and limits that allow at least two calls
+and two model turns.
+
 If chat is unconfigured, supported requests continue through the deterministic
 assistant. Runtime provider failure returns available verified tool summaries and
 a warning; it does not execute another provider or mutate engineering records.

@@ -11,21 +11,17 @@ required checks are repository settings; a workflow failure alone does not confi
 - Frontend checks cover the lockfile, TypeScript, API client and neutral upload contracts, production build,
   ESLint, and Prettier.
 - Worker SDK tests cover the protocol, configuration, license provenance, and change classification.
-- STEP checks cover API, component-bundle, and GLB contracts, a cached container build,
-  native converter tests, and an authenticated running-service smoke test.
 - Repository safety checks scan common credential patterns and validate Compose.
 - Python quality runs Ruff; dependency/configuration scanning uses Trivy and retains SARIF.
 
-Backend Compose tests build the API runtime and test images. The STEP image is built and
-loaded once by the STEP worker job for its native and service checks. Images are not pushed
-to a registry.
+Backend Compose tests build the API runtime and test images.
 
 ## Documentation-only changes
 
 Platform CI still starts for each matching event so required checks are reported.
 A lightweight `Classify changes` job compares the entire push range or the PR
 merge-base-to-head range. For documentation-only changes, it skips the backend,
-frontend, SDK, STEP, Python-quality and Trivy jobs. Their existing check
+frontend, SDK, Python-quality and Trivy jobs. Their existing check
 names are unchanged; GitHub accepts conditionally skipped jobs for required-check
 purposes. The repository-safety job always runs, including the credential-pattern
 check and Compose validation, because documentation can contain leaked secrets.
@@ -45,6 +41,18 @@ FreeCAD CI is path-filtered and must not be a globally required check for unrela
 Keep Platform CI checks required globally; require native worker checks through worker-specific
 review policy where supported.
 The manually dispatched FreeCAD compatibility workflow is unaffected.
+
+## STEP CI
+
+[step.yml](workflows/step.yml) classifies the same pull requests and pushes as Platform CI.
+The `STEP worker` job runs for non-Markdown changes under `workers/step/` or `worker-sdk/`,
+changes to the SDK's package README, and changes to the STEP workflow or shared classifier.
+An unavailable comparison runs the job. For unrelated changes, GitHub reports the job as
+skipped, which satisfies a required status check.
+
+The job tests the API, component-bundle, and GLB contracts, then builds and loads the image
+once with Buildx caching for native converter tests and an authenticated service smoke test.
+The image is scoped to the CI runner.
 
 ## FreeCAD CI
 

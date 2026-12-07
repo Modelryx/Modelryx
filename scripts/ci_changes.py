@@ -1,4 +1,4 @@
-"""Classify platform changes; independent FreeCAD validation owns its directory."""
+"""Classify changes for Platform CI and STEP CI."""
 
 import json
 import os
@@ -9,6 +9,7 @@ from pathlib import PurePosixPath
 # These Markdown files are copied into images or used as package metadata.
 BUILD_READMES = {"server/README.md", "worker-sdk/README.md"}
 DOC_ASSETS = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".pdf", ".rst"}
+STEP_CI_FILES = {".github/workflows/step.yml", "scripts/ci_changes.py", "worker-sdk/README.md"}
 
 
 def requires_ci(paths):
@@ -26,6 +27,17 @@ def requires_ci(paths):
             continue
         return True
     return False
+
+
+def requires_step_ci(paths):
+    return any(
+        path in STEP_CI_FILES
+        or (
+            path.startswith(("workers/step/", "worker-sdk/"))
+            and PurePosixPath(path).suffix.lower() != ".md"
+        )
+        for path in paths
+    )
 
 
 def git(*arguments):
@@ -54,16 +66,19 @@ def changed_paths(event_name, event):
 
 def main():
     run_ci = True
+    run_step_ci = True
     try:
         with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as stream:
             paths = changed_paths(os.environ["GITHUB_EVENT_NAME"], json.load(stream))
         run_ci = requires_ci(paths)
-        print(f"Changed paths: {len(paths)}; run full CI: {str(run_ci).lower()}")
+        run_step_ci = requires_step_ci(paths)
+        print(f"Changed paths: {len(paths)}; platform CI: {run_ci}; STEP CI: {run_step_ci}")
     except (KeyError, ValueError, OSError, subprocess.CalledProcessError):
         # Missing history, force pushes or malformed events must never waive CI.
-        print("Could not establish a docs-only change; running full CI.")
+        print("Could not establish changed paths; running Platform CI and STEP CI.")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
         stream.write(f"run_ci={str(run_ci).lower()}\n")
+        stream.write(f"run_step_ci={str(run_step_ci).lower()}\n")
 
 
 if __name__ == "__main__":

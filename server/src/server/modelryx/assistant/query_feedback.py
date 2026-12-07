@@ -7,13 +7,15 @@ from datetime import UTC, datetime, timedelta
 from fastapi import HTTPException
 
 from modelryx.assistant.feature_search import AssemblyFeatureSearch
-from modelryx.assistant.feedback import MAX_SOURCES, seal_exchange
+from modelryx.assistant.feedback import MAX_SOURCES, MAX_TRACES, seal_exchange
 from modelryx.assistant.history import expire_history
 from modelryx.assistant.models import AssistantAction, AssistantMessageResponse, AssistantReference
+from modelryx.assistant.tool_loop import ToolExecution, ToolRun
+from modelryx.assistant.tools import where_used_checks_available
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.engineering_search.feedback import digest, source_version, versions_available
 from modelryx.engineering_search.feedback_sources import source_versions as batch_sources
-from modelryx.models import AiConversation, AiDocument, AiMessage
+from modelryx.models import AiConversation, AiDocument, AiMessage, AiToolExecution
 
 MAX_GRAPH_LINES = 2000
 MAX_QUERY_SOURCES = 1000
@@ -136,6 +138,37 @@ def capture_features(db, principal, engine):
     )
 
 
+def capture_assembly_impact(db, principal, run: ToolRun):
+    if sum(len(result.references) for _, result in run.evidence) > MAX_SOURCES:
+        return None
+    snapshots = {}
+    for _, result in run.evidence:
+        for item_id, revision_id, snapshot_id in result.versions:
+            previous = snapshots.setdefault((str(item_id), str(revision_id)), snapshot_id)
+            if previous != snapshot_id:
+                raise HTTPException(409, "Engineering evidence changed; ask the question again")
+    versions = batch_sources(
+        db,
+        [principal],
+        [{"item_id": item_id, "revision_id": revision_id} for item_id, revision_id in snapshots],
+        fresh=True,
+    )
+    for version in versions:
+        snapshot = snapshots[(version["item_id"], version["revision_id"])]
+        if version["snapshot_id"] != (str(snapshot) if snapshot else None):
+            raise HTTPException(409, "Engineering evidence changed; ask the question again")
+    return _bounded_manifest(
+        {
+            "schema": 2,
+            "mode": "assembly_impact",
+            "source_versions": versions,
+            "documents": [],
+            "boms": [],
+            "where_used_checks": [check.stored() for check in run.where_used_checks],
+        }
+    )
+
+
 def evidence_available(db, principal, evidence, *, check_sources=True):
     try:
         schema = evidence.get("schema")
@@ -143,7 +176,8 @@ def evidence_available(db, principal, evidence, *, check_sources=True):
         line_limit = MAX_QUERY_GRAPH_LINES if schema == 2 else MAX_GRAPH_LINES
         if (
             schema not in {1, 2}
-            or evidence.get("mode") not in {"indexed_documents", "feature_discovery"}
+            or evidence.get("mode")
+            not in {"indexed_documents", "feature_discovery", "assembly_impact"}
             or len(evidence["source_versions"]) > source_limit
             or len(evidence["documents"]) > MAX_SOURCES
             or len(evidence["boms"]) > source_limit
@@ -154,6 +188,20 @@ def evidence_available(db, principal, evidence, *, check_sources=True):
         ):
             return False
         known = {(v["item_id"], v["revision_id"]) for v in evidence["source_versions"]}
+        if evidence["mode"] == "assembly_impact":
+            checks = evidence["where_used_checks"]
+            return (
+                schema == 2
+                and not evidence["documents"]
+                and not evidence["boms"]
+                and isinstance(checks, list)
+                and len(checks) <= MAX_TRACES
+                and all(
+                    (check["arguments"]["item_id"], check["arguments"]["revision_id"]) in known
+                    for check in checks
+                )
+                and where_used_checks_available(db, principal, checks)
+            )
         revisions = {v["revision_id"] for v in evidence["source_versions"] if v["revision_id"]}
         if any(v["revision_id"] not in revisions for v in evidence["boms"]):
             return False
@@ -185,7 +233,17 @@ def evidence_available(db, principal, evidence, *, check_sources=True):
         return False
 
 
-def retain_query(db, principal, settings, request, payload, response, evidence):
+def retain_query(
+    db,
+    principal,
+    settings,
+    request,
+    payload,
+    response,
+    evidence,
+    *,
+    executions: list[ToolExecution] | None = None,
+):
     if evidence is None:
         response.warnings.append(CAPTURE_LIMIT_WARNING)
         return response
@@ -209,15 +267,16 @@ def retain_query(db, principal, settings, request, payload, response, evidence):
     db.add(question)
     db.flush()
     message_id = uuid.uuid4()
+    assembly_impact = evidence["mode"] == "assembly_impact"
     stored = AssistantMessageResponse(
         conversation_id=conversation.id,
         message_id=message_id,
         answer=response.answer,
-        intent="ENGINEERING_SEARCH",
+        intent="TOOL_ASSISTED" if assembly_impact else "ENGINEERING_SEARCH",
         warnings=list(response.warnings),
         references=[
             AssistantReference(
-                type="SEARCH_RESULT",
+                type=row.metadata["reference_type"] if assembly_impact else "SEARCH_RESULT",
                 item_id=row.item_id,
                 revision_id=row.revision_id,
                 item_number=row.item_number,
@@ -246,6 +305,21 @@ def retain_query(db, principal, settings, request, payload, response, evidence):
     )
     db.add(message)
     db.flush()
+    if executions:
+        db.add_all(
+            [
+                AiToolExecution(
+                    message_id=message_id,
+                    tool_name=execution.name[:100],
+                    arguments_json=execution.arguments,
+                    status=execution.status,
+                    duration_ms=execution.duration_ms,
+                    result_summary_json=execution.summary,
+                )
+                for execution in executions
+            ]
+        )
+        db.flush()
     seal_exchange(
         db,
         principal,

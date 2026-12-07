@@ -1,18 +1,17 @@
 # Workflow layout
 
-- `ci.yml` runs required backend schema initialization/tests, frontend compilation, SDK tests,
-  STEP contract tests, and repository checks. Backend
-  coverage and the Trivy security report are uploaded as artifacts.
-  The STEP job also builds its image once with Buildx caching, runs native converter tests,
-  and runs an authenticated service smoke test. Backend Compose tests build the API runtime
-  and test images. FreeCAD has a separate path-filtered workflow.
+- `ci.yml` runs required backend schema initialization and tests, frontend checks, SDK tests,
+  and repository checks. Backend coverage and the Trivy security report are uploaded as artifacts.
+- `step.yml` runs STEP contract tests, a cached Docker build, native converter tests, and an
+  authenticated smoke test when STEP or SDK inputs change, or when the workflow or classifier
+  changes. See [the STEP change policy](../WORKFLOWS.md#step-ci).
 - `freecad.yml` runs FreeCAD unit tests and native release gates for non-Markdown
   changes under `workers/freecad/` or `worker-sdk/`, and supports manual dispatch.
 - `freecad-compatibility.yml` is manually dispatched for the FreeCAD version matrix.
   Failures for versions other than the supported production version are advisory.
 
-Platform CI runs on all pull requests and pushes to `main` and `develop`; FreeCAD CI
-applies the path filters described above.
+Platform CI and STEP CI run on all pull requests and pushes to `main` and `develop`.
+FreeCAD CI applies the path filters described above.
 Superseded runs for the same workflow/ref are cancelled. Jobs have explicit timeouts.
 
 Documentation-only changes skip the expensive build/test/Trivy jobs after a small
@@ -49,6 +48,6 @@ install Playwright or run browser tests.
 
 ## Required checks
 
-Select globally required checks from Platform CI. The `STEP worker` job includes native
-image and service checks. The separate `FreeCAD worker` job includes native release gates;
-its path-filtered checks should not be globally required for unrelated pull requests.
+The `STEP worker` check now comes from STEP CI. If a ruleset requires it by workflow,
+update the ruleset to reference `step.yml`. The path-filtered `FreeCAD worker` check
+is suitable for worker-specific review policy.

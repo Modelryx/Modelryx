@@ -117,19 +117,29 @@ def test_missing_history_or_event_always_runs_full_ci(tmp_path, monkeypatch, eve
 
     monkeypatch.setattr(ci, "git", unavailable_git)
     ci.main()
-    assert output.read_text(encoding="utf-8") == "run_ci=true\n"
+    assert output.read_text(encoding="utf-8") == "run_ci=true\nrun_step_ci=true\n"
 
 
-def test_docs_only_event_emits_false(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("paths", "platform_ci", "step_ci"), [
+    (["docs/guide.md", "workers/step/README.md"], "false", "false"),
+    (["server/src/server/modelryx/api/main.py", "front-end/src/main.tsx"], "true", "false"),
+    (["workers/freecad/Dockerfile", "compose.yaml"], "true", "false"),
+    (["workers/step/Dockerfile"], "true", "true"),
+    (["worker-sdk/contract/openapi.yaml"], "true", "true"),
+    (["worker-sdk/README.md"], "true", "true"),
+    ([".github/workflows/step.yml"], "true", "true"),
+    (["scripts/ci_changes.py"], "true", "true"),
+])
+def test_event_emits_platform_and_step_decisions(tmp_path, monkeypatch, paths, platform_ci, step_ci):
     event_file = tmp_path / "event.json"
     output = tmp_path / "output"
     event_file.write_text("{}", encoding="utf-8")
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_file))
     monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
-    monkeypatch.setattr(ci, "changed_paths", lambda *args: ["docs/guide.md"])
+    monkeypatch.setattr(ci, "changed_paths", lambda *args: paths)
     ci.main()
-    assert output.read_text(encoding="utf-8") == "run_ci=false\n"
+    assert output.read_text(encoding="utf-8") == f"run_ci={platform_ci}\nrun_step_ci={step_ci}\n"
 
 
 @pytest.mark.parametrize("path,expected", [

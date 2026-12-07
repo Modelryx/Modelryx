@@ -9,8 +9,14 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
+from modelryx.api.assemblies import WhereUsedScope
 from modelryx.assistant.models import AssistantAction, AssistantReference
-from modelryx.assistant.tools import EngineeringToolRegistry, EvidenceResult, WhereUsedCheck
+from modelryx.assistant.tools import (
+    EngineeringToolRegistry,
+    EvidenceResult,
+    WhereUsedArguments,
+    WhereUsedCheck,
+)
 from modelryx.core.config import Settings
 from modelryx.services.ai_adapters import ChatAdapter
 from modelryx.services.ai_capacity import REQUEST_SCOPE
@@ -28,6 +34,13 @@ Cite engineering claims using the exact server-issued evidence IDs [T1], [T2], e
 Disclose applied filters, revision scope, unknown values, empty results and truncated coverage.
 Only summarize successful tool evidence; tool errors are not evidence of an item's existence.
 You cannot modify records or execute CAD operations. If unsupported, explain the limitation.
+"""
+
+ASSEMBLY_IMPACT_SYSTEM = """
+This question requests assembly impact. Search for matching parts first, then use get_where_used
+for revisions returned by search. Use the assembly_scope supplied with the question. Treat that
+scope as the scope of parent assemblies; preserve any separate part filters in the question.
+Only report usage for revisions checked by get_where_used. Disclose unchecked matches.
 """
 
 
@@ -48,6 +61,7 @@ class ToolRun:
     actions: list[AssistantAction] = field(default_factory=list)
     executions: list[ToolExecution] = field(default_factory=list)
     where_used_checks: list[WhereUsedCheck] = field(default_factory=list)
+    evidence: list[tuple[str, EvidenceResult]] = field(default_factory=list)
 
 
 def run_tool_loop(
@@ -58,16 +72,27 @@ def run_tool_loop(
     context: dict,
     *,
     require_where_used: bool = False,
+    assembly_scope: WhereUsedScope | None = None,
 ) -> ToolRun:
     started = time.monotonic()
     deadline = started + settings.ai_tool_timeout_seconds
-    messages = adapter.initial_tool_messages(
-        json.dumps({"question": message, "workspace": context})
-    )
+    prompt = {"question": message, "workspace": context}
+    system = SYSTEM
+    definitions = registry.definitions
+    if assembly_scope is not None:
+        require_where_used = True
+        prompt["assembly_scope"] = assembly_scope
+        system += ASSEMBLY_IMPACT_SYSTEM
+        definitions = [
+            tool for tool in definitions if tool.name in {"search_items", "get_where_used"}
+        ]
+    allowed_tools = {tool.name for tool in definitions}
+    messages = adapter.initial_tool_messages(json.dumps(prompt))
     evidence: list[EvidenceResult] = []
     executions: list[ToolExecution] = []
     seen_ids: set[str] = set()
     citations: set[str] = set()
+    searched_revisions = set()
 
     def remaining() -> float:
         scope = REQUEST_SCOPE.get()
@@ -103,8 +128,24 @@ def run_tool_loop(
         ]
         if require_where_used and not where_used_checks:
             answer = "Assembly usage could not be verified."
-            if evidence:
+            if assembly_scope is not None and evidence:
+                summaries = "\n".join(
+                    f"[{key}] {result.summary}"
+                    for key, result in zip(citations_in_order, evidence, strict=True)
+                )
+                answer = f"{answer}\n{summaries}" if searched_revisions else summaries
+            elif evidence:
                 answer += " Open a matching revision to check where it is used."
+        if assembly_scope is not None and searched_revisions:
+            checked = {
+                (check.arguments.item_id, check.arguments.revision_id)
+                for check in where_used_checks
+            }
+            if len(checked) < len(searched_revisions):
+                warnings.append(
+                    f"Assembly usage was checked for {len(checked)} of "
+                    f"{len(searched_revisions)} retrieved revisions."
+                )
         if any(execution.status == "FAILED" for execution in executions):
             warnings.append("Some tool requests failed; results may be incomplete.")
         for result in evidence:
@@ -122,6 +163,7 @@ def run_tool_loop(
             list(actions.values()),
             executions,
             where_used_checks,
+            list(zip(citations_in_order, evidence, strict=True)),
         )
 
     citations_in_order: list[str] = []
@@ -135,9 +177,9 @@ def run_tool_loop(
             if timeout <= 0:
                 return finish(warning="Tool deadline reached; results may be incomplete.")
             turn = adapter.tool_turn(
-                system=SYSTEM,
+                system=system,
                 messages=messages,
-                tools=registry.definitions,
+                tools=definitions,
                 require_tool=not evidence,
                 timeout=timeout,
             )
@@ -163,6 +205,7 @@ def run_tool_loop(
             return finish(warning="Duplicate tool call rejected.")
         seen_ids.update(batch_ids)
         outputs = []
+        prior_search_revisions = searched_revisions.copy()
         for call in turn.calls:
             if remaining() <= 0:
                 return finish(warning="Tool deadline reached; results may be incomplete.")
@@ -173,9 +216,18 @@ def run_tool_loop(
                 if len(json.dumps(call.arguments, allow_nan=False)) > 16000:
                     raise ValueError("arguments too large")
                 tool = registry.tools.get(call.name)
-                if tool is None:
+                if tool is None or (assembly_scope is not None and call.name not in allowed_tools):
                     raise ValueError("unknown tool")
                 validated = tool.arguments.model_validate(call.arguments)
+                if (
+                    assembly_scope is not None
+                    and isinstance(validated, WhereUsedArguments)
+                    and (
+                        validated.scope != assembly_scope
+                        or (validated.item_id, validated.revision_id) not in prior_search_revisions
+                    )
+                ):
+                    raise ValueError("where-used requires the selected scope and a search result")
                 arguments = validated.model_dump(mode="json")
                 result = registry.execute(call.name, validated, remaining())
                 if len(json.dumps(result.data, allow_nan=False)) > 48000:
@@ -183,6 +235,10 @@ def run_tool_loop(
                 registry.verify([result], remaining=remaining())
                 key = f"T{len(evidence) + 1}"
                 evidence.append(result)
+                if assembly_scope is not None and call.name == "search_items":
+                    searched_revisions.update(
+                        (item_id, revision_id) for item_id, revision_id, _ in result.versions
+                    )
                 citations.add(key)
                 citations_in_order.append(key)
                 body = {"evidence_id": key, "status": "ok", "data": result.data}
