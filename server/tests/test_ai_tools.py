@@ -20,6 +20,7 @@ from modelryx.assistant.tools import (
 )
 from modelryx.core.auth import Principal
 from modelryx.core.config import Settings
+from modelryx.engineering_search.models import SearchCoverage
 from modelryx.services.ai_adapters import create_chat_adapter
 from modelryx.services.ai_tool_protocol import ToolCall, ToolDefinition, ToolTurn
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -463,6 +464,25 @@ def test_assembly_impact_only_checks_prior_search_matches_in_selected_scope(inva
     )
 
 
+def test_completed_assembly_impact_needs_only_search_and_where_used_model_turns():
+    tools = registry()
+    tools.tools["get_where_used"] = EngineeringToolRegistry(Mock(), Mock()).tools["get_where_used"]
+    tools.definitions = [tool.definition for tool in tools.tools.values()]
+    args = WhereUsedArguments(item_id=uuid.uuid4(), revision_id=uuid.uuid4(), scope="current")
+    tools.execute.side_effect = [
+        EvidenceResult({}, "Matching revision", versions=[(args.item_id, args.revision_id, None)]),
+        EvidenceResult({}, "Verified usage", where_used_check=WhereUsedCheck(args, "verified")),
+    ]
+    model = adapter(
+        ToolTurn("", [call()]),
+        ToolTurn("", [call("usage", "get_where_used", **args.model_dump(mode="json"))]),
+    )
+    result = run_tool_loop(model, tools, config(), "Find bearing", {}, assembly_scope="current")
+    assert model.tool_turn.call_count == 2
+    assert result.answer == "[T1] Matching revision\n[T2] Verified usage"
+    assert result.warnings == []
+
+
 @pytest.mark.parametrize("retain", [False, True])
 def test_global_assembly_query_returns_linked_tool_sources_and_respects_save_opt_in(
     monkeypatch, retain
@@ -485,18 +505,40 @@ def test_global_assembly_query_returns_linked_tool_sources_and_respects_save_opt
         revision_code="B",
         label="MOTOR revision B",
     )
+    search = EvidenceResult(
+        {},
+        "Part search",
+        [part.model_copy(update={"type": "SEARCH_RESULT"})],
+        versions=[(part.item_id, part.revision_id, None)],
+    )
+    check = WhereUsedCheck(
+        WhereUsedArguments(item_id=part.item_id, revision_id=part.revision_id, scope="current"),
+        "verified",
+    )
     result = EvidenceResult(
         {
             "assemblies": [
-                {"revision_id": str(assembly.revision_id), "direct": True, "total_quantity": 2}
+                {
+                    **assembly.model_dump(mode="json"),
+                    "direct": True,
+                    "total_quantity": 2,
+                }
             ],
             "item_number": part.item_number,
             "revision_code": part.revision_code,
+            "matched_assembly_revisions": 1,
+            "truncated": False,
+            "warnings": [],
         },
         "Assembly usage",
         [part, assembly],
+        where_used_check=check,
     )
-    run = ToolRun("Verified usage. [T2]", evidence=[("T2", result)])
+    run = ToolRun(
+        "There are 999 parent assemblies. [T2]",
+        where_used_checks=[check],
+        evidence=[("T1", search), ("T2", result)],
+    )
     db, principal = Mock(), Principal("reader", "Reader", "viewer")
     loop = Mock(return_value=run)
     capture = Mock()
@@ -517,15 +559,81 @@ def test_global_assembly_query_returns_linked_tool_sources_and_respects_save_opt
         config(ai_tool_calling_enabled=True),
     )
     assert response.assembly_scope == "current" and response.answer.endswith("[T2]")
+    assert "1 assembly revision found" in response.answer
+    assert "999" not in response.answer
     assert [(source.label, source.revision_id) for source in response.sources] == [
+        ("T1", part.revision_id),
         ("T2", part.revision_id),
         ("T2", assembly.revision_id),
     ]
-    assert "Recorded quantity 2" in response.sources[1].excerpt
+    assert "Recorded quantity 2" in response.sources[2].excerpt
+    assert response.assembly_impact_matches[0].usage.assemblies[0].total_quantity == 2
     assert loop.call_args.kwargs["assembly_scope"] == "current"
     assert capture.called is retain and save.called is retain
     db.add.assert_not_called()
     db.commit.assert_not_called()
+
+
+def test_assembly_impact_groups_exact_checked_and_unchecked_revisions():
+    from modelryx.assistant.assembly_impact import describe_assembly_impact, group_assembly_impact
+
+    item_id = uuid.uuid4()
+    references = [
+        AssistantReference(
+            type="SEARCH_RESULT",
+            item_id=item_id,
+            revision_id=uuid.uuid4(),
+            item_number="BEARING",
+            revision_code=code,
+            label=f"BEARING revision {code}",
+        )
+        for code in ("A", "B", "C")
+    ]
+    run = ToolRun(
+        "That part is in production.",
+        evidence=[
+            ("T1", EvidenceResult({}, "Search", references)),
+        ],
+    )
+    for ref, evidence_id, depth, partial in (
+        (references[0], "T2", 1, True),
+        (references[0], "T3", 5, False),
+        (references[1], "T4", 1, True),
+    ):
+        check = WhereUsedCheck(
+            WhereUsedArguments(
+                item_id=item_id, revision_id=ref.revision_id, scope="released", depth=depth
+            ),
+            "verified",
+        )
+        run.evidence.append(
+            (
+                evidence_id,
+                EvidenceResult(
+                    {
+                        "truncated": partial,
+                        "warnings": [],
+                        "matched_assembly_revisions": 0,
+                        "assemblies": [],
+                    },
+                    "Usage",
+                    where_used_check=check,
+                ),
+            )
+        )
+    run.evidence.append(("T5", EvidenceResult({}, "Repeated search", references)))
+
+    first, second, third = matches = group_assembly_impact(run)
+    assert first.revision_id == references[0].revision_id
+    assert first.usage.evidence_id == "T3" and not first.usage.partial
+    assert second.revision_id == references[1].revision_id and second.usage.partial
+    assert third.revision_id == references[2].revision_id and third.usage is None
+    assert all(match.search_evidence_id == "T1" for match in matches)
+    answer = describe_assembly_impact(matches, "released", unverified=False)
+    assert "Checked 2 of 3" in answer
+    assert "no recorded use found. [T3]" in answer
+    assert "no use verified within the available coverage. [T4]" in answer
+    assert "production" not in answer
 
 
 @pytest.mark.parametrize("limits", [{"ai_tool_max_calls": 1}, {"ai_tool_max_rounds": 1}])
@@ -544,6 +652,152 @@ def test_global_assembly_query_rejects_limits_that_prevent_dependent_tools(monke
             config(ai_tool_calling_enabled=True, **limits),
         )
     loop.assert_not_called()
+
+
+@pytest.mark.parametrize("scope", ["current", "released"])
+def test_exact_assembly_lookup_uses_number_and_scope_without_a_provider(monkeypatch, scope):
+    import modelryx.api.ai as api
+
+    match = AssistantReference(
+        type="SEARCH_RESULT",
+        item_id=uuid.uuid4(),
+        revision_id=uuid.uuid4(),
+        item_number="A",
+        revision_code="B",
+        label="A revision B",
+    )
+    search = EvidenceResult(
+        {"total": 1, "warnings": [], "truncated": False},
+        "Search",
+        [match],
+        versions=[(match.item_id, match.revision_id, None)],
+    )
+    check = WhereUsedCheck(
+        WhereUsedArguments(item_id=match.item_id, revision_id=match.revision_id, scope=scope),
+        "verified",
+    )
+    usage = EvidenceResult(
+        {"warnings": [], "truncated": False, "matched_assembly_revisions": 0, "assemblies": []},
+        "Usage",
+        where_used_check=check,
+    )
+    tools = Mock()
+    tools.execute.side_effect = [search, usage]
+    gateway = Mock(side_effect=AssertionError("An exact lookup must not contact the provider"))
+    monkeypatch.setattr(api, "AiGateway", gateway)
+    monkeypatch.setattr(api, "EngineeringToolRegistry", lambda *_: tools)
+    db = Mock()
+    response = api.query_modelryx(
+        api.AiQueryRequest(question="  a  ", assembly_scope=scope, assembly_lookup="part_number"),
+        Mock(),
+        db,
+        Principal("reader", "Reader", "viewer"),
+        config(ai_tool_calling_enabled=False, ai_tool_max_calls=1, ai_tool_max_rounds=1),
+    )
+    search_call, usage_call = tools.execute.call_args_list
+    assert search_call.args[0] == "search_items"
+    assert search_call.args[1].request.filters.identifiers == ["a"]
+    assert search_call.args[1].request.text.terms == []
+    assert usage_call.args[:2] == ("get_where_used", check.arguments)
+    assert tools.verify.call_args.args == ([search, usage],)
+    assert response.conversation_id is None and response.assembly_scope == scope
+    assert response.assembly_impact_coverage.status == "complete"
+    assert response.assembly_impact_matches[0].usage.assemblies == []
+    assert "no recorded use found" in response.answer
+    gateway.assert_not_called()
+    db.add.assert_not_called()
+    db.commit.assert_not_called()
+
+
+@pytest.mark.parametrize("total", [0, 2])
+def test_exact_lookup_avoids_a_guessed_revision_when_search_is_empty_or_ambiguous(total):
+    from modelryx.assistant.assembly_impact import lookup_assembly_impact_by_part_number
+
+    tools = Mock()
+    search = EvidenceResult(
+        {"total": total, "warnings": [], "truncated": False},
+        "Search",
+        versions=[(uuid.uuid4(), uuid.uuid4(), None) for _ in range(total)],
+    )
+    tools.execute.return_value = search
+    run = lookup_assembly_impact_by_part_number(tools, "ABC-100", "current", 30)
+    assert [call.name for call in run.executions] == ["search_items"]
+    assert bool(run.warnings) is (total == 2)
+    tools.execute.assert_called_once()
+
+
+def test_exact_lookup_returns_search_only_on_usage_error_and_discards_stale_evidence():
+    from modelryx.assistant.assembly_impact import lookup_assembly_impact_by_part_number
+
+    tools = Mock()
+    search = EvidenceResult(
+        {"total": 1, "warnings": [], "truncated": False},
+        "Search",
+        versions=[(uuid.uuid4(), uuid.uuid4(), None)],
+    )
+    tools.execute.side_effect = [search, HTTPException(404)] * 2
+    run = lookup_assembly_impact_by_part_number(tools, "ABC-100", "released", 30)
+    assert run.evidence == [("T1", search)] and run.where_used_checks == []
+    assert [execution.status for execution in run.executions] == ["COMPLETED", "FAILED"]
+
+    tools.verify.side_effect = HTTPException(409, "Source changed")
+    stale = lookup_assembly_impact_by_part_number(tools, "ABC-100", "released", 30)
+    assert stale.evidence == [] and stale.where_used_checks == []
+    assert stale.warnings == ["Engineering sources changed. Retry the lookup."]
+
+
+@pytest.mark.parametrize(
+    "question, options",
+    [
+        ("ABC-100", {"assembly_lookup": "part_number"}),
+        ("   ", {"assembly_scope": "current", "assembly_lookup": "part_number"}),
+        ("A" * 101, {"assembly_scope": "current", "assembly_lookup": "part_number"}),
+        ("A", {"assembly_scope": "current"}),
+    ],
+)
+def test_exact_lookup_validates_scope_and_distinct_prompt_limits(question, options):
+    from modelryx.api.ai import AiQueryRequest
+
+    with pytest.raises(ValidationError):
+        AiQueryRequest(question=question, **options)
+
+
+@pytest.mark.parametrize(
+    "state, status, counts",
+    [
+        ("no_evidence", "unverified", (0, 0)),
+        ("no_matches", "complete", (0, 0)),
+        ("all_checked", "complete", (1, 1)),
+        ("unchecked", "partial", (2, 1)),
+        ("limited_traversal", "partial", (1, 1)),
+    ],
+)
+def test_assembly_impact_coverage_comes_from_verified_search_and_usage(state, status, counts):
+    from modelryx.api.ai import _assembly_impact_coverage
+
+    args = WhereUsedArguments(item_id=uuid.uuid4(), revision_id=uuid.uuid4(), scope="current")
+    run = ToolRun("Provider answer")
+    if state != "no_evidence":
+        matches = [] if state == "no_matches" else [(args.item_id, args.revision_id, None)]
+        if state == "unchecked":
+            matches.append((uuid.uuid4(), uuid.uuid4(), None))
+        run.evidence.append(("T1", EvidenceResult({}, "Search", versions=matches)))
+    if state in {"all_checked", "unchecked", "limited_traversal"}:
+        check = WhereUsedCheck(args, "test")
+        run.where_used_checks.append(check)
+        run.evidence.append(
+            (
+                "T2",
+                EvidenceResult(
+                    {"truncated": state == "limited_traversal"},
+                    "Usage",
+                    where_used_check=check,
+                ),
+            )
+        )
+    coverage = _assembly_impact_coverage(run)
+    assert coverage.status == status
+    assert (coverage.retrieved_revisions, coverage.checked_revisions) == counts
 
 
 def test_assembly_impact_manifest_rechecks_the_saved_where_used_paths(monkeypatch):
@@ -605,13 +859,16 @@ def test_search_handler_passes_principal_and_validated_request(monkeypatch):
             results=[],
             total=0,
             warnings=[],
-            coverage=SimpleNamespace(model_dump=lambda **kwargs: {"matched": 0}),
+            coverage=SearchCoverage(matched=0, excluded_unknown=2),
         )
     )
     monkeypatch.setattr(domain, "execute_search", execute)
     result = EngineeringToolRegistry(db, principal).search_items(args)
     execute.assert_called_once_with(db, principal, args.request)
     assert result.data["results"] == [] and result.data["total"] == 0
+    assert result.data["warnings"] == [
+        "Search omitted revisions with unknown values for a requested filter."
+    ]
 
 
 def test_context_ids_are_authorized_before_provider_use(monkeypatch):

@@ -40,14 +40,28 @@ also use the tool endpoint. With tools disabled, open a revision and ask which
 current or released assemblies use it.
 
 On the main **Ask Modelryx** page, choose **Check assembly impact**, select current
-or released assemblies, and enter a part number or search criteria. The API
-uses `POST /api/v1/ai/query` with `question` and `assembly_scope` (`current` or
-`released`). The selected scope applies to the parent assemblies. Each
+or released assemblies, and choose **Exact part number** or **Description**.
+Exact part numbers are matched case-insensitively against the Library and start
+from the item's current revision. This works without a chat provider or an AI
+index. The API uses `POST /api/v1/ai/query` with `question` and `assembly_scope`
+(`current` or `released`). For exact lookup, set `assembly_lookup` to
+`part_number` and put only the part number in `question`. The selected scope
+applies to the parent assemblies. Each
 where-used call must use an exact revision returned by an earlier search. The
 answer links to the inspected revisions and flags unchecked search matches.
+The page groups assembly links and recorded quantities by the exact part revision.
+`assembly_impact_matches` contains that grouped evidence. A `null` usage check
+means the revision was unchecked. A completed check with an empty assembly list
+has its own coverage flag, which distinguishes a scoped zero from a partial result.
+The server describes the verified findings and skips further model turns once
+all matches are checked and the tools report no limits.
+The response reports `assembly_impact_coverage` with unique retrieved and checked
+revision counts. `complete` means all retrieved matches were checked and the
+tools reported no coverage limits. `partial` signals unchecked matches or a
+reported limit. `unverified` means no search evidence passed verification.
 Queries are stateless unless the user opts in to private feedback retention.
-This workflow requires a chat provider and limits that allow at least two calls
-and two model turns.
+Searching by description requires a chat provider and limits that allow at least
+two calls and two model turns.
 
 If chat is unconfigured, supported requests continue through the deterministic
 assistant. Runtime provider failure returns available verified tool summaries and

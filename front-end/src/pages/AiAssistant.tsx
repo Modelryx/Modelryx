@@ -19,6 +19,19 @@ type Source = {
 
 type AssemblyScope = 'current' | 'released';
 
+type ImpactRevision = Pick<Source, 'item_id' | 'revision_id' | 'item_number' | 'revision_code'>;
+
+type ImpactMatch = ImpactRevision & {
+  search_evidence_id: string;
+  usage: {
+    evidence_id: string;
+    depth: number;
+    partial: boolean;
+    assembly_revision_count: number;
+    assemblies: (ImpactRevision & { direct: boolean; total_quantity: number })[];
+  } | null;
+};
+
 type Answer = {
   answer: string;
   sources: Source[];
@@ -28,6 +41,7 @@ type Answer = {
   feedback_available: boolean;
   retained_until: string | null;
   assembly_scope?: AssemblyScope | null;
+  assembly_impact_matches?: ImpactMatch[] | null;
 };
 type AiStatus = {
   gateway_configured: boolean;
@@ -49,16 +63,85 @@ const suggestedQuestions = [
 ];
 const assemblyQuestions = ['Find aluminum parts heavier than 2 kg', 'Find stainless steel parts'];
 
+function RevisionLink({ revision }: { revision: ImpactRevision }) {
+  return (
+    <Link
+      to={`/items/${encodeURIComponent(revision.item_id)}/revisions/${encodeURIComponent(revision.revision_id)}`}
+    >
+      {revision.item_number}, revision {revision.revision_code}
+    </Link>
+  );
+}
+
+function AssemblyImpactResults({ matches }: { matches: ImpactMatch[] }) {
+  return (
+    <ul className="ai-impact-matches" aria-label="Assembly usage by revision" role="list">
+      {matches.map((match) => {
+        const usage = match.usage;
+        return (
+          <li className="ai-impact-match" key={match.revision_id}>
+            <h3>
+              <RevisionLink revision={match} />
+              <span>[{usage?.evidence_id ?? match.search_evidence_id}]</span>
+            </h3>
+            {!usage ? (
+              <p>Assembly usage unchecked</p>
+            ) : (
+              <>
+                <p>
+                  {usage.assembly_revision_count > 0
+                    ? `${usage.assembly_revision_count} assembly revision${usage.assembly_revision_count === 1 ? '' : 's'} found`
+                    : usage.partial
+                      ? 'No use confirmed'
+                      : 'No recorded use found'}
+                  {' · '}Checked through depth {usage.depth}
+                  {usage.partial && ' · Partial coverage'}
+                </p>
+                {usage.assemblies.length < usage.assembly_revision_count && (
+                  <p>
+                    Showing {usage.assemblies.length} of {usage.assembly_revision_count} found
+                  </p>
+                )}
+                {usage.assemblies.length > 0 && (
+                  <ul className="ai-impact-assemblies" aria-label="Assembly revisions" role="list">
+                    {usage.assemblies.map((assembly) => (
+                      <li key={assembly.revision_id}>
+                        <RevisionLink revision={assembly} />
+                        <span>
+                          {assembly.direct ? 'Includes direct use' : 'Indirect use'} · Recorded
+                          quantity {assembly.total_quantity}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export function AiAssistant() {
   const status = useResource<AiStatus>('/ai/status');
   const [question, setQuestion] = useState('');
+  const [partNumber, setPartNumber] = useState('');
   const [result, setResult] = useState<Answer | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [retainForFeedback, setRetainForFeedback] = useState(false);
   const [assemblyScope, setAssemblyScope] = useState<AssemblyScope | null>(null);
+  const [assemblyLookup, setAssemblyLookup] = useState<'description' | 'part_number'>(
+    'description'
+  );
   const questionRef = useRef<HTMLTextAreaElement>(null);
   const inFlight = useRef(false);
+  const assemblyByNumber =
+    Boolean(assemblyScope) &&
+    (assemblyLookup === 'part_number' || !status.data?.assembly_impact_available);
+  const prompt = (assemblyByNumber ? partNumber : question).trim();
   const retentionConfigured = Boolean(
     status.data &&
     status.data.assistant_retention_days >= 1 &&
@@ -67,16 +150,17 @@ export function AiAssistant() {
 
   const ask = async (event: FormEvent) => {
     event.preventDefault();
-    if (!question.trim() || inFlight.current) return;
+    if (!prompt || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setError('');
     try {
       setResult(
         await api<Answer>('/ai/query', 'POST', {
-          question: question.trim(),
+          question: prompt,
           retain_for_feedback: retainForFeedback && retentionConfigured,
           ...(assemblyScope ? { assembly_scope: assemblyScope } : {}),
+          ...(assemblyByNumber ? { assembly_lookup: 'part_number' } : {}),
         })
       );
     } catch (reason) {
@@ -146,71 +230,106 @@ export function AiAssistant() {
           </p>
         )}
       <form className="ai-question-form" onSubmit={ask}>
-        {status.data?.assembly_impact_available && (
-          <div className="ai-query-modes" role="group" aria-label="Search mode">
-            <Button
-              type="button"
-              variant={assemblyScope ? 'secondary' : 'primary'}
-              aria-pressed={!assemblyScope}
-              disabled={busy}
-              onClick={() => setAssemblyScope(null)}
-            >
-              Ask a question
-            </Button>
-            <Button
-              type="button"
-              variant={assemblyScope ? 'primary' : 'secondary'}
-              aria-pressed={Boolean(assemblyScope)}
-              disabled={busy}
-              onClick={() => setAssemblyScope((scope) => scope ?? 'current')}
-            >
-              Check assembly impact
-            </Button>
+        <div className="ai-query-modes" role="group" aria-label="Search mode">
+          <Button
+            type="button"
+            variant={assemblyScope ? 'secondary' : 'primary'}
+            aria-pressed={!assemblyScope}
+            disabled={busy}
+            onClick={() => setAssemblyScope(null)}
+          >
+            Ask a question
+          </Button>
+          <Button
+            type="button"
+            variant={assemblyScope ? 'primary' : 'secondary'}
+            aria-pressed={Boolean(assemblyScope)}
+            disabled={busy}
+            onClick={() => setAssemblyScope((scope) => scope ?? 'current')}
+          >
+            Check assembly impact
+          </Button>
+        </div>
+        {assemblyScope && (
+          <div className="ai-assembly-options">
+            <label>
+              Assemblies to check
+              <select
+                value={assemblyScope}
+                disabled={busy}
+                onChange={(event) =>
+                  setAssemblyScope(event.target.value === 'released' ? 'released' : 'current')
+                }
+              >
+                <option value="current">Current assemblies</option>
+                <option value="released">Released assemblies</option>
+              </select>
+            </label>
+            {status.data?.assembly_impact_available && (
+              <label>
+                Find by
+                <select
+                  value={assemblyLookup}
+                  disabled={busy}
+                  onChange={(event) =>
+                    setAssemblyLookup(
+                      event.target.value === 'part_number' ? 'part_number' : 'description'
+                    )
+                  }
+                >
+                  <option value="description">Description</option>
+                  <option value="part_number">Exact part number</option>
+                </select>
+              </label>
+            )}
           </div>
         )}
-        {assemblyScope && (
-          <label className="ai-assembly-scope">
-            Assemblies to check
-            <select
-              value={assemblyScope}
+        {assemblyByNumber ? (
+          <>
+            <label htmlFor="ai-impact-part-number">Part number</label>
+            <input
+              id="ai-impact-part-number"
+              type="text"
+              value={partNumber}
               disabled={busy}
-              onChange={(event) =>
-                setAssemblyScope(event.target.value === 'released' ? 'released' : 'current')
-              }
-            >
-              <option value="current">Current assemblies</option>
-              <option value="released">Released assemblies</option>
-            </select>
-          </label>
+              onChange={(event) => setPartNumber(event.target.value)}
+              placeholder="Enter the exact part number"
+              maxLength={100}
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </>
+        ) : (
+          <>
+            <label htmlFor="ai-question">{assemblyScope ? 'Parts to find' : 'Question'}</label>
+            <textarea
+              id="ai-question"
+              ref={questionRef}
+              value={question}
+              disabled={busy}
+              onChange={(event) => setQuestion(event.target.value)}
+              placeholder={assemblyScope ? 'Describe the parts to find' : 'Find parts with holes'}
+              rows={4}
+              maxLength={4000}
+            />
+            <div className="ai-suggestions" role="group" aria-label="Suggested questions">
+              {(assemblyScope ? assemblyQuestions : suggestedQuestions).map((suggestion) => (
+                <Button
+                  key={suggestion}
+                  type="button"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => {
+                    setQuestion(suggestion);
+                    questionRef.current?.focus();
+                  }}
+                >
+                  {suggestion}
+                </Button>
+              ))}
+            </div>
+          </>
         )}
-        <label htmlFor="ai-question">{assemblyScope ? 'Parts to find' : 'Question'}</label>
-        <textarea
-          id="ai-question"
-          ref={questionRef}
-          value={question}
-          onChange={(event) => setQuestion(event.target.value)}
-          placeholder={
-            assemblyScope ? 'Enter a part number or describe the parts' : 'Find parts with holes'
-          }
-          rows={4}
-          maxLength={4000}
-        />
-        <div className="ai-suggestions" role="group" aria-label="Suggested questions">
-          {(assemblyScope ? assemblyQuestions : suggestedQuestions).map((suggestion) => (
-            <Button
-              key={suggestion}
-              type="button"
-              variant="secondary"
-              disabled={busy}
-              onClick={() => {
-                setQuestion(suggestion);
-                questionRef.current?.focus();
-              }}
-            >
-              {suggestion}
-            </Button>
-          ))}
-        </div>
         {retentionConfigured && status.data && (
           <div>
             <label className="ai-retain-choice">
@@ -229,8 +348,8 @@ export function AiAssistant() {
             </p>
           </div>
         )}
-        <Button disabled={busy || !question.trim()} type="submit">
-          {busy ? 'Searching…' : 'Ask Modelryx'}
+        <Button disabled={busy || !prompt} type="submit">
+          {busy ? 'Searching…' : assemblyScope ? 'Check usage' : 'Ask Modelryx'}
         </Button>
       </form>
       {busy && <p role="status">Working with Modelryx data…</p>}
@@ -248,7 +367,11 @@ export function AiAssistant() {
                 ? 'Current assembly impact'
                 : 'Answer'}
           </h2>
-          <p className="ai-answer">{result.answer}</p>
+          {result.assembly_impact_matches?.length ? (
+            <AssemblyImpactResults matches={result.assembly_impact_matches} />
+          ) : (
+            <p className="ai-answer">{result.answer}</p>
+          )}
           {result.warnings?.map((warning) => (
             <p key={warning} role="status">
               {warning}
@@ -270,20 +393,15 @@ export function AiAssistant() {
               </Button>
             </div>
           )}
-          {result.sources.length > 0 && (
+          {!result.assembly_impact_matches?.length && result.sources.length > 0 && (
             <>
               <h3>Evidence</h3>
               <ol className="ai-sources">
                 {result.sources.map((source) => (
                   <li key={`${source.label}:${source.id}`}>
                     <div>
-                      <strong>[{source.label}]</strong>{' '}
-                      <Link
-                        to={`/items/${encodeURIComponent(source.item_id)}/revisions/${encodeURIComponent(source.revision_id)}`}
-                      >
-                        {source.item_number}, revision {source.revision_code}
-                      </Link>{' '}
-                      — {source.title}
+                      <strong>[{source.label}]</strong> <RevisionLink revision={source} /> —{' '}
+                      {source.title}
                     </div>
                     {source.excerpt && <p>{source.excerpt}</p>}
                   </li>

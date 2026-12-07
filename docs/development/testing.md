@@ -84,25 +84,32 @@ Run the locked search corpus, provider fallback checks, and the linked search,
 comparison, and change-review journey on the isolated PostgreSQL test database.
 The journey sets both provider allowlists to empty and fails if any provider
 request is attempted. It uses synthetic parts, assemblies, and revisions.
+The assembly impact cases use a scripted chat adapter on the same synthetic
+database. They check working BOMs, frozen release baselines, partial traversal,
+and whether a reader is prevented from seeing an inaccessible assembly.
 
 ```powershell
 docker compose -p modelryx-ai-pilot --env-file .env.example --profile test run --build --rm test pytest -q `
   tests/test_search_reliability_evaluation.py `
   tests/test_ai_adapters.py `
   tests/test_revision_comparison_logic.py `
-  tests/test_engineering_changes.py::test_ask_modelryx_pilot_keeps_release_and_comparison_evidence_linked
+  tests/test_engineering_changes.py::test_ask_modelryx_pilot_keeps_release_and_comparison_evidence_linked `
+  tests/test_query_feedback.py::test_pilot_assembly_impact_uses_exact_current_or_released_bom `
+  tests/test_query_feedback.py::test_global_assembly_impact_rechecks_paths_in_private_history
 docker compose -p modelryx-ai-pilot --env-file .env.example --profile test down
 ```
 
 For a timed user pilot, prepare two equivalent sets of readable revisions and
 change orders with known answers. Give each participant one set with Ask Modelryx
 and the other with the standard workflow. Alternate the order across participants.
+Enable the configured chat provider and AI tools for the assembly impact task.
 
 | Task | Evidence that counts as complete |
 | --- | --- |
 | Find a part and refine to released revisions | Open the correct item revision and explain which applied filters identify it. |
 | Explain a revision change | Report the exact before and after value with its unit, and open both recorded content snapshots. |
 | Review a change order | Identify the affected released assembly and recorded quantity, and open the source of the first release blocker. |
+| Check assembly impact | Find the specified part revision, open the correct assembly revision for the requested scope, and report the recorded quantity and any coverage limit. |
 
 Generate a local observations template and fill in the commit, dataset, date,
 and provider configuration. Add both workflows for each task and use
@@ -154,6 +161,22 @@ require structured search execution under 500 ms and assisted search request
 time under 5 seconds. Comparison explanation timings include cache hits. The
 report counts responses that reuse an explanation observed earlier in the run,
 including during warmup. Record the cache conditions when comparing runs.
+
+To include assembly impact, generate the provider profile below. The benchmark
+uses description mode so it measures provider tool calls. Use a part-number
+question such as “Find part ABC-100” per case and record the expected assembly
+revision IDs for each scope, including an empty list when there is no use. Choose
+fixtures where scopes have different answers and include a known partial traversal. Set each scope's
+`coverage` to `complete` or `partial` to match the fixture.
+
+```powershell
+python scripts/benchmark_ai_pilot.py --template --assembly-impact | Set-Content -Encoding utf8 pilot-benchmark.json
+```
+
+The report includes p95 request latency for current and released scopes. Each successful
+probe requires a cited where-used result, exact revision matches, the expected
+coverage, a warning for partial answers, and confirmation that the query was
+not retained. Run the filled profile with the same benchmark command above.
 
 ## External qualification
 

@@ -23,10 +23,11 @@ from modelryx.models import (
 )
 from modelryx.services.ai import AiGateway, index_revision
 from modelryx.services.ai_tool_protocol import ToolTurn
+from modelryx.services.revision_release import release_revision
 from sqlalchemy import func, select
 from test_ai_feedback import identity
 from test_ai_tools import adapter, call
-from test_assembly_feature_search import _line, _node
+from test_assembly_feature_search import ADMIN, _line, _node
 from test_assistant_feedback import candidate, review, submit
 from test_assistant_phase31a import _assembly_item, _assistant_item
 
@@ -95,7 +96,8 @@ def test_default_global_query_remains_stateless(query_context):
     assert_no_retained_exchange(query_context)
 
 
-def test_global_assembly_impact_rechecks_paths_in_private_history(monkeypatch):
+@pytest.mark.parametrize("lookup", ["description", "part_number"])
+def test_global_assembly_impact_rechecks_paths_in_private_history(monkeypatch, lookup):
     from modelryx.api import ai
 
     _, assembly_revision, part_id, part_revision, occurrence = _assembly_item()
@@ -119,12 +121,21 @@ def test_global_assembly_impact_rechecks_paths_in_private_history(monkeypatch):
         ),
         ToolTurn("The part is used in the assembly. [T2]"),
     )
-    monkeypatch.setattr(
-        ai, "AiGateway", lambda _: SimpleNamespace(chat_enabled=True, chat_adapter=adapter(*turns))
+
+    def gateway(_):
+        assert lookup == "description", "An exact part-number lookup should never use a provider"
+        return SimpleNamespace(chat_enabled=True, chat_adapter=adapter(*turns))
+
+    monkeypatch.setattr(ai, "AiGateway", gateway)
+    settings = get_settings().model_copy(
+        update={"ai_tool_calling_enabled": lookup == "description"}
     )
-    settings = get_settings().model_copy(update={"ai_tool_calling_enabled": True})
     monkeypatch.setitem(app.dependency_overrides, get_settings, lambda: settings)
-    body = {"question": f"Find {part_number}", "assembly_scope": "current"}
+    body = {
+        "question": f"Find {part_number}" if lookup == "description" else part_number.lower(),
+        "assembly_scope": "current",
+        "assembly_lookup": lookup,
+    }
     response = query(context, **body)
     assert response.status_code == 200, response.text
     assert any(
@@ -140,6 +151,7 @@ def test_global_assembly_impact_rechecks_paths_in_private_history(monkeypatch):
     assert history.status_code == 200, history.text
     original = next(row for row in history.json()["messages"] if row["role"] == "assistant")
     assert original["response"]["query_evidence"]["mode"] == "assembly_impact"
+    assert original["response"]["assembly_impact_matches"] == exchange["assembly_impact_matches"]
     with SessionLocal() as db:
         tools = db.scalars(
             select(AiToolExecution.tool_name).where(
@@ -154,6 +166,83 @@ def test_global_assembly_impact_rechecks_paths_in_private_history(monkeypatch):
     assert all("withheld" in message["content"].lower() for message in messages)
     assert submit(exchange).status_code == 409
     assert review(feedback).status_code == 409
+
+
+@pytest.mark.parametrize("scope, coverage", [("current", "partial"), ("released", "complete")])
+def test_pilot_assembly_impact_uses_exact_current_or_released_bom(monkeypatch, scope, coverage):
+    from modelryx.api import ai
+
+    with SessionLocal() as db:
+        part, part_revision = _node(db)
+        parent, released = _node(db, assembly=True)
+        _line(db, released, part_revision, 2)
+        release_revision(
+            db,
+            parent.id,
+            released.id,
+            ADMIN,
+            released.created_by,
+            "pilot",
+            require_approval=False,
+        )
+        _, current = _node(db, assembly=True, item=parent, code="B")
+        _line(db, current, part_revision, 5)
+        _, outer = _node(db, assembly=True)
+        _line(db, outer, current, 3)
+        _, restricted = _node(db, assembly=True, state="DRAFT")
+        _line(db, restricted, part_revision, 7)
+        part_number = part.part_number
+        item_id, revision_id = str(part.id), str(part_revision.id)
+        parent_id = str(parent.id)
+        expected = str(current.id if scope == "current" else released.id)
+        db.commit()
+
+    user_id, _, headers = identity()
+    turns = (
+        ToolTurn("", [call(request={"filters": {"identifiers": [part_number]}})]),
+        ToolTurn(
+            "",
+            [
+                call(
+                    "c2",
+                    "get_where_used",
+                    item_id=item_id,
+                    revision_id=revision_id,
+                    scope=scope,
+                    depth=1,
+                )
+            ],
+        ),
+        ToolTurn("Assembly usage confirmed. [T2]"),
+    )
+    monkeypatch.setattr(
+        ai, "AiGateway", lambda _: SimpleNamespace(chat_enabled=True, chat_adapter=adapter(*turns))
+    )
+    settings = get_settings().model_copy(update={"ai_tool_calling_enabled": True})
+    monkeypatch.setitem(app.dependency_overrides, get_settings, lambda: settings)
+    context = {"item_id": None, "user_id": user_id, "headers": headers}
+    response = query(context, question=f"Find {part_number}", assembly_scope=scope)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["assembly_scope"] == scope
+    assert body["assembly_impact_coverage"] == {
+        "status": coverage,
+        "retrieved_revisions": 1,
+        "checked_revisions": 1,
+    }
+    assert bool(body["warnings"]) is (scope == "current")
+    (match,) = body["assembly_impact_matches"]
+    assert match["revision_id"] == revision_id
+    assert match["usage"]["partial"] is (scope == "current")
+    assert [row["revision_id"] for row in match["usage"]["assemblies"]] == [expected]
+    assemblies = [row for row in body["sources"] if row["metadata"]["reference_type"] == "ASSEMBLY"]
+    assert [(row["label"], row["item_id"], row["revision_id"]) for row in assemblies] == [
+        ("T2", parent_id, expected)
+    ]
+    assert f"Recorded quantity {5 if scope == 'current' else 2}" in assemblies[0]["excerpt"]
+    assert body["conversation_id"] is None and body["message_id"] is None
+    assert_no_retained_exchange(context)
 
 
 def test_opt_in_retains_private_original_without_copying_index_excerpts(query_context):

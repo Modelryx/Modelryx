@@ -124,8 +124,8 @@ children outside the displayed paths. Dependencies are rechecked before storage
 and on history/review reads. This traces a bounded query's inputs; it does not
 certify complete corpus coverage or that no newly added item could match later.
 Assembly impact saves the verified revision and where-used fingerprints along
-with tool traces when retention is selected. History and feedback recheck the
-authorized assembly paths behind the answer.
+with the grouped findings and tool traces when retention is selected. History
+and feedback recheck the authorized assembly paths behind the answer.
 Empty feature answers may be reported as missing evidence but still require
 revision evidence before a factual correction can be approved.
 

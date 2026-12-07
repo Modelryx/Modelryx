@@ -4,6 +4,7 @@ import argparse
 import json
 import math
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -22,6 +23,7 @@ OPERATIONS = (
     "change_review",
 )
 CASE_IDS = ("current_revision_id", "released_revision_id", "comparison_id", "change_id")
+ASSEMBLY_IMPACT_SCOPES = ("current", "released")
 
 
 class ProbeError(Exception):
@@ -85,16 +87,29 @@ class Client:
         return result, elapsed_ms
 
 
-def _template():
+def _template(*, assembly_impact=False):
+    case = {"query": "Find part ABC-100", **dict.fromkeys(CASE_IDS, "")}
+    if assembly_impact:
+        case["assembly_impact"] = {
+            scope: {"assembly_revision_ids": [""], "coverage": "complete"}
+            for scope in ASSEMBLY_IMPACT_SCOPES
+        }
     return {
         "version": 1,
         "commit": "",
         "dataset": "",
         "hardware": "",
         "configuration": "",
-        "chat_mode": "deterministic",
-        "cases": [{"query": "Find part ABC-100", **dict.fromkeys(CASE_IDS, "")}],
+        "chat_mode": "provider" if assembly_impact else "deterministic",
+        "cases": [case],
     }
+
+
+def _canonical_uuid(value):
+    try:
+        return isinstance(value, str) and str(uuid.UUID(value)) == value
+    except ValueError:
+        return False
 
 
 def _validate_profile(profile):
@@ -122,23 +137,48 @@ def _validate_profile(profile):
     if not isinstance(profile["cases"], list) or not profile["cases"]:
         raise ValueError("Provide at least one benchmark case")
     for number, case in enumerate(profile["cases"], start=1):
-        if not isinstance(case, dict) or case.keys() != {"query", *CASE_IDS}:
+        fields = {"query", *CASE_IDS}
+        if not isinstance(case, dict) or not fields <= case.keys() <= fields | {
+            "assembly_impact"
+        }:
             raise ValueError(f"Case {number} must contain the query and all four IDs")
         query = case["query"]
         if not isinstance(query, str) or not 2 <= len(query.strip()) <= 2000:
             raise ValueError(f"Case {number} needs a search query of 2–2000 characters")
         for key in CASE_IDS:
-            try:
-                if str(uuid.UUID(case[key])) != case[key]:
-                    raise ValueError
-            except (TypeError, AttributeError, ValueError):
-                raise ValueError(
-                    f"Case {number} needs a canonical UUID for {key}"
-                ) from None
+            if not _canonical_uuid(case[key]):
+                raise ValueError(f"Case {number} needs a canonical UUID for {key}")
         if case["current_revision_id"] == case["released_revision_id"]:
             raise ValueError(
                 f"Case {number} needs distinct current and released revisions"
             )
+        if "assembly_impact" not in case:
+            continue
+        impact = case["assembly_impact"]
+        if profile["chat_mode"] != "provider":
+            raise ValueError(f"Case {number} needs provider mode for assembly impact")
+        if not isinstance(impact, dict) or impact.keys() != set(ASSEMBLY_IMPACT_SCOPES):
+            raise ValueError(
+                f"Case {number} needs current and released assembly impact expectations"
+            )
+        for scope, expected in impact.items():
+            label = f"Case {number} {scope} assembly impact"
+            if not isinstance(expected, dict) or expected.keys() != {
+                "assembly_revision_ids",
+                "coverage",
+            }:
+                raise ValueError(f"{label} needs assembly revision IDs and coverage")
+            ids = expected["assembly_revision_ids"]
+            if (
+                not isinstance(ids, list)
+                or not all(_canonical_uuid(value) for value in ids)
+                or len(set(ids)) != len(ids)
+            ):
+                raise ValueError(
+                    f"{label} needs a list of unique canonical assembly revision UUIDs"
+                )
+            if expected["coverage"] not in ("complete", "partial"):
+                raise ValueError(f"{label} coverage must be complete or partial")
     return profile
 
 
@@ -209,10 +249,69 @@ def _check_change(response, case):
         raise ProbeError("change_evidence_mismatch")
 
 
-def _new_samples():
+def _check_assembly_impact(response, case, scope):
+    if response["assembly_scope"] != scope:
+        raise ProbeError("assembly_scope_mismatch")
+    if (
+        response["conversation_id"] is not None
+        or response["message_id"] is not None
+        or response["feedback_available"] is not False
+        or response["retained_until"] is not None
+    ):
+        raise ProbeError("assembly_impact_retained")
+    expected = case["assembly_impact"][scope]
+    coverage = response["assembly_impact_coverage"]
+    warnings = response["warnings"]
+    if (
+        coverage["status"] != expected["coverage"]
+        or type(coverage["retrieved_revisions"]) is not int
+        or type(coverage["checked_revisions"]) is not int
+        or coverage["retrieved_revisions"] != 1
+        or coverage["checked_revisions"] != 1
+        or not isinstance(warnings, list)
+        or (
+            expected["coverage"] == "partial"
+            and not any(
+                isinstance(warning, str) and warning.strip() for warning in warnings
+            )
+        )
+    ):
+        raise ProbeError("assembly_impact_coverage_mismatch")
+    source_types = {"SEARCH_RESULT": [], "REVISION": [], "ASSEMBLY": []}
+    for row in response["sources"]:
+        source_types[row["metadata"]["reference_type"]].append(row)
+    revision = case["current_revision_id"]
+    search = source_types["SEARCH_RESULT"]
+    checked = source_types["REVISION"]
+    assemblies = source_types["ASSEMBLY"]
+    labels = {row["label"] for row in checked}
+    if (
+        {row["revision_id"] for row in search} != {revision}
+        or {row["revision_id"] for row in checked} != {revision}
+        or {row["revision_id"] for row in assemblies}
+        != set(expected["assembly_revision_ids"])
+        or any(not re.fullmatch(r"T[1-9][0-9]*", label) for label in labels)
+        or any(row["label"] not in labels for row in assemblies)
+        or not any(f"[{label}]" in response["answer"] for label in labels)
+    ):
+        raise ProbeError("assembly_impact_evidence_mismatch")
+    matches = response["assembly_impact_matches"]
+    if len(matches) != 1 or matches[0]["revision_id"] != revision:
+        raise ProbeError("assembly_impact_evidence_mismatch")
+    usage = matches[0]["usage"]
+    if (
+        usage is None
+        or usage["evidence_id"] not in labels
+        or {row["revision_id"] for row in usage["assemblies"]}
+        != set(expected["assembly_revision_ids"])
+    ):
+        raise ProbeError("assembly_impact_evidence_mismatch")
+
+
+def _new_samples(operations):
     return {
         name: {"wall_ms": [], "execution_ms": [], "failures": Counter()}
-        for name in OPERATIONS
+        for name in operations
     }
 
 
@@ -292,6 +391,17 @@ def _iterate(client, case, chat_mode, samples):
         f"/engineering-changes/{case['change_id']}",
         lambda body: _check_change(body, case),
     )
+    for scope in case.get("assembly_impact", {}):
+        measure(
+            f"assembly_impact_{scope}",
+            "/ai/query",
+            lambda body, scope=scope: _check_assembly_impact(body, case, scope),
+            {
+                "question": case["query"],
+                "assembly_scope": scope,
+                "retain_for_feedback": False,
+            },
+        )
     return explanation["id"] if explanation is not None else None
 
 
@@ -302,7 +412,19 @@ def _p95(values):
 def benchmark(client, profile, iterations, warmups):
     if iterations < len(profile["cases"]):
         raise ValueError("Use enough iterations to cover every benchmark case")
-    warmup_samples = _new_samples()
+    expected = dict.fromkeys(OPERATIONS, iterations)
+    impact_samples = sum(
+        "assembly_impact" in profile["cases"][index % len(profile["cases"])]
+        for index in range(iterations)
+    )
+    if impact_samples:
+        expected.update(
+            {
+                f"assembly_impact_{scope}": impact_samples
+                for scope in ASSEMBLY_IMPACT_SCOPES
+            }
+        )
+    warmup_samples = _new_samples(expected)
     observed_explanations = set()
     for index in range(warmups):
         explanation_id = _iterate(
@@ -313,7 +435,7 @@ def benchmark(client, profile, iterations, warmups):
         )
         if explanation_id is not None:
             observed_explanations.add(explanation_id)
-    samples = _new_samples()
+    samples = _new_samples(expected)
     reused = 0
     for index in range(iterations):
         explanation_id = _iterate(
@@ -331,7 +453,7 @@ def benchmark(client, profile, iterations, warmups):
         results[name] = {
             "samples": count,
             "errors": dict(sample["failures"]),
-            "skipped": iterations - count - sum(sample["failures"].values()),
+            "skipped": expected[name] - count - sum(sample["failures"].values()),
             "request_p95_ms": _p95(sample["wall_ms"]),
         }
         if name == "structured_search":
@@ -343,7 +465,7 @@ def benchmark(client, profile, iterations, warmups):
         if sample["failures"]
     }
     complete = not warmup_errors and all(
-        row["samples"] == iterations for row in results.values()
+        row["samples"] == expected[name] for name, row in results.items()
     )
     gate_values = {
         "structured_search_execution": ("structured_search", "execution_p95_ms", 500),
@@ -384,14 +506,21 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("profile", type=Path, nargs="?")
     parser.add_argument("--template", action="store_true")
+    parser.add_argument(
+        "--assembly-impact",
+        action="store_true",
+        help="Include assembly impact in the template",
+    )
     parser.add_argument("--url", default="http://localhost:8000")
     parser.add_argument("--iterations", type=int, default=20)
     parser.add_argument("--warmups", type=int, default=1)
     parser.add_argument("--require-targets", action="store_true")
     args = parser.parse_args(argv)
     if args.template:
-        print(json.dumps(_template(), indent=2))
+        print(json.dumps(_template(assembly_impact=args.assembly_impact), indent=2))
         return 0
+    if args.assembly_impact:
+        parser.error("--assembly-impact is used with --template")
     if args.profile is None or args.iterations < 1 or args.warmups < 0:
         parser.error("Provide a profile, positive iterations, and nonnegative warmups")
     token = os.getenv("MODELRYX_PILOT_TOKEN", "").strip()

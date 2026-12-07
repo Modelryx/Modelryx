@@ -268,6 +268,14 @@ def retain_query(
     db.flush()
     message_id = uuid.uuid4()
     assembly_impact = evidence["mode"] == "assembly_impact"
+    impact_fields = (
+        response.model_dump(
+            mode="json",
+            include={"assembly_scope", "assembly_impact_coverage", "assembly_impact_matches"},
+        )
+        if assembly_impact
+        else {}
+    )
     stored = AssistantMessageResponse(
         conversation_id=conversation.id,
         message_id=message_id,
@@ -299,6 +307,7 @@ def retain_query(
         context_snapshot_json=context,
         response_json={
             **stored.model_dump(mode="json"),
+            **impact_fields,
             "surface": "global_query",
             "query_evidence": evidence,
         },

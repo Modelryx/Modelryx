@@ -93,6 +93,7 @@ def run_tool_loop(
     seen_ids: set[str] = set()
     citations: set[str] = set()
     searched_revisions = set()
+    checked_revisions = set()
 
     def remaining() -> float:
         scope = REQUEST_SCOPE.get()
@@ -137,13 +138,9 @@ def run_tool_loop(
             elif evidence:
                 answer += " Open a matching revision to check where it is used."
         if assembly_scope is not None and searched_revisions:
-            checked = {
-                (check.arguments.item_id, check.arguments.revision_id)
-                for check in where_used_checks
-            }
-            if len(checked) < len(searched_revisions):
+            if len(checked_revisions) < len(searched_revisions):
                 warnings.append(
-                    f"Assembly usage was checked for {len(checked)} of "
+                    f"Assembly usage was checked for {len(checked_revisions)} of "
                     f"{len(searched_revisions)} retrieved revisions."
                 )
         if any(execution.status == "FAILED" for execution in executions):
@@ -239,6 +236,9 @@ def run_tool_loop(
                     searched_revisions.update(
                         (item_id, revision_id) for item_id, revision_id, _ in result.versions
                     )
+                if assembly_scope is not None and result.where_used_check is not None:
+                    args = result.where_used_check.arguments
+                    checked_revisions.add((args.item_id, args.revision_id))
                 citations.add(key)
                 citations_in_order.append(key)
                 body = {"evidence_id": key, "status": "ok", "data": result.data}
@@ -276,5 +276,14 @@ def run_tool_loop(
                     summary,
                 )
             )
+        if (
+            assembly_scope is not None
+            and searched_revisions
+            and searched_revisions == checked_revisions
+            and not any(
+                result.data.get("truncated") or result.data.get("warnings") for result in evidence
+            )
+        ):
+            return finish()
         messages.extend(adapter.tool_result_messages(turn, outputs))
     return finish(warning="Tool round limit reached; results may be incomplete.")

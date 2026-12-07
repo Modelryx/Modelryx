@@ -32,7 +32,8 @@
   background: var(--soft);
 }
 
-.ai-assistant textarea {
+.ai-assistant textarea,
+.ai-question-form input[type='text'] {
   box-sizing: border-box;
   width: 100%;
   padding: 0.8rem;
@@ -40,8 +41,11 @@
   border-radius: 9px;
   background: var(--surface);
   color: var(--text);
-  resize: vertical;
   font: inherit;
+}
+
+.ai-assistant textarea {
+  resize: vertical;
 }
 
 .ai-question-form > button {
@@ -49,19 +53,20 @@
 }
 
 .ai-suggestions,
-.ai-query-modes {
+.ai-query-modes,
+.ai-assembly-options {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
 }
 
-.ai-assembly-scope {
+.ai-assembly-options label {
   display: grid;
   gap: 0.35rem;
   justify-items: start;
 }
 
-.ai-assembly-scope select {
+.ai-assembly-options select {
   max-width: 100%;
   padding: 0.45rem 0.7rem;
   border: 1px solid var(--border);
@@ -107,4 +112,56 @@
   color: var(--muted);
   font-size: 0.9rem;
   white-space: pre-wrap;
+}
+
+.ai-impact-matches,
+.ai-impact-assemblies {
+  padding: 0;
+  list-style: none;
+}
+
+.ai-impact-matches {
+  display: grid;
+  gap: 12px;
+}
+
+.ai-impact-match {
+  min-width: 0;
+  padding: clamp(12px, 3vw, 18px);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.ai-impact-match h3 {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  margin: 0;
+  font-size: 1rem;
+}
+
+.ai-impact-match h3 span,
+.ai-impact-match p,
+.ai-impact-assemblies span {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.ai-impact-match p {
+  margin: 6px 0 0;
+}
+
+.ai-impact-assemblies {
+  margin: 10px 0 0;
+}
+
+.ai-impact-assemblies li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 9px 0;
+  border-top: 1px solid var(--border);
 }

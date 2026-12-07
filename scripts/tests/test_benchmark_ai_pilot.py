@@ -2,6 +2,7 @@ import io
 import json
 import urllib.request
 import uuid
+from copy import deepcopy
 from email.message import Message
 from urllib.response import addinfourl
 
@@ -82,6 +83,59 @@ class FixtureClient:
                 "mode": "AI" if self.provider else "DETERMINISTIC",
                 "verified_change_keys": ["clearance_mm"],
             }, 350
+        if path == "/ai/query":
+            scope = payload["assembly_scope"]
+            assert payload == {
+                "question": case["query"],
+                "assembly_scope": scope,
+                "retain_for_feedback": False,
+            }
+            expected = case["assembly_impact"][scope]
+            revision = case["current_revision_id"]
+
+            def source(revision_id, label, kind):
+                return {
+                    "revision_id": revision_id,
+                    "label": label,
+                    "metadata": {"reference_type": kind},
+                }
+
+            return {
+                "assembly_scope": scope,
+                "assembly_impact_coverage": {
+                    "status": expected["coverage"],
+                    "retrieved_revisions": 1,
+                    "checked_revisions": 1,
+                },
+                "answer": "Assembly usage checked. [T2]",
+                "warnings": ["Usage traversal was limited."]
+                if expected["coverage"] == "partial"
+                else [],
+                "conversation_id": None,
+                "message_id": None,
+                "feedback_available": False,
+                "retained_until": None,
+                "sources": [
+                    source(revision, "T1", "SEARCH_RESULT"),
+                    source(revision, "T2", "REVISION"),
+                    *[
+                        source(value, "T2", "ASSEMBLY")
+                        for value in expected["assembly_revision_ids"]
+                    ],
+                ],
+                "assembly_impact_matches": [
+                    {
+                        "revision_id": revision,
+                        "usage": {
+                            "evidence_id": "T2",
+                            "assemblies": [
+                                {"revision_id": value}
+                                for value in expected["assembly_revision_ids"]
+                            ],
+                        },
+                    }
+                ],
+            }, 670
         assert path == f"/engineering-changes/{case['change_id']}"
         return {
             "id": case["change_id"],
@@ -148,6 +202,95 @@ def test_unlinked_change_fails_without_discarding_search_measurement(profile):
         "change_evidence_mismatch": 1
     }
     assert report["targets"]["structured_search_execution"]["status"] == "pass"
+
+
+@pytest.fixture
+def impact_profile(profile):
+    profile["chat_mode"] = "provider"
+    profile["cases"][0]["assembly_impact"] = {
+        "current": {
+            "assembly_revision_ids": [str(uuid.uuid4())],
+            "coverage": "partial",
+        },
+        "released": {"assembly_revision_ids": [], "coverage": "complete"},
+    }
+    return profile
+
+
+def test_benchmark_checks_both_assembly_scopes_without_retaining_queries(
+    impact_profile,
+):
+    profile = pilot._validate_profile(impact_profile)
+    case = profile["cases"][0]
+    client = FixtureClient(case, provider=True)
+    report = pilot.benchmark(client, profile, iterations=2, warmups=1)
+    assert report["complete"] is True
+    for scope in ["current", "released"]:
+        assert report["operations"][f"assembly_impact_{scope}"] == {
+            "samples": 2,
+            "errors": {},
+            "skipped": 0,
+            "request_p95_ms": 670,
+        }
+    assert [
+        payload["assembly_scope"]
+        for path, payload, _ in client.calls
+        if path == "/ai/query"
+    ] == [
+        "current",
+        "released",
+    ] * 3
+    assert case["assembly_impact"]["current"]["assembly_revision_ids"][
+        0
+    ] not in json.dumps(report)
+
+
+@pytest.mark.parametrize(
+    "changes, expected_error",
+    [
+        ({"assembly_scope": "released"}, "assembly_scope_mismatch"),
+        ({"conversation_id": "retained"}, "assembly_impact_retained"),
+        ({"warnings": []}, "assembly_impact_coverage_mismatch"),
+        ({"answer": "Uncited assembly usage."}, "assembly_impact_evidence_mismatch"),
+        ({"sources": []}, "assembly_impact_evidence_mismatch"),
+        ({"assembly_impact_matches": []}, "assembly_impact_evidence_mismatch"),
+    ],
+)
+def test_invalid_impact_fails_qualification(impact_profile, changes, expected_error):
+    class BadImpact(FixtureClient):
+        def request(self, path, payload, *, status):
+            response, elapsed = super().request(path, payload, status=status)
+            if path == "/ai/query" and payload["assembly_scope"] == "current":
+                response.update(changes)
+            return response, elapsed
+
+    client = BadImpact(impact_profile["cases"][0], provider=True)
+    report = pilot.benchmark(client, impact_profile, iterations=1, warmups=0)
+    assert report["complete"] is False
+    assert report["operations"]["assembly_impact_current"]["errors"] == {
+        expected_error: 1
+    }
+    assert report["operations"]["assembly_impact_released"]["samples"] == 1
+
+
+def test_impact_counts_only_for_profile_cases_that_include_it(impact_profile):
+    case = impact_profile["cases"][0]
+    plain_case = deepcopy(case)
+    plain_case.pop("assembly_impact")
+    impact_profile["cases"].insert(0, plain_case)
+    report = pilot.benchmark(
+        FixtureClient(case, provider=True), impact_profile, iterations=3, warmups=2
+    )
+    assert report["complete"] is True
+    assert report["operations"]["assembly_impact_current"]["samples"] == 1
+    assert report["operations"]["assisted_search"]["samples"] == 3
+
+
+def test_impact_template_is_opt_in_and_includes_both_scopes(capsys):
+    assert pilot.main(["--template", "--assembly-impact"]) == 0
+    template = json.loads(capsys.readouterr().out)
+    assert template["chat_mode"] == "provider"
+    assert set(template["cases"][0]["assembly_impact"]) == {"current", "released"}
 
 
 def test_nearest_rank_p95_uses_the_ceiling_of_fractional_rank():

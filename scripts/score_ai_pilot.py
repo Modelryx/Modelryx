@@ -7,7 +7,9 @@ from datetime import date
 from pathlib import Path
 from statistics import median
 
-TASKS = ("find_part", "explain_revision", "review_change")
+VERSION_1_TASKS = ("find_part", "explain_revision", "review_change")
+TASKS = {1: VERSION_1_TASKS, 2: (*VERSION_1_TASKS, "check_assembly_impact")}
+LATEST_VERSION = max(TASKS)
 WORKFLOWS = ("standard", "ask_modelryx")
 STUDY_FIELDS = {"commit", "dataset", "date", "configuration"}
 REVIEW_FIELDS = {"claims_reviewed", "claims_supported", "unauthorized_disclosures"}
@@ -25,9 +27,9 @@ def _unique_json_object(pairs):
     return value
 
 
-def _template():
+def _template(version=LATEST_VERSION):
     return {
-        "version": 1,
+        "version": version,
         "study": {"commit": "", "dataset": "", "date": "", "configuration": ""},
         "participants": [{"id": "P01", "role": "engineer"}],
         "trials": [
@@ -39,7 +41,7 @@ def _template():
                 "elapsed_seconds": None,
                 **({"review": None} if workflow == "ask_modelryx" else {}),
             }
-            for task in TASKS
+            for task in TASKS[version]
             for workflow in WORKFLOWS
         ],
     }
@@ -49,8 +51,9 @@ def _read_study(study):
     _require_fields(
         study, {"version", "study", "participants", "trials"}, "Study input"
     )
-    if type(study["version"]) is not int or study["version"] != 1:
-        raise ValueError("Study input version must be 1")
+    if type(study["version"]) is not int or study["version"] not in TASKS:
+        raise ValueError("Study input version must be 1 or 2")
+    tasks = TASKS[study["version"]]
     metadata = study["study"]
     _require_fields(metadata, STUDY_FIELDS, "Study metadata")
     if any(
@@ -97,7 +100,7 @@ def _read_study(study):
         if (
             not isinstance(participant, str)
             or participant not in ids
-            or task not in TASKS
+            or task not in tasks
         ):
             raise ValueError(f"{label} must name a listed participant and pilot task")
         key = (participant, task)
@@ -129,7 +132,7 @@ def _read_study(study):
             if completed is None:
                 raise ValueError(f"{label} needs a completion outcome before review")
         parsed[workflow][key] = trial
-    return metadata, len(ids), parsed
+    return metadata, len(ids), tasks, parsed
 
 
 def _rate(numerator, denominator):
@@ -193,10 +196,10 @@ def _target(value, minimum, complete):
 
 
 def score(study):
-    metadata, participants, trials = _read_study(study)
+    metadata, participants, tasks, trials = _read_study(study)
     standard, assisted = (trials[workflow] for workflow in WORKFLOWS)
     summary = _summarize(standard, assisted)
-    expected = participants * len(TASKS)
+    expected = participants * len(tasks)
     workflows = summary["workflows"]
     complete = all(row["recorded"] == expected for row in workflows.values())
     reviews = summary["evidence_review"]
@@ -218,7 +221,7 @@ def score(study):
         ),
     }
     return {
-        "version": 1,
+        "version": study["version"],
         "study": metadata,
         "participant_count": participants,
         "expected_trials_per_workflow": expected,
@@ -228,7 +231,7 @@ def score(study):
                 {key: row for key, row in standard.items() if key[1] == task},
                 {key: row for key, row in assisted.items() if key[1] == task},
             )
-            for task in TASKS
+            for task in tasks
         },
         "targets": targets,
         "pilot_targets_met": all(status == "pass" for status in targets.values()),

@@ -1,10 +1,10 @@
 import re
 import uuid
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field, StrictBool
+from pydantic import BaseModel, Field, StrictBool, model_validator
 from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
@@ -12,6 +12,12 @@ from modelryx.api.admin import require_admin
 from modelryx.api.assemblies import WhereUsedScope
 from modelryx.api.items import readable_item_revision
 from modelryx.api.parts import require_engineer
+from modelryx.assistant.assembly_impact import (
+    AssemblyImpactMatch,
+    describe_assembly_impact,
+    group_assembly_impact,
+    lookup_assembly_impact_by_part_number,
+)
 from modelryx.assistant.feature_search import (
     AssemblyFeatureSearch,
     requested_features,
@@ -23,7 +29,7 @@ from modelryx.assistant.query_feedback import (
     capture_indexed,
     retain_query,
 )
-from modelryx.assistant.tool_loop import run_tool_loop
+from modelryx.assistant.tool_loop import ToolRun, run_tool_loop
 from modelryx.assistant.tools import EngineeringToolRegistry
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import ProviderAvailability, Settings, get_settings
@@ -50,12 +56,25 @@ class AiBackfillResponse(BaseModel):
 
 
 class AiQueryRequest(BaseModel):
-    question: str = Field(min_length=2, max_length=4000)
+    question: str = Field(min_length=1, max_length=4000)
     item_id: uuid.UUID | None = None
     revision_id: uuid.UUID | None = None
     limit: int | None = Field(default=None, ge=1, le=20)
     retain_for_feedback: StrictBool = False
     assembly_scope: WhereUsedScope | None = None
+    assembly_lookup: Literal["description", "part_number"] = "description"
+
+    @model_validator(mode="after")
+    def validate_lookup(self) -> "AiQueryRequest":
+        if self.assembly_lookup == "part_number":
+            if self.assembly_scope is None:
+                raise ValueError("Choose an assembly scope for an exact part-number lookup")
+            self.question = self.question.strip()
+            if not 1 <= len(self.question) <= 100:
+                raise ValueError("Enter a part number between 1 and 100 characters")
+        elif len(self.question) < 2:
+            raise ValueError("Enter at least two characters for a question")
+        return self
 
 
 class AiSource(BaseModel):
@@ -72,6 +91,12 @@ class AiSource(BaseModel):
     metadata: dict
 
 
+class AiAssemblyImpactCoverage(BaseModel):
+    retrieved_revisions: int = Field(ge=0)
+    checked_revisions: int = Field(ge=0)
+    status: Literal["complete", "partial", "unverified"]
+
+
 class AiQueryResponse(BaseModel):
     answer: str
     sources: list[AiSource]
@@ -81,6 +106,8 @@ class AiQueryResponse(BaseModel):
     feedback_available: bool = False
     retained_until: datetime | None = None
     assembly_scope: WhereUsedScope | None = None
+    assembly_impact_coverage: AiAssemblyImpactCoverage | None = None
+    assembly_impact_matches: list[AssemblyImpactMatch] | None = None
 
 
 class AiStatusResponse(BaseModel):
@@ -245,26 +272,58 @@ def authorize_query_sources(db, principal, sources):
             raise HTTPException(404, "Query evidence is unavailable") from None
 
 
+def _assembly_impact_coverage(run: ToolRun) -> AiAssemblyImpactCoverage:
+    searches = [result for _, result in run.evidence if result.where_used_check is None]
+    retrieved = {
+        (item_id, revision_id) for result in searches for item_id, revision_id, _ in result.versions
+    }
+    checked = {
+        (check.arguments.item_id, check.arguments.revision_id) for check in run.where_used_checks
+    }
+    status = "unverified"
+    if searches:
+        limited = any(
+            result.data.get("truncated") or result.data.get("warnings")
+            for _, result in run.evidence
+        )
+        status = "partial" if checked != retrieved or limited else "complete"
+    return AiAssemblyImpactCoverage(
+        retrieved_revisions=len(retrieved), checked_revisions=len(checked), status=status
+    )
+
+
 def _query_assembly_impact(
-    payload: AiQueryRequest, request: Request, db: Session, principal: Principal, settings: Settings
+    payload: AiQueryRequest,
+    request: Request,
+    db: Session,
+    principal: Principal,
+    settings: Settings,
+    scope: WhereUsedScope,
 ) -> AiQueryResponse:
     if payload.item_id is not None or payload.revision_id is not None or payload.limit is not None:
         raise HTTPException(422, "Assembly impact searches use the question and assembly scope.")
     if not payload.question.strip():
         raise HTTPException(422, "Enter the part number or describe the parts to search for.")
-    gateway = AiGateway(settings)
-    if not _assembly_impact_available(settings, gateway):
-        raise HTTPException(
-            409, "Assembly impact search is unavailable. Open a revision to check where it is used."
+    registry = EngineeringToolRegistry(db, principal)
+    if payload.assembly_lookup == "part_number":
+        run = lookup_assembly_impact_by_part_number(
+            registry, payload.question, scope, settings.ai_tool_timeout_seconds
         )
-    run = run_tool_loop(
-        gateway.chat_adapter,
-        EngineeringToolRegistry(db, principal),
-        settings,
-        payload.question,
-        {},
-        assembly_scope=payload.assembly_scope,
-    )
+    else:
+        gateway = AiGateway(settings)
+        if not _assembly_impact_available(settings, gateway):
+            raise HTTPException(
+                409,
+                "Assembly impact search is unavailable. Enter an exact part number to check usage.",
+            )
+        run = run_tool_loop(
+            gateway.chat_adapter,
+            registry,
+            settings,
+            payload.question,
+            {},
+            assembly_scope=scope,
+        )
     sources = []
     for label, result in run.evidence:
         assembly_rows = {row["revision_id"]: row for row in result.data.get("assemblies", [])}
@@ -295,11 +354,15 @@ def _query_assembly_impact(
                     metadata={"reference_type": ref.type},
                 )
             )
+    coverage = _assembly_impact_coverage(run)
+    matches = group_assembly_impact(run)
     response = AiQueryResponse(
-        answer=run.answer,
+        answer=describe_assembly_impact(matches, scope, unverified=coverage.status == "unverified"),
         sources=sources,
         warnings=run.warnings,
-        assembly_scope=payload.assembly_scope,
+        assembly_scope=scope,
+        assembly_impact_coverage=coverage,
+        assembly_impact_matches=matches,
     )
     if not payload.retain_for_feedback:
         return response
@@ -327,7 +390,9 @@ def query_modelryx(
     settings: Config,
 ) -> AiQueryResponse:
     if payload.assembly_scope is not None:
-        return _query_assembly_impact(payload, request, db, principal, settings)
+        return _query_assembly_impact(
+            payload, request, db, principal, settings, payload.assembly_scope
+        )
     features = requested_features(payload.question)
     if features and payload.item_id is None and payload.revision_id is None:
         validate_feature_question(payload.question, discovery=True)

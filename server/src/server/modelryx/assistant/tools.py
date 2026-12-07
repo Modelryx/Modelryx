@@ -349,6 +349,9 @@ class EngineeringToolRegistry:
                     "dimensions_mm": row.dimensions_mm,
                 }
             )
+        warnings = list(response.warnings)
+        if response.coverage.excluded_unknown:
+            warnings.append("Search omitted revisions with unknown values for a requested filter.")
         return EvidenceResult(
             data={
                 "applied_request": response.interpretation.model_dump(mode="json"),
@@ -356,7 +359,7 @@ class EngineeringToolRegistry:
                 "total": response.total,
                 "returned": len(rows),
                 "truncated": response.total > len(rows) or arguments.request.offset > 0,
-                "warnings": response.warnings,
+                "warnings": warnings,
                 "coverage": response.coverage.model_dump(mode="json"),
             },
             summary=f"Search found {response.total} matching revision(s); returned {len(rows)}. "
