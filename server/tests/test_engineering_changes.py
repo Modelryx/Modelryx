@@ -306,6 +306,7 @@ def test_change_requires_tasks_and_all_approvals_and_releases_atomically():
     assert submitted.status_code == 200, submitted.text
     assert all(row["after_snapshot_id"] for row in submitted.json()["revisions"])
     assert "independent approval" in submitted.json()["release_blocker"]
+    assert submitted.json()["release_blocker_source"] == {"section": "package", "revision_id": None}
     availability = client.get(revision_url(records[0]) + "/action-availability", headers=AUTH)
     assert availability.json()["release_blocker"]["change_id"] == change["id"]
     assert client.post(revision_url(records[0]) + "/release", headers=AUTH).status_code == 409
@@ -315,18 +316,24 @@ def test_change_requires_tasks_and_all_approvals_and_releases_atomically():
     assert package.status_code == 200, package.text
     assert package.json()["package_review"]["status"] == "APPROVED"
     assert "implementation tasks" in package.json()["release_blocker"]
+    assert package.json()["release_blocker_source"] == {"section": "tasks", "revision_id": None}
     assert client.post(url + "/release", headers=AUTH).status_code == 409
     task = change["tasks"][0]
     completed = client.post(url + f"/tasks/{task['id']}/complete", headers=AUTH)
     assert completed.status_code == 200, completed.text
     assert "requires approval" in completed.json()["release_blocker"]
+    blocker_source = completed.json()["release_blocker_source"]
+    assert blocker_source["section"] == "revisions"
+    assert blocker_source["revision_id"] in {row["revision_id"] for row in records}
     review(records[0])
     denied = client.post(url + "/release", headers=AUTH)
     assert denied.status_code == 409, denied.text
     for row in records:
         assert client.get(revision_url(row), headers=AUTH).json()["lifecycle_state"] == "WORKING"
     review(records[1])
-    assert client.get(url, headers=AUTH).json()["release_blocker"] is None
+    ready = client.get(url, headers=AUTH).json()
+    assert ready["release_blocker"] is None
+    assert ready["release_blocker_source"] is None
     released = client.post(url + "/release", headers=AUTH)
     assert released.status_code == 200, released.text
     assert released.json()["status"] == "RELEASED"
@@ -357,6 +364,7 @@ def test_submitted_change_defaults_to_the_release_and_requires_the_same_evidence
         )
         db.commit()
     assert client.post(revision_url(parent) + "/release", headers=AUTH).status_code == 200
+    parent_baseline = client.get(revision_url(parent) + "/release-baseline", headers=AUTH).json()
     created = client.post(
         "/api/v1/engineering-changes",
         headers=AUTH,
@@ -380,6 +388,7 @@ def test_submitted_change_defaults_to_the_release_and_requires_the_same_evidence
     assert saved["before_revision_id"] == before["revision_id"]
     assert saved["production_baseline"]["snapshot_id"] == saved["before_snapshot_id"]
     assert saved["released_parents"][0]["revision_id"] == parent["revision_id"]
+    assert saved["released_parents"][0]["snapshot_id"] == parent_baseline["snapshot_id"]
     assert decide_package(url, submitted.json()).status_code == 200
     comparison_url = f"/api/v1/revision-comparisons/{saved['comparison_id']}"
     comparison = client.get(comparison_url, headers=AUTH)

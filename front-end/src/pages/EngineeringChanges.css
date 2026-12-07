@@ -96,3 +96,65 @@
 .change-order-records li > span {
   text-transform: capitalize;
 }
+
+.change-review-panel {
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--soft);
+}
+
+.change-review-panel .change-order-heading {
+  margin: 0;
+}
+
+.change-review-panel :is(h2, h3, p) {
+  margin: 0;
+}
+
+.change-review-panel h2 + p {
+  margin-top: 0.35rem;
+  color: var(--muted);
+}
+
+.change-review-answer {
+  display: grid;
+  gap: 0.8rem;
+  margin-top: 1rem;
+}
+
+.change-review-answer section {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+  padding: 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.change-review-answer ul {
+  margin: 0;
+}
+
+.change-review-assemblies {
+  padding-left: 1.25rem;
+}
+
+.change-review-assemblies li {
+  display: list-item;
+  padding: 0.25rem 0;
+  border: 0;
+}
+
+.change-comparison-preview {
+  display: grid;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.change-order-page [id^='change-'] {
+  scroll-margin-top: 5rem;
+}

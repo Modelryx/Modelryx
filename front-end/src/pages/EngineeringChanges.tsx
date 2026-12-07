@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Button } from '../components/Button';
 import { ResourceState, useResource } from '../components/ResourceState';
 import { randomUUID } from '../uuid';
 import { api, type Item } from '../workflow-api';
@@ -8,6 +9,9 @@ import './EngineeringChanges.css';
 const endpoint = '/engineering-changes';
 const SavedComparison = lazy(() =>
   import('./Comparison').then((module) => ({ default: module.SavedRevisionComparison }))
+);
+const ComparisonPreview = lazy(() =>
+  import('./Comparison').then((module) => ({ default: module.SavedComparisonPreview }))
 );
 type Assignee = { id: string; display_name: string };
 type Revision = { id: string; revision_code: string; lifecycle_state: string };
@@ -45,6 +49,7 @@ type Target = {
     revision_id: string;
     revision_code: string;
     total_quantity: number;
+    snapshot_id?: string | null;
   }[];
   impact_warnings: string[];
   impact: string;
@@ -77,6 +82,10 @@ type Change = ChangeSummary & {
   can_manage: boolean;
   can_release: boolean;
   release_blocker: string | null;
+  release_blocker_source?: {
+    section: 'package' | 'tasks' | 'revisions';
+    revision_id: string | null;
+  } | null;
   can_review_package: boolean;
   package_review: {
     submission_id: string;
@@ -89,9 +98,31 @@ type Change = ChangeSummary & {
 const displayStatus = (value: string) => value.toLowerCase().replaceAll('_', ' ');
 const changePath = (id: string) => endpoint + '/' + encodeURIComponent(id);
 
-function revisionPath(itemId: string, revisionId: string, snapshotId: string | null = null) {
+function revisionPath(
+  itemId: string,
+  revisionId: string,
+  snapshotId?: string | null,
+  section?: string
+) {
   const path = `/items/${encodeURIComponent(itemId)}/revisions/${encodeURIComponent(revisionId)}`;
-  return snapshotId ? `${path}?version=${encodeURIComponent(snapshotId)}` : path;
+  const params = new URLSearchParams();
+  if (snapshotId) params.set('version', snapshotId);
+  if (section) params.set('section', section);
+  return params.size ? `${path}?${params}` : path;
+}
+
+const changeRevisionAnchor = (revisionId: string) => `change-revision-${revisionId}`;
+
+function ReleasedAssemblyLink({ parent }: { parent: Target['released_parents'][number] }) {
+  return (
+    <>
+      <Link to={revisionPath(parent.item_id, parent.revision_id, parent.snapshot_id, 'structure')}>
+        {parent.item_number} · Revision {parent.revision_code}
+      </Link>{' '}
+      · Quantity {parent.total_quantity}
+      {!parent.snapshot_id && ' · Snapshot unavailable'}
+    </>
+  );
 }
 
 function AffectedItem({
@@ -541,6 +572,200 @@ function ChangeForm({
   );
 }
 
+function ChangeReview({
+  change,
+  busy,
+  refresh,
+}: {
+  change: Change;
+  busy: boolean;
+  refresh: () => Promise<string | null>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const review = async () => {
+    setLoading(true);
+    setOpen(false);
+    setError('');
+    try {
+      const failure = await refresh();
+      if (failure) setError(failure);
+      else setOpen(true);
+    } finally {
+      setLoading(false);
+    }
+  };
+  const assemblies = new Set(
+    change.revisions.flatMap((revision) =>
+      revision.released_parents.map((parent) => parent.revision_id)
+    )
+  );
+  const outstanding = change.tasks.filter((task) => !task.completed_at).length;
+  const blocker = change.release_blocker_source;
+  const blockerTarget = blocker?.revision_id
+    ? changeRevisionAnchor(blocker.revision_id)
+    : `change-${blocker?.section ?? 'package'}`;
+
+  return (
+    <section className="change-review-panel" aria-labelledby="change-review-title">
+      <div className="change-order-heading">
+        <div>
+          <h2 id="change-review-title">Ask Modelryx</h2>
+          <p>Review revision changes, released assembly impact, and release status.</p>
+        </div>
+        <div className="change-order-actions">
+          <Button
+            disabled={busy || loading}
+            aria-expanded={open}
+            aria-controls="change-review-answer"
+            onClick={() => void review()}
+          >
+            {open ? 'Refresh review' : 'Review this change'}
+          </Button>
+          {open && (
+            <Button variant="secondary" onClick={() => setOpen(false)}>
+              Hide review
+            </Button>
+          )}
+        </div>
+      </div>
+      {loading && <p role="status">Checking the change package…</p>}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      <div id="change-review-answer" hidden={!open}>
+        {open && (
+          <div className="change-review-answer">
+            <section aria-label="Release readiness">
+              <h3>Release readiness</h3>
+              {change.status === 'DRAFT' ? (
+                <p>
+                  Submit the draft to start package review and capture released assembly impact.
+                </p>
+              ) : change.status !== 'IN_REVIEW' ? (
+                <p>Change status · {displayStatus(change.status)}</p>
+              ) : !change.can_release ? (
+                <p>
+                  Release readiness is available to users with permission to release this change.
+                </p>
+              ) : change.release_blocker ? (
+                <p>
+                  <strong>First blocker</strong> · {change.release_blocker}{' '}
+                  {blocker && <a href={`#${blockerTarget}`}>Open blocker source</a>}
+                </p>
+              ) : (
+                <p>No release blocker reported.</p>
+              )}
+              {change.package_review && (
+                <p>
+                  <a href="#change-package">Package review</a> ·{' '}
+                  {displayStatus(change.package_review.status)}
+                </p>
+              )}
+              <p>
+                <a href="#change-tasks">Implementation tasks</a> · {outstanding} remaining
+              </p>
+            </section>
+            <section aria-label="Revision changes and impact">
+              <h3>Revision changes and impact</h3>
+              {change.package_review && (
+                <p>
+                  {assemblies.size} readable released{' '}
+                  {assemblies.size === 1 ? 'assembly' : 'assemblies'} in the submitted impact
+                  record.
+                </p>
+              )}
+              {change.revisions.length === 0 && <p>No affected revisions recorded.</p>}
+              <ul className="change-order-records">
+                {change.revisions.map((row) => (
+                  <li key={row.item_id}>
+                    <strong>
+                      {row.item_number} · {row.item_name}
+                    </strong>
+                    <div className="change-order-actions">
+                      {row.before_revision_id && (
+                        <Link
+                          to={revisionPath(
+                            row.item_id,
+                            row.before_revision_id,
+                            row.before_snapshot_id
+                          )}
+                        >
+                          Before · {row.before_revision_code}
+                        </Link>
+                      )}
+                      <Link
+                        to={revisionPath(row.item_id, row.after_revision_id, row.after_snapshot_id)}
+                      >
+                        Result · {row.after_revision_code}
+                      </Link>
+                      {row.comparison_id && (
+                        <>
+                          <Button
+                            variant="secondary"
+                            aria-expanded={previewId === row.comparison_id}
+                            onClick={() =>
+                              setPreviewId((active) =>
+                                active === row.comparison_id ? null : row.comparison_id
+                              )
+                            }
+                          >
+                            Preview differences
+                          </Button>
+                          <Link
+                            to={`/items/${encodeURIComponent(row.item_id)}/compare?${new URLSearchParams({ comparison: row.comparison_id })}`}
+                          >
+                            Open saved comparison
+                          </Link>
+                        </>
+                      )}
+                    </div>
+                    {row.comparison_id && previewId === row.comparison_id && (
+                      <Suspense fallback={<p role="status">Loading comparison…</p>}>
+                        <ComparisonPreview key={row.comparison_id} id={row.comparison_id} />
+                      </Suspense>
+                    )}
+                    <p>{row.impact}</p>
+                    {row.snapshot_changed && <p>Content changed since submission.</p>}
+                    {row.baseline_override_reason && (
+                      <p>
+                        The comparison uses an alternate baseline. Impact uses the production
+                        baseline.
+                      </p>
+                    )}
+                    {change.package_review && !row.production_baseline && (
+                      <p>No production baseline was recorded for this item.</p>
+                    )}
+                    {row.released_parents.length > 0 && (
+                      <ul className="change-review-assemblies">
+                        {row.released_parents.slice(0, 3).map((parent) => (
+                          <li key={parent.revision_id}>
+                            <ReleasedAssemblyLink parent={parent} />
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {row.impact_warnings.map((warning) => (
+                      <p key={warning}>{warning}</p>
+                    ))}
+                    <a href={`#${changeRevisionAnchor(row.after_revision_id)}`}>
+                      Open {row.item_number} evidence
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function ChangeDetails({ id }: { id: string }) {
   const resource = useResource<Change>(changePath(id));
   const [saved, setSaved] = useState<Change>();
@@ -578,11 +803,16 @@ function ChangeDetails({ id }: { id: string }) {
           : api<Change>(changePath(change.id)))
       );
       if (action === 'package-review') setReviewNote('');
+      return null;
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to update the change');
+      return reason instanceof Error ? reason.message : 'Unable to update the change';
     } finally {
       setBusy(false);
     }
+  };
+  const handleAction = async (action?: string, body?: unknown) => {
+    const failure = await run(action, body);
+    if (failure) setError(failure);
   };
 
   return (
@@ -620,12 +850,13 @@ function ChangeDetails({ id }: { id: string }) {
           )}
         </dl>
       )}
-      <section className="item-revision-panel">
+      <ChangeReview change={change} busy={busy} refresh={run} />
+      <section className="item-revision-panel" id="change-revisions" tabIndex={-1}>
         <h2>Affected revisions</h2>
         {change.revisions.length === 0 && <p>Add an affected item in the draft.</p>}
         <ul className="change-order-records">
           {change.revisions.map((row) => (
-            <li key={row.item_id}>
+            <li key={row.item_id} id={changeRevisionAnchor(row.after_revision_id)} tabIndex={-1}>
               <strong>
                 {row.item_number} · {row.item_name}
               </strong>
@@ -681,7 +912,7 @@ function ChangeDetails({ id }: { id: string }) {
                     </Link>
                   )
                 )}
-                <Link to={`${revisionPath(row.item_id, row.after_revision_id)}?section=approval`}>
+                <Link to={revisionPath(row.item_id, row.after_revision_id, null, 'approval')}>
                   Revision review
                 </Link>
                 <span>
@@ -696,14 +927,13 @@ function ChangeDetails({ id }: { id: string }) {
               {packageReview && row.production_baseline && (
                 <details>
                   <summary>Released assemblies affected ({row.released_parents.length})</summary>
-                  {row.released_parents.length === 0 && <p>No released assemblies found.</p>}
+                  {row.released_parents.length === 0 && (
+                    <p>No readable released assemblies recorded.</p>
+                  )}
                   <ul>
                     {row.released_parents.map((parent) => (
                       <li key={parent.revision_id}>
-                        <Link to={revisionPath(parent.item_id, parent.revision_id)}>
-                          {parent.item_number} · Revision {parent.revision_code}
-                        </Link>{' '}
-                        · Quantity {parent.total_quantity}
+                        <ReleasedAssemblyLink parent={parent} />
                       </li>
                     ))}
                   </ul>
@@ -722,7 +952,7 @@ function ChangeDetails({ id }: { id: string }) {
         </ul>
       </section>
       {(packageReview || change.status === 'IN_REVIEW') && (
-        <section className="item-revision-panel">
+        <section className="item-revision-panel" id="change-package" tabIndex={-1}>
           <h2>Change package review</h2>
           {packageReview ? (
             <>
@@ -748,7 +978,7 @@ function ChangeDetails({ id }: { id: string }) {
                         key={decision}
                         disabled={busy || !reviewNote.trim()}
                         onClick={() =>
-                          void run('package-review', {
+                          void handleAction('package-review', {
                             submission_id: packageReview.submission_id,
                             decision,
                             note: reviewNote,
@@ -767,7 +997,7 @@ function ChangeDetails({ id }: { id: string }) {
           )}
         </section>
       )}
-      <section className="item-revision-panel">
+      <section className="item-revision-panel" id="change-tasks" tabIndex={-1}>
         <h2>Implementation tasks</h2>
         {change.tasks.length === 0 && <p>No implementation tasks.</p>}
         <ul className="change-order-records">
@@ -786,7 +1016,7 @@ function ChangeDetails({ id }: { id: string }) {
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => void run(`tasks/${task.id}/complete`)}
+                    onClick={() => void handleAction(`tasks/${task.id}/complete`)}
                   >
                     Mark complete
                   </button>
@@ -804,7 +1034,7 @@ function ChangeDetails({ id }: { id: string }) {
       {change.status === 'IN_REVIEW' && change.release_blocker && (
         <div className="change-order-actions">
           <span role="status">Release blocked · {change.release_blocker}</span>
-          <button type="button" disabled={busy} onClick={() => void run()}>
+          <button type="button" disabled={busy} onClick={() => void handleAction()}>
             Refresh release status
           </button>
         </div>
@@ -819,7 +1049,7 @@ function ChangeDetails({ id }: { id: string }) {
               type="button"
               className="primary-button"
               disabled={busy || !change.revisions.length}
-              onClick={() => void run('submit')}
+              onClick={() => void handleAction('submit')}
             >
               Submit for review
             </button>
@@ -828,7 +1058,11 @@ function ChangeDetails({ id }: { id: string }) {
         {change.status === 'IN_REVIEW' && (
           <>
             {change.can_manage && (
-              <button type="button" disabled={busy} onClick={() => void run('return-to-draft')}>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleAction('return-to-draft')}
+              >
                 Return to draft
               </button>
             )}
@@ -839,7 +1073,7 @@ function ChangeDetails({ id }: { id: string }) {
                 disabled={
                   busy || Boolean(change.release_blocker) || packageReview?.status !== 'APPROVED'
                 }
-                onClick={() => void run('release')}
+                onClick={() => void handleAction('release')}
               >
                 Release change
               </button>
@@ -847,7 +1081,7 @@ function ChangeDetails({ id }: { id: string }) {
           </>
         )}
         {change.can_manage && ['DRAFT', 'IN_REVIEW'].includes(change.status) && (
-          <button type="button" disabled={busy} onClick={() => void run('cancel')}>
+          <button type="button" disabled={busy} onClick={() => void handleAction('cancel')}>
             Cancel change
           </button>
         )}
@@ -857,7 +1091,7 @@ function ChangeDetails({ id }: { id: string }) {
           className="change-order-form"
           onSubmit={(event) => {
             event.preventDefault();
-            void run('close', { note });
+            void handleAction('close', { note });
           }}
         >
           <label>

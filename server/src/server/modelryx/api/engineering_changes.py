@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import UTC, date, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -82,6 +82,12 @@ class PackageDecision(Payload):
     submission_id: uuid.UUID
     decision: Literal["APPROVED", "REJECTED"]
     note: Notes
+
+
+class ReleaseBlocker(NamedTuple):
+    message: str
+    section: Literal["package", "tasks", "revisions"]
+    revision_id: uuid.UUID | None = None
 
 
 def _load(db: Session, change_id: uuid.UUID, *, lock: bool = False) -> EngineeringChange:
@@ -213,15 +219,15 @@ def _production_baseline(db: Session, item_id: uuid.UUID) -> dict | None:
 
 def _package_release_blocker(
     change: EngineeringChange, submission: EngineeringChangeSubmission | None,
-) -> str | None:
+) -> ReleaseBlocker | None:
     if change.status != "IN_REVIEW":
-        return "Submit the change before release"
+        return ReleaseBlocker("Submit the change before release", "package")
     if submission is None:
-        return "Return the change to draft and submit a package"
+        return ReleaseBlocker("Return the change to draft and submit a package", "package")
     if submission.decision != "APPROVED":
-        return "The change package needs independent approval"
+        return ReleaseBlocker("The change package needs independent approval", "package")
     if any(not task["completed_at"] for task in change.tasks_json):
-        return "Complete all implementation tasks before release"
+        return ReleaseBlocker("Complete all implementation tasks before release", "tasks")
     return None
 
 
@@ -251,7 +257,7 @@ def _detail(db: Session, change: EngineeringChange, principal: Principal, actor:
     if can_release and change.status == "IN_REVIEW":
         release_blocker = _package_release_blocker(change, submission)
         if not targets:
-            release_blocker = "The change has no resulting revisions"
+            release_blocker = ReleaseBlocker("The change has no resulting revisions", "revisions")
     for target, before, after in targets:
         item = db.get(Item, target.item_id)
         if can_release and change.status == "IN_REVIEW" and release_blocker is None:
@@ -263,8 +269,10 @@ def _detail(db: Session, change: EngineeringChange, principal: Principal, actor:
                     change_id=change.id,
                 )
             except HTTPException as exc:
-                release_blocker = (
-                    f"{item.part_number} · Revision {after.revision_code}: {exc.detail}"
+                release_blocker = ReleaseBlocker(
+                    f"{item.part_number} · Revision {after.revision_code}: {exc.detail}",
+                    "revisions",
+                    after.id,
                 )
         snapshot = (
             db.get(RevisionContentSnapshot, target.after_snapshot_id)
@@ -330,7 +338,12 @@ def _detail(db: Session, change: EngineeringChange, principal: Principal, actor:
         ],
         "can_manage": _can_manage(change, principal, actor),
         "can_release": can_release,
-        "release_blocker": release_blocker,
+        "release_blocker": release_blocker.message if release_blocker else None,
+        "release_blocker_source": (
+            {"section": release_blocker.section, "revision_id": release_blocker.revision_id}
+            if release_blocker
+            else None
+        ),
     }
 
 
@@ -535,12 +548,26 @@ def submit_change(change_id: uuid.UUID, request: Request, db: Db, principal: Act
                     detail=f"Explain why {item.part_number} uses a different comparison baseline",
                 )
             impact = where_used(production_id, db, principal, scope="released")
+            parent_ids = [row.parent_revision.id for row in impact.items]
+            parent_snapshots = (
+                {
+                    revision_id: str(snapshot_id)
+                    for revision_id, snapshot_id in db.execute(
+                        select(RevisionRelease.revision_id, RevisionRelease.snapshot_id).where(
+                            RevisionRelease.revision_id.in_(parent_ids)
+                        )
+                    )
+                }
+                if parent_ids
+                else {}
+            )
             released_parents = [
                 {
                     "item_id": str(row.parent_part.id),
                     "item_number": row.parent_part.part_number,
                     "revision_id": str(row.parent_revision.id),
                     "revision_code": row.parent_revision.revision_code,
+                    "snapshot_id": parent_snapshots.get(row.parent_revision.id),
                     "total_quantity": row.total_quantity,
                 }
                 for row in impact.items
@@ -713,7 +740,7 @@ def release_change(change_id: uuid.UUID, request: Request, db: Db, principal: Ac
     submission = _submission(db, change)
     blocker = _package_release_blocker(change, submission)
     if blocker:
-        raise HTTPException(status_code=409, detail=blocker)
+        raise HTTPException(status_code=409, detail=blocker.message)
     targets = _read_targets(db, change.id, principal)
     if not targets:
         raise HTTPException(status_code=409, detail="The change has no resulting revisions")

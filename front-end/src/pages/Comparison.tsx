@@ -182,6 +182,35 @@ export function SavedRevisionComparison({ id, itemId }: { id: string; itemId?: s
   );
 }
 
+export function SavedComparisonPreview({ id }: { id: string }) {
+  const resource = useResource<RevisionComparison>(
+    `/revision-comparisons/${encodeURIComponent(id)}`
+  );
+  if (!resource.data || resource.loading || resource.error) {
+    return <ResourceState state={resource} />;
+  }
+  const changes = resource.data.domains
+    .filter((domain) => ['COMPLETED', 'UNCHANGED'].includes(domain.status))
+    .flatMap(visibleChanges);
+  const visible = changes.slice(0, 5);
+  const unavailable = resource.data.domains
+    .filter((domain) => !['COMPLETED', 'UNCHANGED'].includes(domain.status))
+    .map(({ domain }) => domainLabels[domain] ?? domain);
+  return (
+    <div className="change-comparison-preview">
+      <p>
+        {changes.length
+          ? `Showing ${visible.length} of ${changes.length} user-visible changes.`
+          : 'No user-visible changes in the available comparison categories.'}
+      </p>
+      {unavailable.length > 0 && (
+        <p>Unavailable comparison categories · {unavailable.join(', ')}</p>
+      )}
+      {visible.length > 0 && <DifferenceTable changes={visible} />}
+    </div>
+  );
+}
+
 function SourceItemPicker({ onSelect }: { onSelect: (itemId: string) => void }) {
   const [query, setQuery] = useState('');
   const [matches, setMatches] = useState<Item[]>();
