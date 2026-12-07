@@ -365,9 +365,18 @@ export type EngineeringSearchRequest = {
         | 'thread';
       presence: 'present' | 'absent';
     }>;
+    feature_count_filters?: { feature: string; count: NumericPredicate }[];
     geometry?: Record<string, NumericPredicate | null> | null;
     mass_kg?: NumericPredicate | null;
+    density_kg_m3?: NumericPredicate | null;
+    hole_diameter_mm?: NumericPredicate | null;
+    drawing_count?: NumericPredicate | null;
+    tolerance_count?: NumericPredicate | null;
+    instance_count?: NumericPredicate | null;
     cad_system?: string | null;
+    item_types?: string[] | null;
+    cad_systems?: (string | null)[] | null;
+    item_statuses?: string[] | null;
     artifact_format?: string | null;
     revision?: string | null;
     status?: string | null;
@@ -439,7 +448,13 @@ export type EngineeringSearchResponse = {
   warnings: string[];
   confidence?: number | null;
   coverage: { matched: number; excluded_unknown: number; coverage_rules: string[] };
-  trace: { structured_matches: number; returned: number; parser: string; duration_ms: number };
+  trace: {
+    structured_matches: number;
+    returned: number;
+    parser: string;
+    duration_ms: number;
+    revision_scope?: 'current' | 'released';
+  };
   session_id?: string | null;
   search_event_id?: string | null;
 };

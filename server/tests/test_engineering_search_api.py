@@ -1389,6 +1389,31 @@ def test_phase26_unknown_search_session_is_not_exposed() -> None:
     assert response.status_code == 404
 
 
+def test_refining_displayed_search_keeps_its_filters_and_resets_pagination() -> None:
+    first = client.post(
+        "/api/v1/search",
+        headers=AUTH,
+        json={"entity_type": "part", "filters": {"cad_system": "FreeCAD"}, "offset": 50},
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["trace"]["revision_scope"] == "current"
+    candidate = client.post(
+        "/api/v1/ai/search",
+        headers=AUTH,
+        json={"query": "Only released", "refine_from": first.json()["interpretation"]},
+    )
+    assert candidate.status_code == 200, candidate.text
+    refined = candidate.json()
+    assert refined["trace"]["parser"] == "deterministic"
+    assert refined["trace"]["revision_scope"] == "released"
+    assert refined["interpretation"]["offset"] == 0
+    assert refined["interpretation"]["filters"]["cad_system"] == "FreeCAD"
+    assert refined["interpretation"]["filters"]["lifecycle"] == "RELEASED"
+    equivalent = client.post("/api/v1/search", headers=AUTH, json=refined["interpretation"])
+    assert equivalent.status_code == 200, equivalent.text
+    assert equivalent.json()["results"] == refined["results"]
+
+
 @pytest.mark.parametrize("predicate,expected", [
     ({"eq": 6}, False),
     ({"eq": 4}, True),

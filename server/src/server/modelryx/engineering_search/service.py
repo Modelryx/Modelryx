@@ -1125,5 +1125,6 @@ def execute_search(
             duration_ms=(time.monotonic() - started) * 1000,
             catalog_version=catalog.version,
             catalog_digest=catalog.digest,
+            revision_scope="released" if production_search else "current",
         ),
     )

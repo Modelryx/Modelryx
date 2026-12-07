@@ -3,13 +3,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 from modelryx.engineering_search.catalog_loader import (
     ScenarioCatalogError,
     active_scenario_catalog,
     load_scenario_catalog,
 )
-from modelryx.engineering_search.interpreter import deterministic_interpret
-from modelryx.engineering_search.models import AISearchRequest
+from modelryx.engineering_search.interpreter import deterministic_interpret, refine_displayed_search
+from modelryx.engineering_search.models import AISearchRequest, SearchRequest
 
 CATALOG_ROOT = (
     Path(__file__).parents[1]
@@ -29,6 +30,60 @@ def _write_catalog(tmp_path: Path, document: dict) -> Path:
     path = tmp_path / "catalog.json"
     path.write_text(json.dumps(document), encoding="utf-8")
     return path
+
+
+def test_refinement_uses_the_displayed_request_and_preserves_unrelated_filters() -> None:
+    baseline = SearchRequest.model_validate({
+        "entity_type": "part",
+        "text": {"terms": ["housing"]},
+        "filters": {
+            "material": {"family": "aluminum"},
+            "geometry": {"width_mm": {"gte": 100}},
+            "feature_filters": [{"feature": "thread", "presence": "present"}],
+            "feature_count_filters": [{"feature": "hole", "count": {"eq": 2}}],
+        },
+        "sort": [{"field": "item_number", "direction": "asc"}],
+        "limit": 20,
+        "offset": 40,
+    })
+    refined, warnings, _, parser = refine_displayed_search(
+        AISearchRequest(query="Only released revisions without holes", refine_from=baseline),
+        baseline,
+    )
+    assert (refined.limit, refined.offset, baseline.offset) == (20, 0, 40)
+    assert refined.entity_type == baseline.entity_type
+    assert refined.text == baseline.text
+    assert refined.sort == baseline.sort
+    assert refined.filters.geometry == baseline.filters.geometry
+    assert refined.filters.material == baseline.filters.material
+    assert refined.filters.lifecycle == "RELEASED"
+    assert [(row.feature, row.presence) for row in refined.filters.feature_filters] == [
+        ("thread", "present"), ("hole", "absent")
+    ]
+    assert refined.filters.feature_count_filters == []
+    assert baseline.filters.feature_count_filters[0].feature == "hole"
+    assert warnings == [] and parser == "deterministic"
+
+
+@pytest.mark.parametrize(
+    "query", ["With slots", "With holes or with pockets", "Do not show released"]
+)
+def test_refinement_rejects_unapplied_constraints(query: str) -> None:
+    baseline = SearchRequest.model_validate({"filters": {"cad_system": "Inventor"}})
+    with pytest.raises(HTTPException) as invalid:
+        refine_displayed_search(AISearchRequest(query=query, refine_from=baseline), baseline)
+    assert invalid.value.status_code == 422
+    assert baseline.filters.cad_system == "Inventor"
+
+
+def test_refinement_can_replace_missing_material_with_a_specific_material() -> None:
+    baseline = SearchRequest.model_validate({"filters": {"material_presence": "missing"}})
+    refined, _, _, _ = refine_displayed_search(
+        AISearchRequest(query="Only stainless steel instead", refine_from=baseline), baseline
+    )
+    assert refined.filters.material is not None
+    assert refined.filters.material.family == "stainless_steel"
+    assert refined.filters.material_presence is None
 
 
 def test_active_catalog_is_stable_and_published() -> None:

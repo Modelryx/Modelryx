@@ -1919,6 +1919,49 @@ tbody tr:hover {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 10px;
 }
+.library-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.engineering-search-refine {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--soft);
+}
+.engineering-search-refine .interpretation-panel {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.engineering-search-refine .filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.engineering-search-refine .filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.engineering-search-refine .filter-chip:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.engineering-search-refine > p {
+  margin: 0;
+}
 .library-quick-filters {
   display: flex;
   flex-wrap: wrap;

@@ -141,6 +141,7 @@ _STOP_WORDS = {
     "where",
     "with",
 }
+_ENTITY_WORDS = re.compile(r"\b(?:part|parts|assembly|assemblies|item|items)\b")
 
 
 def _predicate(operator: str, value: float) -> NumericPredicate:
@@ -194,8 +195,7 @@ def _extract_dimension(query: str, label: str) -> NumericPredicate | None:
 
 def _merge_follow_up(previous: SearchRequest, update: SearchRequest, query: str) -> SearchRequest:
     merged = previous.model_copy(deep=True)
-    lowered = query.casefold()
-    if re.search(r"\b(?:part|parts|assembly|assemblies|item|items)\b", lowered):
+    if _ENTITY_WORDS.search(query.casefold()):
         merged.entity_type = update.entity_type
     if update.text.terms:
         merged.text = update.text
@@ -673,6 +673,60 @@ def deterministic_interpret(
         else 0.65
     )
     return request, warnings, confidence
+
+
+def refine_displayed_search(
+    payload: AISearchRequest, baseline: SearchRequest
+) -> tuple[SearchRequest, list[str], float, str]:
+    update, warnings, confidence = deterministic_interpret(payload)
+    unapplied_terms = set(update.text.terms)
+    if update.filters.mass_kg:
+        unapplied_terms.discard("mass")
+    if update.filters.lifecycle:
+        unapplied_terms.discard("revisions")
+    parsed_filter = update.filters.model_dump(exclude_defaults=True)
+    has_update = (
+        parsed_filter or update.relationships or update.similarity
+        or _ENTITY_WORDS.search(payload.query.casefold())
+    )
+    if warnings or unapplied_terms or not has_update:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Couldn't apply that refinement. Try a specific filter such as “Only released” "
+                "or “With holes”, or start a new search."
+            ),
+        )
+
+    update.text = TextSearch()
+    merged = _merge_follow_up(baseline, update, payload.query)
+    updated_features = {
+        row.feature
+        for row in [*update.filters.feature_filters, *update.filters.feature_count_filters]
+    }
+    if updated_features:
+        merged.filters.feature_filters = [
+            row for row in baseline.filters.feature_filters if row.feature not in updated_features
+        ] + update.filters.feature_filters
+        merged.filters.feature_count_filters = [
+            row for row in baseline.filters.feature_count_filters
+            if row.feature not in updated_features
+        ] + update.filters.feature_count_filters
+    if update.filters.material_presence == "missing":
+        merged.filters.material = None
+    elif update.filters.material and merged.filters.material_presence == "missing":
+        merged.filters.material_presence = None
+    if update.sort != [SearchSort()]:
+        merged.sort = update.sort
+    if update.limit == payload.limit:
+        merged.limit = baseline.limit
+    try:
+        result = SearchRequest.model_validate(merged.model_dump(mode="python"))
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422, detail="Remove some applied filters before adding this refinement."
+        ) from exc
+    return result, [], confidence, "deterministic"
 
 
 class AISearchInterpreter:

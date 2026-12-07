@@ -198,7 +198,14 @@ class AISearchRequest(StrictModel):
     query: str = Field(min_length=2, max_length=2000)
     context: SearchContext = Field(default_factory=SearchContext)
     session_id: uuid.UUID | None = None
+    refine_from: SearchRequest | None = None
     limit: int = Field(default=50, ge=1, le=100)
+
+    @model_validator(mode="after")
+    def validate_refinement_source(self) -> "AISearchRequest":
+        if self.session_id is not None and self.refine_from is not None:
+            raise ValueError("Use either a search session or the displayed filters for a follow-up")
+        return self
 
 
 class MatchReason(StrictModel):
@@ -255,6 +262,7 @@ class SearchTrace(StrictModel):
     duration_ms: float = Field(ge=0)
     catalog_version: str
     catalog_digest: str
+    revision_scope: Literal["current", "released"] = "current"
 
 
 class SearchCoverage(StrictModel):

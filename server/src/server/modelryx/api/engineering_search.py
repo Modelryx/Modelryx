@@ -19,7 +19,7 @@ from modelryx.engineering_search.feedback import (
     request_versions,
     versions_available,
 )
-from modelryx.engineering_search.interpreter import AISearchInterpreter
+from modelryx.engineering_search.interpreter import AISearchInterpreter, refine_displayed_search
 from modelryx.engineering_search.models import (
     AISearchRequest,
     EngineeringSearchResponse,
@@ -62,16 +62,22 @@ def ai_search(
     expire_feedback(db, settings)
     user = user_for_principal(db, principal)
     session = None
-    previous_request = None
+    previous_request = payload.refine_from
     if payload.session_id is not None:
         session = db.get(AiSearchSession, payload.session_id)
         if session is None or session.created_by != user.id or is_assistant_session(session):
             raise HTTPException(status_code=404, detail="Search session not found")
         previous_request = SearchRequest.model_validate(session.current_request_json)
+    if previous_request is not None:
         request_versions(db, principal, previous_request)
-    request, warnings, confidence, parser = AISearchInterpreter(AiGateway(settings)).interpret(
-        payload, previous_request
-    )
+    if payload.refine_from is not None:
+        request, warnings, confidence, parser = refine_displayed_search(
+            payload, payload.refine_from
+        )
+    else:
+        request, warnings, confidence, parser = AISearchInterpreter(AiGateway(settings)).interpret(
+            payload, previous_request
+        )
     response = execute_search(
         db,
         principal,

@@ -683,11 +683,16 @@ function Library({
       <div className="eyebrow">PRODUCT DATA</div>
       <div className="page-header">
         <h1>Library</h1>
-        {canCreate && (
-          <Link className="button button--primary button-link" to="/checkin">
-            New Item
+        <div className="library-header-actions">
+          <Link className="button button--secondary button-link" to="/engineering-search">
+            Ask Modelryx
           </Link>
-        )}
+          {canCreate && (
+            <Link className="button button--primary button-link" to="/checkin">
+              New Item
+            </Link>
+          )}
+        </div>
       </div>
       <p className="intro">Find parts and assemblies across your product data.</p>
       <form className="filters" onSubmit={submit}>

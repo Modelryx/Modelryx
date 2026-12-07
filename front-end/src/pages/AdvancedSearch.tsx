@@ -1,5 +1,5 @@
 import { type ColumnDef } from '@tanstack/react-table';
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import {
@@ -10,6 +10,7 @@ import {
   type NumericPredicate,
 } from '../workflow-api';
 import { DataTable } from '../components/DataTable';
+import { Button } from '../components/Button';
 import { SearchFeedbackForm } from '../components/SearchFeedbackForm';
 import { useCadSystemCatalog } from '../cad-systems';
 
@@ -91,15 +92,22 @@ function predicateLabel(value: NumericPredicate, unit: string): string {
     gte: '≥',
     target: '≈',
   };
+  const suffix = unit ? ` ${unit}` : '';
   return Object.entries(labels)
     .filter(([key]) => value[key as keyof NumericPredicate] != null)
-    .map(([key, operator]) => `${operator} ${value[key as keyof NumericPredicate]} ${unit}`)
+    .map(([key, operator]) => {
+      const tolerance = key === 'target' && value.tolerance != null ? ` ± ${value.tolerance}` : '';
+      return `${operator} ${value[key as keyof NumericPredicate]}${tolerance}${suffix}`;
+    })
     .join(' ');
 }
 
 function interpretationChips(request?: EngineeringSearchRequest): Chip[] {
   if (!request) return [];
-  const chips: Chip[] = [{ key: 'entity_type', label: request.entity_type }];
+  const chips: Chip[] = [];
+  if (request.entity_type !== 'item') {
+    chips.push({ key: 'entity_type', label: request.entity_type });
+  }
   request.text.terms.forEach((term, index) => chips.push({ key: `term:${index}`, label: term }));
   request.filters.identifiers.forEach((value, index) =>
     chips.push({ key: `identifier:${index}`, label: value })
@@ -122,6 +130,12 @@ function interpretationChips(request?: EngineeringSearchRequest): Chip[] {
       label: `${value.feature}: ${value.presence}`,
     });
   });
+  filters.feature_count_filters?.forEach(({ feature, count }, index) => {
+    chips.push({
+      key: `feature-count:${index}`,
+      label: `${feature} count ${predicateLabel(count, '')}`,
+    });
+  });
   Object.entries(filters.geometry ?? {}).forEach(([field, predicate]) => {
     if (!predicate) return;
     const unit = field.includes('volume') ? 'mm³' : field.includes('area') ? 'mm²' : 'mm';
@@ -130,9 +144,18 @@ function interpretationChips(request?: EngineeringSearchRequest): Chip[] {
       label: `${field.replaceAll('_', ' ')} ${predicateLabel(predicate, unit)}`,
     });
   });
-  if (filters.mass_kg) {
-    chips.push({ key: 'mass_kg', label: `mass ${predicateLabel(filters.mass_kg, 'kg')}` });
-  }
+  const numericFilters = [
+    ['mass_kg', 'mass', 'kg'],
+    ['density_kg_m3', 'density', 'kg/m³'],
+    ['hole_diameter_mm', 'hole diameter', 'mm'],
+    ['drawing_count', 'drawing count', ''],
+    ['tolerance_count', 'tolerance count', ''],
+    ['instance_count', 'instance count', ''],
+  ] as const;
+  numericFilters.forEach(([key, label, unit]) => {
+    const predicate = filters[key];
+    if (predicate) chips.push({ key, label: `${label} ${predicateLabel(predicate, unit)}` });
+  });
   (
     [
       'item_number_regex',
@@ -151,13 +174,32 @@ function interpretationChips(request?: EngineeringSearchRequest): Chip[] {
     ] as const
   ).forEach((field) => {
     if (filters[field]) {
-      chips.push({ key: field, label: `${field.replace('_', ' ')}: ${filters[field]}` });
+      chips.push({ key: field, label: `${field.replaceAll('_', ' ')}: ${filters[field]}` });
     }
   });
   if (filters.approval_assigned_to_me)
     chips.push({ key: 'approval_assigned_to_me', label: 'assigned to me' });
   if (filters.approval_due_before)
-    chips.push({ key: 'approval_due_before', label: 'approval overdue' });
+    chips.push({
+      key: 'approval_due_before',
+      label: `approval due before ${filters.approval_due_before.slice(0, 10)}`,
+    });
+  (['created', 'modified'] as const).forEach((key) => {
+    const date = filters[key];
+    if (!date) return;
+    const after = date.after ? ` after ${date.after.slice(0, 10)}` : '';
+    const before = date.before ? ` before ${date.before.slice(0, 10)}` : '';
+    chips.push({ key, label: `${key}${after}${before}` });
+  });
+  (['item_types', 'cad_systems', 'item_statuses'] as const).forEach((key) => {
+    const values = filters[key];
+    if (values?.length) {
+      chips.push({
+        key,
+        label: `${key.replaceAll('_', ' ')}: ${values.map((value) => value ?? 'blank').join(', ')}`,
+      });
+    }
+  });
   if (filters.artifact_missing) chips.push({ key: 'artifact_missing', label: 'artifact: missing' });
   if (filters.has_warnings) chips.push({ key: 'has_warnings', label: 'has warnings' });
   request.relationships.forEach((value, index) =>
@@ -172,6 +214,7 @@ function interpretationChips(request?: EngineeringSearchRequest): Chip[] {
 
 function withoutChip(request: EngineeringSearchRequest, key: string): EngineeringSearchRequest {
   const next = structuredClone(request);
+  next.offset = 0;
   if (key === 'entity_type') next.entity_type = 'item';
   else if (key.startsWith('term:')) next.text.terms.splice(Number(key.split(':')[1]), 1);
   else if (key.startsWith('identifier:')) {
@@ -180,34 +223,14 @@ function withoutChip(request: EngineeringSearchRequest, key: string): Engineerin
     if (next.filters.geometry) delete next.filters.geometry[key.split(':')[1]];
   } else if (key.startsWith('feature:')) {
     next.filters.feature_filters.splice(Number(key.split(':')[1]), 1);
+  } else if (key.startsWith('feature-count:')) {
+    next.filters.feature_count_filters?.splice(Number(key.split(':')[1]), 1);
   } else if (key.startsWith('relationship:')) {
     next.relationships.splice(Number(key.split(':')[1]), 1);
   } else if (key === 'similarity') {
     next.similarity = null;
-  } else if (key === 'material' || key === 'mass_kg') next.filters[key] = null;
-  else if (key === 'material_presence') next.filters.material_presence = null;
-  else if (
-    [
-      'item_number_regex',
-      'name_regex',
-      'classification',
-      'cad_system',
-      'artifact_format',
-      'revision',
-      'status',
-      'lifecycle',
-      'owner',
-      'approval_state',
-      'approval_assigned_to_me',
-      'approval_due_before',
-      'checkout_owner',
-      'artifact_presence',
-      'artifact_missing',
-      'extraction_status',
-      'has_warnings',
-    ].includes(key)
-  ) {
-    (next.filters as Record<string, unknown>)[key] = null;
+  } else {
+    delete (next.filters as Record<string, unknown>)[key];
   }
   return next;
 }
@@ -215,6 +238,7 @@ function withoutChip(request: EngineeringSearchRequest, key: string): Engineerin
 export function AdvancedSearch() {
   const [initialFilters] = useState(loadLibraryFilters);
   const [query, setQuery] = useState('');
+  const [refinement, setRefinement] = useState('');
   const [itemType, setItemType] = useState<'item' | 'part' | 'assembly'>(initialFilters.itemType);
   const [itemNumberPattern, setItemNumberPattern] = useState(initialFilters.itemNumberPattern);
   const [namePattern, setNamePattern] = useState(initialFilters.namePattern);
@@ -233,6 +257,8 @@ export function AdvancedSearch() {
   ].sort();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [refinementError, setRefinementError] = useState('');
+  const searchSequence = useRef(0);
   const [pageInput, setPageInput] = useState('1');
   const [rowMenu, setRowMenu] = useState<{
     result: EngineeringSearchResult;
@@ -261,17 +287,31 @@ export function AdvancedSearch() {
     };
   }, [rowMenu]);
 
-  const execute = useCallback((path: '/ai/search' | '/search', body: unknown) => {
-    setLoading(true);
-    setError('');
-    api<EngineeringSearchResponse>(path, 'POST', body)
-      .then(setResponse)
-      .catch((reason: Error) => {
-        setResponse(undefined);
-        setError(reason.message);
-      })
-      .finally(() => setLoading(false));
-  }, []);
+  const execute = useCallback(
+    async (path: '/ai/search' | '/search', body: unknown, mode: 'search' | 'refine' = 'search') => {
+      const sequence = ++searchSequence.current;
+      setLoading(true);
+      setError('');
+      setRefinementError('');
+      try {
+        const result = await api<EngineeringSearchResponse>(path, 'POST', body);
+        if (sequence !== searchSequence.current) return;
+        setResponse(result);
+        if (mode === 'refine') setRefinement('');
+      } catch (reason) {
+        if (sequence !== searchSequence.current) return;
+        const message = reason instanceof Error ? reason.message : 'Search could not be completed';
+        if (mode === 'refine') setRefinementError(message);
+        else {
+          setResponse(undefined);
+          setError(message);
+        }
+      } finally {
+        if (sequence === searchSequence.current) setLoading(false);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     api<LibraryUser[]>('/me/library-users')
@@ -312,6 +352,27 @@ export function AdvancedSearch() {
     );
   }, [cadSystem, checkedOutBy, createdBy, itemNumberPattern, itemType, namePattern]);
   const chips = useMemo(() => interpretationChips(response?.interpretation), [response]);
+  const releasedScope = response?.trace.revision_scope
+    ? response.trace.revision_scope === 'released'
+    : response?.interpretation.filters.lifecycle === 'RELEASED' ||
+      response?.interpretation.relationships.some(
+        (relationship) => relationship.scope === 'released'
+      );
+
+  const refine = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const request = refinement.trim();
+    if (!response || request.length < 2 || loading) return;
+    void execute(
+      '/ai/search',
+      {
+        query: request,
+        refine_from: response.interpretation,
+        limit: response.interpretation.limit,
+      },
+      'refine'
+    );
+  };
 
   const applyLibraryFilters = () =>
     execute(
@@ -379,7 +440,12 @@ export function AdvancedSearch() {
       id: 'revision',
       header: 'Revision',
       accessorFn: (row) => row.revision_code,
-      cell: ({ getValue }) => (getValue() ? `Rev ${getValue()}` : '—'),
+      cell: ({ row }) =>
+        row.original.revision_code && row.original.revision_id ? (
+          <Link to={matchingRevisionTarget(row.original)}>Rev {row.original.revision_code}</Link>
+        ) : (
+          '—'
+        ),
     },
     {
       id: 'match',
@@ -481,8 +547,8 @@ export function AdvancedSearch() {
     <section className="page engineering-search-page">
       <div className="engineering-search-heading">
         <div>
-          <p className="eyebrow">AI ENGINEERING SEARCH</p>
-          <h1>Engineering search</h1>
+          <h1>Ask Modelryx</h1>
+          <p className="intro">Search the Library by engineering criteria.</p>
         </div>
         <Link className="button" to="/checkin">
           New Item
@@ -493,10 +559,9 @@ export function AdvancedSearch() {
         onSubmit={(event) => {
           event.preventDefault();
           const submittedQuery = query.trim();
-          // The Library prompt represents a complete new search, not a conversational
-          // refinement. Clear the previous interpretation immediately and omit its
-          // session ID so stale terms and filters cannot carry into the new prompt.
+          if (loading || submittedQuery.length === 1) return;
           setResponse(undefined);
+          setRefinement('');
           if (submittedQuery)
             execute('/ai/search', {
               query: submittedQuery,
@@ -510,9 +575,12 @@ export function AdvancedSearch() {
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder="Find aluminum motor housings between 100 and 150 mm wide…"
-          aria-label="Ask Modelryx"
+          aria-label="New engineering search"
+          maxLength={2000}
         />
-        <button disabled={loading}>{loading ? 'Searching…' : 'Ask Modelryx'}</button>
+        <Button type="submit" disabled={loading || query.trim().length === 1}>
+          New search
+        </Button>
       </form>
       <div className="library-quick-filters" aria-label="Library filters">
         <label>
@@ -616,26 +684,51 @@ export function AdvancedSearch() {
           </button>
         )}
       </div>
-      {chips.length > 0 && (
-        <div className="interpretation-panel">
-          <span>Interpreted as</span>
-          <div className="filter-chips">
-            {chips.map((chip) => (
-              <button
-                key={chip.key}
-                className="filter-chip"
-                type="button"
-                title="Remove filter"
-                onClick={() => {
-                  if (response) execute('/search', withoutChip(response.interpretation, chip.key));
-                }}
-              >
-                {chip.label}
-                <span aria-hidden="true">×</span>
-              </button>
-            ))}
+      {response && (
+        <section className="engineering-search-refine" aria-label="Applied search scope">
+          <div className="interpretation-panel">
+            <strong>{releasedScope ? 'Released revisions' : 'Current item revisions'}</strong>
+            <div className="filter-chips" aria-label="Applied filters">
+              {chips.map((chip) => (
+                <button
+                  key={chip.key}
+                  className="filter-chip"
+                  type="button"
+                  title="Remove filter"
+                  aria-label={`Remove ${chip.label}`}
+                  disabled={loading}
+                  onClick={() => {
+                    if (response)
+                      execute('/search', withoutChip(response.interpretation, chip.key));
+                  }}
+                >
+                  {chip.label}
+                  <span aria-hidden="true">×</span>
+                </button>
+              ))}
+              {chips.length === 0 && <span>No filters applied</span>}
+            </div>
           </div>
-        </div>
+          <p id="search-refinement-hint">Add or replace a filter on these results.</p>
+          <form className="engineering-search-box" onSubmit={refine}>
+            <input
+              aria-label="Refinement to the applied filters"
+              aria-describedby="search-refinement-hint"
+              placeholder="Only released, with holes, or weighing less than 2 kg"
+              maxLength={2000}
+              value={refinement}
+              onChange={(event) => setRefinement(event.target.value)}
+            />
+            <Button type="submit" disabled={loading || refinement.trim().length < 2}>
+              Refine results
+            </Button>
+          </form>
+          {refinementError && (
+            <p className="error" role="alert">
+              {refinementError}
+            </p>
+          )}
+        </section>
       )}
       {response?.warnings.map((warning) => (
         <p className="search-warning" key={warning}>
@@ -656,20 +749,27 @@ export function AdvancedSearch() {
           interpretation={response.interpretation}
         />
       )}
-      {error && <p className="error">{error}</p>}
-      <div className="search-summary">
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="search-summary" role="status">
         <span>
-          {response && response.total > 0
-            ? `${response.interpretation.offset + 1}–${Math.min(
-                response.interpretation.offset + response.results.length,
-                response.total
-              )} of ${response.total} results`
-            : '0 results'}
+          {loading
+            ? 'Searching…'
+            : response && response.results.length > 0
+              ? `${response.interpretation.offset + 1}–${Math.min(
+                  response.interpretation.offset + response.results.length,
+                  response.total
+                )} of ${response.total} results`
+              : error
+                ? ''
+                : '0 results'}
         </span>
         {response && (
           <span>
             {response.trace.parser} interpretation · {response.trace.duration_ms.toFixed(0)} ms
-            {response.session_id ? ' · conversation active' : ''}
           </span>
         )}
       </div>

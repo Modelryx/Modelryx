@@ -21,6 +21,9 @@ Implemented behavior currently includes:
 - explicit unsupported-capability warnings for slot, boss, and rib presence requests;
 - applied material and feature filters in the Library UI, with individual removal and an empty-result
   clear-filter recovery action;
+- **Refine results** applies a supported filter to the displayed request, including after manual
+  filter edits, and returns to the first page. Unsupported refinements leave the displayed search
+  available. The results show whether the search uses current item revisions or released revisions.
 - parser and database-backed regression coverage for the reported material and hole failures.
 - seeded result-set metrics for exact-filter precision and recall, exclusion correctness, false-zero
   rate, unexpected closed-set results, and required ordering.
