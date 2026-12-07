@@ -1,11 +1,19 @@
 import io
 import json
 import urllib.error
+import urllib.request
+import uuid
+from email.message import Message
+from unittest.mock import Mock
+from urllib.response import addinfourl
 
 import pytest
 from fastapi import HTTPException
+from modelryx.api import ai as ai_api
 from modelryx.core.config import Settings
-from modelryx.services.ai import AiGateway
+from modelryx.models import AiDocument
+from modelryx.services.ai import AiGateway, RetrievedDocument
+from modelryx.services.ai_adapters import _RejectProviderRedirect, post_json
 from pydantic import ValidationError
 
 SCHEMA = {
@@ -32,7 +40,7 @@ def respond(monkeypatch, body):
         )
         return io.BytesIO(json.dumps(body).encode())
 
-    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("modelryx.services.ai_adapters._PROVIDER_OPENER.open", urlopen)
     return captured
 
 
@@ -56,6 +64,136 @@ def test_native_provider_requires_explicit_key_and_keeps_embeddings_separate(pro
 def test_disabled_legacy_gateway_does_not_default_to_external_provider():
     assert not AiGateway(settings()).chat_enabled
     assert not AiGateway(settings(ai_chat_api_key="key")).chat_enabled
+
+
+def test_chat_and_embedding_destinations_are_independent(monkeypatch):
+    captured = respond(monkeypatch, {"data": [{"index": 0, "embedding": [0.0] * 1536}]})
+    configured = settings(
+        ai_chat_base_url="https://chat.test/v1",
+        ai_gateway_base_url="https://embedding.test/v1",
+        ai_embedding_model="embedding-model",
+        ai_chat_allowed_origins=[],
+        ai_embedding_allowed_origins=["https://EMBEDDING.test:443"],
+    )
+    gateway = AiGateway(configured)
+    assert gateway.chat_status == "blocked"
+    assert gateway.embedding_status == "available"
+    with pytest.raises(HTTPException, match="blocked by policy"):
+        gateway.answer("question", [])
+    assert not captured
+    assert gateway.embed(["part"])[0] == [0.0] * 1536
+    assert captured["url"] == "https://embedding.test/v1/embeddings"
+
+    reversed_policy = AiGateway(
+        configured.model_copy(
+            update={
+                "ai_chat_allowed_origins": ["https://chat.test:443"],
+                "ai_embedding_allowed_origins": [],
+            }
+        )
+    )
+    assert reversed_policy.chat_enabled and not reversed_policy.embeddings_enabled
+    captured.clear()
+    with pytest.raises(HTTPException, match="blocked by policy"):
+        reversed_policy.embed(["part"])
+    assert not captured
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://*.provider.test",
+        "https://provider.test/api",
+        "https://user@provider.test",
+        "https://provider.test?query",
+        "ftp://provider.test",
+        "http://[::1]bad",
+    ],
+)
+def test_origin_lists_require_exact_http_origins(origin):
+    with pytest.raises(ValidationError, match="exact HTTP"):
+        settings(ai_chat_allowed_origins=[origin])
+
+
+@pytest.mark.parametrize("kind", ["chat", "embedding"])
+def test_disallowed_origin_is_rejected_before_payload_encoding(monkeypatch, kind):
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("A blocked provider request must stop before encoding or admission")
+
+    monkeypatch.setattr("modelryx.services.ai_adapters.encode_provider_payload", forbidden)
+    monkeypatch.setattr("modelryx.services.ai_adapters.provider_admission", forbidden)
+    configured = settings(**{f"ai_{kind}_allowed_origins": ["https://provider.test"]})
+    with pytest.raises(HTTPException, match="blocked by policy"):
+        post_json("https://provider.test:9443/api", {}, {}, 1, settings=configured, kind=kind)
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_provider_transport_never_follows_redirects(monkeypatch, status):
+    requests = []
+
+    class FixtureTransport(urllib.request.HTTPHandler):
+        def http_open(self, request):
+            requests.append(request.full_url)
+            headers = Message()
+            headers["Location"] = "http://second.test/endpoint"
+            response = addinfourl(io.BytesIO(b""), headers, request.full_url, status)
+            response.msg = "Redirect fixture"
+            return response
+
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), FixtureTransport(), _RejectProviderRedirect()
+    )
+    monkeypatch.setattr("modelryx.services.ai_adapters._PROVIDER_OPENER", opener)
+    configured = settings(ai_chat_allowed_origins=["http://first.test", "http://second.test"])
+    with pytest.raises(HTTPException, match=f"HTTP {status}"):
+        post_json(
+            "http://first.test/path",
+            {},
+            {"Authorization": "Bearer fixture"},
+            1,
+            settings=configured,
+        )
+    assert requests == ["http://first.test/path"]
+
+
+@pytest.mark.parametrize("blocked", [True, False])
+def test_global_answer_preserves_authorized_lexical_sources(monkeypatch, blocked):
+    source = RetrievedDocument(
+        document=AiDocument(
+            id=uuid.uuid4(),
+            item_id=uuid.uuid4(),
+            revision_id=uuid.uuid4(),
+            chunk_key="metadata",
+            title="Bracket metadata",
+            content="Recorded aluminum bracket",
+            metadata_json={},
+        ),
+        score=1,
+        item_number="BR-1",
+        revision_code="A",
+    )
+    provider = Mock(side_effect=TimeoutError("provider request details"))
+    monkeypatch.setattr("modelryx.services.ai_adapters._PROVIDER_OPENER.open", provider)
+    monkeypatch.setattr(ai_api, "retrieve", Mock(return_value=[source]))
+    authorize = Mock()
+    monkeypatch.setattr(ai_api, "authorize_query_sources", authorize)
+    configured = settings(
+        ai_chat_base_url="https://chat.test/v1",
+        ai_chat_allowed_origins=[] if blocked else None,
+        ai_provider_limits_enabled=False,
+    )
+
+    result = ai_api.query_modelryx(
+        ai_api.AiQueryRequest(question="Find aluminum brackets"), None, Mock(), Mock(), configured
+    )
+
+    assert "BR-1, revision A" in result.answer
+    assert result.sources[0].id == source.document.id
+    assert authorize.call_count == 2
+    assert provider.call_count == (0 if blocked else 1)
+    warning = "deployment policy" if blocked else "explanation unavailable"
+    assert any(warning in line for line in result.warnings)
+    assert "provider request details" not in result.model_dump_json()
 
 
 @pytest.mark.parametrize("provider", ["openai_compatible", "openai"])
@@ -282,7 +420,7 @@ def test_transport_errors_are_sanitized(monkeypatch, failure):
     def urlopen(*args, **kwargs):
         raise failure
 
-    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("modelryx.services.ai_adapters._PROVIDER_OPENER.open", urlopen)
     with pytest.raises(HTTPException) as error:
         AiGateway(settings("openai", ai_chat_api_key="key")).answer("question", [])
     assert error.value.status_code == 502
@@ -291,7 +429,10 @@ def test_transport_errors_are_sanitized(monkeypatch, failure):
 
 @pytest.mark.parametrize("raw", [b"not json", b"[]"])
 def test_invalid_provider_json_is_normalized(monkeypatch, raw):
-    monkeypatch.setattr("urllib.request.urlopen", lambda *args, **kwargs: io.BytesIO(raw))
+    monkeypatch.setattr(
+        "modelryx.services.ai_adapters._PROVIDER_OPENER.open",
+        lambda *args, **kwargs: io.BytesIO(raw),
+    )
     with pytest.raises(HTTPException) as error:
         AiGateway(settings("gemini", ai_chat_api_key="key")).answer("question", [])
     assert error.value.status_code == 502

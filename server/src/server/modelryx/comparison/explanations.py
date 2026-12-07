@@ -327,7 +327,10 @@ def explain_comparison(
         except HTTPException:
             warnings.append("AI generation failed; deterministic summary used.")
     elif not gateway.chat_enabled:
-        warnings.append("AI gateway is disabled; deterministic summary used.")
+        if gateway.chat_status == "blocked":
+            warnings.append("AI chat is blocked by policy; deterministic summary used.")
+        else:
+            warnings.append("AI gateway is disabled; deterministic summary used.")
     output["warnings"] = list(dict.fromkeys(warnings))
     output["verified_change_keys"] = [
         key for fact in fallback["facts"] for key in fact["change_keys"]

@@ -5,14 +5,22 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from modelryx.core.config import Settings, get_settings
+from modelryx.core.config import ProviderAvailability, Settings, get_settings
 from modelryx.services.ai_capacity import REQUEST_SCOPE, check_request, provider_admission
 from modelryx.services.ai_tool_protocol import ToolCall, ToolDefinition, ToolOutput, ToolTurn
+
+
+class _RejectProviderRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_PROVIDER_OPENER = urllib.request.build_opener(_RejectProviderRedirect())
 
 
 def encode_provider_payload(payload):
@@ -64,9 +72,11 @@ def post_json(
     *,
     settings: Settings | None = None,
     output_tokens: int = 0,
-    kind: str = "chat",
+    kind: Literal["chat", "embedding"] = "chat",
 ) -> dict[str, Any]:
     settings = settings or get_settings()
+    if not settings.allows_ai_provider(kind, url):
+        raise HTTPException(503, "The configured AI provider destination is blocked by policy")
     encoded = encode_provider_payload(payload)
     request = urllib.request.Request(
         url,
@@ -82,7 +92,7 @@ def post_json(
                 import time
 
                 timeout = min(timeout, max(0.001, scope.deadline - time.monotonic()))
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with _PROVIDER_OPENER.open(request, timeout=timeout) as response:
                 raw = response.read(reservation.max_response_bytes + 1)
             check_request()
             if len(raw) > reservation.max_response_bytes:
@@ -114,6 +124,9 @@ def text_result(value: Any) -> str:
 
 
 class ChatAdapter(Protocol):
+    @property
+    def availability(self) -> ProviderAvailability: ...
+
     @property
     def enabled(self) -> bool: ...
 
@@ -159,12 +172,18 @@ class BaseChatAdapter:
         )
 
     @property
-    def enabled(self) -> bool:
-        return bool(
+    def availability(self) -> ProviderAvailability:
+        if not (
             self.base_url
             and self.settings.ai_chat_model
             and (self.api_key or self.settings.ai_chat_provider == "openai_compatible")
-        )
+        ):
+            return "not_configured"
+        return "available" if self.settings.allows_ai_provider("chat", self.base_url) else "blocked"
+
+    @property
+    def enabled(self) -> bool:
+        return self.availability == "available"
 
     def post(
         self,
@@ -173,7 +192,7 @@ class BaseChatAdapter:
         headers: dict[str, str],
         timeout: float | None = None,
     ) -> dict[str, Any]:
-        if not self.enabled:
+        if self.availability == "not_configured":
             raise HTTPException(503, "AI chat provider is not configured")
         return post_json(
             f"{self.base_url.rstrip('/')}/{path.lstrip('/')}",

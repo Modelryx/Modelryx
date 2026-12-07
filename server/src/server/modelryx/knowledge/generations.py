@@ -193,6 +193,10 @@ def create_generation(db, settings, *, model=None, version=None):
     )
     if target.ai_embedding_model and not target.ai_gateway_base_url:
         raise HTTPException(422, "Configure the embedding gateway before building vector indexes")
+    if target.ai_embedding_model and not target.allows_ai_provider(
+        "embedding", target.ai_gateway_base_url
+    ):
+        raise HTTPException(422, "The embedding provider is blocked by deployment policy")
     metadata = {
         "state": "BUILDING",
         "built": [],
@@ -305,6 +309,8 @@ def build_generation(db, generation_id, settings, limit=1):
     if row.metadata_json["state"] not in {"BUILDING", "READY"}:
         raise HTTPException(409, "Only a draft generation can be built")
     target = target_settings(row, settings)
+    if target.ai_embedding_model and not AiGateway(target).embeddings_enabled:
+        raise HTTPException(409, "Vector builds require a permitted embedding provider")
     metadata = dict(row.metadata_json)
     built, errors = set(metadata["built"]), dict(metadata["errors"])
     pending = [key for key in metadata["manifest"] if key not in built][:limit]
@@ -341,7 +347,7 @@ def build_generation(db, generation_id, settings, limit=1):
                 db.expire_all()
                 if source_manifest(db, revision_id).get(key) != metadata["manifest"][key]:
                     raise ValueError("source changed during build")
-                if AiGateway(target).embeddings_enabled and any(
+                if target.ai_embedding_model and any(
                     record.get("embedding") is None
                     for record in records
                     if record["section"].startswith("ai:")

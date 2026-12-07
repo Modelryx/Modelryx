@@ -321,7 +321,7 @@ def test_gateway_sends_openai_compatible_embedding_request(monkeypatch) -> None:
         captured["timeout"] = timeout
         return Response()
 
-    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("modelryx.services.ai_adapters._PROVIDER_OPENER.open", urlopen)
     gateway = AiGateway(
         Settings(
             ai_gateway_base_url="http://gateway.test/v1",

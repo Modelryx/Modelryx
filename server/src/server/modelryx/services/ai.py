@@ -14,7 +14,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from modelryx.core.auth import Principal
-from modelryx.core.config import Settings
+from modelryx.core.config import ProviderAvailability, Settings
 from modelryx.duplicate_detection.search_document import (
     SEARCH_DOCUMENT_VERSION,
     build_semantic_text,
@@ -88,15 +88,26 @@ class AiGateway:
         self.chat_adapter = create_chat_adapter(settings)
 
     @property
+    def embedding_status(self) -> ProviderAvailability:
+        url = self.settings.ai_gateway_base_url
+        if not url or not self.settings.ai_embedding_model:
+            return "not_configured"
+        return "available" if self.settings.allows_ai_provider("embedding", url) else "blocked"
+
+    @property
     def embeddings_enabled(self) -> bool:
-        return bool(self.settings.ai_gateway_base_url and self.settings.ai_embedding_model)
+        return self.embedding_status == "available"
+
+    @property
+    def chat_status(self) -> ProviderAvailability:
+        return self.chat_adapter.availability
 
     @property
     def chat_enabled(self) -> bool:
         return self.chat_adapter.enabled
 
     def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        if not self.settings.ai_gateway_base_url:
+        if not self.settings.ai_gateway_base_url or not self.settings.ai_embedding_model:
             raise HTTPException(status_code=503, detail="AI gateway is not configured")
         headers = {"Content-Type": "application/json"}
         if self.settings.ai_gateway_api_key:

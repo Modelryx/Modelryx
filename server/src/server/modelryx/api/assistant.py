@@ -171,7 +171,14 @@ def create_assistant_message(
             )
         ]
         if settings.ai_tool_calling_enabled and not gateway.chat_enabled:
-            warnings.append("AI tools are not configured; using the deterministic assistant.")
+            if gateway.chat_status == "blocked":
+                warnings.append(
+                    "AI tools are blocked by policy; using the deterministic assistant."
+                )
+            else:
+                warnings.append(
+                    "AI tools are not configured; using the deterministic assistant."
+                )
     trace_id = request.state.request_id
     response = AssistantMessageResponse(
         conversation_id=conversation.id,

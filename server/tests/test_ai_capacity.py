@@ -164,7 +164,7 @@ def test_transport_caps_payloads_responses_and_keeps_usage_separate(capacity, mo
             ).encode()
         )
 
-    monkeypatch.setattr("urllib.request.urlopen", response)
+    monkeypatch.setattr("modelryx.services.ai_adapters._PROVIDER_OPENER.open", response)
     with caller("user"):
         post_json(
             "https://provider.test",
@@ -186,7 +186,8 @@ def test_transport_caps_payloads_responses_and_keeps_usage_separate(capacity, mo
         assert too_large.value.status_code == 413
         assert len(calls) == 1
         monkeypatch.setattr(
-            "urllib.request.urlopen", lambda *_args, **_kwargs: io.BytesIO(b"x" * 2048)
+            "modelryx.services.ai_adapters._PROVIDER_OPENER.open",
+            lambda *_args, **_kwargs: io.BytesIO(b"x" * 2048),
         )
         with pytest.raises(HTTPException) as oversized:
             post_json("https://provider.test", {}, {}, 10, settings=settings)
@@ -207,7 +208,7 @@ def test_request_call_cap_deadline_and_cancellation_prevent_new_provider_work(
     settings = settings.model_copy(update={"ai_provider_max_calls_per_request": 1})
     calls = []
     monkeypatch.setattr(
-        "urllib.request.urlopen",
+        "modelryx.services.ai_adapters._PROVIDER_OPENER.open",
         lambda *_args, **kwargs: calls.append(kwargs["timeout"]) or io.BytesIO(b"{}"),
     )
     with caller("user") as scope:
@@ -331,7 +332,10 @@ def test_storage_outage_denies_dispatch_and_policy_corruption_can_be_repaired(
 ):
     settings, actor_id = capacity
     calls = []
-    monkeypatch.setattr("urllib.request.urlopen", lambda *_args, **_kwargs: calls.append(1))
+    monkeypatch.setattr(
+        "modelryx.services.ai_adapters._PROVIDER_OPENER.open",
+        lambda *_args, **_kwargs: calls.append(1),
+    )
     with monkeypatch.context() as patch:
 
         def unavailable(_):
@@ -361,7 +365,7 @@ def test_absolute_transport_payload_limit_prevents_dispatch_even_if_shared_limit
     from unittest.mock import Mock
 
     dispatch = Mock()
-    monkeypatch.setattr("urllib.request.urlopen", dispatch)
+    monkeypatch.setattr("modelryx.services.ai_adapters._PROVIDER_OPENER.open", dispatch)
     with pytest.raises(HTTPException) as too_large:
         post_json(
             "https://provider.test",

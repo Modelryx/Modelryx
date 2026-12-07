@@ -1,9 +1,42 @@
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ProviderAvailability = Literal["available", "not_configured", "blocked"]
+
+
+def _provider_origin(url: str, *, origin_only: bool = False) -> str | None:
+    if any(char.isspace() or ord(char) < 32 or char == "\\" for char in url):
+        return None
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        port = parts.port
+    except ValueError:
+        return None
+    if (
+        parts.scheme not in {"http", "https"}
+        or not host
+        or not re.fullmatch(r"[a-z0-9._:-]+", host)
+        or port == 0
+        or parts.username is not None
+        or parts.password is not None
+        or "?" in url
+        or "#" in url
+        or (origin_only and parts.path not in {"", "/"})
+    ):
+        return None
+    authority = f"[{host}]" if ":" in host else host
+    expected_netloc = f"{authority}:{port}" if port is not None else authority
+    if parts.netloc.lower() != expected_netloc:
+        return None
+    default_port = 443 if parts.scheme == "https" else 80
+    return f"{parts.scheme}://{authority}:{port or default_port}"
 
 
 class Settings(BaseSettings):
@@ -66,12 +99,14 @@ class Settings(BaseSettings):
     ai_chat_base_url: str | None = None
     ai_chat_api_key: str | None = None
     ai_chat_model: str = ""
+    ai_chat_allowed_origins: list[str] | None = None
     ai_chat_max_output_tokens: int = Field(default=4096, ge=1, le=65536)
     ai_tool_calling_enabled: bool = False
     ai_tool_max_calls: int = Field(default=6, ge=1, le=12)
     ai_tool_max_rounds: int = Field(default=3, ge=1, le=6)
     ai_tool_timeout_seconds: int = Field(default=30, ge=1, le=120)
     ai_embedding_model: str = ""
+    ai_embedding_allowed_origins: list[str] | None = None
     ai_embedding_space_version: str = Field(default="1", min_length=1, max_length=100)
     ai_embedding_dimensions: int = 1536
     ai_request_timeout_seconds: int = Field(default=60, ge=1)
@@ -96,6 +131,32 @@ class Settings(BaseSettings):
     duplicate_ai_review_min: float = 0.88
     duplicate_ai_review_max: float = 0.985
     duplicate_max_ai_candidates: int = 5
+
+    @field_validator("ai_chat_allowed_origins", "ai_embedding_allowed_origins")
+    @classmethod
+    def validate_provider_origins(cls, values: list[str] | None) -> list[str] | None:
+        if values is None:
+            return None
+        origins = []
+        for value in values:
+            origin = _provider_origin(value, origin_only=True)
+            if origin is None:
+                raise ValueError(
+                    "Use exact HTTP(S) origins with no credentials, paths, or wildcards"
+                )
+            origins.append(origin)
+        return origins
+
+    def allows_ai_provider(self, kind: Literal["chat", "embedding"], url: str) -> bool:
+        allowlists = {
+            "chat": self.ai_chat_allowed_origins,
+            "embedding": self.ai_embedding_allowed_origins,
+        }
+        if kind not in allowlists:
+            return False
+        allowed = allowlists[kind]
+        origin = _provider_origin(url)
+        return origin is not None and (allowed is None or origin in allowed)
 
     @model_validator(mode="after")
     def secure_production_authentication(self) -> "Settings":

@@ -29,6 +29,8 @@ type Answer = {
 type AiStatus = {
   gateway_configured: boolean;
   embeddings_configured: boolean;
+  chat_status?: 'available' | 'not_configured' | 'blocked';
+  embedding_status?: 'available' | 'not_configured' | 'blocked';
   indexed_revisions: number;
   pending_refresh_jobs: number;
   failed_refresh_jobs: number;
@@ -118,7 +120,10 @@ export function AiAssistant() {
           {status.data.indexed_revisions} indexed revisions ·{' '}
           {status.data.gateway_configured
             ? 'AI explanation available'
-            : 'Deterministic results available'}
+            : status.data.chat_status === 'blocked'
+              ? 'AI explanation disabled by deployment policy'
+              : 'Deterministic results available'}
+          {status.data.embedding_status === 'blocked' && ' · Semantic retrieval disabled'}
         </p>
       )}
       {status.error && (

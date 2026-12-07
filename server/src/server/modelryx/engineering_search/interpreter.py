@@ -738,7 +738,14 @@ class AISearchInterpreter:
     ) -> tuple[SearchRequest, list[str], float, str]:
         if not self.gateway.chat_enabled:
             request, warnings, confidence = deterministic_interpret(payload, previous_request)
-            warnings.append("AI gateway is not configured; deterministic engineering parser used")
+            if self.gateway.chat_status == "blocked":
+                warnings.append(
+                    "AI chat is blocked by policy; deterministic engineering parser used"
+                )
+            else:
+                warnings.append(
+                    "AI gateway is not configured; deterministic engineering parser used"
+                )
             return request, warnings, confidence, "deterministic"
         system = (
             "Translate engineering search language into the supplied Modelryx SearchRequest JSON "

@@ -18,7 +18,7 @@ from modelryx.assistant.feature_search import (
 )
 from modelryx.assistant.query_feedback import capture_features, capture_indexed, retain_query
 from modelryx.core.auth import Principal, current_principal
-from modelryx.core.config import Settings, get_settings
+from modelryx.core.config import ProviderAvailability, Settings, get_settings
 from modelryx.core.db import get_db
 from modelryx.models import AiDocument, Item, KnowledgeIndexJob, Revision
 from modelryx.services.ai import AiGateway, embedding_space, index_revision, retrieve
@@ -76,6 +76,8 @@ class AiQueryResponse(BaseModel):
 class AiStatusResponse(BaseModel):
     gateway_configured: bool
     embeddings_configured: bool
+    chat_status: ProviderAvailability
+    embedding_status: ProviderAvailability
     indexed_chunks: int
     indexed_revisions: int
     embedding_space: str
@@ -104,6 +106,8 @@ def ai_status(db: Db, _: Actor, settings: Config) -> AiStatusResponse:
     return AiStatusResponse(
         gateway_configured=gateway.chat_enabled,
         embeddings_configured=gateway.embeddings_enabled,
+        chat_status=gateway.chat_status,
+        embedding_status=gateway.embedding_status,
         indexed_chunks=db.scalar(select(func.count()).select_from(AiDocument)) or 0,
         indexed_revisions=(
             db.scalar(select(func.count(func.distinct(AiDocument.revision_id)))) or 0
@@ -175,7 +179,10 @@ def index_missing_revisions(
     settings = generation_settings(db, settings)
     indexed = exists(select(AiDocument.id).where(AiDocument.revision_id == Revision.id))
     if rebuild_embeddings:
-        if not AiGateway(settings).embeddings_enabled:
+        embedding_status = AiGateway(settings).embedding_status
+        if embedding_status == "blocked":
+            raise HTTPException(422, "The embedding provider is blocked by deployment policy")
+        if embedding_status != "available":
             raise HTTPException(422, "Configure an embedding provider before rebuilding embeddings")
         indexed = exists(
             select(AiDocument.id).where(
@@ -299,9 +306,17 @@ def query_modelryx(
     evidence = (
         capture_indexed(db, principal, payload, sources) if payload.retain_for_feedback else None
     )
+    answer = None
     if gateway.chat_enabled:
-        answer = gateway.answer(payload.question, sources)
-    else:
+        try:
+            answer = gateway.answer(payload.question, sources)
+        except HTTPException as exc:
+            if exc.status_code not in {413, 429, 502, 503}:
+                raise
+            warnings.append("AI explanation unavailable. Showing matching indexed items.")
+    elif gateway.chat_status == "blocked":
+        warnings.append("AI explanations are disabled by deployment policy.")
+    if answer is None:
         matches = []
         seen = set()
         for index, source in enumerate(sources, 1):

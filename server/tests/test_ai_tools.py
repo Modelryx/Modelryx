@@ -141,7 +141,7 @@ def test_native_round_trip_executes_tool_then_returns_grounded_answer(monkeypatc
         requests.append(json.loads(request.data))
         return io.BytesIO(json.dumps(next(responses)).encode())
 
-    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("modelryx.services.ai_adapters._PROVIDER_OPENER.open", urlopen)
     settings = config(provider, ai_chat_base_url="https://test.invalid/v1")
     tools = registry()
     run = run_tool_loop(create_chat_adapter(settings), tools, settings, "Find housing", {})
@@ -498,7 +498,7 @@ def test_failed_tool_statement_rolls_back_savepoint(monkeypatch):
 )
 def test_malformed_tool_turn_never_executes_handler(monkeypatch, provider, body):
     monkeypatch.setattr(
-        "urllib.request.urlopen",
+        "modelryx.services.ai_adapters._PROVIDER_OPENER.open",
         lambda *args, **kwargs: io.BytesIO(
             json.dumps(body).encode(),
         ),

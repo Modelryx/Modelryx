@@ -82,6 +82,27 @@ under that active configuration; it is not a replacement for a retained generati
 The database still requires 1536-dimensional embeddings; changing chat providers
 does not require reindexing or changing embedding configuration.
 
+## Allowed provider destinations
+
+Set `MODELRYX_AI_CHAT_ALLOWED_ORIGINS` and `MODELRYX_AI_EMBEDDING_ALLOWED_ORIGINS`
+independently in the deployment environment. Use a JSON list of exact HTTP(S)
+origins, for example `["https://api.openai.com"]` or `["http://model-gateway:8080"]`.
+Each entry contains the scheme, host, and optional port. Keep API version paths
+in the base URL settings. Use `[]` to disable a workload while keeping its
+configuration, or `null` to permit its configured destination for compatibility.
+
+Compose forwards these settings to the API and general worker. Apply the same
+policy to every replica and recreate configured services after changing it.
+Chat includes structured interpretation, generated explanations, and tool turns.
+Embedding policy applies to both index builds and search queries. Modelryx checks
+the destination before sending data and declines provider redirects. Configure
+the final endpoint URL directly.
+
+`/api/v1/ai/status` distinguishes available, unconfigured, and policy-blocked
+workloads. A blocked provider leaves deterministic and lexical workflows available.
+Staged vector builds require a permitted embedding provider, while lexical builds
+can proceed with the embedding model left empty.
+
 ## Behavior and limits
 
 All provider HTTP calls pass through [shared AI capacity admission](capacity.md),
