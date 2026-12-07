@@ -13,6 +13,7 @@ from pydantic import Field, ValidationError
 from sqlalchemy import String, cast, delete, exists, select
 
 from modelryx.assistant.models import StrictModel
+from modelryx.assistant.tools import where_used_checks_available
 from modelryx.engineering_search.feedback import (
     create_candidate,
     digest,
@@ -32,7 +33,7 @@ class FeedbackSource(StrictModel):
 
 
 class ExpectedTool(StrictModel):
-    name: Literal["search_items", "get_item_revision"]
+    name: Literal["search_items", "get_item_revision", "get_where_used"]
     arguments: dict
 
 
@@ -179,6 +180,12 @@ def origin_available(db, feedback, settings, *, principals=()) -> bool:
     origin = _origin(db, envelope(feedback), settings)
     if not origin or origin[0].created_by != feedback.created_by:
         return False
+    checks = origin[1].response_json.get("where_used_checks")
+    if checks is not None and (
+        not principals
+        or not all(where_used_checks_available(db, principal, checks) for principal in principals)
+    ):
+        return False
     if origin[1].response_json.get("surface") == "global_query":
         from modelryx.assistant.query_feedback import evidence_available
 
@@ -219,7 +226,7 @@ def origin_details(db, feedback, settings):
 
 
 def correction_metadata(db, principal, kind, expected_tool, sources):
-    from modelryx.assistant.tools import RevisionArguments, SearchArguments
+    from modelryx.assistant.tools import RevisionArguments, SearchArguments, WhereUsedArguments
     from modelryx.engineering_search.feedback import request_versions
 
     versions = [source_version(db, principal, ref.item_id, ref.revision_id) for ref in sources]
@@ -230,8 +237,13 @@ def correction_metadata(db, principal, kind, expected_tool, sources):
         if len(expected_tool.model_dump_json().encode()) > 16384:
             raise HTTPException(413, "Expected tool arguments exceed 16 KiB")
         try:
-            if expected_tool.name == "get_item_revision":
-                arguments = RevisionArguments.model_validate(expected_tool.arguments)
+            if expected_tool.name in {"get_item_revision", "get_where_used"}:
+                schema = (
+                    WhereUsedArguments
+                    if expected_tool.name == "get_where_used"
+                    else RevisionArguments
+                )
+                arguments = schema.model_validate(expected_tool.arguments)
                 versions.append(
                     source_version(db, principal, arguments.item_id, arguments.revision_id)
                 )
@@ -285,6 +297,9 @@ def create_assistant_candidate(db, principal, user, conversation, message, paylo
     }
     if not _origin(db, metadata, settings):
         raise HTTPException(409, "Answer provenance is unavailable; ask the question again")
+    checks = message.response_json.get("where_used_checks")
+    if checks is not None and not where_used_checks_available(db, principal, checks):
+        raise HTTPException(409, "Assembly usage changed; ask the question again")
     if message.response_json.get("surface") == "global_query":
         from modelryx.assistant.query_feedback import evidence_available
 

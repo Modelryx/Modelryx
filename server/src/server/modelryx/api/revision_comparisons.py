@@ -133,7 +133,13 @@ def create_revision_comparison_explanation(
     if comparison is None:
         raise HTTPException(status_code=404, detail="Revision comparison not found")
     explanation = explain_comparison(
-        db, principal, settings, comparison, payload.level, comparison_only=payload.comparison_only
+        db,
+        principal,
+        settings,
+        comparison,
+        payload.level,
+        comparison_only=payload.comparison_only,
+        domain=payload.domain,
     )
     user = user_for_principal(db, principal)
     record_audit(
@@ -146,6 +152,7 @@ def create_revision_comparison_explanation(
         details={
             "comparison_id": str(comparison.id),
             "level": explanation.level,
+            "domain": payload.domain,
             "mode": explanation.mode,
             "result_hash": explanation.comparison_result_hash,
         },

@@ -2,7 +2,7 @@ import io
 import json
 import uuid
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 from fastapi import HTTPException
@@ -14,6 +14,9 @@ from modelryx.assistant.tools import (
     RegisteredTool,
     RevisionArguments,
     SearchArguments,
+    WhereUsedArguments,
+    WhereUsedCheck,
+    where_used_checks_available,
 )
 from modelryx.core.auth import Principal
 from modelryx.core.config import Settings
@@ -306,6 +309,106 @@ def test_search_defaults_are_bounded_and_expose_limits_in_schema():
     assert schema["properties"]["limit"]["maximum"] == 20
 
 
+@pytest.mark.parametrize(
+    "changes", [{"scope": "all"}, {"depth": 6}, {"depth": True}, {"actor": "admin"}]
+)
+def test_where_used_requires_a_valid_scope_and_bounded_depth(changes):
+    with pytest.raises(ValidationError):
+        WhereUsedArguments.model_validate(
+            {"item_id": uuid.uuid4(), "revision_id": uuid.uuid4(), "scope": "current", **changes}
+        )
+
+
+def test_where_used_limits_results_and_rechecks_assembly_paths(monkeypatch):
+    import modelryx.assistant.tools as domain
+    from modelryx.models.schemas import WhereUsedPathSegmentResponse
+
+    db, principal = MagicMock(), Principal("reader", "Reader", "viewer")
+    args = WhereUsedArguments(item_id=uuid.uuid4(), revision_id=uuid.uuid4(), scope="released")
+    item = SimpleNamespace(id=args.item_id, part_number="BEARING")
+    revision = SimpleNamespace(id=args.revision_id, revision_code="A")
+    db.get.return_value = item
+    authorize = Mock(return_value=revision)
+    monkeypatch.setattr(domain, "readable_item_revision", authorize)
+    monkeypatch.setattr(domain, "latest_content_snapshot_id", lambda *_: None)
+    rows = []
+    for index in range(13):
+        parent = SimpleNamespace(id=uuid.uuid4(), part_number=f"ASSY-{index:02}")
+        parent_revision = SimpleNamespace(id=uuid.uuid4(), revision_code="B")
+        segment = WhereUsedPathSegmentResponse(
+            occurrence_id=uuid.uuid4(),
+            occurrence_key="bearing:1",
+            quantity=2,
+            parent_item_id=parent.id,
+            parent_revision_id=parent_revision.id,
+            child_item_id=item.id,
+            child_revision_id=revision.id,
+        )
+        rows.append(
+            SimpleNamespace(
+                parent_part=parent,
+                parent_revision=parent_revision,
+                direct=True,
+                depth=1,
+                occurrence_count=1,
+                total_quantity=2,
+                paths=[[segment]],
+            )
+        )
+    traversal = Mock(return_value=(rows, ["Legacy baseline warning"]))
+    monkeypatch.setattr(domain, "find_where_used", traversal)
+
+    tools = EngineeringToolRegistry(db, principal)
+    result = tools.get_where_used(args)
+    authorize.assert_called_once_with(db, item.id, revision.id, principal)
+    traversal.assert_called_once_with(db, principal, [revision], 5, "released")
+    assert result.data["matched_assembly_revisions"] == 13
+    assert len(result.data["assemblies"]) == 12
+    assert result.data["assemblies"][0]["total_quantity"] == 2
+    assert result.data["truncated"] and result.data["warnings"] == ["Legacy baseline warning"]
+    assert result.references[0].item_id == item.id
+    assert result.actions[1].revision_id == rows[0].parent_revision.id
+    stored = [result.where_used_check.stored()]
+    assert where_used_checks_available(db, principal, stored)
+    # A replaced occurrence invalidates the evidence even if the aggregate is unchanged.
+    rows[0].paths[0][0].occurrence_id = uuid.uuid4()
+    assert not where_used_checks_available(db, principal, stored)
+    with pytest.raises(HTTPException, match="Assembly usage changed"):
+        tools.verify([result])
+
+
+@pytest.mark.parametrize("final_citation", ["T1", "T2"])
+def test_compound_tool_answer_requires_where_used_citation(final_citation):
+    tools = registry()
+    args = WhereUsedArguments(item_id=uuid.uuid4(), revision_id=uuid.uuid4(), scope="current")
+    tools.tools["get_where_used"] = EngineeringToolRegistry(Mock(), Mock()).tools["get_where_used"]
+    tools.execute.side_effect = [
+        EvidenceResult({}, "Found one bearing."),
+        EvidenceResult(
+            {}, "The bearing is used in MOTOR-1.", where_used_check=WhereUsedCheck(args, "test")
+        ),
+    ]
+    model = adapter(
+        ToolTurn("", [call()]),
+        ToolTurn("", [call("c2", "get_where_used", **args.model_dump(mode="json"))]),
+        ToolTurn(f"Verified assembly usage. [{final_citation}]"),
+    )
+    run = run_tool_loop(
+        model,
+        tools,
+        config(),
+        "Find bearings and where they are used.",
+        {},
+        require_where_used=True,
+    )
+    assert len(run.where_used_checks) == 1 and len(run.executions) == 2
+    if final_citation == "T2":
+        assert run.answer == "Verified assembly usage. [T2]"
+    else:
+        assert "[T2] The bearing is used in MOTOR-1." in run.answer
+        assert run.warnings == ["The model answer lacked a citation for assembly usage."]
+
+
 def test_revision_handler_uses_existing_authorization_boundary(monkeypatch):
     import modelryx.assistant.tools as domain
 
@@ -360,7 +463,14 @@ def test_context_ids_are_authorized_before_provider_use(monkeypatch):
     authorize.assert_called_once()
 
 
-def test_assistant_endpoint_persists_each_tool_execution(monkeypatch):
+@pytest.mark.parametrize(
+    "question, requires_usage",
+    [
+        ("Find housing", False),
+        ("Find housing and list released assemblies that use it", True),
+    ],
+)
+def test_assistant_endpoint_persists_each_tool_execution(monkeypatch, question, requires_usage):
     import modelryx.api.assistant as api
     from modelryx.models import AiToolExecution
 
@@ -382,13 +492,14 @@ def test_assistant_endpoint_persists_each_tool_execution(monkeypatch):
     monkeypatch.setattr(api, "user_for_principal", lambda *args: SimpleNamespace(id=uuid.uuid4()))
     monkeypatch.setattr(api, "record_audit", Mock())
     response = api.create_assistant_message(
-        AssistantMessageRequest(message="Find housing", context=AssistantContext()),
+        AssistantMessageRequest(message=question, context=AssistantContext()),
         SimpleNamespace(state=SimpleNamespace(request_id="trace")),
         db,
         Principal("reader", "Reader", "viewer"),
         config(ai_tool_calling_enabled=True),
     )
     assert response.intent == "TOOL_ASSISTED" and response.trace_id == "trace"
+    assert ("Assembly usage could not be verified" in response.answer) is requires_usage
     executions = [row for row in saved if isinstance(row, AiToolExecution)]
     assert len(executions) == 1 and executions[0].tool_name == "search_items"
     assert executions[0].arguments_json == {"query": "housing"}
@@ -396,7 +507,17 @@ def test_assistant_endpoint_persists_each_tool_execution(monkeypatch):
     db.commit.assert_called_once()
 
 
-def test_tool_mode_preserves_specialized_deterministic_handlers(monkeypatch):
+@pytest.mark.parametrize(
+    "question, expected_intent",
+    [
+        ("Show the BOM", "BOM_QUERY"),
+        ("Which current assemblies use this revision?", "WHERE_USED"),
+        ("Which released assemblies use this revision?", "WHERE_USED"),
+    ],
+)
+def test_tool_mode_preserves_specialized_deterministic_handlers(
+    monkeypatch, question, expected_intent
+):
     import modelryx.api.assistant as api
 
     db = Mock()
@@ -420,13 +541,15 @@ def test_tool_mode_preserves_specialized_deterministic_handlers(monkeypatch):
     )
     monkeypatch.setattr(api, "AssistantToolGateway", lambda *args: handler)
     response = api.create_assistant_message(
-        AssistantMessageRequest(message="Show the BOM", context=AssistantContext()),
+        AssistantMessageRequest(
+            message=question, context=AssistantContext(item={"item_id": uuid.uuid4()})
+        ),
         SimpleNamespace(state=SimpleNamespace(request_id="trace")),
         db,
         Principal("reader", "Reader", "viewer"),
         config(ai_tool_calling_enabled=True),
     )
-    assert response.intent == "BOM_QUERY" and response.answer == "Recorded BOM"
+    assert response.intent == expected_intent and response.answer == "Recorded BOM"
     loop.assert_not_called()
 
 

@@ -86,7 +86,8 @@ export function RevisionAssistant({
     isAssembly ? 'How many holes are in this assembly?' : 'Does this part have holes?',
     'Show revision history',
     'What changed from the previous revision?',
-    'Where is this used?',
+    'Which current assemblies use this revision?',
+    'Which released assemblies use this revision?',
     ...(isAssembly ? ['What components are in this assembly?', 'Highlight all bearings'] : []),
     ...(selectedOccurrenceId
       ? ['What is this selected component?', 'Where else is this selected component used?']

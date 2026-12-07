@@ -69,6 +69,15 @@ AssistantIntent = Literal[
     "SELECTED_WHERE_USED",
 ]
 
+WHERE_USED_QUESTION = re.compile(
+    r"\b(where[- ]?used|where (?:is|are) .* used|where .* (?:is|are) used|"
+    r"assemblies (?:that )?use|assemblies (?:is|are) .* used in|used in which)\b", re.I
+)
+
+COMPOUND_WHERE_USED = re.compile(
+    r"^\s*(?:please\s+)?(?:find|search|look for|show me)\b.+\b(?:and|then)\b", re.I | re.S
+)
+
 
 @dataclass(frozen=True)
 class ToolResult:
@@ -103,6 +112,7 @@ def classify_intent(message: str, context: AssistantContext | None = None) -> As
         and context.assembly
         and re.search(r"\bshow\b", normalized)
         and not re.search(r"\b(revision|history|bom|bill of materials)\b", normalized)
+        and not WHERE_USED_QUESTION.search(normalized)
         and not requested_features(normalized)
     )
     if re.search(r"\bhighlight\b", normalized) or viewer_show:
@@ -121,7 +131,7 @@ def classify_intent(message: str, context: AssistantContext | None = None) -> As
         return "SELECTED_COMPONENT"
     if re.search(r"\b(similar|similarity|alternatives? like this)\b", normalized):
         return "SIMILAR_PART_SEARCH"
-    if re.search(r"\b(where[- ]?used|where is .* used|assemblies use|used in which)\b", normalized):
+    if WHERE_USED_QUESTION.search(normalized):
         return "WHERE_USED"
     if re.search(r"\b(bom|bill of materials|components are in|assembly components)\b", normalized):
         return "BOM_QUERY"
@@ -613,7 +623,12 @@ class AssistantToolGateway:
         return ToolResult(
             answer,
             references,
-            [],
+            [
+                AssistantAction(
+                    type="OPEN_REVISION", item_id=ref.item_id, revision_id=ref.revision_id
+                )
+                for ref in references
+            ],
             {
                 "revision_id": str(revision.id),
                 "where_used_count": len(result.items),

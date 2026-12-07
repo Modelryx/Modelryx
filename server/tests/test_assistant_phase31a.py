@@ -477,7 +477,7 @@ def test_assistant_summarizes_bom_and_where_used() -> None:
         "/api/v1/ai/assistant/messages",
         headers=AUTH,
         json={
-            "message": "Where is this used?",
+            "message": "Which current assemblies use this revision?",
             "context": {"item": {"item_id": component_id, "revision_id": component_revision_id}},
         },
     )
@@ -485,6 +485,9 @@ def test_assistant_summarizes_bom_and_where_used() -> None:
     assert used.json()["intent"] == "WHERE_USED"
     assert "Motor Assembly" in used.json()["answer"]
     assert used.json()["references"][0]["type"] == "ASSEMBLY"
+    assert used.json()["actions"] == [
+        {"type": "OPEN_REVISION", "item_id": assembly_id, "revision_id": assembly_revision_id}
+    ]
 
 
 def test_assistant_resolves_selected_occurrence_inside_current_assembly() -> None:

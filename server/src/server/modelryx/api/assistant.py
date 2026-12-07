@@ -19,7 +19,7 @@ from modelryx.assistant.models import (
     AssistantMessageResponse,
     AssistantStoredMessage,
 )
-from modelryx.assistant.service import AssistantToolGateway, classify_intent
+from modelryx.assistant.service import COMPOUND_WHERE_USED, AssistantToolGateway, classify_intent
 from modelryx.assistant.tool_loop import ToolExecution, run_tool_loop
 from modelryx.assistant.tools import EngineeringToolRegistry
 from modelryx.core.audit import record_audit, user_for_principal
@@ -146,9 +146,15 @@ def create_assistant_message(
             raise
         intent = "TOOL_ASSISTED"
     warnings = []
+    where_used_checks = []
+    require_where_used = intent == "WHERE_USED" and (
+        payload.context.item is None or COMPOUND_WHERE_USED.search(payload.message) is not None
+    )
     # Keep specialized deterministic capabilities (BOM, viewer, validation,
     # comparisons and feature/material answers) until matching tools are exposed.
-    if tools_enabled and intent in {"TOOL_ASSISTED", "ENGINEERING_SEARCH", "ITEM_SUMMARY"}:
+    if tools_enabled and (
+        require_where_used or intent in {"TOOL_ASSISTED", "ENGINEERING_SEARCH", "ITEM_SUMMARY"}
+    ):
         registry = EngineeringToolRegistry(db, principal)
         context = registry.validate_context(payload.context)
         tool_result = run_tool_loop(
@@ -157,11 +163,17 @@ def create_assistant_message(
             settings,
             payload.message,
             context,
+            require_where_used=require_where_used,
         )
         intent = "TOOL_ASSISTED"
         executions = tool_result.executions
         warnings = tool_result.warnings
+        where_used_checks = tool_result.where_used_checks
     else:
+        if require_where_used:
+            raise HTTPException(
+                422, "Open the revision of the part to ask where it is used, or enable AI tools."
+            )
         tool_name, tool_result, duration_ms = AssistantToolGateway(db, principal, settings).execute(
             intent, payload.context, payload.message
         )
@@ -176,9 +188,7 @@ def create_assistant_message(
                     "AI tools are blocked by policy; using the deterministic assistant."
                 )
             else:
-                warnings.append(
-                    "AI tools are not configured; using the deterministic assistant."
-                )
+                warnings.append("AI tools are not configured; using the deterministic assistant.")
     trace_id = request.state.request_id
     response = AssistantMessageResponse(
         conversation_id=conversation.id,
@@ -198,6 +208,11 @@ def create_assistant_message(
         context_snapshot_json=context_snapshot,
         response_json={
             **response.model_dump(mode="json"),
+            **(
+                {"where_used_checks": [check.stored() for check in where_used_checks]}
+                if where_used_checks
+                else {}
+            ),
             "source_versions": [
                 {
                     "item_id": str(ref.item_id),

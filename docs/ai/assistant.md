@@ -142,7 +142,8 @@ Phase 3.3 adds three relationship-aware, read-only intents:
 
 - `BOM_QUERY` invokes `get_bom` and returns a bounded recursive assembly summary with quantities,
   component revisions, and navigable component references;
-- `WHERE_USED` invokes `get_where_used` and returns every readable direct parent assembly occurrence;
+- `WHERE_USED` invokes `get_where_used` and links readable current or released assembly revisions
+  that use the open revision directly or indirectly;
 - `SELECTED_COMPONENT` invokes `get_selected_component` and resolves the viewer's selected occurrence
   to its authoritative Modelryx item, revision, quantity, and reference designator.
 
@@ -158,7 +159,8 @@ message retains the resulting context snapshot.
 
 The embedded panel adds where-used questions for parts and BOM/selected-component questions for
 assemblies. Results use structured `ITEM` or `ASSEMBLY` references and the existing allowlisted open
-actions.
+actions. With [AI tools enabled](tools.md), compound questions can search for matching parts and then
+check their assembly usage in the same answer.
 
 ## Phase 3.4 implementation
 

@@ -24,6 +24,8 @@ from modelryx.models import (
 from modelryx.services.ai import AiGateway
 
 from .models import (
+    ComparisonDomainName,
+    ComparisonDomainResponse,
     ComparisonExplanationResponse,
     ExplanationCause,
     ExplanationFact,
@@ -35,6 +37,7 @@ from .service import authorize_comparison, comparison_response
 PROMPT_VERSION = "phase5-explanation-prompt-v1"
 CONTRACT_VERSION = "phase5-explanation-contract-v2"
 LEVEL_LIMITS = {"QUICK": 8, "ENGINEERING": 30, "DETAILED": 100}
+AVAILABLE_DOMAINS = {"COMPLETED", "UNCHANGED"}
 
 
 def _hash(value: object) -> str:
@@ -95,8 +98,12 @@ def _evidence(
     )
 
 
-def _deterministic_output(structured, evidence, level: ExplanationLevel) -> dict:
-    completed = [row for row in structured.domains if row.status in {"COMPLETED", "UNCHANGED"}]
+def _deterministic_output(
+    domains: list[ComparisonDomainResponse],
+    evidence: KnowledgeSearchResponse,
+    level: ExplanationLevel,
+) -> dict:
+    completed = [row for row in domains if row.status in AVAILABLE_DOMAINS]
     changes = [change for domain in completed for change in domain.changes]
     limit = LEVEL_LIMITS[level]
     selected = changes[:limit]
@@ -133,7 +140,7 @@ def _deterministic_output(structured, evidence, level: ExplanationLevel) -> dict
     if any(change.significance in {"MAJOR", "CRITICAL"} for change in changes):
         advisory.append("Advisory: review major or critical changes before engineering approval.")
     warnings = list(evidence.warnings)
-    for domain in structured.domains:
+    for domain in domains:
         if domain.status in {"UNSUPPORTED", "FAILED"}:
             warnings.append(f"{domain.domain} domain is {domain.status.lower()}.")
         if any(change.confidence < 0.8 for change in domain.changes):
@@ -225,14 +232,23 @@ def explain_comparison(
     level: ExplanationLevel,
     *,
     comparison_only: bool = False,
+    domain: ComparisonDomainName | None = None,
 ) -> RevisionComparisonExplanation:
     authorize_comparison(db, principal, comparison)
     structured = comparison_response(db, comparison)
+    focus = None
+    domains = structured.domains
+    if domain is not None:
+        focus = next((row for row in domains if row.domain == domain), None)
+        if focus is None:
+            raise HTTPException(422, "The selected category is outside the saved comparison")
+        domains = [focus]
+        comparison_only = True
     completed_changes = [
         change
-        for domain in structured.domains
-        if domain.status in {"COMPLETED", "UNCHANGED"}
-        for change in domain.changes
+        for row in domains
+        if row.status in AVAILABLE_DOMAINS
+        for change in row.changes
     ]
     evidence = (
         KnowledgeSearchResponse(results=[], total=0, parser="lexical")
@@ -252,14 +268,19 @@ def explain_comparison(
     gateway = AiGateway(settings)
     use_ai = gateway.chat_enabled and (not comparison_only or bool(completed_changes))
     desired_mode = "AI" if use_ai else "DETERMINISTIC"
+    cache_identity = {
+        "result": result_hash,
+        "evidence": evidence_hash,
+        "comparison_only": comparison_only,
+        "level": level,
+        "prompt": PROMPT_VERSION,
+        "contract": CONTRACT_VERSION,
+    }
+    if focus is not None:
+        cache_identity["domain"] = focus.domain
     cache_key = _hash(
         {
-            "result": result_hash,
-            "evidence": evidence_hash,
-            "comparison_only": comparison_only,
-            "level": level,
-            "prompt": PROMPT_VERSION,
-            "contract": CONTRACT_VERSION,
+            **cache_identity,
             "mode": desired_mode,
             "model": settings.ai_chat_model if desired_mode == "AI" else None,
         }
@@ -272,10 +293,14 @@ def explain_comparison(
     if existing is not None:
         return existing
 
-    fallback = _deterministic_output(structured, evidence, level)
+    fallback = _deterministic_output(domains, evidence, level)
     output = fallback
     mode = "DETERMINISTIC"
     warnings = list(fallback["warnings"])
+    if focus is not None:
+        warnings.extend(focus.warnings)
+        if focus.status not in AVAILABLE_DOMAINS:
+            fallback["summary"] = "The selected category has no available comparison evidence."
     if use_ai:
         limit = LEVEL_LIMITS[level]
         payload = {
@@ -285,7 +310,7 @@ def explain_comparison(
             "changes": [
                 {
                     "change_key": row.change_key,
-                    "domain": domain.domain,
+                    "domain": entry.domain,
                     "change_type": row.change_type,
                     "property_path": row.property_path,
                     "old_value": row.old_value,
@@ -294,16 +319,16 @@ def explain_comparison(
                     "significance": row.significance,
                     "confidence": row.confidence,
                 }
-                for domain in structured.domains
-                if domain.status in {"COMPLETED", "UNCHANGED"}
-                for row in domain.changes
+                for entry in domains
+                if entry.status in AVAILABLE_DOMAINS
+                for row in entry.changes
             ][:limit],
             "domain_states": [
                 {"domain": row.domain, "status": row.status, "warnings": row.warnings}
-                for row in structured.domains
+                for row in domains
             ],
             "unchanged_domains": [
-                row.domain for row in structured.domains if row.status == "UNCHANGED"
+                row.domain for row in domains if row.status == "UNCHANGED"
             ],
             "evidence": [
                 {
@@ -332,17 +357,15 @@ def explain_comparison(
         else:
             warnings.append("AI gateway is disabled; deterministic summary used.")
     output["warnings"] = list(dict.fromkeys(warnings))
+    if focus is not None:
+        output["domain"] = focus.domain
+        output["domain_status"] = focus.status
     output["verified_change_keys"] = [
         key for fact in fallback["facts"] for key in fact["change_keys"]
     ]
     actual_cache_key = _hash(
         {
-            "result": result_hash,
-            "evidence": evidence_hash,
-            "comparison_only": comparison_only,
-            "level": level,
-            "prompt": PROMPT_VERSION,
-            "contract": CONTRACT_VERSION,
+            **cache_identity,
             "mode": mode,
             "model": settings.ai_chat_model if mode == "AI" else None,
         }
@@ -392,6 +415,8 @@ def explanation_response(
         comparison_id=explanation.comparison_id,
         comparison_result_hash=explanation.comparison_result_hash,
         level=explanation.level,
+        domain=output.get("domain"),
+        domain_status=output.get("domain_status"),
         mode=explanation.mode,
         prompt_version=explanation.prompt_version,
         contract_version=explanation.contract_version,

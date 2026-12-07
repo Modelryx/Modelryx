@@ -26,6 +26,10 @@ Modelryx's AI subsystem is a set of bounded consumers of authoritative engineeri
 | Assistant | Allowlisted intents and tools, authorized server context | Intent interpretation and bounded response generation |
 | Revision comparison | Versioned deterministic diff engine | Evidence-cited explanation |
 
+On a saved revision comparison, choose **Category** under **Ask Modelryx** to
+focus on a saved category such as BOM structure or drawings. The answer uses
+that comparison's recorded differences and reports when its evidence is unavailable.
+
 ### Configuration
 
 For a compatible chat and embedding gateway, set the following server environment values. See [provider configuration](providers.md) for native chat adapters and separate chat credentials:

@@ -54,9 +54,19 @@ def test_saved_comparison_returns_recorded_snapshots_without_resolving_latest():
     assert service.CONTENT_SNAPSHOTS_KEY not in result.summary
 
 
-@pytest.mark.parametrize("provider_unavailable", [False, True])
+@pytest.mark.parametrize(
+    "focus,provider_unavailable,wrong_category",
+    [
+        (None, False, False),
+        (None, True, False),
+        ("BOM", False, False),
+        ("BOM", False, True),
+        ("DRAWING", False, False),
+        ("GEOMETRY", False, False),
+    ],
+)
 def test_comparison_only_uses_verified_changes_even_with_provider_output(
-    monkeypatch, provider_unavailable
+    monkeypatch, focus, provider_unavailable, wrong_category
 ):
     change = ComparisonChangeResponse(
         id=uuid.uuid4(),
@@ -86,10 +96,31 @@ def test_comparison_only_uses_verified_changes_even_with_provider_output(
         error_detail=None,
         changes=[change],
     )
+    bom_change = change.model_copy(
+        update={
+            "id": uuid.uuid4(),
+            "change_key": "bom:bracket",
+            "property_path": "bom.bracket",
+            "unit": None,
+        }
+    )
+    bom = domain.model_copy(update={"id": uuid.uuid4(), "domain": "BOM", "changes": [bom_change]})
+    drawing = domain.model_copy(
+        update={
+            "id": uuid.uuid4(),
+            "domain": "DRAWING",
+            "status": "UNSUPPORTED",
+            "changes": [],
+            "change_count": 0,
+            "warnings": ["Drawing extraction unavailable."],
+        }
+    )
     comparison = RevisionComparison(id=uuid.uuid4(), comparison_engine_version="test")
     monkeypatch.setattr(explanations, "authorize_comparison", Mock())
     monkeypatch.setattr(
-        explanations, "comparison_response", Mock(return_value=SimpleNamespace(domains=[domain]))
+        explanations,
+        "comparison_response",
+        Mock(return_value=SimpleNamespace(domains=[domain, bom, drawing])),
     )
     monkeypatch.setattr(explanations, "_result_hash", Mock(return_value="test"))
     lookup = Mock(side_effect=AssertionError("comparison-only work must skip knowledge retrieval"))
@@ -110,21 +141,59 @@ def test_comparison_only_uses_verified_changes_even_with_provider_output(
     )
     if provider_unavailable:
         generate.side_effect = HTTPException(503, "Provider unavailable")
+    if wrong_category:
+        generate.return_value["facts"] = [{"text": "Unrelated mass", "change_keys": ["mass"]}]
     monkeypatch.setattr(explanations, "_ai_output", generate)
 
     db = Mock()
     db.scalar.return_value = None
+    if focus == "GEOMETRY":
+        with pytest.raises(HTTPException, match="outside the saved comparison") as rejected:
+            explanations.explain_comparison(
+                db,
+                object(),
+                SimpleNamespace(ai_chat_model="test"),
+                comparison,
+                "QUICK",
+                domain=focus,
+            )
+        assert rejected.value.status_code == 422
+        generate.assert_not_called()
+        lookup.assert_not_called()
+        return
+
     saved = explanations.explain_comparison(
         db,
         object(),
         SimpleNamespace(ai_chat_model="test"),
         comparison,
         "QUICK",
-        comparison_only=True,
+        comparison_only=focus is None,
+        domain=focus,
     )
-    assert saved.mode == ("DETERMINISTIC" if provider_unavailable else "AI")
-    assert saved.output_json["verified_change_keys"] == [change.change_key]
-    assert generate.call_args.args[1]["evidence"] == []
+    saved.id = uuid.uuid4()
+    response = explanations.explanation_response(saved)
+    assert response.domain == focus
+    if focus == "DRAWING":
+        assert response.mode == "DETERMINISTIC"
+        assert response.domain_status == "UNSUPPORTED"
+        assert response.verified_change_keys == []
+        assert "Drawing extraction unavailable." in response.warnings
+        generate.assert_not_called()
+    else:
+        expected_mode = "DETERMINISTIC" if provider_unavailable or wrong_category else "AI"
+        keys = [bom_change.change_key] if focus else [change.change_key, bom_change.change_key]
+        assert response.mode == expected_mode
+        assert response.verified_change_keys == keys
+        payload = generate.call_args.args[1]
+        assert [entry["change_key"] for entry in payload["changes"]] == keys
+        assert [row["domain"] for row in payload["domain_states"]] == (
+            [focus] if focus else [domain.domain, bom.domain, drawing.domain]
+        )
+        assert payload["evidence"] == []
+        if wrong_category:
+            assert all("mass" not in fact.change_keys for fact in response.facts)
+            assert any("citation validation" in warning for warning in response.warnings)
     lookup.assert_not_called()
 
 

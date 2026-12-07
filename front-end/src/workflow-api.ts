@@ -127,6 +127,8 @@ export type ComparisonExplanation = {
   comparison_id: string;
   comparison_result_hash: string;
   level: 'QUICK' | 'ENGINEERING' | 'DETAILED';
+  domain?: string | null;
+  domain_status?: string | null;
   mode: 'AI' | 'DETERMINISTIC';
   summary: string;
   facts: { text: string; change_keys: string[] }[];

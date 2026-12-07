@@ -52,6 +52,7 @@ const domainLabels: Record<string, string> = {
   BOM: 'BOM structure',
   DRAWING: 'Drawings',
 };
+const availableDomain = (status: string) => status === 'COMPLETED' || status === 'UNCHANGED';
 const userFileKinds = new Set(['NATIVE', 'STEP', 'DRAWING', 'PDF']);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -190,11 +191,11 @@ export function SavedComparisonPreview({ id }: { id: string }) {
     return <ResourceState state={resource} />;
   }
   const changes = resource.data.domains
-    .filter((domain) => ['COMPLETED', 'UNCHANGED'].includes(domain.status))
+    .filter((domain) => availableDomain(domain.status))
     .flatMap(visibleChanges);
   const visible = changes.slice(0, 5);
   const unavailable = resource.data.domains
-    .filter((domain) => !['COMPLETED', 'UNCHANGED'].includes(domain.status))
+    .filter((domain) => !availableDomain(domain.status))
     .map(({ domain }) => domainLabels[domain] ?? domain);
   return (
     <div className="change-comparison-preview">
@@ -832,6 +833,7 @@ function ComparisonAssistant({
   saved?: boolean;
 }) {
   const [level, setLevel] = useState<ComparisonExplanation['level']>('QUICK');
+  const [domain, setDomain] = useState('');
   const [explanation, setExplanation] = useState<ComparisonExplanation>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -843,15 +845,16 @@ function ComparisonAssistant({
     inFlight.current = true;
     setBusy(true);
     setError('');
-    setExplanation(undefined);
     try {
-      setExplanation(
-        await api<ComparisonExplanation>(
-          `/revision-comparisons/${encodeURIComponent(comparison.id)}/explanations`,
-          'POST',
-          { level, comparison_only: true }
-        )
+      const result = await api<ComparisonExplanation>(
+        `/revision-comparisons/${encodeURIComponent(comparison.id)}/explanations`,
+        'POST',
+        { level, comparison_only: true, ...(domain ? { domain } : {}) }
       );
+      if (result.comparison_id !== comparison.id || (result.domain ?? '') !== domain) {
+        throw new Error('The explanation did not match the requested comparison scope.');
+      }
+      setExplanation(result);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to explain comparison');
     } finally {
@@ -879,7 +882,11 @@ function ComparisonAssistant({
   const cited = new Set(explanation?.verified_change_keys ?? explanation?.cited_change_keys);
   const evidence = explanation
     ? comparison.domains
-        .filter((domain) => ['COMPLETED', 'UNCHANGED'].includes(domain.status))
+        .filter(
+          (entry) =>
+            availableDomain(entry.status) &&
+            (!explanation.domain || entry.domain === explanation.domain)
+        )
         .flatMap((domain) =>
           domain.changes
             .filter((change) => cited.has(change.change_key))
@@ -925,6 +932,22 @@ function ComparisonAssistant({
       )}
       <form className="explanation-actions" onSubmit={ask}>
         <label>
+          Category
+          <select
+            value={domain}
+            onChange={(event) => setDomain(event.target.value)}
+            disabled={busy}
+          >
+            <option value="">All saved categories</option>
+            {comparison.domains.map((entry) => (
+              <option key={entry.domain} value={entry.domain}>
+                {domainLabels[entry.domain] ?? entry.domain}
+                {!availableDomain(entry.status) && ' (unavailable)'}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
           Detail
           <select
             value={level}
@@ -949,9 +972,17 @@ function ComparisonAssistant({
       {explanation && (
         <article className="comparison-assistant-result" aria-label="Comparison answer">
           <p role="status">
+            <strong>
+              {explanation.domain
+                ? (domainLabels[explanation.domain] ?? explanation.domain)
+                : 'All saved categories'}
+            </strong>
+            {' · '}
             {evidence.length
               ? `Showing ${evidence.length} recorded ${evidence.length === 1 ? 'change' : 'changes'}.`
-              : 'No recorded changes in the available comparison categories.'}
+              : explanation.domain_status && !availableDomain(explanation.domain_status)
+                ? 'Comparison evidence is unavailable for this category.'
+                : 'No recorded changes in the available comparison categories.'}
           </p>
           {evidence.map(({ domain, change }, index) => (
             <details key={change.id} open={index === 0}>
@@ -986,7 +1017,7 @@ function ComparisonAssistant({
               ))}
             </details>
           ) : (
-            <p>{explanation.summary}</p>
+            evidence.length > 0 && <p>{explanation.summary}</p>
           )}
           {explanation.warnings.map((warning) => (
             <p key={warning}>{warning}</p>

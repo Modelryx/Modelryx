@@ -178,7 +178,7 @@ def test_missing_evidence_needs_revision_support_before_approval(exchange, monke
     monkeypatch.setattr("modelryx.services.ai.AiGateway.chat_enabled", property(lambda _: True))
     monkeypatch.setattr(
         "modelryx.api.assistant.run_tool_loop",
-        lambda *args: ToolRun(
+        lambda *args, **kwargs: ToolRun(
             answer="No matching revisions were found.",
             executions=[
                 ToolExecution(

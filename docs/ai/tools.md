@@ -32,17 +32,23 @@ Example body (replace the UUIDs with readable records, or omit item context for 
 
 Searches, item summaries, and otherwise unclassified questions can use the tool loop.
 Existing deterministic BOM, where-used, viewer, comparison, feature/material, and
-validation intents retain their current handlers until equivalent tools are added.
+validation questions retain their current handlers in the revision workspace.
+With tools enabled, a question such as “Find aluminum parts heavier than 2 kg and
+list the released assemblies that use them” can combine search and where-used in
+one workspace assistant request. Where-used questions without item context can
+also use the tool endpoint. With tools disabled, open a revision and ask which
+current or released assemblies use it.
 If chat is unconfigured, supported requests continue through the deterministic
 assistant. Runtime provider failure returns available verified tool summaries and
 a warning; it does not execute another provider or mutate engineering records.
 
-## Initial catalog
+## Tool catalog
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
 | `search_items` | `request`: existing search contract with limit 1–20, offset 0–1000, no similarity or facets | Readable revisions, recorded material/mass/dimensions, applied request, total, warnings, coverage and truncation |
 | `get_item_revision` | Explicit `item_id` and `revision_id` UUIDs | Recorded revision metadata excerpt, content snapshot identity and truncation |
+| `get_where_used` | Explicit `item_id`, `revision_id`, `scope` (`current` or `released`), and optional `depth` (1–5, default 5) | Up to 12 readable assembly revisions, direct or indirect usage, grouped quantities, traversal warnings and truncation |
 
 The search request defaults to 20 records. Unknown properties, actor/tenant
 arguments, invalid IDs, unsupported options and excessive values are rejected.
@@ -80,7 +86,9 @@ An example model call is:
 5. Issue evidence IDs (`T1`, `T2`, …) for successful results and return native
    provider tool-result messages. Dependent calls can use previous result IDs.
 6. Recheck source visibility and snapshot identity before later provider calls and
-   before returning an answer. Source changes invalidate the answer and references.
+   before returning an answer. For where-used, recheck the authorized paths behind
+   the result, including when reopening retained evidence or reviewing its feedback.
+   Source changes invalidate the answer and references.
 7. Return generated text only when its citation IDs refer to available evidence;
    otherwise use deterministic tool summaries. Citation checks verify membership,
    not whether every generated claim is entailed by its source.

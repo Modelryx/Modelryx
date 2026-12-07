@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select
 
 from modelryx.api.items import readable_item_revision
+from modelryx.assistant.tools import where_used_checks_available
 from modelryx.models import AiConversation, Item
 from modelryx.services.artifact_content import latest_content_snapshot_id
 
@@ -36,6 +37,10 @@ def visible_message(db, principal, message) -> bool:
         if context.get(key):
             pointers.append(context[key])
     response = message.response_json or {}
+    if "where_used_checks" in response and not where_used_checks_available(
+        db, principal, response["where_used_checks"]
+    ):
+        return False
     query_evidence = context.get("query_evidence")
     if response.get("surface") == "global_query":
         query_evidence = response.get("query_evidence")

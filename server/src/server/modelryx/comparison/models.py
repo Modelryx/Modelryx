@@ -194,6 +194,7 @@ ExplanationLevel = Literal["QUICK", "ENGINEERING", "DETAILED"]
 class ComparisonExplanationRequest(StrictModel):
     level: ExplanationLevel = "ENGINEERING"
     comparison_only: bool = False
+    domain: ComparisonDomainName | None = None
 
 
 class ExplanationFact(StrictModel):
@@ -212,6 +213,8 @@ class ComparisonExplanationResponse(StrictModel):
     comparison_id: uuid.UUID
     comparison_result_hash: str
     level: ExplanationLevel
+    domain: ComparisonDomainName | None = None
+    domain_status: DomainStatus | None = None
     mode: Literal["AI", "DETERMINISTIC"]
     prompt_version: str
     contract_version: str

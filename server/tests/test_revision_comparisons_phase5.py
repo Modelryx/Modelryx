@@ -977,9 +977,32 @@ def test_phase56_persists_citation_safe_deterministic_explanation() -> None:
         )
         assert repeated.status_code == 201
         assert repeated.json()["id"] == body["id"]
+
+        endpoint = f"/api/v1/revision-comparisons/{comparison_id}/explanations"
+        scoped_request = {"level": "ENGINEERING", "domain": "PHYSICAL_PROPERTIES"}
+        scoped = client.post(endpoint, headers=AUTH, json=scoped_request)
+        assert scoped.status_code == 201, scoped.text
+        focused = scoped.json()
+        assert focused["id"] != body["id"]
+        assert focused["comparison_result_hash"] == body["comparison_result_hash"]
+        assert focused["domain"] == "PHYSICAL_PROPERTIES"
+        assert focused["domain_status"] == "COMPLETED"
+        allowed_keys = {
+            change["change_key"]
+            for domain in comparison.json()["domains"]
+            if domain["domain"] == "PHYSICAL_PROPERTIES"
+            for change in domain["changes"]
+        }
+        assert focused["verified_change_keys"]
+        assert set(focused["verified_change_keys"]) <= allowed_keys
+        focused_again = client.post(endpoint, headers=AUTH, json=scoped_request)
+        assert focused_again.status_code == 201, focused_again.text
+        assert focused_again.json()["id"] == focused["id"]
+        assert client.post(endpoint, headers=AUTH, json={"domain": "BOM"}).status_code == 422
     finally:
         app.dependency_overrides.pop(get_settings, None)
     assert body["comparison_id"] == comparison_id
+    assert body["domain"] is None
     assert body["mode"] == "DETERMINISTIC"
     assert body["provider"] == "deterministic"
     assert body["facts"]
