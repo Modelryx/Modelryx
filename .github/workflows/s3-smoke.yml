@@ -1,0 +1,107 @@
+name: S3 storage smoke test
+
+# Run by hand against a real S3-compatible bucket before relying on it in production.
+# Set the repository secrets S3_SMOKE_ACCESS_KEY_ID and S3_SMOKE_SECRET_ACCESS_KEY to credentials
+# limited to the smoke-test bucket and prefix. See docs/operations/object-storage.md.
+on:
+  workflow_dispatch:
+    inputs:
+      bucket:
+        description: Existing bucket to test
+        required: true
+      region:
+        description: Bucket region
+        required: true
+        default: us-east-1
+      prefix:
+        description: Key prefix for this run (objects go under <prefix>/smoke-tests/)
+        required: true
+        default: modelryx-smoke
+      endpoint_url:
+        description: Endpoint for an S3-compatible service; leave empty for AWS
+        required: false
+        default: ""
+      addressing_style:
+        description: auto, path or virtual
+        required: true
+        default: auto
+      multipart_mb:
+        description: Size of the large upload in MiB (70 or more uses multipart; 0 skips it)
+        required: true
+        default: "70"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s3-smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.6-pg17
+        env:
+          POSTGRES_DB: modelryx_smoke
+          POSTGRES_USER: modelryx
+          POSTGRES_PASSWORD: modelryx
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U modelryx -d modelryx_smoke"
+          --health-interval 2s --health-timeout 3s --health-retries 15
+    env:
+      MODELRYX_DATABASE_URL: postgresql://modelryx:modelryx@localhost:5432/modelryx_smoke
+      MODELRYX_ENVIRONMENT: test
+      MODELRYX_STORAGE_ROOT: /tmp/modelryx-scratch
+      MODELRYX_STORAGE_BACKEND: s3
+      MODELRYX_S3_BUCKET: ${{ inputs.bucket }}
+      MODELRYX_S3_REGION: ${{ inputs.region }}
+      MODELRYX_S3_PREFIX: ${{ inputs.prefix }}
+      MODELRYX_S3_ENDPOINT_URL: ${{ inputs.endpoint_url }}
+      MODELRYX_S3_ADDRESSING_STYLE: ${{ inputs.addressing_style }}
+      MULTIPART_MB: ${{ inputs.multipart_mb }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.S3_SMOKE_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SMOKE_SECRET_ACCESS_KEY }}
+      MODELRYX_INTERNAL_WORKER_KEY: smoke-only-worker-key-not-a-secret
+      MODELRYX_JWT_SECRET: smoke-only-jwt-secret-1234567890123456
+      MODELRYX_BOOTSTRAP_ADMIN_PASSWORD: smoke-only-admin-password
+    steps:
+      - name: Require credentials
+        run: |
+          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "::error::Set the S3_SMOKE_ACCESS_KEY_ID and S3_SMOKE_SECRET_ACCESS_KEY repository secrets."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install ./worker-sdk './server[s3]'
+      - name: Start the API on the S3 backend
+        working-directory: server
+        run: |
+          python -m modelryx.migrate
+          uvicorn modelryx.api.main:app --host 127.0.0.1 --port 8000 > /tmp/api.log 2>&1 &
+          for attempt in $(seq 60); do
+            python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready')" 2>/dev/null && exit 0
+            sleep 1
+          done
+          cat /tmp/api.log
+          exit 1
+      - name: Run the smoke test
+        working-directory: server
+        run: |
+          set -o pipefail
+          python -m modelryx.services.storage_smoke \
+            --api-url http://127.0.0.1:8000 --multipart-mb "$MULTIPART_MB" | tee smoke-report.json
+      - name: Show API log
+        if: failure()
+        run: cat /tmp/api.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: s3-smoke-report
+          path: server/smoke-report.json
+          if-no-files-found: ignore
