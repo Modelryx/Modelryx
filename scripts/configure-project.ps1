@@ -16,6 +16,9 @@ param(
     [string]$AiEmbeddingModel = "",
     [string]$WindowsServerUrl = "http://127.0.0.1:8000",
     [string]$WindowsStepWorkerUrl = "http://127.0.0.1:8080",
+    # Comma-separated: inventor, autocad, solidedge, solidworks, nx.
+    [string[]]$CadWorkers = @(),
+    [string]$CadWorkerHost = "host.docker.internal",
     [switch]$NonInteractive,
     [switch]$InstallLocalCadAgent
 )
@@ -210,6 +213,70 @@ if (-not [string]::IsNullOrWhiteSpace($FreeCadCmd))
     }
 }
 
+# Per-worker credentials (docs/security/worker-security.md). Existing keys are kept, so the
+# script can be rerun to add a worker. The legacy shared key above stays until the operator
+# removes it after every worker has its own keys.
+function Get-ExistingSecret([string]$Name)
+{
+    if ($RootEnv.ContainsKey($Name) -and $RootEnv[$Name] -and $RootEnv[$Name] -notlike "replace-*") { return $RootEnv[$Name] }
+    return New-RandomSecret
+}
+function Read-JsonMap([string]$Name)
+{
+    $Map = [ordered]@{}
+    if ($RootEnv.ContainsKey($Name) -and $RootEnv[$Name]) {
+        try { $Parsed = $RootEnv[$Name] | ConvertFrom-Json } catch { throw "Existing $Name is not valid JSON." }
+        foreach ($Property in $Parsed.PSObject.Properties) { $Map[$Property.Name] = $Property.Value }
+    }
+    return $Map
+}
+$StepWorkerKey = Get-ExistingSecret "MODELRYX_STEP_WORKER_KEY"
+$StepHeartbeatKey = Get-ExistingSecret "MODELRYX_STEP_HEARTBEAT_KEY"
+$CadWorkerKeys = Read-JsonMap "MODELRYX_CAD_WORKER_KEYS"
+$HeartbeatKeys = Read-JsonMap "MODELRYX_WORKER_HEARTBEAT_KEYS"
+$StepClientKeys = New-Object System.Collections.Generic.List[string]
+if ($RootEnv.ContainsKey("MODELRYX_STEP_WORKER_CLIENT_KEYS")) {
+    foreach ($Key in $RootEnv["MODELRYX_STEP_WORKER_CLIENT_KEYS"] -split ",") { if ($Key.Trim()) { $StepClientKeys.Add($Key.Trim()) } }
+}
+# Default listener port of each worker repository.
+$CadWorkerPorts = @{ inventor = 5091; autocad = 5080; solidedge = 5092; solidworks = 5093; nx = 5094 }
+$CadWorkers = @($CadWorkers | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ } | Select-Object -Unique)
+foreach ($Worker in $CadWorkers) {
+    if (-not $CadWorkerPorts.ContainsKey($Worker)) { throw "Unknown CAD worker '$Worker'. Use inventor, autocad, solidedge, solidworks or nx." }
+}
+$WorkerKeyDirectory = Join-Path $ProjectRoot ".worker-keys"
+$WorkerKeyFiles = New-Object System.Collections.Generic.List[string]
+if ($CadWorkers.Count -gt 0 -and $CadWorkerHost -notmatch '^[A-Za-z0-9.-]+$') { throw "CadWorkerHost must be a host name or IP address." }
+foreach ($Worker in $CadWorkers) {
+    $Origin = "http://${CadWorkerHost}:$($CadWorkerPorts[$Worker])"
+    $WorkerFile = Join-Path $WorkerKeyDirectory "$Worker.env"
+    $Existing = Get-EnvMap $WorkerFile
+    $ApiKey = if ($CadWorkerKeys.Contains($Origin)) { [string]$CadWorkerKeys[$Origin] } else { New-RandomSecret }
+    $StepClientKey = if ($Existing["StepWorker__ApiKey"] -and $StepClientKeys.Contains($Existing["StepWorker__ApiKey"])) {
+        $Existing["StepWorker__ApiKey"]
+    } else { New-RandomSecret }
+    $CadWorkerKeys[$Origin] = $ApiKey
+    if (-not $StepClientKeys.Contains($StepClientKey)) { $StepClientKeys.Add($StepClientKey) }
+    $Lines = @(
+        "# Copy these lines into the $Worker worker's .env. Keep this file private; reruns reuse it.",
+        "# Modelryx calls this worker at $Origin; register that URL under External CAD Workers.",
+        "Worker__ApiKey=$ApiKey",
+        "StepWorker__ApiKey=$StepClientKey"
+    )
+    if ($Worker -eq "inventor") {
+        # Only the Inventor agent reports heartbeats; it also calls the STEP worker.
+        if ($HeartbeatKeys.Contains("INVENTOR")) { $HeartbeatKey = [string](@($HeartbeatKeys["INVENTOR"])[0]) }
+        else { $HeartbeatKey = New-RandomSecret; $HeartbeatKeys["INVENTOR"] = $HeartbeatKey }
+        $Lines += @("MODELRYX_WORKER_HEARTBEAT_KEY=$HeartbeatKey", "MODELRYX_STEP_WORKER_KEY=$StepClientKey")
+    }
+    if (-not (Test-Path -LiteralPath $WorkerKeyDirectory)) { New-Item -ItemType Directory -Path $WorkerKeyDirectory | Out-Null }
+    [IO.File]::WriteAllLines($WorkerFile, [string[]]$Lines, $Utf8NoBom)
+    $WorkerKeyFiles.Add($WorkerFile)
+}
+foreach ($Secret in @($StepWorkerKey, $StepHeartbeatKey)) {
+    if ($Secret -match '[\r\n$#"'']') { throw "Secrets cannot contain newlines, dollar signs, hash signs, or quotes in dotenv files." }
+}
+
 Assert-HttpUrl "Windows Modelryx server URL" $WindowsServerUrl
 Assert-HttpUrl "Windows STEP worker URL" $WindowsStepWorkerUrl
 
@@ -221,8 +288,13 @@ $RootOverrides = @{
     MODELRYX_BOOTSTRAP_ADMIN_USERNAME = $AdminUsername
     MODELRYX_BOOTSTRAP_ADMIN_PASSWORD = $AdminPassword
     MODELRYX_INTERNAL_WORKER_KEY = $WorkerKey
+    MODELRYX_STEP_WORKER_KEY = $StepWorkerKey
+    MODELRYX_STEP_HEARTBEAT_KEY = $StepHeartbeatKey
     MODELRYX_FREECAD_CMD = $FreeCadCmd
 }
+if ($CadWorkerKeys.Count -gt 0) { $RootOverrides["MODELRYX_CAD_WORKER_KEYS"] = ($CadWorkerKeys | ConvertTo-Json -Compress) }
+if ($HeartbeatKeys.Count -gt 0) { $RootOverrides["MODELRYX_WORKER_HEARTBEAT_KEYS"] = ($HeartbeatKeys | ConvertTo-Json -Compress) }
+if ($StepClientKeys.Count -gt 0) { $RootOverrides["MODELRYX_STEP_WORKER_CLIENT_KEYS"] = ($StepClientKeys -join ",") }
 if (-not $PSBoundParameters.ContainsKey("FreeCadPreprocessorUrl") -and
     -not $RootEnv.ContainsKey("MODELRYX_FREECAD_PREPROCESSOR_URL") -and
     $RootEnv.ContainsKey("MODELRYX_CAD_ANALYZER_URL")) {
@@ -282,3 +354,7 @@ Write-Host "1. Start Docker services: docker compose up --build"
 if (-not $InstallLocalCadAgent) { Write-Host "Local CAD selection requires the agent; use -InstallLocalCadAgent or see local_cad_agent/README.md." }
 Write-Host "Optional AI and remote FreeCAD service settings can be passed as parameters or configured in .env."
 if ($NonInteractive -and -not $PSBoundParameters.ContainsKey("AdminPassword")) { Write-Host "The generated bootstrap administrator password is stored in .env." }
+foreach ($File in $WorkerKeyFiles) { Write-Host "Worker keys for $([IO.Path]::GetFileNameWithoutExtension($File)) are in $File; copy them to that worker's .env." }
+if ($WorkerKeyFiles.Count -gt 0) {
+    Write-Host "Once every worker uses its own keys, remove MODELRYX_INTERNAL_WORKER_KEY (see docs/security/worker-security.md)."
+}

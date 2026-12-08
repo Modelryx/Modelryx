@@ -105,7 +105,9 @@ generate configuration without prompts, use:
 
 If no administrator password is already configured, this mode generates one and
 stores it in `.env`. Read `MODELRYX_BOOTSTRAP_ADMIN_PASSWORD` there before signing in.
-Use `-PostgresPort 5433` if the default host database port is occupied. To install
+Use `-PostgresPort 5433` if the default host database port is occupied. To generate keys for
+Windows CAD workers, add `-CadWorkers inventor,autocad,solidedge,solidworks,nx` (any subset);
+see [worker security](docs/security/worker-security.md). To install
 the optional Windows Local CAD Agent for local file selection, add
 `-InstallLocalCadAgent`; see the [agent guide](local_cad_agent/README.md).
 
