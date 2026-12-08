@@ -22,7 +22,6 @@ import sys
 import uuid
 import zipfile
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from typing import Any, Protocol
 
 from sqlalchemy import select
@@ -42,10 +41,9 @@ from modelryx.models import (
     User,
 )
 from modelryx.services.artifact_content import current_artifact_files
-from modelryx.services.storage import LocalStorageProvider
+from modelryx.services.storage import StorageProvider, get_storage
 
 API = "/api/v1"
-_CHUNK = 1024 * 1024
 
 
 class HttpClient(Protocol):
@@ -65,15 +63,7 @@ class CheckResult:
         return not self.failures
 
 
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        while chunk := handle.read(_CHUNK):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def check_stored_objects(db: Session, storage: LocalStorageProvider) -> CheckResult:
+def check_stored_objects(db: Session, storage: StorageProvider) -> CheckResult:
     """Every verified object the database names must exist with its recorded size and hash."""
     result = CheckResult("stored_objects")
     rows: list[tuple[str, str, int, str]] = [
@@ -90,14 +80,16 @@ def check_stored_objects(db: Session, storage: LocalStorageProvider) -> CheckRes
     )
     for label, storage_key, byte_size, sha256 in rows:
         result.checked += 1
-        path = storage.path_for(storage_key)
-        if not path.is_file():
+        try:
+            stored_size = storage.size(storage_key)
+        except FileNotFoundError:
             result.failures.append(f"{label}: missing {storage_key}")
-        elif path.stat().st_size != byte_size:
+            continue
+        if stored_size != byte_size:
             result.failures.append(
-                f"{label}: {storage_key} is {path.stat().st_size} bytes, expected {byte_size}"
+                f"{label}: {storage_key} is {stored_size} bytes, expected {byte_size}"
             )
-        elif _sha256_file(path) != sha256:
+        elif storage.sha256(storage_key) != sha256:
             result.failures.append(f"{label}: {storage_key} SHA-256 does not match")
     return result
 
@@ -238,7 +230,7 @@ def check_history(db: Session, client: HttpClient, headers: dict, sample: int) -
 
 def run_checks(
     db: Session,
-    storage: LocalStorageProvider,
+    storage: StorageProvider,
     client: HttpClient,
     *,
     sample: int = 20,
@@ -268,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:
     import httpx
 
     settings = get_settings()
-    storage = LocalStorageProvider(settings.storage_root)
+    storage = get_storage(settings)
     with SessionLocal() as db, httpx.Client(base_url=args.api_url, timeout=120) as client:
         results = run_checks(db, storage, client, sample=args.sample)
     passed = all(result.passed for result in results)

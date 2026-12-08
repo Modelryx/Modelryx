@@ -1,12 +1,10 @@
 import hashlib
-import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from fastapi.responses import FileResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -47,7 +45,7 @@ from modelryx.models.schemas import (
     AttachmentVersionPlan,
     AttachmentVersionResponse,
 )
-from modelryx.services.storage import LocalStorageProvider
+from modelryx.services.storage import StorageProvider, get_storage, upload_partial_path
 
 router = APIRouter(prefix="/api/v1", tags=["attachments"])
 Db = Annotated[Session, Depends(get_db)]
@@ -345,7 +343,7 @@ def add_version(
     payload: AttachmentVersionPlan,
     user_id: uuid.UUID,
     upload_expiry_seconds: int,
-    storage_root: Path,
+    storage: StorageProvider,
 ) -> Artifact:
     attachment = db.scalar(
         select(Attachment).where(Attachment.id == attachment.id).with_for_update()
@@ -415,9 +413,7 @@ def add_version(
                 ContentBlob.state == "VERIFIED",
             )
         )
-        if reusable_blob is None or not LocalStorageProvider(storage_root).exists(
-            reusable_blob.storage_key
-        ):
+        if reusable_blob is None or not storage.exists(reusable_blob.storage_key):
             raise HTTPException(
                 status_code=409,
                 detail="No verified reusable content matches this SHA-256 and size",
@@ -467,9 +463,9 @@ def add_version(
 
 
 def promote_attachment_blob(
-    db: Session, artifact: ArtifactFile, storage: LocalStorageProvider
+    db: Session, artifact: ArtifactFile, storage: StorageProvider, source: Path
 ) -> ContentBlob:
-    """Move verified upload bytes to their content address, reusing an existing blob."""
+    """Publish verified upload bytes at their content address, reusing an existing blob."""
     # Serialize promotion of identical bytes so concurrent uploads cannot race
     # the unique (sha256, byte_size) constraint or replace one another's blob.
     db.execute(
@@ -483,16 +479,14 @@ def promote_attachment_blob(
             ContentBlob.state == "VERIFIED",
         )
     )
-    uploaded_path = storage.path_for(artifact.storage_key)
     if existing is not None:
         if not storage.exists(existing.storage_key):
             raise HTTPException(status_code=409, detail="Reusable content is missing from storage")
-        uploaded_path.unlink(missing_ok=True)
+        source.unlink(missing_ok=True)
         artifact.content_blob_id = existing.id
         return existing
     blob_key = f"blobs/{artifact.sha256[:2]}/{artifact.sha256}-{artifact.byte_size}"
-    blob_path = storage.create_upload(blob_key)
-    os.replace(uploaded_path, blob_path)
+    storage.put_file(blob_key, source, move=True)
     blob = ContentBlob(
         sha256=artifact.sha256,
         byte_size=artifact.byte_size,
@@ -505,15 +499,13 @@ def promote_attachment_blob(
     return blob
 
 
-def attachment_content_path(
-    db: Session, artifact: ArtifactFile, storage: LocalStorageProvider
-) -> Path:
+def attachment_content_key(db: Session, artifact: ArtifactFile) -> str:
     if artifact.content_blob_id is None:
-        return storage.path_for(artifact.storage_key)
+        return artifact.storage_key
     blob = db.get(ContentBlob, artifact.content_blob_id)
     if blob is None or blob.state != "VERIFIED":
         raise HTTPException(status_code=404, detail="Attachment content not found")
-    return storage.path_for(blob.storage_key)
+    return blob.storage_key
 
 
 def additional_file_stage_response(stage: AdditionalFileStage) -> AdditionalFileStageResponse:
@@ -561,7 +553,7 @@ def owned_additional_file_stage(
 
 
 def promote_stage_blob(
-    db: Session, stage: AdditionalFileStage, storage: LocalStorageProvider, source: Path
+    db: Session, stage: AdditionalFileStage, storage: StorageProvider, source: Path
 ) -> ContentBlob:
     db.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:identity, 0))"),
@@ -580,7 +572,7 @@ def promote_stage_blob(
         source.unlink(missing_ok=True)
     else:
         blob_key = f"blobs/{stage.sha256[:2]}/{stage.sha256}-{stage.byte_size}"
-        os.replace(source, storage.create_upload(blob_key))
+        storage.put_file(blob_key, source, move=True)
         blob = ContentBlob(
             sha256=stage.sha256,
             byte_size=stage.byte_size,
@@ -1389,7 +1381,7 @@ def create_additional_file_stage(
                 ContentBlob.state == "VERIFIED",
             )
         )
-        if blob is None or not LocalStorageProvider(settings.storage_root).exists(blob.storage_key):
+        if blob is None or not get_storage(settings).exists(blob.storage_key):
             raise HTTPException(status_code=409, detail="No verified reusable content matches")
     stage_id = uuid.uuid4()
     stage = AdditionalFileStage(
@@ -1563,7 +1555,7 @@ def _finish_additional_stage_upload(
     db: Session,
     stage: AdditionalFileStage,
     user,
-    storage: LocalStorageProvider,
+    storage: StorageProvider,
     partial: Path,
     request_id: str,
     details: dict | None,
@@ -1601,8 +1593,8 @@ async def upload_additional_file_stage(
     stage, user = await run_blocking(
         _additional_stage_upload_target, db, stage_id, principal, content_type
     )
-    storage = LocalStorageProvider(settings.storage_root)
-    partial = storage.partial_path(stage.storage_key)
+    storage = get_storage(settings)
+    partial = upload_partial_path(settings, stage.storage_key)
     await run_blocking(partial.parent.mkdir, parents=True, exist_ok=True)
     digest = hashlib.sha256()
     try:
@@ -1639,7 +1631,7 @@ def inspect_additional_file_stage_upload(
     stage, _user = owned_additional_file_stage(db, stage_id, principal)
     if stage.status != "DRAFT":
         raise HTTPException(status_code=404, detail="Uploading staging session not found")
-    partial = LocalStorageProvider(settings.storage_root).partial_path(stage.storage_key)
+    partial = upload_partial_path(settings, stage.storage_key)
     offset = partial.stat().st_size if partial.is_file() else 0
     return Response(
         status_code=204,
@@ -1659,13 +1651,13 @@ def _additional_stage_resume_target(
     stage_id: uuid.UUID,
     principal: Principal,
     upload_offset: str,
-    storage: LocalStorageProvider,
+    settings: Settings,
 ) -> tuple[AdditionalFileStage, object, Path, int]:
     stage, user = owned_additional_file_stage(db, stage_id, principal)
     if stage.status != "DRAFT" or stage.content_blob_id is not None:
         raise HTTPException(status_code=404, detail="Uploading staging session not found")
     requested_offset = _parse_upload_offset(upload_offset)
-    partial = storage.partial_path(stage.storage_key)
+    partial = upload_partial_path(settings, stage.storage_key)
     partial.parent.mkdir(parents=True, exist_ok=True)
     actual_offset = partial.stat().st_size if partial.is_file() else 0
     if requested_offset != actual_offset:
@@ -1683,7 +1675,7 @@ def _finish_additional_stage_resume(
     db: Session,
     stage: AdditionalFileStage,
     user,
-    storage: LocalStorageProvider,
+    storage: StorageProvider,
     partial: Path,
     request_id: str,
 ) -> AdditionalFileStageResponse:
@@ -1704,14 +1696,14 @@ async def resume_additional_file_stage_upload(
     principal: Actor,
     settings: Config,
 ) -> AdditionalFileStageResponse:
-    storage = LocalStorageProvider(settings.storage_root)
+    storage = get_storage(settings)
     stage, user, partial, offset = await run_blocking(
         _additional_stage_resume_target,
         db,
         stage_id,
         principal,
         request.headers.get("upload-offset", ""),
-        storage,
+        settings,
     )
     offset += await receive_body_to_file(
         request,
@@ -1909,9 +1901,7 @@ def cancel_additional_file_stage(
     stage, user = owned_additional_file_stage(db, stage_id, principal)
     if stage.status == "COMPLETED":
         raise HTTPException(status_code=409, detail="Committed staging cannot be cancelled")
-    LocalStorageProvider(settings.storage_root).partial_path(stage.storage_key).unlink(
-        missing_ok=True
-    )
+    upload_partial_path(settings, stage.storage_key).unlink(missing_ok=True)
     stage.status = "CANCELLED"
     checkout = active_attachment_checkout(db, stage.item_id, stage.attachment_id)
     if checkout is not None and checkout.owner_id == user.id:
@@ -1971,7 +1961,7 @@ def create_attachment(
     db.add(attachment)
     db.flush()
     version = add_version(
-        db, attachment, payload, user.id, settings.upload_expiry_seconds, settings.storage_root
+        db, attachment, payload, user.id, settings.upload_expiry_seconds, get_storage(settings)
     )
     if version.state == "READY" and payload.duplicate_action == "REUSE_EXISTING":
         file = db.scalar(select(ArtifactFile).where(ArtifactFile.artifact_id == version.id))
@@ -2038,7 +2028,7 @@ def create_attachment_version(
                 )
             return attachment_response(db, attachment)
     version = add_version(
-        db, attachment, payload, user.id, settings.upload_expiry_seconds, settings.storage_root
+        db, attachment, payload, user.id, settings.upload_expiry_seconds, get_storage(settings)
     )
     if version.state == "READY" and payload.duplicate_action == "REUSE_EXISTING":
         file = db.scalar(select(ArtifactFile).where(ArtifactFile.artifact_id == version.id))
@@ -2305,7 +2295,7 @@ def _finish_attachment_upload(
     version: Artifact,
     artifact: ArtifactFile,
     user,
-    storage: LocalStorageProvider,
+    storage: StorageProvider,
     partial: Path,
     verify_partial: bool,
 ) -> AttachmentVersionResponse:
@@ -2316,8 +2306,7 @@ def _finish_attachment_upload(
     db.refresh(version)
     if version.state != "UPLOADING":
         raise HTTPException(status_code=409, detail="Attachment version is not accepting uploads")
-    os.replace(partial, storage.create_upload(artifact.storage_key))
-    promote_attachment_blob(db, artifact, storage)
+    promote_attachment_blob(db, artifact, storage, partial)
     artifact.state = "VERIFIED"
     version.state = "READY"
     version.ready_at = datetime.now(UTC)
@@ -2346,9 +2335,9 @@ async def upload_attachment(
     version, artifact, user = await run_blocking(
         _attachment_upload_target, db, version_id, principal, content_type
     )
-    storage = LocalStorageProvider(settings.storage_root)
-    await run_blocking(storage.create_upload, artifact.storage_key)
-    partial = storage.partial_path(artifact.storage_key)
+    storage = get_storage(settings)
+    partial = upload_partial_path(settings, artifact.storage_key)
+    await run_blocking(partial.parent.mkdir, parents=True, exist_ok=True)
     digest = hashlib.sha256()
     try:
         size = await receive_body_to_file(
@@ -2383,7 +2372,7 @@ def inspect_attachment_upload(
     if version.created_by != user.id and principal.role != "administrator":
         raise HTTPException(status_code=404, detail="Uploading attachment version not found")
     artifact = db.scalar(select(ArtifactFile).where(ArtifactFile.artifact_id == version.id))
-    partial = LocalStorageProvider(settings.storage_root).partial_path(artifact.storage_key)
+    partial = upload_partial_path(settings, artifact.storage_key)
     offset = partial.stat().st_size if partial.is_file() else 0
     return Response(
         status_code=204,
@@ -2397,7 +2386,7 @@ def _attachment_resume_target(
     principal: Principal,
     content_type: str,
     upload_offset: str,
-    storage: LocalStorageProvider,
+    settings: Settings,
 ) -> tuple[Artifact, ArtifactFile, object, Path, int]:
     version = db.get(Artifact, version_id)
     if version is None or version.state != "UPLOADING":
@@ -2410,8 +2399,8 @@ def _attachment_resume_target(
         raise HTTPException(status_code=415, detail="Use application/offset+octet-stream")
     requested_offset = _parse_upload_offset(upload_offset)
     artifact = db.scalar(select(ArtifactFile).where(ArtifactFile.artifact_id == version.id))
-    storage.create_upload(artifact.storage_key)
-    partial = storage.partial_path(artifact.storage_key)
+    partial = upload_partial_path(settings, artifact.storage_key)
+    partial.parent.mkdir(parents=True, exist_ok=True)
     actual_offset = partial.stat().st_size if partial.is_file() else 0
     if requested_offset != actual_offset:
         raise HTTPException(
@@ -2432,7 +2421,7 @@ async def resume_attachment_upload(
     principal: Actor,
     settings: Config,
 ) -> AttachmentVersionResponse:
-    storage = LocalStorageProvider(settings.storage_root)
+    storage = get_storage(settings)
     version, artifact, user, partial, offset = await run_blocking(
         _attachment_resume_target,
         db,
@@ -2440,7 +2429,7 @@ async def resume_attachment_upload(
         principal,
         request.headers.get("content-type", "").split(";", 1)[0],
         request.headers.get("upload-offset", ""),
-        storage,
+        settings,
     )
     offset += await receive_body_to_file(
         request,
@@ -2481,9 +2470,8 @@ def cancel_attachment_upload(
     item = db.get(Item, attachment.item_id)
     require_attachment_editor(db, item, principal, user.id)
     artifact = db.scalar(select(ArtifactFile).where(ArtifactFile.artifact_id == version.id))
-    storage = LocalStorageProvider(settings.storage_root)
-    storage.partial_path(artifact.storage_key).unlink(missing_ok=True)
-    storage.delete(artifact.storage_key)
+    upload_partial_path(settings, artifact.storage_key).unlink(missing_ok=True)
+    get_storage(settings).delete(artifact.storage_key)
     version.state = "CANCELLED"
     artifact.state = "CANCELLED"
     record_audit(
@@ -2500,14 +2488,14 @@ def cancel_attachment_upload(
 @router.get("/attachment-versions/{version_id}/download")
 def download_attachment(
     version_id: uuid.UUID, request: Request, db: Db, principal: Actor, settings: Config
-) -> FileResponse:
+) -> Response:
     version = db.get(Artifact, version_id)
     if version is None or version.state != "READY":
         raise HTTPException(status_code=404, detail="Ready attachment version not found")
     artifact = db.scalar(select(ArtifactFile).where(ArtifactFile.artifact_id == version.id))
-    storage = LocalStorageProvider(settings.storage_root)
-    path = attachment_content_path(db, artifact, storage)
-    if not path.is_file():
+    storage = get_storage(settings)
+    content_key = attachment_content_key(db, artifact)
+    if not storage.exists(content_key):
         raise HTTPException(status_code=404, detail="Attachment content not found")
     user = user_for_principal(db, principal)
     record_audit(
@@ -2520,13 +2508,15 @@ def download_attachment(
         details={"filename": artifact.original_filename},
     )
     db.commit()
-    return FileResponse(path, media_type=artifact.mime_type, filename=artifact.original_filename)
+    return storage.file_response(
+        content_key, media_type=artifact.mime_type, filename=artifact.original_filename
+    )
 
 
 @router.get("/attachment-versions/{version_id}/preview")
 def preview_attachment(
     version_id: uuid.UUID, request: Request, db: Db, principal: Actor, settings: Config
-) -> FileResponse:
+) -> Response:
     version = db.get(Artifact, version_id)
     if version is None or version.state != "READY":
         raise HTTPException(status_code=404, detail="Ready attachment version not found")
@@ -2536,20 +2526,23 @@ def preview_attachment(
         raise HTTPException(status_code=404, detail="Verified attachment content not found")
     if artifact.revision_id is not None:
         readable_item_revision(db, attachment.item_id, artifact.revision_id, principal)
-    storage = LocalStorageProvider(settings.storage_root)
-    path = attachment_content_path(db, artifact, storage)
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail="Attachment content not found")
-    size = path.stat().st_size
+    storage = get_storage(settings)
+    content_key = attachment_content_key(db, artifact)
+    try:
+        size = storage.size(content_key)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Attachment content not found") from exc
     if size > settings.max_pdf_preview_bytes:
         raise HTTPException(
             status_code=413,
             detail="PDF exceeds the preview size limit. Download the original instead.",
         )
-    with path.open("rb") as stream:
+    with storage.open_read(content_key) as stream:
         header = stream.read(8)
-        stream.seek(max(0, size - 1024))
-        trailer = stream.read()
+        trailer = header
+        # Read forward rather than seek, so remote object streams work too.
+        while chunk := stream.read(1024 * 1024):
+            trailer = (trailer + chunk)[-1024:]
     if (
         not (header.startswith(b"%PDF-1.") or header.startswith(b"%PDF-2."))
         or b"%%EOF" not in trailer
@@ -2566,8 +2559,8 @@ def preview_attachment(
         details={"filename": artifact.original_filename, "version": version.generation},
     )
     db.commit()
-    return FileResponse(
-        path,
+    return storage.file_response(
+        content_key,
         media_type="application/pdf",
         filename=artifact.original_filename,
         content_disposition_type="inline",

@@ -24,7 +24,7 @@ from modelryx.models import (
     RevisionContentSnapshotArtifact,
     User,
 )
-from modelryx.services.storage import LocalStorageProvider
+from modelryx.services.storage import get_storage
 
 router = APIRouter(prefix="/api/v1", tags=["artifacts"])
 Db = Annotated[Session, Depends(get_db)]
@@ -303,14 +303,14 @@ def download_artifact_file(
         or artifact_file.state != "VERIFIED"
     ):
         raise HTTPException(status_code=404, detail="ArtifactFile not found")
-    storage = LocalStorageProvider(settings.storage_root)
+    storage = get_storage(settings)
     blob = (
         db.get(ContentBlob, artifact_file.content_blob_id)
         if artifact_file.content_blob_id is not None
         else None
     )
-    path = storage.path_for(blob.storage_key if blob is not None else artifact_file.storage_key)
-    if not path.is_file():
+    storage_key = blob.storage_key if blob is not None else artifact_file.storage_key
+    if not storage.exists(storage_key):
         raise HTTPException(status_code=404, detail="Stored object not found")
     user = user_for_principal(db, principal)
     record_audit(
@@ -323,8 +323,8 @@ def download_artifact_file(
         details={"artifact_id": str(artifact.id)},
     )
     db.commit()
-    return FileResponse(
-        path,
+    return storage.file_response(
+        storage_key,
         media_type=artifact_file.mime_type,
         filename=artifact_file.original_filename,
     )

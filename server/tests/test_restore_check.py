@@ -12,7 +12,7 @@ from modelryx.models import ContentBlob, Revision, RevisionContentSnapshot
 from modelryx.services.artifact_content import current_artifact_files, latest_content_snapshot_id
 from modelryx.services.processing import publish_worker_outputs, store_output
 from modelryx.services.restore_check import run_checks
-from modelryx.services.storage import LocalStorageProvider
+from modelryx.services.storage import get_storage
 
 client = TestClient(app)
 
@@ -25,7 +25,7 @@ def _item_with_preview(tmp_path: Path) -> uuid.UUID:
         files=[("part.step", b"ISO-10303-21; restore check")],
     )
     revision_id = uuid.UUID(committed["revision_id"])
-    storage = LocalStorageProvider(get_settings().storage_root)
+    storage = get_storage(get_settings())
     with SessionLocal() as db:
         revision = db.get(Revision, revision_id)
         snapshot = db.get(RevisionContentSnapshot, latest_content_snapshot_id(db, revision_id))
@@ -47,7 +47,7 @@ def _item_with_preview(tmp_path: Path) -> uuid.UUID:
 
 
 def _results(sample: int = 1000) -> dict:
-    storage = LocalStorageProvider(get_settings().storage_root)
+    storage = get_storage(get_settings())
     with SessionLocal() as db:
         return {result.name: result for result in run_checks(db, storage, client, sample=sample)}
 
@@ -85,7 +85,7 @@ def test_restore_check_exercises_downloads_previews_and_history(tmp_path) -> Non
 
 def test_restore_check_reports_changed_and_missing_objects(tmp_path) -> None:
     revision_id = _item_with_preview(tmp_path)
-    storage = LocalStorageProvider(get_settings().storage_root)
+    storage = get_storage(get_settings())
     with SessionLocal() as db:
         files = {row.original_filename: row for row in current_artifact_files(db, revision_id)}
         glb_key = files["model.glb"].storage_key
@@ -95,17 +95,15 @@ def test_restore_check_reports_changed_and_missing_objects(tmp_path) -> None:
             if source.content_blob_id is None
             else db.get(ContentBlob, source.content_blob_id).storage_key
         )
-    glb_path = storage.path_for(glb_key)
-    source_path = storage.path_for(source_key)
-    original_glb = glb_path.read_bytes()
-    glb_path.write_bytes(original_glb[::-1])
-    moved = source_path.with_name(source_path.name + ".moved")
-    source_path.rename(moved)
+    original_glb = storage.read_bytes(glb_key)
+    original_source = storage.read_bytes(source_key)
+    storage.put_bytes(glb_key, original_glb[::-1])
+    storage.delete(source_key)
     try:
         results = _results()
     finally:
-        glb_path.write_bytes(original_glb)
-        moved.rename(source_path)
+        storage.put_bytes(glb_key, original_glb)
+        storage.put_bytes(source_key, original_source)
 
     stored = results["stored_objects"].failures
     assert any(glb_key in failure and "SHA-256" in failure for failure in stored)

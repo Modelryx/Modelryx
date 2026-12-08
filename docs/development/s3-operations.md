@@ -32,6 +32,6 @@ for reads and `False` for existence checks. Permission, network, and service err
 propagate. Versioned buckets retain historical versions after delete.
 
 These operations are available to Python callers. The API and processing workflows
-still use local storage; this module does not migrate files or enable a deployment
-backend switch. Their filesystem-dependent upload, preview, and conversion paths
-need integration before S3 can replace the application's primary storage.
+read and write objects only through the stream-based `StorageProvider`
+(`modelryx.services.storage`), which currently has a local backend only. This module
+does not migrate files or enable a deployment backend switch yet.

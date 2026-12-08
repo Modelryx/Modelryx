@@ -1,6 +1,5 @@
 import json
 import re
-import shutil
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -60,7 +59,7 @@ from modelryx.services.revision_release import (
     check_revision_release,
     release_revision,
 )
-from modelryx.services.storage import LocalStorageProvider
+from modelryx.services.storage import get_storage
 
 router = APIRouter(prefix="/api/v1", tags=["items"])
 Db = Annotated[Session, Depends(get_db)]
@@ -580,7 +579,7 @@ def copy_item_revision(
         raise HTTPException(status_code=409, detail="Source revision has no content snapshot")
     user = user_for_principal(db, principal)
     now = datetime.now(UTC)
-    storage = LocalStorageProvider(settings.storage_root)
+    storage = get_storage(settings)
     copied_storage_keys: list[str] = []
     policy_counts = {"copied": 0, "reused": 0, "regenerate": 0, "omitted": 0}
     revision = Revision(
@@ -687,14 +686,12 @@ def copy_item_revision(
                             f"items/{item.id}/revisions/{revision.id}/artifacts/"
                             f"{target_artifact.id}/{file_index}-{safe_name}"
                         )
-                        source_path = storage.path_for(source_file.storage_key)
-                        if not source_path.is_file():
+                        if not storage.exists(source_file.storage_key):
                             raise HTTPException(
                                 status_code=409,
                                 detail=f"Source Artifact file is missing: {safe_name}",
                             )
-                        target_path = storage.create_upload(storage_key)
-                        shutil.copy2(source_path, target_path)
+                        storage.copy(source_file.storage_key, storage_key)
                         copied_storage_keys.append(storage_key)
                         copied_file = ArtifactFile(
                             artifact_id=target_artifact.id,

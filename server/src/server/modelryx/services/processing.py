@@ -3,7 +3,6 @@ import json
 import logging
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 import threading
@@ -64,7 +63,7 @@ from modelryx.services.staging_workflow import (
     process_staging_workflow,
     recover_staging_workflows,
 )
-from modelryx.services.storage import LocalStorageProvider
+from modelryx.services.storage import StorageProvider, get_storage
 from modelryx.services.worker_output_policy import allowed_worker_outputs, preferred_worker_outputs
 
 MAX_ATTEMPTS = 3
@@ -735,17 +734,20 @@ def external_output_filename(role: str, cad_system: str, index: int) -> str:
 
 
 def prepare_external_source_upload(
-    storage: LocalStorageProvider,
+    storage: StorageProvider,
     source_artifact: ArtifactFile,
     source_files: list[ArtifactFile],
     workspace: Path,
     cad_system: str,
 ) -> tuple[Path, str]:
     """Create a native upload preserving the authoritative package paths."""
-    source_path = storage.path_for(source_artifact.storage_key)
-    if not source_path.is_file():
+    if not storage.exists(source_artifact.storage_key):
         raise RuntimeError("verified native source is unavailable")
     if len(source_files) <= 1:
+        source_path = storage.download_to(
+            source_artifact.storage_key,
+            workspace / "source" / Path(source_artifact.original_filename).name,
+        )
         return source_path, source_artifact.original_filename
 
     package_path = workspace / f"{cad_system}-package.zip"
@@ -772,10 +774,13 @@ def prepare_external_source_upload(
                         f"assembly contains different component files at {archive_name}"
                     )
                 continue
-            stored_path = storage.path_for(artifact.storage_key)
-            if not stored_path.is_file():
-                raise RuntimeError(f"verified assembly component is unavailable: {archive_name}")
-            package.write(stored_path, archive_name)
+            try:
+                with storage.local_file(artifact.storage_key) as stored_path:
+                    package.write(stored_path, archive_name)
+            except FileNotFoundError as exc:
+                raise RuntimeError(
+                    f"verified assembly component is unavailable: {archive_name}"
+                ) from exc
             used[normalized] = artifact.sha256
             if artifact.id == source_artifact.id:
                 root_path = archive_name
@@ -862,7 +867,7 @@ def update_file_stages(
 
 
 def materialize_cad_workspace(
-    storage: LocalStorageProvider,
+    storage: StorageProvider,
     source_artifact: ArtifactFile,
     dependencies: list[ArtifactFile],
     work_directory: Path,
@@ -892,7 +897,7 @@ def materialize_cad_workspace(
         destination = work_directory.joinpath(*logical_path.parts)
         if prior_hash is None:
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(storage.path_for(artifact.storage_key), destination)
+            storage.download_to(artifact.storage_key, destination)
             copied_paths[normalized] = artifact.sha256
         if artifact.id == source_artifact.id:
             converter_source = destination
@@ -1114,7 +1119,7 @@ def is_cad_drawing_preview(db: Session, artifact_file: ArtifactFile) -> bool:
 
 def store_output(
     db: Session,
-    storage: LocalStorageProvider,
+    storage: StorageProvider,
     revision: Revision,
     source_snapshot: RevisionContentSnapshot,
     *,
@@ -1209,10 +1214,9 @@ def store_output(
     storage_key = (
         f"parts/{revision.part_id}/revisions/{revision.id}/artifacts/{artifact_id}/{filename}"
     )
-    destination = storage.create_upload(storage_key)
-    temporary = destination.with_suffix(destination.suffix + ".processing")
-    shutil.copyfile(source, temporary)
-    os.replace(temporary, destination)
+    byte_size = source.stat().st_size
+    sha256 = sha256_file(source)
+    storage.put_file(storage_key, source)
     artifact = ArtifactFile(
         id=artifact_id,
         artifact_id=container.id,
@@ -1230,8 +1234,8 @@ def store_output(
         storage_key=storage_key,
         original_filename=filename,
         mime_type=mime_type,
-        byte_size=destination.stat().st_size,
-        sha256=sha256_file(destination),
+        byte_size=byte_size,
+        sha256=sha256,
         state="VERIFIED",
         required=False,
     )
@@ -1336,11 +1340,13 @@ def process_step_job(db: Session, job: ProcessingJob, settings: Settings) -> Non
     )
     if revision is None or source_snapshot is None or source_artifact is None:
         raise RuntimeError("verified STEP artifact is missing")
-    storage = LocalStorageProvider(settings.storage_root)
-    source = storage.path_for(source_artifact.storage_key)
-    if not source.is_file():
+    storage = get_storage(settings)
+    if not storage.exists(source_artifact.storage_key):
         raise RuntimeError("verified STEP source is unavailable")
-    with tempfile.TemporaryDirectory(prefix=f"modelryx-step-{job.id}-") as directory:
+    with (
+        tempfile.TemporaryDirectory(prefix=f"modelryx-step-{job.id}-") as directory,
+        storage.local_file(source_artifact.storage_key) as source,
+    ):
         output_glb = Path(directory) / "model.glb"
         preview_path = Path(directory) / "model-preview.json"
         metadata_path = Path(directory) / "part-metadata.json"
@@ -1565,13 +1571,13 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
         )
     if revision is None or source_snapshot is None or source_artifact is None:
         raise RuntimeError("verified native artifact is missing")
-    storage = LocalStorageProvider(settings.storage_root)
+    storage = get_storage(settings)
     for source_file in source_files:
-        stored = storage.path_for(source_file.storage_key)
         if (
-            not stored.is_file()
-            or stored.stat().st_size != source_file.byte_size
-            or sha256_file(stored).casefold() != source_file.sha256.casefold()
+            not storage.exists(source_file.storage_key)
+            or storage.size(source_file.storage_key) != source_file.byte_size
+            or storage.sha256(source_file.storage_key).casefold()
+            != source_file.sha256.casefold()
         ):
             raise RuntimeError("Verified native source bytes no longer match the snapshot")
     item = db.get(Item, revision.part_id)

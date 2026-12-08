@@ -14,6 +14,7 @@ from modelryx.core.config import get_settings
 from modelryx.core.db import SessionLocal
 from modelryx.models import ProcessingJob, Revision
 from modelryx.services import processing
+from modelryx.services.storage import LocalStorageProvider
 from sqlalchemy import select
 
 client = TestClient(app)
@@ -42,7 +43,7 @@ def test_example_cad_assembly_upload_preserves_dependency_paths(tmp_path: Path) 
         id=uuid.uuid4(), storage_key="member", original_filename="Member.part",
         reference_name="Frame/Members/Member.part", sha256="member-hash",
     )
-    storage = SimpleNamespace(path_for=lambda key: stored / key)
+    storage = LocalStorageProvider(stored)
 
     package, root_path = processing.prepare_external_source_upload(
         storage, root, [root, member], tmp_path, "example_cad"

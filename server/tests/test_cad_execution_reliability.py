@@ -24,7 +24,7 @@ from modelryx.models import (
 )
 from modelryx.services import processing
 from modelryx.services.artifact_content import current_artifact_files
-from modelryx.services.storage import LocalStorageProvider
+from modelryx.services.storage import get_storage
 from sqlalchemy import select
 
 client = TestClient(app)
@@ -42,10 +42,9 @@ def queued_execution():
         artifact = next(f for f in current_artifact_files(db, revision.id) if f.kind == "NATIVE")
         user = db.scalar(select(User).where(User.external_subject == "local-development-user"))
         workspace_key = f"cad-sessions/{uuid.uuid4()}"
-        workspace = settings.storage_root / workspace_key
-        workspace.mkdir(parents=True)
-        source = LocalStorageProvider(settings.storage_root).path_for(artifact.storage_key)
-        (workspace / "source.FCStd").write_bytes(source.read_bytes())
+        storage = get_storage(settings)
+        storage.copy(artifact.storage_key, f"{workspace_key}/source.FCStd")
+        source = artifact.storage_key
         session = CADSession(
             revision_id=revision.id, source_artifact_id=artifact.id, owner_id=user.id,
             worker_id="freecad-controlled", status="EXECUTING", source_sha256=artifact.sha256,
@@ -74,15 +73,18 @@ def queued_execution():
         )
         db.add(execution)
         db.commit()
-        return job.id, execution.id, plan.id, session.id, revision.id, source
+        return job.id, execution.id, plan.id, session.id, revision.id, source, workspace_key
 
 
 @pytest.mark.parametrize("cancel_at", ["pending", "mutation", "conversion", "verification", None])
 def test_cad_execution_cancellation_closes_workflow_and_preserves_source(monkeypatch, cancel_at):
     from modelryx.cad import execution as service
 
-    job_id, execution_id, plan_id, session_id, revision_id, source = queued_execution()
-    source_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+    job_id, execution_id, plan_id, session_id, revision_id, source, workspace_key = (
+        queued_execution()
+    )
+    storage = get_storage(get_settings())
+    source_hash = storage.sha256(source)
     phases = []
 
     def cancel():
@@ -147,9 +149,12 @@ def test_cad_execution_cancellation_closes_workflow_and_preserves_source(monkeyp
         plan = db.get(CADOperationPlan, plan_id)
         session = db.get(CADSession, session_id)
         assert db.get(Revision, revision_id).state == "READY"
-        assert hashlib.sha256(source.read_bytes()).hexdigest() == source_hash
+        assert storage.sha256(source) == source_hash
         if cancel_at is None:
             assert job.state == execution.status == plan.status == "SUCCEEDED"
+            # Results are published to the shared session workspace in object storage.
+            for relative in execution.result_json["artifacts"].values():
+                assert storage.exists(f"{workspace_key}/{relative}")
             assert session.status == "READY_TO_REVIEW"
             assert execution.result_json["validation"]["passed"] is True
         else:

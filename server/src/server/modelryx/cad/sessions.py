@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from modelryx.models import CADSession
+from modelryx.services.storage import StorageProvider, join_key, validate_key
 
 ACTIVE_SESSION_STATES = {
     "CREATED",
@@ -23,31 +24,57 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def isolated_workspace_path(storage_root: Path, session_id, filename: str) -> Path:
+WORKSPACE_PREFIX = "cad-sessions"
+
+
+def isolated_workspace_key(session_id, filename: str) -> str:
+    """Storage key of a CAD session's private copy of its native source."""
     safe_suffix = Path(filename).suffix.lower()
     if not safe_suffix or len(safe_suffix) > 20 or not safe_suffix[1:].isalnum():
         raise ValueError("CAD sessions require a filename with a safe native extension")
-    root = (storage_root.resolve() / "cad-sessions").resolve()
-    target = (root / str(session_id) / f"source{safe_suffix}").resolve()
-    if not target.is_relative_to(root):
-        raise ValueError("CAD session workspace escapes the configured root")
-    return target
+    return join_key(WORKSPACE_PREFIX, str(session_id), f"source{safe_suffix}")
 
 
-def copy_verified_source(source: Path, target: Path, expected_sha256: str, max_bytes: int) -> None:
-    if not source.is_file():
+def workspace_key_for(storage_key: str) -> str:
+    """The session workspace (storage key prefix) that holds ``storage_key``."""
+    return storage_key.rsplit("/", 1)[0]
+
+
+def validate_workspace_key(workspace_key: str) -> str:
+    """Accept only ``cad-sessions/<session>`` style workspace prefixes."""
+    try:
+        key = validate_key(str(workspace_key).rstrip("/"))
+    except ValueError as exc:
+        raise ValueError("CAD session workspace is outside the configured session root") from exc
+    parts = key.split("/")
+    if len(parts) < 2 or parts[0] != WORKSPACE_PREFIX:
+        raise ValueError("CAD session workspace is outside the configured session root")
+    return key
+
+
+def workspace_object_key(workspace_key: str, relative: str) -> str:
+    """Storage key of a file inside a session workspace, rejecting traversal."""
+    return join_key(validate_workspace_key(workspace_key), validate_key(relative))
+
+
+def copy_verified_source(
+    storage: StorageProvider,
+    source_key: str,
+    target_key: str,
+    expected_sha256: str,
+    max_bytes: int,
+) -> None:
+    if not storage.exists(source_key):
         raise FileNotFoundError("Authoritative native artifact is unavailable")
-    size = source.stat().st_size
-    if size > max_bytes:
+    if storage.size(source_key) > max_bytes:
         raise ValueError("Native artifact exceeds the CAD session size limit")
-    if file_sha256(source) != expected_sha256:
+    if storage.sha256(source_key) != expected_sha256:
         raise ValueError("Authoritative native artifact checksum does not match its record")
-    target.parent.mkdir(parents=True, exist_ok=False)
-    with source.open("rb") as reader, target.open("xb") as writer:
-        while chunk := reader.read(1024 * 1024):
-            writer.write(chunk)
-    if file_sha256(target) != expected_sha256:
-        target.unlink(missing_ok=True)
+    if storage.exists(target_key):
+        raise FileExistsError("CAD session workspace already holds a source")
+    storage.copy(source_key, target_key)
+    if storage.sha256(target_key) != expected_sha256:
+        storage.delete(target_key)
         raise ValueError("CAD session source copy failed checksum verification")
 
 
@@ -63,16 +90,9 @@ def expire_if_needed(session: CADSession) -> bool:
     return False
 
 
-def remove_workspace(storage_root: Path, workspace_key: str) -> None:
-    root = (storage_root.resolve() / "cad-sessions").resolve()
-    target = (storage_root.resolve() / workspace_key).resolve()
-    if not target.is_relative_to(root) or target == root:
-        raise ValueError("Refusing to remove an invalid CAD session workspace")
-    if not target.exists():
-        return
-    for path in sorted(target.rglob("*"), key=lambda value: len(value.parts), reverse=True):
-        if path.is_file() or path.is_symlink():
-            path.unlink()
-        elif path.is_dir():
-            path.rmdir()
-    target.rmdir()
+def remove_workspace(storage: StorageProvider, workspace_key: str) -> None:
+    try:
+        key = validate_workspace_key(workspace_key)
+    except ValueError as exc:
+        raise ValueError("Refusing to remove an invalid CAD session workspace") from exc
+    storage.delete_prefix(key)

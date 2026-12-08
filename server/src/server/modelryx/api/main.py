@@ -55,6 +55,7 @@ from modelryx.core.config import get_settings
 from modelryx.core.db import get_db
 from modelryx.engineering_search.catalog_loader import active_scenario_catalog
 from modelryx.services.ai_request_context import AIRequestContextMiddleware
+from modelryx.services.storage import get_storage, work_root
 
 settings = get_settings()
 logging.basicConfig(level=settings.log_level)
@@ -64,7 +65,8 @@ logger = logging.getLogger("modelryx")
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     active_scenario_catalog()
-    settings.storage_root.mkdir(parents=True, exist_ok=True)
+    get_storage(settings)
+    work_root(settings)
     yield
 
 

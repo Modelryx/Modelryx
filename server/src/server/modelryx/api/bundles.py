@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -38,7 +38,7 @@ from modelryx.services.processing import (
     update_stage,
 )
 from modelryx.services.release_evidence import released_evidence
-from modelryx.services.storage import LocalStorageProvider
+from modelryx.services.storage import get_storage
 
 router = APIRouter(prefix="/api/v1", tags=["downloads"])
 Db = Annotated[Session, Depends(get_db)]
@@ -241,7 +241,7 @@ def process_bundle_job(db: Session, job: ProcessingJob, settings: Settings) -> N
     revisions = [db.get(Revision, revision_id) for revision_id in revision_ids]
     if any(revision is None for revision in revisions):
         raise RuntimeError("assembly bundle references a missing Item Revision")
-    storage = LocalStorageProvider(settings.storage_root)
+    storage = get_storage(settings)
     entries: list[tuple[str, ArtifactFile, Part, Revision]] = []
     used_paths: set[str] = set()
     root_hashes: set[str] = set()
@@ -321,7 +321,7 @@ def process_bundle_job(db: Session, job: ProcessingJob, settings: Settings) -> N
                 json.dumps(manifest, indent=2, sort_keys=True).encode(),
             )
             for path, artifact, _, _ in entries:
-                zip_write_bytes(package, path, storage.path_for(artifact.storage_key).read_bytes())
+                zip_write_bytes(package, path, storage.read_bytes(artifact.storage_key))
         update_stage(db, job, "PUBLISHING", 85)
         revision = db.get(Revision, bundle.revision_id)
         root_snapshot = db.get(RevisionContentSnapshot, bundle.snapshot_id)
@@ -544,7 +544,7 @@ def update_download_bundle_workspace(
 @router.get("/download-bundles/{bundle_id}/download", response_class=FileResponse)
 def download_bundle(
     bundle_id: uuid.UUID, request: Request, db: Db, principal: Actor, settings: Config
-) -> FileResponse:
+) -> Response:
     bundle = db.get(DownloadBundle, bundle_id)
     if bundle is None or bundle.state != "READY" or bundle.artifact_id is None:
         raise HTTPException(status_code=409, detail="Download bundle is not ready")
@@ -552,8 +552,8 @@ def download_bundle(
     if not can_read_revision(db, revision, principal):
         raise HTTPException(status_code=404, detail="Download bundle not found")
     artifact = db.get(ArtifactFile, bundle.artifact_id)
-    path = LocalStorageProvider(settings.storage_root).path_for(artifact.storage_key)
-    if not path.is_file():
+    storage = get_storage(settings)
+    if not storage.exists(artifact.storage_key):
         raise HTTPException(status_code=409, detail="Download bundle file is unavailable")
     user = user_for_principal(db, principal)
     if bundle.created_by != user.id:
@@ -570,4 +570,6 @@ def download_bundle(
     db.commit()
     part = db.get(Part, revision.part_id)
     filename = f"{part.part_number}-{revision.revision_code}-cad-files.zip"
-    return FileResponse(path, media_type="application/zip", filename=filename)
+    return storage.file_response(
+        artifact.storage_key, media_type="application/zip", filename=filename
+    )

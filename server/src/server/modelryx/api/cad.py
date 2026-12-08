@@ -49,8 +49,9 @@ from modelryx.cad.sessions import (
     ACTIVE_SESSION_STATES,
     copy_verified_source,
     expire_if_needed,
-    isolated_workspace_path,
+    isolated_workspace_key,
     remove_workspace,
+    workspace_key_for,
 )
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
@@ -73,7 +74,7 @@ from modelryx.models import (
 )
 from modelryx.services.artifact_content import current_artifact_files, latest_content_snapshot_id
 from modelryx.services.cad_worker_settings import CAD_ANALYZER_KEY, analyzer_default, configured_url
-from modelryx.services.storage import LocalStorageProvider
+from modelryx.services.storage import get_storage
 
 router = APIRouter(prefix="/api/v1", tags=["cad-workers"])
 # Reserved for a future external editing contract; never mounted in this release.
@@ -450,10 +451,9 @@ def create_cad_session(
     db.add(checkout)
     db.flush()
     session_id = uuid.uuid4()
-    target = isolated_workspace_path(settings.storage_root, session_id, native.original_filename)
-    workspace_key = str(target.parent.relative_to(settings.storage_root.resolve())).replace(
-        "\\", "/"
-    )
+    storage = get_storage(settings)
+    target_key = isolated_workspace_key(session_id, native.original_filename)
+    workspace_key = workspace_key_for(target_key)
     value = CADSession(
         id=session_id,
         revision_id=revision.id,
@@ -468,8 +468,9 @@ def create_cad_session(
     db.add(value)
     db.flush()
     try:
-        source = LocalStorageProvider(settings.storage_root).path_for(native.storage_key)
-        copy_verified_source(source, target, native.sha256, settings.cad_session_max_bytes)
+        copy_verified_source(
+            storage, native.storage_key, target_key, native.sha256, settings.cad_session_max_bytes
+        )
         value.status = "READY"
         value.ready_at = datetime.now(UTC)
     except (FileNotFoundError, OSError, ValueError) as exc:
@@ -495,7 +496,7 @@ def create_cad_session(
         db.commit()
     except Exception:
         db.rollback()
-        remove_workspace(settings.storage_root, value.workspace_key)
+        remove_workspace(storage, value.workspace_key)
         raise
     return session_response(value)
 
@@ -555,7 +556,7 @@ def discard_cad_session(
     )
     db.commit()
     try:
-        remove_workspace(settings.storage_root, value.workspace_key)
+        remove_workspace(get_storage(settings), value.workspace_key)
     except (OSError, ValueError) as exc:
         value.error_json = {
             "code": "CAD_WORKSPACE_CLEANUP_PENDING",

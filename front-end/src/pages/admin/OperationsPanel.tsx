@@ -80,7 +80,7 @@ export function OperationsPanel({
           </div>
           <div>
             <span>Storage free</span>
-            <strong>{status ? formatBytes(status.storage_free_bytes) : '—'}</strong>
+            <strong>{status && status.storage_free_bytes !== null ? formatBytes(status.storage_free_bytes) : '—'}</strong>
           </div>
           <div>
             <span>Checkout notifications</span>

@@ -1,4 +1,3 @@
-import shutil
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -35,7 +34,7 @@ from modelryx.models import (
     StagingFile,
     StagingSession,
 )
-from modelryx.services.storage import LocalStorageProvider
+from modelryx.services.storage import StorageProvider, get_storage
 
 router = APIRouter(prefix="/api/v1/uploads", tags=["artifact-commits"])
 Db = Annotated[Session, Depends(get_db)]
@@ -79,7 +78,7 @@ def _legacy_kind(artifact_type: str) -> str:
 
 
 def _content_blob_for_staged_file(
-    db: Session, source: StagingFile, storage: LocalStorageProvider
+    db: Session, source: StagingFile, storage: StorageProvider
 ) -> ContentBlob:
     db.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:identity, 0))"),
@@ -97,8 +96,7 @@ def _content_blob_for_staged_file(
             raise HTTPException(status_code=409, detail="Reusable attachment content is missing")
         return blob
     blob_key = f"blobs/{source.sha256[:2]}/{source.sha256}-{source.byte_size}"
-    destination = storage.create_upload(blob_key)
-    shutil.copy2(storage.path_for(source.storage_key), destination)
+    storage.copy(source.storage_key, blob_key)
     blob = ContentBlob(
         sha256=source.sha256,
         byte_size=source.byte_size,
@@ -393,7 +391,7 @@ def _commit_edit(
     new_primary_file: ArtifactFile | None = None
     child_primary_files: dict[uuid.UUID, ArtifactFile] = {}
     used_storage_keys: set[str] = set()
-    storage = LocalStorageProvider(settings.storage_root)
+    storage = get_storage(settings)
     for proposed in proposal.artifacts:
         if proposed.existing_relation_id is not None:
             continue
@@ -527,9 +525,7 @@ def _commit_edit(
                     f"parts/{owner_revision.part_id}/revisions/{owner_revision.id}/"
                     f"source/{uuid.uuid4()}/{filename}"
                 )
-                destination = storage.create_upload(storage_key)
-                shutil.copy2(storage.path_for(source.storage_key), destination)
-                storage.complete_upload(storage_key)
+                storage.copy(source.storage_key, storage_key)
             used_storage_keys.add(storage_key)
             artifact_file = ArtifactFile(
                 artifact_id=artifact.id,
@@ -1127,7 +1123,7 @@ def commit_staging_upload(
     primary_file_by_revision: dict[uuid.UUID, ArtifactFile] = {}
     artifact_ids: list[uuid.UUID] = []
     used_storage_keys: set[str] = set()
-    storage = LocalStorageProvider(settings.storage_root)
+    storage = get_storage(settings)
     for proposed in proposal.artifacts:
         owner_revision = (
             revision
@@ -1171,12 +1167,10 @@ def commit_staging_upload(
                     f"parts/{owner_revision.part_id}/revisions/{owner_revision.id}/"
                     f"source/{uuid.uuid4()}/{filename}"
                 )
-                destination = storage.create_upload(storage_key)
                 copy_source = (
                     reused_source.storage_key if reused_source is not None else source.storage_key
                 )
-                shutil.copy2(storage.path_for(copy_source), destination)
-                storage.complete_upload(storage_key)
+                storage.copy(copy_source, storage_key)
             used_storage_keys.add(storage_key)
             artifact_file = ArtifactFile(
                 artifact_id=artifact.id,

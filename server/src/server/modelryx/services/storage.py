@@ -1,57 +1,391 @@
+"""Object storage for authoritative and derived files.
+
+Every durable file Modelryx keeps (uploads, blobs, worker outputs, CAD session
+workspaces) is addressed by a *storage key*: a relative, ``/``-separated name
+such as ``parts/<id>/revisions/<id>/artifacts/<id>/model.step``. Application
+code reads and writes objects only through :class:`StorageProvider`, using
+streams. It never builds a filesystem path from a storage key, so the API and the
+workers can run on different hosts once a remote provider is configured.
+
+Files that tools need on disk (converters, archive writers, external worker
+uploads) are materialized with :meth:`StorageProvider.local_file` or
+:meth:`StorageProvider.download_to` into the caller's own scratch directory.
+
+Host-local scratch space (resumable upload parts, derived preview caches) is not
+object storage: it lives under :func:`work_root` and is never shared between hosts.
+"""
+
+import hashlib
+import os
+import shutil
+import tempfile
+import uuid
 from abc import ABC, abstractmethod
-from pathlib import Path
-from typing import BinaryIO
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, Any, BinaryIO
+
+if TYPE_CHECKING:
+    from starlette.responses import Response
+
+CHUNK_BYTES = 1024 * 1024
+WORK_DIRECTORY = ".work"
+
+
+@dataclass(frozen=True)
+class StoredObject:
+    key: str
+    byte_size: int
+    modified_at: datetime
+
+
+def validate_key(storage_key: str) -> str:
+    """Reject keys that are absolute, empty or contain traversal segments."""
+    if (
+        not isinstance(storage_key, str)
+        or not storage_key
+        or "\\" in storage_key
+        or storage_key.startswith("/")
+        or any(ord(character) < 32 for character in storage_key)
+        or any(part in {"", ".", ".."} for part in storage_key.split("/"))
+    ):
+        raise ValueError("Storage keys must be relative paths without traversal segments")
+    return storage_key
+
+
+def join_key(*parts: str) -> str:
+    """Join storage key segments, validating the result."""
+    return validate_key("/".join(part.strip("/") for part in parts if part.strip("/")))
+
+
+def key_name(storage_key: str) -> str:
+    return PurePosixPath(storage_key).name
+
+
+def _copy_stream(source: BinaryIO, target: BinaryIO, digest: Any | None = None) -> int:
+    copied = 0
+    while chunk := source.read(CHUNK_BYTES):
+        if digest is not None:
+            digest.update(chunk)
+        target.write(chunk)
+        copied += len(chunk)
+    return copied
+
+
+def content_disposition(filename: str, disposition_type: str = "attachment") -> str:
+    """RFC 6266 Content-Disposition value, encoded the same way as Starlette's FileResponse."""
+    from urllib.parse import quote
+
+    quoted = quote(filename)
+    if quoted != filename:
+        return f"{disposition_type}; filename*=utf-8''{quoted}"
+    return f'{disposition_type}; filename="{filename}"'
 
 
 class StorageProvider(ABC):
-    @abstractmethod
-    def create_upload(self, storage_key: str) -> Path: ...
+    """Stream-oriented access to stored objects."""
+
+    # -- primitives every provider implements ---------------------------------
 
     @abstractmethod
-    def complete_upload(self, storage_key: str) -> None: ...
+    def open_read(self, storage_key: str) -> BinaryIO:
+        """Open an object for reading. Raises FileNotFoundError when it is missing."""
 
     @abstractmethod
-    def open_download(self, storage_key: str) -> BinaryIO: ...
+    def put_file(self, storage_key: str, source: Path, *, move: bool = False) -> None:
+        """Publish a complete local file as ``storage_key``, replacing any object there.
+
+        Publication is atomic: readers see the old object or the new one, never a
+        partial write. ``move=True`` lets the provider consume ``source``; it is
+        gone afterwards whether or not the provider could rename it in place.
+        """
 
     @abstractmethod
     def exists(self, storage_key: str) -> bool: ...
 
     @abstractmethod
-    def delete(self, storage_key: str) -> None: ...
+    def size(self, storage_key: str) -> int:
+        """Byte size of an object. Raises FileNotFoundError when it is missing."""
+
+    @abstractmethod
+    def delete(self, storage_key: str) -> None:
+        """Delete an object if it exists."""
+
+    @abstractmethod
+    def iter_objects(self, prefix: str = "") -> Iterator[StoredObject]:
+        """Yield every stored object whose key starts with ``prefix``."""
+
+    # -- conveniences built on the primitives ---------------------------------
+
+    @contextmanager
+    def open_write(self, storage_key: str) -> Iterator[BinaryIO]:
+        """Write a new object through a stream; it is published only if the block succeeds."""
+        validate_key(storage_key)
+        with tempfile.TemporaryDirectory(prefix="modelryx-put-") as directory:
+            temporary = Path(directory) / "object"
+            with temporary.open("wb") as stream:
+                yield stream
+            self.put_file(storage_key, temporary, move=True)
+
+    def put_stream(self, storage_key: str, source: BinaryIO) -> int:
+        with self.open_write(storage_key) as target:
+            return _copy_stream(source, target)
+
+    def put_bytes(self, storage_key: str, content: bytes) -> None:
+        with self.open_write(storage_key) as target:
+            target.write(content)
+
+    def read_bytes(self, storage_key: str) -> bytes:
+        with self.open_read(storage_key) as stream:
+            return stream.read()
+
+    def sha256(self, storage_key: str) -> str:
+        digest = hashlib.sha256()
+        with self.open_read(storage_key) as stream:
+            while chunk := stream.read(CHUNK_BYTES):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    def copy(self, source_key: str, destination_key: str) -> None:
+        with self.open_read(source_key) as source:
+            self.put_stream(destination_key, source)
+
+    def download_to(self, storage_key: str, destination: Path) -> Path:
+        """Write a private local copy of an object to ``destination``."""
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.download")
+        try:
+            with self.open_read(storage_key) as source, temporary.open("xb") as target:
+                _copy_stream(source, target)
+            os.replace(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return destination
+
+    @contextmanager
+    def local_file(self, storage_key: str) -> Iterator[Path]:
+        """Yield a local, read-only path to the object's bytes for the duration of the block.
+
+        Callers must not modify or keep the path. Remote providers download a
+        temporary copy that is removed when the block exits.
+        """
+        with tempfile.TemporaryDirectory(prefix="modelryx-get-") as directory:
+            yield self.download_to(storage_key, Path(directory) / key_name(storage_key))
+
+    def delete_prefix(self, prefix: str) -> int:
+        """Delete every object under ``prefix/`` and return how many were removed."""
+        prefix = validate_key(prefix.rstrip("/")) + "/"
+        keys = [stored.key for stored in self.iter_objects(prefix)]
+        for key in keys:
+            self.delete(key)
+        return len(keys)
+
+    def file_response(
+        self,
+        storage_key: str,
+        *,
+        media_type: str | None = None,
+        filename: str | None = None,
+        headers: dict[str, str] | None = None,
+        content_disposition_type: str = "attachment",
+    ) -> "Response":
+        """Serve an object over HTTP. Raises FileNotFoundError when it is missing."""
+        from starlette.responses import StreamingResponse
+
+        size = self.size(storage_key)
+        response_headers = dict(headers or {})
+        response_headers.setdefault("content-length", str(size))
+        if filename is not None:
+            response_headers.setdefault(
+                "content-disposition", content_disposition(filename, content_disposition_type)
+            )
+        stream = self.open_read(storage_key)
+
+        def chunks() -> Iterator[bytes]:
+            try:
+                while chunk := stream.read(CHUNK_BYTES):
+                    yield chunk
+            finally:
+                stream.close()
+
+        return StreamingResponse(chunks(), media_type=media_type, headers=response_headers)
+
+    def free_bytes(self) -> int | None:
+        """Free capacity in bytes, or None when the store has no fixed capacity."""
+        return None
 
 
 class LocalStorageProvider(StorageProvider):
+    """Objects stored as files under one directory, keyed by their relative path.
+
+    This is the only class that maps storage keys to filesystem paths.
+    """
+
     def __init__(self, root: Path) -> None:
-        self.root = root.resolve()
+        self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
 
     def _path(self, storage_key: str) -> Path:
+        validate_key(storage_key)
         path = (self.root / storage_key).resolve()
-        if not path.is_relative_to(self.root):
+        if not path.is_relative_to(self.root) or path == self.root:
             raise ValueError("Storage key escapes the configured root")
         return path
 
-    def create_upload(self, storage_key: str) -> Path:
+    def open_read(self, storage_key: str) -> BinaryIO:
         path = self._path(storage_key)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        return path
-
-    def path_for(self, storage_key: str) -> Path:
-        """Resolve a validated storage key for local-provider maintenance operations."""
-        return self._path(storage_key)
-
-    def partial_path(self, storage_key: str) -> Path:
-        return self._path(storage_key).with_suffix(self._path(storage_key).suffix + ".partial")
-
-    def complete_upload(self, storage_key: str) -> None:
-        if not self.exists(storage_key):
+        if not path.is_file():
             raise FileNotFoundError(storage_key)
+        return path.open("rb")
 
-    def open_download(self, storage_key: str) -> BinaryIO:
-        return self._path(storage_key).open("rb")
+    def put_file(self, storage_key: str, source: Path, *, move: bool = False) -> None:
+        destination = self._path(storage_key)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.put")
+        try:
+            if move:
+                try:
+                    os.replace(source, temporary)
+                except OSError:
+                    shutil.copyfile(source, temporary)
+                    Path(source).unlink(missing_ok=True)
+            else:
+                shutil.copyfile(source, temporary)
+            os.replace(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def copy(self, source_key: str, destination_key: str) -> None:
+        source = self._path(source_key)
+        if not source.is_file():
+            raise FileNotFoundError(source_key)
+        self.put_file(destination_key, source)
 
     def exists(self, storage_key: str) -> bool:
         return self._path(storage_key).is_file()
 
+    def size(self, storage_key: str) -> int:
+        path = self._path(storage_key)
+        if not path.is_file():
+            raise FileNotFoundError(storage_key)
+        return path.stat().st_size
+
     def delete(self, storage_key: str) -> None:
         self._path(storage_key).unlink(missing_ok=True)
+
+    def delete_prefix(self, prefix: str) -> int:
+        removed = super().delete_prefix(prefix)
+        directory = self._path(prefix.rstrip("/"))
+        if directory.is_dir():
+            shutil.rmtree(directory)
+        return removed
+
+    def iter_objects(self, prefix: str = "") -> Iterator[StoredObject]:
+        start = self.root
+        if prefix:
+            parent = prefix.rstrip("/").rsplit("/", 1)[0] if "/" in prefix else ""
+            start = self._path(parent) if parent else self.root
+        if not start.is_dir():
+            return
+        for directory, directories, files in os.walk(start):
+            current = Path(directory)
+            # Hidden top-level directories hold host-local scratch, not objects.
+            if current == self.root:
+                directories[:] = [name for name in directories if not name.startswith(".")]
+            directories.sort()
+            for name in sorted(files):
+                path = current / name
+                key = path.relative_to(self.root).as_posix()
+                if (
+                    not key.startswith(prefix)
+                    or not path.is_file()
+                    or path.is_symlink()
+                    or (name.startswith(".") and name.endswith(".put"))  # in-flight write
+                ):
+                    continue
+                stat = path.stat()
+                yield StoredObject(
+                    key=key,
+                    byte_size=stat.st_size,
+                    modified_at=datetime.fromtimestamp(stat.st_mtime, UTC),
+                )
+
+    @contextmanager
+    def local_file(self, storage_key: str) -> Iterator[Path]:
+        path = self._path(storage_key)
+        if not path.is_file():
+            raise FileNotFoundError(storage_key)
+        yield path
+
+    def file_response(
+        self,
+        storage_key: str,
+        *,
+        media_type: str | None = None,
+        filename: str | None = None,
+        headers: dict[str, str] | None = None,
+        content_disposition_type: str = "attachment",
+    ) -> "Response":
+        from starlette.responses import FileResponse
+
+        path = self._path(storage_key)
+        if not path.is_file():
+            raise FileNotFoundError(storage_key)
+        return FileResponse(
+            path,
+            media_type=media_type,
+            filename=filename,
+            headers=headers,
+            content_disposition_type=content_disposition_type,
+        )
+
+    def free_bytes(self) -> int | None:
+        return shutil.disk_usage(self.root).free
+
+    def work_root(self) -> Path:
+        return self.root / WORK_DIRECTORY
+
+
+def get_storage(settings: Any) -> StorageProvider:
+    """Return the configured object store."""
+    backend = getattr(settings, "storage_backend", "local")
+    if backend == "local":
+        return LocalStorageProvider(settings.storage_root)
+    raise ValueError(f"Unsupported storage backend: {backend!r}")
+
+
+def work_root(settings: Any) -> Path:
+    """Host-local scratch directory for resumable uploads and derived caches.
+
+    Defaults to a hidden directory inside a local object store, so uploads can be
+    published with a rename; remote stores require ``MODELRYX_WORK_ROOT``.
+    """
+    configured = getattr(settings, "work_root", None)
+    if configured is not None:
+        root = Path(configured)
+    else:
+        storage = get_storage(settings)
+        if not isinstance(storage, LocalStorageProvider):
+            raise RuntimeError("MODELRYX_WORK_ROOT is required with a remote storage backend")
+        root = storage.work_root()
+    root = root.resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def work_path(settings: Any, area: str, storage_key: str, suffix: str = "") -> Path:
+    """A scratch file for ``storage_key`` inside one area of the work root."""
+    validate_key(storage_key)
+    base = (work_root(settings) / area).resolve()
+    path = (base / f"{storage_key}{suffix}").resolve()
+    if not path.is_relative_to(base):
+        raise ValueError("Storage key escapes the work root")
+    return path
+
+
+def upload_partial_path(settings: Any, storage_key: str) -> Path:
+    """Host-local file that collects a resumable upload before it is published."""
+    return work_path(settings, "uploads", storage_key, ".partial")

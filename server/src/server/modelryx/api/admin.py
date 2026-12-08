@@ -952,7 +952,7 @@ def permanently_delete_revision(
     )
     purge_revision_records(db, item, revision)
     db.commit()
-    remove_purged_files(settings.storage_root, artifact_keys, workspace_keys)
+    remove_purged_files(settings, artifact_keys, workspace_keys)
 
 
 @router.post("/items/{item_id}/purge", response_model=ItemPurgeResponse)
@@ -1027,7 +1027,7 @@ def permanently_delete_item(
         purge_item_records(db, dependent)
     purge_item_records(db, item)
     db.commit()
-    failures = remove_purged_files(settings.storage_root, artifact_keys, workspace_keys)
+    failures = remove_purged_files(settings, artifact_keys, workspace_keys)
     return ItemPurgeResponse(
         item_id=item_id,
         item_number=item_number,

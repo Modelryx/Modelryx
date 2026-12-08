@@ -1,7 +1,5 @@
 import hashlib
 import json
-import os
-import shutil
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -9,7 +7,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from modelryx.cad.sessions import file_sha256
+from modelryx.cad.sessions import validate_workspace_key, workspace_object_key
 from modelryx.core.config import Settings
 from modelryx.metadata import MetadataService
 from modelryx.models import (
@@ -30,7 +28,7 @@ from modelryx.services.artifact_content import (
     current_artifact_files,
     latest_content_snapshot_id,
 )
-from modelryx.services.storage import LocalStorageProvider
+from modelryx.services.storage import StorageProvider, get_storage
 
 
 class StaleCADCommitError(ValueError):
@@ -39,7 +37,7 @@ class StaleCADCommitError(ValueError):
 
 def cleanup_pending_commit(db: Session, settings: Settings) -> None:
     keys = db.info.pop("cad_commit_created_keys", [])
-    storage = LocalStorageProvider(settings.storage_root)
+    storage = get_storage(settings)
     for storage_key in keys:
         storage.delete(storage_key)
 
@@ -112,9 +110,14 @@ def verified_execution(db: Session, session: CADSession) -> tuple[CADOperationPl
     return plan, execution
 
 
-def _result_path(workspace: Path, relative: str) -> Path:
-    value = (workspace / relative).resolve()
-    if not value.is_relative_to(workspace) or not value.is_file():
+def _result_key(storage: StorageProvider, workspace_key: str, relative: str) -> str:
+    try:
+        value = workspace_object_key(workspace_key, relative)
+    except ValueError as exc:
+        raise ValueError(
+            "CAD result artifact is unavailable or outside the session workspace"
+        ) from exc
+    if not storage.exists(value):
         raise ValueError("CAD result artifact is unavailable or outside the session workspace")
     return value
 
@@ -182,10 +185,11 @@ def commit_verified_result(
             commit_plan.status = "STALE"
             commit_plan.decided_at = now
             raise StaleCADCommitError("Selected revision code is no longer available")
-    workspace_root = (settings.storage_root.resolve() / "cad-sessions").resolve()
-    workspace = (settings.storage_root.resolve() / session.workspace_key).resolve()
-    if not workspace.is_relative_to(workspace_root):
-        raise ValueError("CAD session workspace is invalid")
+    try:
+        workspace_key = validate_workspace_key(session.workspace_key)
+    except ValueError as exc:
+        raise ValueError("CAD session workspace is invalid") from exc
+    storage = get_storage(settings)
     artifacts = execution.result_json.get("artifacts", {})
     hashes = execution.result_json.get("artifact_sha256", {})
     native_filename = Path(source_artifact.original_filename).name
@@ -200,12 +204,12 @@ def commit_verified_result(
     )
     resolved = {}
     for key, *_ in specifications:
-        source = _result_path(workspace, str(artifacts.get(key, "")))
-        if file_sha256(source) != hashes.get(key):
+        source = _result_key(storage, workspace_key, str(artifacts.get(key, "")))
+        if storage.sha256(source) != hashes.get(key):
             raise ValueError(f"CAD result artifact checksum failed: {key}")
         resolved[key] = source
-    preview = json.loads(resolved["preview"].read_text(encoding="utf-8"))
-    part_metadata = json.loads(resolved["part_metadata"].read_text(encoding="utf-8"))
+    preview = json.loads(storage.read_bytes(resolved["preview"]).decode("utf-8"))
+    part_metadata = json.loads(storage.read_bytes(resolved["part_metadata"]).decode("utf-8"))
     result_metadata = {
         **source_revision.metadata_json,
         "cad_commit": {
@@ -235,7 +239,6 @@ def commit_verified_result(
         revision.metadata_json = result_metadata
         revision.derived_metadata_json = {**preview, "partMetadata": part_metadata}
         revision.committed_at = now
-    storage = LocalStorageProvider(settings.storage_root)
     created_keys = []
     persisted = {}
     relations: list[RevisionArtifactRelation] = []
@@ -246,10 +249,7 @@ def commit_verified_result(
                 f"parts/{item.id}/revisions/{revision.id}/cad-commits/{commit_plan.id}/artifacts/"
                 f"{artifact_id}/{filename}"
             )
-            destination = storage.create_upload(storage_key)
-            temporary = destination.with_suffix(destination.suffix + ".committing")
-            shutil.copyfile(resolved[key], temporary)
-            os.replace(temporary, destination)
+            storage.copy(resolved[key], storage_key)
             created_keys.append(storage_key)
             container = Artifact(
                 artifact_type={
@@ -290,7 +290,7 @@ def commit_verified_result(
                 storage_key=storage_key,
                 original_filename=filename,
                 mime_type=mime_type,
-                byte_size=destination.stat().st_size,
+                byte_size=storage.size(storage_key),
                 sha256=hashes[key],
                 state="VERIFIED",
                 required=required,

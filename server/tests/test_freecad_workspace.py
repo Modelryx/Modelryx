@@ -6,16 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from modelryx.services.processing import materialize_freecad_workspace
-
-
-class TestStorage:
-    __test__ = False
-
-    def __init__(self, root: Path):
-        self.root = root
-
-    def path_for(self, key: str) -> Path:
-        return self.root / key
+from modelryx.services.storage import LocalStorageProvider
 
 
 def _artifact(key: str, logical_path: str, content: bytes):
@@ -40,7 +31,7 @@ def test_workspace_preserves_directories_for_same_named_components(tmp_path: Pat
     workspace.mkdir()
 
     source = materialize_freecad_workspace(
-        TestStorage(storage_root), root, [left, right], workspace
+        LocalStorageProvider(storage_root), root, [left, right], workspace
     )
 
     assert source == workspace / "Assembly.FCStd"
@@ -59,7 +50,7 @@ def test_workspace_rejects_case_insensitive_path_collision(tmp_path: Path) -> No
 
     with pytest.raises(RuntimeError, match="different component files"):
         materialize_freecad_workspace(
-            TestStorage(storage_root), root, [first, second], tmp_path / "workspace"
+            LocalStorageProvider(storage_root), root, [first, second], tmp_path / "workspace"
         )
 
 
@@ -71,7 +62,7 @@ def test_workspace_uses_original_filename_for_semantic_model_reference(tmp_path:
     (storage_root / source.storage_key).write_bytes(b"freecad")
 
     converter_source = materialize_freecad_workspace(
-        TestStorage(storage_root), source, [], tmp_path / "workspace"
+        LocalStorageProvider(storage_root), source, [], tmp_path / "workspace"
     )
 
     assert converter_source == tmp_path / "workspace" / "PART-0000206.FCStd"

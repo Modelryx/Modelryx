@@ -20,11 +20,10 @@ def test_preview_map_keeps_duplicate_source_ids_ambiguous(monkeypatch, tmp_path)
         previews, "read_item_bom", lambda *_args: SimpleNamespace(occurrences=nodes)
     )
     monkeypatch.setattr(
-        previews, "preview_artifact", lambda *_args: SimpleNamespace(storage_key="x")
+        previews,
+        "preview_artifact",
+        lambda *_args: SimpleNamespace(storage_key=metadata_path.name),
     )
-    monkeypatch.setattr(previews, "LocalStorageProvider", lambda _root: SimpleNamespace(
-        path_for=lambda _key: metadata_path
-    ))
 
     result = previews.preview_occurrence_map(
         item_id, revision_id, None, None, SimpleNamespace(storage_root=tmp_path)

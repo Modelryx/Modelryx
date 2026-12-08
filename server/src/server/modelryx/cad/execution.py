@@ -1,10 +1,12 @@
 import json
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from modelryx.cad.sessions import validate_workspace_key, workspace_object_key
 from modelryx.cad.worker_adapter import load_worker_adapter
 from modelryx.core.audit import record_audit
 from modelryx.core.config import Settings
@@ -15,15 +17,14 @@ from modelryx.models import (
     CADSession,
     ProcessingJob,
 )
-from modelryx.services.storage import LocalStorageProvider
+from modelryx.services.storage import StorageProvider, get_storage, key_name
 
 
-def _workspace(settings: Settings, session: CADSession) -> Path:
-    root = (settings.storage_root.resolve() / "cad-sessions").resolve()
-    value = (settings.storage_root.resolve() / session.workspace_key).resolve()
-    if not value.is_relative_to(root) or value == root:
-        raise RuntimeError("CAD execution workspace is outside the configured session root")
-    return value
+def _workspace(session: CADSession) -> str:
+    try:
+        return validate_workspace_key(session.workspace_key)
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
 
 
 def _comparison(before: dict, after: dict) -> dict:
@@ -132,12 +133,37 @@ def process_cad_execution(db: Session, job: ProcessingJob, settings: Settings) -
         "EXECUTING",
     }:
         raise RuntimeError("CAD execution is not in an executable state")
-    workspace = _workspace(settings, session)
-    sources = [path for path in workspace.glob("source.*") if path.is_file()]
+    workspace_key = _workspace(session)
+    storage = get_storage(settings)
+    sources = [
+        stored.key
+        for stored in storage.iter_objects(workspace_key + "/")
+        if "/" not in stored.key[len(workspace_key) + 1:]
+        and key_name(stored.key).startswith("source.")
+    ]
     if len(sources) != 1:
         raise RuntimeError("CAD execution workspace must contain exactly one native source")
-    source = sources[0]
-    storage = LocalStorageProvider(settings.storage_root)
+    with tempfile.TemporaryDirectory(prefix="modelryx-cad-execution-") as directory:
+        workspace = Path(directory)
+        source = storage.download_to(sources[0], workspace / key_name(sources[0]))
+        _execute(
+            db, job, settings, storage, execution, plan, session, workspace_key, workspace, source
+        )
+
+
+def _execute(
+    db: Session,
+    job: ProcessingJob,
+    settings: Settings,
+    storage: StorageProvider,
+    execution: CADExecution,
+    plan: CADOperationPlan,
+    session: CADSession,
+    workspace_key: str,
+    workspace: Path,
+    source: Path,
+) -> None:
+    """Run the plan in a private local ``workspace`` and publish verified results."""
     artifact = db.get(ArtifactFile, session.source_artifact_id)
     if artifact is None:
         raise RuntimeError("Authoritative CAD source artifact is unavailable")
@@ -151,11 +177,10 @@ def process_cad_execution(db: Session, job: ProcessingJob, settings: Settings) -
     )
 
     check_processing_cancelled(db, job)
-    authoritative = storage.path_for(artifact.storage_key)
     if (
         not source.is_file()
         or sha256_file(source) != session.source_sha256
-        or sha256_file(authoritative) != session.source_sha256
+        or storage.sha256(artifact.storage_key) != session.source_sha256
     ):
         raise RuntimeError("CAD source immutability check failed")
     execution.status = "RUNNING"
@@ -216,7 +241,7 @@ def process_cad_execution(db: Session, job: ProcessingJob, settings: Settings) -
     validate_native_report(report, sha256_file(output))
     if (
         sha256_file(source) != session.source_sha256
-        or sha256_file(authoritative) != artifact.sha256
+        or storage.sha256(artifact.storage_key) != artifact.sha256
     ):
         raise RuntimeError("CAD source changed during execution")
     from modelryx.models import Revision
@@ -227,6 +252,14 @@ def process_cad_execution(db: Session, job: ProcessingJob, settings: Settings) -
         if source_revision else {}
     )
     comparison = _comparison(before, part_metadata)
+    # Publish results to the shared session workspace before the execution is
+    # reported, so the API can commit them from any host.
+    for path in sorted(result_dir.rglob("*")):
+        if path.is_file():
+            storage.put_file(
+                workspace_object_key(workspace_key, path.relative_to(workspace).as_posix()),
+                path,
+            )
     # Serialize the final cancellation check with the cancellation endpoint. Once this
     # lock is released, the job is terminal and a late request receives a conflict.
     db.scalar(select(ProcessingJob).where(ProcessingJob.id == job.id).with_for_update())
