@@ -3,7 +3,7 @@ import os
 import uuid
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -22,6 +22,7 @@ from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
+from modelryx.core.uploads import receive_body_to_file, run_blocking
 from modelryx.duplicate_detection.hashing import canonical_package_sha256
 from modelryx.duplicate_detection.models import ScoreBreakdown
 from modelryx.duplicate_detection.search_document import build_semantic_text
@@ -3186,6 +3187,49 @@ def add_staging_metadata(
     return _staging_response(db, staging)
 
 
+def _staging_upload_target(
+    db: Session, file_id: uuid.UUID, principal: Principal, content_type: str
+) -> tuple[StagingFile, StagingSession]:
+    staged_file = db.get(StagingFile, file_id)
+    if staged_file is None:
+        raise HTTPException(status_code=404, detail="Staged file not found")
+    staging = _owned_staging(db, staged_file.staging_id, principal)
+    if staging.status in {"CANCELLED", "PROMOTED"}:
+        raise HTTPException(status_code=409, detail="Staging session is no longer editable")
+    if content_type != staged_file.mime_type:
+        raise HTTPException(status_code=415, detail="Content-Type does not match manifest")
+    # End the read transaction so the pooled connection is not held while the
+    # client streams the body.
+    db.commit()
+    return staged_file, staging
+
+
+def _finish_staging_upload(
+    db: Session,
+    staged_file: StagingFile,
+    staging: StagingSession,
+    temporary: Path,
+    final_path: Path,
+    request_id: str,
+) -> StagingResponse:
+    db.refresh(staging)
+    if staging.status in {"CANCELLED", "PROMOTED"}:
+        raise HTTPException(status_code=409, detail="Staging session is no longer editable")
+    os.replace(temporary, final_path)
+    staged_file.state = "VERIFIED"
+    record_audit(
+        db,
+        actor_id=staging.created_by,
+        action="staging.file_verified",
+        entity_type="staging_file",
+        entity_id=staged_file.id,
+        request_id=request_id,
+        details={"sha256": staged_file.sha256, "byte_size": staged_file.byte_size},
+    )
+    db.commit()
+    return _staging_response(db, staging)
+
+
 @router.put("/files/{file_id}/content", response_model=StagingResponse)
 async def upload_staging_file(
     file_id: uuid.UUID,
@@ -3194,45 +3238,36 @@ async def upload_staging_file(
     principal: Actor,
     settings: Config,
 ) -> StagingResponse:
-    staged_file = db.get(StagingFile, file_id)
-    if staged_file is None:
-        raise HTTPException(status_code=404, detail="Staged file not found")
-    staging = _owned_staging(db, staged_file.staging_id, principal)
-    if staging.status in {"CANCELLED", "PROMOTED"}:
-        raise HTTPException(status_code=409, detail="Staging session is no longer editable")
     content_type = request.headers.get("content-type", "").split(";", 1)[0]
-    if content_type != staged_file.mime_type:
-        raise HTTPException(status_code=415, detail="Content-Type does not match manifest")
+    staged_file, staging = await run_blocking(
+        _staging_upload_target, db, file_id, principal, content_type
+    )
     storage = LocalStorageProvider(settings.storage_root)
-    final_path = storage.create_upload(staged_file.storage_key)
+    final_path = await run_blocking(storage.create_upload, staged_file.storage_key)
     temporary = final_path.with_suffix(final_path.suffix + f".{uuid.uuid4().hex}.upload")
     digest = hashlib.sha256()
-    received = 0
     try:
-        with temporary.open("xb") as output:
-            async for chunk in request.stream():
-                received += len(chunk)
-                if received > staged_file.byte_size or received > settings.max_upload_bytes:
-                    raise HTTPException(status_code=413, detail="Upload exceeds declared size")
-                digest.update(chunk)
-                output.write(chunk)
+        received = await receive_body_to_file(
+            request,
+            temporary,
+            mode="xb",
+            limit=min(staged_file.byte_size, settings.max_upload_bytes),
+            overflow=HTTPException(status_code=413, detail="Upload exceeds declared size"),
+            digest=digest,
+        )
         if received != staged_file.byte_size or digest.hexdigest() != staged_file.sha256:
             raise HTTPException(status_code=422, detail="Upload does not match manifest")
-        os.replace(temporary, final_path)
+        return await run_blocking(
+            _finish_staging_upload,
+            db,
+            staged_file,
+            staging,
+            temporary,
+            final_path,
+            request.state.request_id,
+        )
     finally:
         temporary.unlink(missing_ok=True)
-    staged_file.state = "VERIFIED"
-    record_audit(
-        db,
-        actor_id=staging.created_by,
-        action="staging.file_verified",
-        entity_type="staging_file",
-        entity_id=staged_file.id,
-        request_id=request.state.request_id,
-        details={"sha256": staged_file.sha256, "byte_size": staged_file.byte_size},
-    )
-    db.commit()
-    return _staging_response(db, staging)
 
 
 @router.post("/{staging_id}/reuse", response_model=StagingPromotionResponse)

@@ -17,6 +17,7 @@ from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
+from modelryx.core.uploads import receive_body_to_file, run_blocking
 from modelryx.models import (
     AdditionalFileStage,
     Artifact,
@@ -1543,6 +1544,48 @@ def read_additional_file_stage(
     return additional_file_stage_response(stage)
 
 
+def _additional_stage_upload_target(
+    db: Session, stage_id: uuid.UUID, principal: Principal, content_type: str
+) -> tuple[AdditionalFileStage, object]:
+    stage, user = owned_additional_file_stage(db, stage_id, principal)
+    if stage.status != "DRAFT" or stage.content_blob_id is not None:
+        raise HTTPException(status_code=409, detail="Staging session is not accepting uploads")
+    item = db.get(Item, stage.item_id)
+    require_attachment_editor(db, item, principal, user.id)
+    if content_type != stage.mime_type.lower():
+        raise HTTPException(status_code=415, detail="Content-Type does not match manifest")
+    # Release the pooled connection while the client streams the body.
+    db.commit()
+    return stage, user
+
+
+def _finish_additional_stage_upload(
+    db: Session,
+    stage: AdditionalFileStage,
+    user,
+    storage: LocalStorageProvider,
+    partial: Path,
+    request_id: str,
+    details: dict | None,
+) -> AdditionalFileStageResponse:
+    db.refresh(stage)
+    if stage.status != "DRAFT" or stage.content_blob_id is not None:
+        raise HTTPException(status_code=409, detail="Staging session is not accepting uploads")
+    promote_stage_blob(db, stage, storage, partial)
+    record_audit(
+        db,
+        actor_id=user.id,
+        action="additional_file.staging_uploaded",
+        entity_type="additional_file_stage",
+        entity_id=stage.id,
+        request_id=request_id,
+        details=details,
+    )
+    db.commit()
+    db.refresh(stage)
+    return additional_file_stage_response(stage)
+
+
 @router.put(
     "/additional-files/staging/{stage_id}/content",
     response_model=AdditionalFileStageResponse,
@@ -1554,43 +1597,39 @@ async def upload_additional_file_stage(
     principal: Actor,
     settings: Config,
 ) -> AdditionalFileStageResponse:
-    stage, user = owned_additional_file_stage(db, stage_id, principal)
-    if stage.status != "DRAFT" or stage.content_blob_id is not None:
-        raise HTTPException(status_code=409, detail="Staging session is not accepting uploads")
-    item = db.get(Item, stage.item_id)
-    require_attachment_editor(db, item, principal, user.id)
     content_type = request.headers.get("content-type", "").split(";", 1)[0].lower()
-    if content_type != stage.mime_type.lower():
-        raise HTTPException(status_code=415, detail="Content-Type does not match manifest")
+    stage, user = await run_blocking(
+        _additional_stage_upload_target, db, stage_id, principal, content_type
+    )
     storage = LocalStorageProvider(settings.storage_root)
     partial = storage.partial_path(stage.storage_key)
-    partial.parent.mkdir(parents=True, exist_ok=True)
+    await run_blocking(partial.parent.mkdir, parents=True, exist_ok=True)
     digest = hashlib.sha256()
-    size = 0
-    with partial.open("wb") as stream:
-        async for chunk in request.stream():
-            size += len(chunk)
-            if size > stage.byte_size:
-                partial.unlink(missing_ok=True)
-                raise HTTPException(status_code=422, detail="Uploaded size exceeds manifest")
-            digest.update(chunk)
-            stream.write(chunk)
+    try:
+        size = await receive_body_to_file(
+            request,
+            partial,
+            mode="wb",
+            limit=stage.byte_size,
+            overflow=HTTPException(status_code=422, detail="Uploaded size exceeds manifest"),
+            digest=digest,
+        )
+    except HTTPException:
+        partial.unlink(missing_ok=True)
+        raise
     if size != stage.byte_size or digest.hexdigest() != stage.sha256:
         partial.unlink(missing_ok=True)
         raise HTTPException(status_code=422, detail="Size or SHA-256 does not match manifest")
-    promote_stage_blob(db, stage, storage, partial)
-    record_audit(
+    return await run_blocking(
+        _finish_additional_stage_upload,
         db,
-        actor_id=user.id,
-        action="additional_file.staging_uploaded",
-        entity_type="additional_file_stage",
-        entity_id=stage.id,
-        request_id=request.state.request_id,
-        details={"sha256": stage.sha256, "byte_size": stage.byte_size},
+        stage,
+        user,
+        storage,
+        partial,
+        request.state.request_id,
+        {"sha256": stage.sha256, "byte_size": stage.byte_size},
     )
-    db.commit()
-    db.refresh(stage)
-    return additional_file_stage_response(stage)
 
 
 @router.head("/additional-files/staging/{stage_id}/content")
@@ -1608,6 +1647,52 @@ def inspect_additional_file_stage_upload(
     )
 
 
+def _parse_upload_offset(value: str) -> int:
+    try:
+        return int(value)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="A valid Upload-Offset is required") from exc
+
+
+def _additional_stage_resume_target(
+    db: Session,
+    stage_id: uuid.UUID,
+    principal: Principal,
+    upload_offset: str,
+    storage: LocalStorageProvider,
+) -> tuple[AdditionalFileStage, object, Path, int]:
+    stage, user = owned_additional_file_stage(db, stage_id, principal)
+    if stage.status != "DRAFT" or stage.content_blob_id is not None:
+        raise HTTPException(status_code=404, detail="Uploading staging session not found")
+    requested_offset = _parse_upload_offset(upload_offset)
+    partial = storage.partial_path(stage.storage_key)
+    partial.parent.mkdir(parents=True, exist_ok=True)
+    actual_offset = partial.stat().st_size if partial.is_file() else 0
+    if requested_offset != actual_offset:
+        raise HTTPException(
+            status_code=409,
+            detail="Upload offset does not match",
+            headers={"Upload-Offset": str(actual_offset)},
+        )
+    # Release the pooled connection while the client streams the body.
+    db.commit()
+    return stage, user, partial, actual_offset
+
+
+def _finish_additional_stage_resume(
+    db: Session,
+    stage: AdditionalFileStage,
+    user,
+    storage: LocalStorageProvider,
+    partial: Path,
+    request_id: str,
+) -> AdditionalFileStageResponse:
+    if sha256_file(partial) != stage.sha256:
+        partial.unlink(missing_ok=True)
+        raise HTTPException(status_code=422, detail="SHA-256 does not match manifest")
+    return _finish_additional_stage_upload(db, stage, user, storage, partial, request_id, None)
+
+
 @router.patch(
     "/additional-files/staging/{stage_id}/content",
     response_model=AdditionalFileStageResponse,
@@ -1619,44 +1704,32 @@ async def resume_additional_file_stage_upload(
     principal: Actor,
     settings: Config,
 ) -> AdditionalFileStageResponse:
-    stage, user = owned_additional_file_stage(db, stage_id, principal)
-    if stage.status != "DRAFT" or stage.content_blob_id is not None:
-        raise HTTPException(status_code=404, detail="Uploading staging session not found")
-    try:
-        requested_offset = int(request.headers.get("upload-offset", ""))
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="A valid Upload-Offset is required") from exc
     storage = LocalStorageProvider(settings.storage_root)
-    partial = storage.partial_path(stage.storage_key)
-    partial.parent.mkdir(parents=True, exist_ok=True)
-    actual_offset = partial.stat().st_size if partial.is_file() else 0
-    if requested_offset != actual_offset:
-        raise HTTPException(
-            status_code=409,
-            detail="Upload offset does not match",
-            headers={"Upload-Offset": str(actual_offset)},
-        )
-    with partial.open("ab") as stream:
-        async for chunk in request.stream():
-            actual_offset += len(chunk)
-            if actual_offset > stage.byte_size:
-                raise HTTPException(status_code=413, detail="Upload exceeds declared size")
-            stream.write(chunk)
-    if actual_offset == stage.byte_size:
-        if sha256_file(partial) != stage.sha256:
-            partial.unlink(missing_ok=True)
-            raise HTTPException(status_code=422, detail="SHA-256 does not match manifest")
-        promote_stage_blob(db, stage, storage, partial)
-        record_audit(
+    stage, user, partial, offset = await run_blocking(
+        _additional_stage_resume_target,
+        db,
+        stage_id,
+        principal,
+        request.headers.get("upload-offset", ""),
+        storage,
+    )
+    offset += await receive_body_to_file(
+        request,
+        partial,
+        mode="ab",
+        limit=stage.byte_size - offset,
+        overflow=HTTPException(status_code=413, detail="Upload exceeds declared size"),
+    )
+    if offset == stage.byte_size:
+        return await run_blocking(
+            _finish_additional_stage_resume,
             db,
-            actor_id=user.id,
-            action="additional_file.staging_uploaded",
-            entity_type="additional_file_stage",
-            entity_id=stage.id,
-            request_id=request.state.request_id,
+            stage,
+            user,
+            storage,
+            partial,
+            request.state.request_id,
         )
-    db.commit()
-    db.refresh(stage)
     return additional_file_stage_response(stage)
 
 
@@ -2196,19 +2269,22 @@ def update_attachment(
     return attachment_response(db, attachment)
 
 
-@router.put("/attachment-versions/{version_id}/content", response_model=AttachmentVersionResponse)
-async def upload_attachment(
-    version_id: uuid.UUID, request: Request, db: Db, principal: Actor, settings: Config
-) -> AttachmentVersionResponse:
+def _expire_if_past_deadline(db: Session, version: Artifact) -> None:
+    if version.expires_at is not None and version.expires_at < datetime.now(UTC):
+        version.state = "EXPIRED"
+        db.commit()
+        raise HTTPException(status_code=410, detail="Attachment upload has expired")
+
+
+def _attachment_upload_target(
+    db: Session, version_id: uuid.UUID, principal: Principal, content_type: str
+) -> tuple[Artifact, ArtifactFile, object]:
     version = db.get(Artifact, version_id)
     if version is None:
         raise HTTPException(status_code=404, detail="Attachment version not found")
     if version.state != "UPLOADING":
         raise HTTPException(status_code=409, detail="Attachment version is not accepting uploads")
-    if version.expires_at is not None and version.expires_at < datetime.now(UTC):
-        version.state = "EXPIRED"
-        db.commit()
-        raise HTTPException(status_code=410, detail="Attachment upload has expired")
+    _expire_if_past_deadline(db, version)
     user = user_for_principal(db, principal)
     if version.created_by != user.id and principal.role != "administrator":
         raise HTTPException(status_code=404, detail="Attachment version not found")
@@ -2216,29 +2292,31 @@ async def upload_attachment(
     item = db.get(Item, attachment.item_id)
     require_attachment_editor(db, item, principal, user.id)
     artifact = db.scalar(select(ArtifactFile).where(ArtifactFile.artifact_id == version.id))
-    content_type = request.headers.get("content-type", "").split(";", 1)[0].lower()
     if content_type != artifact.mime_type.lower():
         raise HTTPException(status_code=415, detail="Content-Type does not match manifest")
-    storage = LocalStorageProvider(settings.storage_root)
-    final_path = storage.create_upload(artifact.storage_key)
-    partial = storage.partial_path(artifact.storage_key)
-    digest = hashlib.sha256()
-    size = 0
-    with partial.open("wb") as stream:
-        async for chunk in request.stream():
-            size += len(chunk)
-            if size > artifact.byte_size:
-                stream.close()
-                partial.unlink(missing_ok=True)
-                raise HTTPException(status_code=422, detail="Uploaded size exceeds manifest")
-            digest.update(chunk)
-            stream.write(chunk)
-    if size != artifact.byte_size or digest.hexdigest() != artifact.sha256:
+    # Release the pooled connection while the client streams the body.
+    db.commit()
+    return version, artifact, user
+
+
+def _finish_attachment_upload(
+    db: Session,
+    request: Request,
+    version: Artifact,
+    artifact: ArtifactFile,
+    user,
+    storage: LocalStorageProvider,
+    partial: Path,
+    verify_partial: bool,
+) -> AttachmentVersionResponse:
+    """Verify (optionally), publish and record a fully received attachment upload."""
+    if verify_partial and sha256_file(partial) != artifact.sha256:
         partial.unlink(missing_ok=True)
-        raise HTTPException(
-            status_code=422, detail="Attachment size or SHA-256 does not match manifest"
-        )
-    os.replace(partial, final_path)
+        raise HTTPException(status_code=422, detail="SHA-256 does not match manifest")
+    db.refresh(version)
+    if version.state != "UPLOADING":
+        raise HTTPException(status_code=409, detail="Attachment version is not accepting uploads")
+    os.replace(partial, storage.create_upload(artifact.storage_key))
     promote_attachment_blob(db, artifact, storage)
     artifact.state = "VERIFIED"
     version.state = "READY"
@@ -2260,6 +2338,40 @@ async def upload_attachment(
     return version_response(version, artifact)
 
 
+@router.put("/attachment-versions/{version_id}/content", response_model=AttachmentVersionResponse)
+async def upload_attachment(
+    version_id: uuid.UUID, request: Request, db: Db, principal: Actor, settings: Config
+) -> AttachmentVersionResponse:
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].lower()
+    version, artifact, user = await run_blocking(
+        _attachment_upload_target, db, version_id, principal, content_type
+    )
+    storage = LocalStorageProvider(settings.storage_root)
+    await run_blocking(storage.create_upload, artifact.storage_key)
+    partial = storage.partial_path(artifact.storage_key)
+    digest = hashlib.sha256()
+    try:
+        size = await receive_body_to_file(
+            request,
+            partial,
+            mode="wb",
+            limit=artifact.byte_size,
+            overflow=HTTPException(status_code=422, detail="Uploaded size exceeds manifest"),
+            digest=digest,
+        )
+    except HTTPException:
+        partial.unlink(missing_ok=True)
+        raise
+    if size != artifact.byte_size or digest.hexdigest() != artifact.sha256:
+        partial.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=422, detail="Attachment size or SHA-256 does not match manifest"
+        )
+    return await run_blocking(
+        _finish_attachment_upload, db, request, version, artifact, user, storage, partial, False
+    )
+
+
 @router.head("/attachment-versions/{version_id}/content")
 def inspect_attachment_upload(
     version_id: uuid.UUID, db: Db, principal: Actor, settings: Config
@@ -2279,34 +2391,26 @@ def inspect_attachment_upload(
     )
 
 
-@router.patch("/attachment-versions/{version_id}/content", response_model=AttachmentVersionResponse)
-async def resume_attachment_upload(
+def _attachment_resume_target(
+    db: Session,
     version_id: uuid.UUID,
-    request: Request,
-    db: Db,
-    principal: Actor,
-    settings: Config,
-) -> AttachmentVersionResponse:
+    principal: Principal,
+    content_type: str,
+    upload_offset: str,
+    storage: LocalStorageProvider,
+) -> tuple[Artifact, ArtifactFile, object, Path, int]:
     version = db.get(Artifact, version_id)
     if version is None or version.state != "UPLOADING":
         raise HTTPException(status_code=404, detail="Uploading attachment version not found")
     user = user_for_principal(db, principal)
     if version.created_by != user.id and principal.role != "administrator":
         raise HTTPException(status_code=404, detail="Uploading attachment version not found")
-    if version.expires_at is not None and version.expires_at < datetime.now(UTC):
-        version.state = "EXPIRED"
-        db.commit()
-        raise HTTPException(status_code=410, detail="Attachment upload has expired")
-    content_type = request.headers.get("content-type", "").split(";", 1)[0]
+    _expire_if_past_deadline(db, version)
     if content_type != "application/offset+octet-stream":
         raise HTTPException(status_code=415, detail="Use application/offset+octet-stream")
-    try:
-        requested_offset = int(request.headers.get("upload-offset", ""))
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="A valid Upload-Offset is required") from exc
+    requested_offset = _parse_upload_offset(upload_offset)
     artifact = db.scalar(select(ArtifactFile).where(ArtifactFile.artifact_id == version.id))
-    storage = LocalStorageProvider(settings.storage_root)
-    final_path = storage.create_upload(artifact.storage_key)
+    storage.create_upload(artifact.storage_key)
     partial = storage.partial_path(artifact.storage_key)
     actual_offset = partial.stat().st_size if partial.is_file() else 0
     if requested_offset != actual_offset:
@@ -2315,36 +2419,40 @@ async def resume_attachment_upload(
             detail="Upload offset does not match",
             headers={"Upload-Offset": str(actual_offset)},
         )
-    with partial.open("ab") as stream:
-        async for chunk in request.stream():
-            actual_offset += len(chunk)
-            if actual_offset > artifact.byte_size:
-                raise HTTPException(status_code=413, detail="Upload exceeds declared size")
-            stream.write(chunk)
-    if actual_offset == artifact.byte_size:
-        digest = sha256_file(partial)
-        if digest != artifact.sha256:
-            partial.unlink(missing_ok=True)
-            raise HTTPException(status_code=422, detail="SHA-256 does not match manifest")
-        os.replace(partial, final_path)
-        promote_attachment_blob(db, artifact, storage)
-        artifact.state = "VERIFIED"
-        version.state = "READY"
-        version.ready_at = datetime.now(UTC)
-        relation = ensure_revision_attachment_relation(db, version, artifact, user.id)
-        publish_revision_attachment_snapshot(db, relation, user.id)
-        record_audit(
-            db,
-            actor_id=user.id,
-            action="attachment.uploaded",
-            entity_type="attachment_version",
-            entity_id=version.id,
-            request_id=request.state.request_id,
-            details={"sha256": artifact.sha256, "byte_size": artifact.byte_size},
-        )
-        record_revision_attachment_audit(db, request, user.id, version, artifact)
+    # Release the pooled connection while the client streams the body.
     db.commit()
-    db.refresh(version)
+    return version, artifact, user, partial, actual_offset
+
+
+@router.patch("/attachment-versions/{version_id}/content", response_model=AttachmentVersionResponse)
+async def resume_attachment_upload(
+    version_id: uuid.UUID,
+    request: Request,
+    db: Db,
+    principal: Actor,
+    settings: Config,
+) -> AttachmentVersionResponse:
+    storage = LocalStorageProvider(settings.storage_root)
+    version, artifact, user, partial, offset = await run_blocking(
+        _attachment_resume_target,
+        db,
+        version_id,
+        principal,
+        request.headers.get("content-type", "").split(";", 1)[0],
+        request.headers.get("upload-offset", ""),
+        storage,
+    )
+    offset += await receive_body_to_file(
+        request,
+        partial,
+        mode="ab",
+        limit=artifact.byte_size - offset,
+        overflow=HTTPException(status_code=413, detail="Upload exceeds declared size"),
+    )
+    if offset == artifact.byte_size:
+        return await run_blocking(
+            _finish_attachment_upload, db, request, version, artifact, user, storage, partial, True
+        )
     return version_response(version, artifact)
 
 

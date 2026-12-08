@@ -56,6 +56,7 @@ from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
+from modelryx.core.uploads import run_blocking
 from modelryx.models import (
     ArtifactFile,
     CADCommitPlan,
@@ -102,18 +103,13 @@ def _require_cad_editor(principal: Principal) -> None:
         raise HTTPException(status_code=403, detail="CAD sessions require designer permission")
 
 
-@router.post("/cad/analyze")
-async def analyze_cad_upload(
-    request: Request,
-    principal: Actor,
-    settings: Config,
-    db: Db,
-    worker_id: str | None = None,
-) -> dict:
-    """Run the canonical dependency analyzer when no capable local service exists."""
-    _require_cad_editor(principal)
-    external_worker = None
-    if worker_id is not None:
+def _resolve_cad_analyzer(
+    db: Session, settings: Settings, worker_id: str | None
+) -> tuple[dict | None, str | None]:
+    """Look up the analyzer endpoint (blocking database work; run in the thread pool)."""
+    try:
+        if worker_id is None:
+            return None, configured_url(db, CAD_ANALYZER_KEY, analyzer_default(settings))
         from modelryx.services.external_workers import discover_workers
 
         external_worker = next(
@@ -128,15 +124,37 @@ async def analyze_cad_upload(
             raise HTTPException(
                 status_code=422, detail="External worker does not support dependency analysis"
             )
-        analyzer_url = external_worker["url"]
-    else:
-        analyzer_url = configured_url(
-            db,
-            CAD_ANALYZER_KEY,
-            analyzer_default(settings),
-        )
-    if not analyzer_url or not settings.internal_worker_key:
-        raise HTTPException(status_code=503, detail="CAD worker analysis is unavailable")
+        return external_worker, external_worker["url"]
+    finally:
+        # Do not hold a pooled connection while the analyzer call runs.
+        db.rollback()
+
+
+async def _read_limited_body(request: Request, limit: int) -> bytes:
+    """Read the request body, rejecting it as soon as it passes ``limit`` bytes."""
+    chunks: list[bytes] = []
+    received = 0
+    async for chunk in request.stream():
+        received += len(chunk)
+        if received > limit:
+            raise HTTPException(status_code=413, detail="CAD analysis package is too large")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+@router.post("/cad/analyze")
+async def analyze_cad_upload(
+    request: Request,
+    principal: Actor,
+    settings: Config,
+    db: Db,
+    worker_id: str | None = None,
+) -> dict:
+    """Run the canonical dependency analyzer when no capable local service exists."""
+    _require_cad_editor(principal)
+    external_worker, analyzer_url = await run_blocking(
+        _resolve_cad_analyzer, db, settings, worker_id
+    )
     root_path, encoded_root_path = _cad_root_path(request)
     if external_worker is not None:
         root = PurePosixPath(root_path.replace("\\", "/"))
@@ -149,8 +167,8 @@ async def analyze_cad_upload(
             raise HTTPException(
                 status_code=422, detail="External worker does not support the requested root path"
             )
-    content = await request.body()
-    if not content or len(content) > settings.max_assembly_upload_bytes:
+    content = await _read_limited_body(request, settings.max_assembly_upload_bytes)
+    if not content:
         raise HTTPException(status_code=413, detail="CAD analysis package is too large")
     try:
         async with httpx.AsyncClient(
