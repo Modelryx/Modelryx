@@ -19,6 +19,7 @@ class ComponentBundleUnitsTests(unittest.TestCase):
     def test_shared_step_tessellates_once_and_preserves_each_occurrence_appearance(self):
         geometry = trimesh.creation.box(extents=[100, 20, 10])
         converter = MagicMock()
+        converter.read_styled_step_mesh.return_value = None
         converter.tessellate_shape.return_value = (geometry.vertices, geometry.faces)
         converter.extract_edges.return_value = ([], [])
         edges = [0, 0, 0, 100, 0, 0]
@@ -44,6 +45,7 @@ class ComponentBundleUnitsTests(unittest.TestCase):
                     patch.object(sys, "argv", ["converter", str(bundle), "-o", str(output)]):
                 main()
             self.assertEqual(factory.call_count, 2)
+            self.assertEqual(converter.read_styled_step_mesh.call_count, 2)
             self.assertEqual(converter.read_step_file.call_count, 2)
             self.assertEqual(converter.tessellate_shape.call_count, 2)
             self.assertEqual(converter.extract_edges.call_count, 2)
