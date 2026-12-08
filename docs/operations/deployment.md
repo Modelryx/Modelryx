@@ -54,7 +54,8 @@ binds to loopback by default. See [worker security](../security/worker-security.
 ## Updates and verification
 
 `initialize-db` runs `python -m modelryx.migrate`: it creates a fresh schema or applies pending
-migrations before the API and workers start. Back up first, stop `api` and `general-worker`
+migrations before the API and workers start. Back up first
+(`python scripts/modelryx_backup.py backup`, see [backup and restore](backup-and-restore.md)), stop `api` and `general-worker`
 during upgrades, and qualify schema changes on isolated copies; do not delete volumes to bypass
 migration errors. See [schema creation and upgrades](database-migrations.md).
 
@@ -77,7 +78,7 @@ same image can run a long-lived API, a processing worker, or a one-shot command.
 Other orchestrators must configure equivalent role-specific supervision and
 worker-heartbeat monitoring; a running process alone is not a readiness guarantee.
 
-The first published version does not include built-in backup or restore support.
-Full backup and recovery support may be added in a future release.
+Back up PostgreSQL and the object volume together with `scripts/modelryx_backup.py`, and prove each
+backup with a restore drill; see [backup and restore](backup-and-restore.md).
 `docker compose down -v` deletes volumes and is not a normal restart. Monitor capacity, queues, errors and retained-job disk use. Read
 worker/SDK limitations before promising publication of every optional native output role.

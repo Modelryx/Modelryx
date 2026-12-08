@@ -17,7 +17,7 @@ are retained after the project-wide additions.
 | ID | Priority | Enhancement | Main reason |
 | --- | --- | --- | --- |
 | FE-01 | P1 | Data-preserving schema upgrades | Alembic baseline and upgrade path exist; privileges, preflight and populated-fixture upgrades remain |
-| FE-02 | P1 | Coordinated backup and verified recovery | Database and object files must be restored consistently |
+| FE-02 | P1 | Coordinated backup and verified recovery | Quiesced backup, empty-stack restore and drill exist; retention, encryption, off-host copies and RPO/RTO remain |
 | FE-03 | P1 | AI history visibility, retention, and embedding compatibility | Stored answers and vectors need source/access/version safeguards |
 | FE-04 | P1 | Shared admission limits and capacity protection | Existing per-request limits do not allocate capacity across users |
 | FE-05 | P1 | Reproducible release qualification | Some search release gates remain external; browser workflows need qualification |
@@ -52,7 +52,17 @@ qualification before production upgrade support is declared.
 
 ## FE-02: Coordinated backup and verified recovery
 
-**Status: proposed; built-in backup and restore are outside the initial release.**
+**Status: in progress; quiesced backup, restore and restore drill implemented.**
+
+Implemented in [backup and restore](../operations/backup-and-restore.md): a backup stops
+the API and general worker while `pg_dump` and the object archive are taken; its manifest
+records the schema revision, per-table row counts and archive hashes; restore accepts only
+an empty stack, checks hashes and row counts, and leaves schema upgrades to
+`python -m modelryx.migrate`; `restore_check` verifies every stored object's size and hash
+and exercises downloads, previews and item history; `drill` runs all of this in an
+isolated Compose project. Remaining: retention, encryption, off-host copies, scheduling and
+failure alerts, stated recovery objectives, and reconciling restored in-flight jobs before
+dispatch (restored jobs currently go through normal abandoned-job recovery).
 
 [Deployment](../operations/deployment.md) uses separate PostgreSQL and object-data
 volumes. Restoring either in isolation can leave verified database records pointing

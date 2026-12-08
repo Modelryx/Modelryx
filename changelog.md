@@ -9,6 +9,10 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- Backup and restore: `scripts/modelryx_backup.py` takes a consistent backup of PostgreSQL and
+  the object volume in a quiesced window, restores it into an empty stack, verifies it with
+  `python -m modelryx.services.restore_check` (stored object hashes, downloads, previews,
+  history), and runs restore drills in an isolated Compose project.
 - Alembic schema migrations. `python -m modelryx.migrate` (run by the Compose `initialize-db`
   service) creates the schema, upgrades existing installations, adopts databases created by the
   earlier initializer, and verifies the result. `/health/ready` reports an outdated schema, and

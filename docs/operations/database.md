@@ -39,7 +39,7 @@ create tables from old copied DDL. Keep real connection strings in ignored envir
   mapped entities; use the models/OpenAPI schemas for exact fields.
 
 Application storage uses `LocalStorageProvider`, with metadata in PostgreSQL and files in
-`object-data`. The first published version does not include built-in backup or restore support.
+`object-data`. Back up and restore both together; see [backup and restore](backup-and-restore.md).
 The optional S3 helper is not a selectable application storage backend.
 
 ## Tests
