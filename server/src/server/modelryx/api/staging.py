@@ -1,5 +1,4 @@
 import hashlib
-import os
 import uuid
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
@@ -53,7 +52,7 @@ from modelryx.services.ai import AiGateway
 from modelryx.services.artifact_content import current_artifact_files
 from modelryx.services.cad_dependencies import is_managed_bom_reference
 from modelryx.services.item_numbers import allocate_item_number
-from modelryx.services.storage import LocalStorageProvider
+from modelryx.services.storage import StorageProvider, get_storage, work_path
 
 
 class StagingPromoteRequest(BaseModel):
@@ -3080,7 +3079,7 @@ def remove_staging_file(
     }
     if str(staged_file.id) in referenced_ids:
         raise HTTPException(status_code=409, detail="Remove the Artifact before removing its file")
-    LocalStorageProvider(settings.storage_root).delete(staged_file.storage_key)
+    get_storage(settings).delete(staged_file.storage_key)
     db.delete(staged_file)
     staging.snapshot_version += 1
     record_audit(
@@ -3209,13 +3208,13 @@ def _finish_staging_upload(
     staged_file: StagingFile,
     staging: StagingSession,
     temporary: Path,
-    final_path: Path,
+    storage: StorageProvider,
     request_id: str,
 ) -> StagingResponse:
     db.refresh(staging)
     if staging.status in {"CANCELLED", "PROMOTED"}:
         raise HTTPException(status_code=409, detail="Staging session is no longer editable")
-    os.replace(temporary, final_path)
+    storage.put_file(staged_file.storage_key, temporary, move=True)
     staged_file.state = "VERIFIED"
     record_audit(
         db,
@@ -3242,9 +3241,11 @@ async def upload_staging_file(
     staged_file, staging = await run_blocking(
         _staging_upload_target, db, file_id, principal, content_type
     )
-    storage = LocalStorageProvider(settings.storage_root)
-    final_path = await run_blocking(storage.create_upload, staged_file.storage_key)
-    temporary = final_path.with_suffix(final_path.suffix + f".{uuid.uuid4().hex}.upload")
+    storage = get_storage(settings)
+    temporary = work_path(
+        settings, "uploads", staged_file.storage_key, f".{uuid.uuid4().hex}.upload"
+    )
+    await run_blocking(temporary.parent.mkdir, parents=True, exist_ok=True)
     digest = hashlib.sha256()
     try:
         received = await receive_body_to_file(
@@ -3263,7 +3264,7 @@ async def upload_staging_file(
             staged_file,
             staging,
             temporary,
-            final_path,
+            storage,
             request.state.request_id,
         )
     finally:

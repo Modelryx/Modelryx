@@ -1,4 +1,3 @@
-import shutil
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
@@ -27,6 +26,7 @@ from modelryx.models import (
     WorkerHeartbeat,
 )
 from modelryx.services.checkout_notifications import checkout_notification_health
+from modelryx.services.storage import get_storage
 
 router = APIRouter(prefix="/api/v1/operations", tags=["operations"])
 Db = Annotated[Session, Depends(get_db)]
@@ -42,7 +42,7 @@ class OperationalStatus(BaseModel):
     verified_artifact_bytes: int
     artifacts: dict[str, int]
     artifact_files: dict[str, int]
-    storage_free_bytes: int
+    storage_free_bytes: int | None
     bundle_jobs: dict[str, int]
     queue_depth: int
     checkout_notification_health: str
@@ -149,8 +149,7 @@ def operational_status(db: Db, principal: Actor, settings: Config) -> Operationa
         )
         or 0
     )
-    settings.storage_root.mkdir(parents=True, exist_ok=True)
-    free_bytes = shutil.disk_usage(settings.storage_root).free
+    free_bytes = get_storage(settings).free_bytes()
     notification_health = checkout_notification_health(db)
     now = datetime.now(UTC)
     pending_approvals = db.scalar(

@@ -188,8 +188,10 @@ def backup(compose: Compose, output_dir: Path) -> Path:
             )
         log("Archiving the object volume")
         with (partial / OBJECTS_FILE).open("wb") as handle:
+            # .previews (legacy) and .work hold host-local scratch, not objects.
             compose.storage_shell(
-                f"cd {OBJECT_ROOT} && tar --exclude=./.previews -czf - .", stdout=handle
+                f"cd {OBJECT_ROOT} && tar --exclude=./.previews --exclude=./.work -czf - .",
+                stdout=handle,
             )
     finally:
         quiesced_seconds = round(time.monotonic() - quiesced_at, 1)

@@ -2,7 +2,6 @@ import argparse
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
 
 from sqlalchemy import select
 
@@ -16,14 +15,15 @@ from modelryx.models import (
     StagingFile,
 )
 from modelryx.services.processing import recover_abandoned_jobs
-from modelryx.services.storage import LocalStorageProvider
+from modelryx.services.storage import get_storage, upload_partial_path, work_root
 
 
 @dataclass
 class ReconciliationResult:
-    orphaned: list[Path]
+    orphaned: list[str]
     missing: list[str]
     removed: int
+    removed_upload_parts: int
     expired_attachment_uploads: int
     expired_additional_file_stages: int
     unreferenced_blobs: int
@@ -32,7 +32,12 @@ class ReconciliationResult:
 
 def reconcile(*, delete: bool = False) -> ReconciliationResult:
     settings = get_settings()
-    storage = LocalStorageProvider(settings.storage_root)
+    storage = get_storage(settings)
+
+    def discard(storage_key: str) -> None:
+        storage.delete(storage_key)
+        upload_partial_path(settings, storage_key).unlink(missing_ok=True)
+
     with SessionLocal() as db:
         expired_attachments = list(
             db.scalars(
@@ -49,8 +54,7 @@ def reconcile(*, delete: bool = False) -> ReconciliationResult:
             artifact = db.scalar(select(ArtifactFile).where(ArtifactFile.artifact_id == version.id))
             artifact.state = "CANCELLED"
             if delete:
-                storage.path_for(artifact.storage_key).unlink(missing_ok=True)
-                storage.partial_path(artifact.storage_key).unlink(missing_ok=True)
+                discard(artifact.storage_key)
         stage_cutoff = datetime.now(UTC).timestamp() - settings.upload_expiry_seconds
         expired_stages = list(db.scalars(select(AdditionalFileStage).where(
             AdditionalFileStage.status.in_(["DRAFT", "READY"]),
@@ -59,8 +63,7 @@ def reconcile(*, delete: bool = False) -> ReconciliationResult:
         for stage in expired_stages:
             stage.status = "CANCELLED"
             if delete:
-                storage.path_for(stage.storage_key).unlink(missing_ok=True)
-                storage.partial_path(stage.storage_key).unlink(missing_ok=True)
+                discard(stage.storage_key)
                 stage.content_blob_id = None
         recovery = recover_abandoned_jobs(db, settings)
         db.flush()
@@ -77,23 +80,18 @@ def reconcile(*, delete: bool = False) -> ReconciliationResult:
         unreferenced_blobs = [blob for blob in blobs if blob.id not in referenced_blob_ids]
         if delete:
             for blob in unreferenced_blobs:
-                storage.path_for(blob.storage_key).unlink(missing_ok=True)
+                storage.delete(blob.storage_key)
                 db.delete(blob)
             blobs = [blob for blob in blobs if blob.id in referenced_blob_ids]
         db.commit()
     known = {
-        storage.path_for(row.storage_key)
+        row.storage_key
         for row in [
             *(artifact for artifact in artifacts if artifact.content_blob_id is None),
             *blobs,
             *staged_files,
         ]
     }
-    known.update(
-        storage.partial_path(stage.storage_key)
-        for stage in additional_file_stages
-        if stage.status == "DRAFT"
-    )
     missing = [
         artifact.storage_key
         for artifact in artifacts
@@ -108,24 +106,38 @@ def reconcile(*, delete: bool = False) -> ReconciliationResult:
     )
     cutoff = time.time() - settings.orphan_grace_seconds
     orphaned = [
-        path
-        for path in settings.storage_root.rglob("*")
-        if path.is_file() and path not in known and path.stat().st_mtime < cutoff
+        stored.key
+        for stored in storage.iter_objects()
+        if stored.key not in known and stored.modified_at.timestamp() < cutoff
     ]
     removed = 0
     if delete:
-        for path in orphaned:
-            path.unlink()
+        for storage_key in orphaned:
+            storage.delete(storage_key)
             removed += 1
+    removed_upload_parts = _remove_stale_upload_parts(settings, cutoff, delete)
     return ReconciliationResult(
         orphaned=orphaned,
         missing=missing,
         removed=removed,
+        removed_upload_parts=removed_upload_parts,
         expired_attachment_uploads=len(expired_attachments),
         expired_additional_file_stages=len(expired_stages),
         unreferenced_blobs=len(unreferenced_blobs),
         recovered_jobs=recovery.requeued + recovery.failed,
     )
+
+
+def _remove_stale_upload_parts(settings, cutoff: float, delete: bool) -> int:
+    """Resumable upload parts are host-local scratch; drop ones idle past the grace period."""
+    if not delete:
+        return 0
+    removed = 0
+    for path in (work_root(settings) / "uploads").rglob("*.partial"):
+        if path.is_file() and path.stat().st_mtime < cutoff:
+            path.unlink(missing_ok=True)
+            removed += 1
+    return removed
 
 
 def main() -> None:
@@ -136,6 +148,7 @@ def main() -> None:
     print(
         f"orphaned={len(result.orphaned)} missing={len(result.missing)} "
         f"removed={result.removed}"
+        f" removed_upload_parts={result.removed_upload_parts}"
         f" expired_attachment_uploads={result.expired_attachment_uploads}"
         f" expired_additional_file_stages={result.expired_additional_file_stages}"
         f" unreferenced_blobs={result.unreferenced_blobs}"
@@ -143,8 +156,8 @@ def main() -> None:
     )
     for storage_key in result.missing:
         print(f"missing: {storage_key}")
-    for path in result.orphaned:
-        print(f"orphaned: {path}")
+    for storage_key in result.orphaned:
+        print(f"orphaned: {storage_key}")
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ from modelryx.models import (
     User,
     WorkingVersion,
 )
-from modelryx.services.storage import LocalStorageProvider
+from modelryx.services.storage import get_storage
 from sqlalchemy import func, select
 
 client = TestClient(app)
@@ -632,9 +632,7 @@ def test_atomic_assembly_commit_creates_components_and_reuses_duplicate_revision
     reused_content = f"reused-{suffix}".encode()
     reused_hash = hashlib.sha256(reused_content).hexdigest()
     reused_storage_key = f"tests/{suffix}/reused.FCStd"
-    storage = LocalStorageProvider(get_settings().storage_root)
-    storage.create_upload(reused_storage_key).write_bytes(reused_content)
-    storage.complete_upload(reused_storage_key)
+    get_storage(get_settings()).put_bytes(reused_storage_key, reused_content)
     with SessionLocal() as db:
         actor = db.scalar(select(User).where(User.external_subject == "local-development-user"))
         reused_item = Item(

@@ -35,7 +35,7 @@ export type Status = {
   queue_depth: number;
   active_staging_sessions: number;
   verified_artifact_bytes: number;
-  storage_free_bytes: number;
+  storage_free_bytes: number | null;
   processing_jobs: Record<string, number>;
   revisions: Record<string, number>;
   checkout_notification_health: 'HEALTHY' | 'WARNING' | 'DEGRADED';

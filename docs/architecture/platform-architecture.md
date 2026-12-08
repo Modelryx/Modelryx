@@ -137,9 +137,26 @@ configured. Structured and lexical search continue to work without an external A
 ### Object storage abstraction
 
 Large file content is stored outside relational tables through the server's object-storage
-abstraction. The default Compose deployment uses a shared local volume. Database rows store content
-identity, hashes, sizes, state, and storage keys; callers must not construct filesystem paths from
-database values.
+abstraction, `StorageProvider` in `server/src/server/modelryx/services/storage.py`, obtained with
+`get_storage(settings)`. The default Compose deployment uses a shared local volume. Database rows
+store content identity, hashes, sizes, state, and storage keys; callers must not construct
+filesystem paths from database values or from `settings.storage_root`.
+
+- Objects are read and written as streams (`open_read`, `open_write`, `put_file`, `copy`).
+  Publication is atomic: readers see the previous object or the complete new one.
+- HTTP downloads use `file_response`, so each backend decides how bytes are served.
+- Tools that need a file on disk (converters, archive writers, external worker uploads) use
+  `local_file` for a read-only view or `download_to` for a private copy in their own scratch
+  directory, and publish results back with `put_file`.
+- CAD session workspaces are objects under `cad-sessions/<session>/`. The API copies the
+  source there, the worker downloads it, runs the edit locally and publishes the verified
+  results under the same prefix, and the API commits them from storage.
+- Host-local scratch (resumable upload parts, the preview package cache) lives under the work
+  root, `MODELRYX_WORK_ROOT`. It defaults to the hidden `.work` directory inside a local object
+  store and is never listed as an object. Resumable upload parts are host-local, so several API
+  replicas need a shared work root or sticky routing per upload.
+
+`LocalStorageProvider` is the only class that maps storage keys to filesystem paths.
 
 Content becomes readable only after verification. SHA-256, byte size, state, ownership, and
 revision snapshot membership are validated independently of the physical storage backend.

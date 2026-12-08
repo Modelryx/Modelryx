@@ -4,10 +4,11 @@ import logging
 import os
 import re
 import tempfile
+import threading
 import uuid
 import zipfile
+from collections import OrderedDict
 from datetime import UTC, datetime
-from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -38,7 +39,7 @@ from modelryx.services.artifact_content import (
     latest_content_snapshot_id,
 )
 from modelryx.services.glb_thumbnail import THUMBNAIL_NAME, render_glb_thumbnail
-from modelryx.services.storage import LocalStorageProvider
+from modelryx.services.storage import StorageProvider, get_storage, work_root
 
 router = APIRouter(prefix="/api/v1", tags=["processing"])
 logger = logging.getLogger("modelryx.preview")
@@ -499,7 +500,7 @@ def revision_preview(
     db: Db,
     _: Actor,
     settings: Config,
-) -> FileResponse:
+) -> Response:
     revision = db.get(Revision, revision_id)
     if revision is None:
         raise HTTPException(status_code=404, detail="Revision not found")
@@ -526,13 +527,11 @@ def revision_preview(
             detail = "Preview generation failed"
         raise HTTPException(status_code=409, detail=detail)
 
-    storage = LocalStorageProvider(settings.storage_root)
-    glb_path = storage.path_for(glb.storage_key)
-    metadata_path = storage.path_for(metadata.storage_key)
-    if not glb_path.is_file() or not metadata_path.is_file():
+    storage = get_storage(settings)
+    if not storage.exists(glb.storage_key) or not storage.exists(metadata.storage_key):
         raise HTTPException(status_code=409, detail="Preview artifacts are unavailable")
 
-    preview_directory = settings.storage_root / ".previews"
+    preview_directory = work_root(settings) / "previews"
     preview_directory.mkdir(parents=True, exist_ok=True)
     handle, temporary_name = tempfile.mkstemp(suffix=".pfg", dir=preview_directory)
     os.close(handle)
@@ -547,8 +546,10 @@ def revision_preview(
     }
     with zipfile.ZipFile(temporary_name, "w", compression=zipfile.ZIP_DEFLATED) as package:
         package.writestr("manifest.json", json.dumps(manifest, indent=2))
-        package.write(glb_path, "model.glb")
-        package.write(metadata_path, "model-preview.json")
+        with storage.local_file(glb.storage_key) as glb_path:
+            package.write(glb_path, "model.glb")
+        with storage.local_file(metadata.storage_key) as metadata_path:
+            package.write(metadata_path, "model-preview.json")
     background_tasks.add_task(Path(temporary_name).unlink, missing_ok=True)
     return FileResponse(
         temporary_name,
@@ -604,21 +605,40 @@ def revision_preview_model(
     _: Actor,
     settings: Config,
     snapshot_id: uuid.UUID | None = None,
-) -> FileResponse:
+) -> Response:
     artifact = preview_artifact(db, revision_id, "GLB", snapshot_id)
-    path = LocalStorageProvider(settings.storage_root).path_for(artifact.storage_key)
-    return FileResponse(path, media_type="model/gltf-binary", filename="model.glb")
+    return get_storage(settings).file_response(
+        artifact.storage_key, media_type="model/gltf-binary", filename="model.glb"
+    )
 
 
-@lru_cache(maxsize=64)
+_DISPLAY_THUMBNAILS: OrderedDict[tuple[str, str], bytes] = OrderedDict()
+_DISPLAY_THUMBNAIL_LIMIT = 64
+_DISPLAY_THUMBNAIL_LOCK = threading.Lock()
+
+
 def _display_thumbnail(
-    model_path: str, model_sha: str, metadata_path: str, metadata_sha: str
+    storage: StorageProvider, model_key: str, model_sha: str, metadata_key: str, metadata_sha: str
 ) -> bytes:
     # The content hashes keep this cache tied to immutable managed representations.
-    with tempfile.TemporaryDirectory(prefix="modelryx-display-thumbnail-") as directory:
+    cache_key = (model_sha, metadata_sha)
+    with _DISPLAY_THUMBNAIL_LOCK:
+        if cache_key in _DISPLAY_THUMBNAILS:
+            _DISPLAY_THUMBNAILS.move_to_end(cache_key)
+            return _DISPLAY_THUMBNAILS[cache_key]
+    with (
+        tempfile.TemporaryDirectory(prefix="modelryx-display-thumbnail-") as directory,
+        storage.local_file(model_key) as model_path,
+        storage.local_file(metadata_key) as metadata_path,
+    ):
         output = Path(directory) / THUMBNAIL_NAME
-        render_glb_thumbnail(Path(model_path), output, preview_path=Path(metadata_path))
-        return output.read_bytes()
+        render_glb_thumbnail(model_path, output, preview_path=metadata_path)
+        image = output.read_bytes()
+    with _DISPLAY_THUMBNAIL_LOCK:
+        _DISPLAY_THUMBNAILS[cache_key] = image
+        while len(_DISPLAY_THUMBNAILS) > _DISPLAY_THUMBNAIL_LIMIT:
+            _DISPLAY_THUMBNAILS.popitem(last=False)
+    return image
 
 
 @router.get("/revisions/{revision_id}/preview/thumbnail", response_class=Response)
@@ -650,15 +670,13 @@ def revision_preview_thumbnail(
         ),
         None,
     )
-    storage = LocalStorageProvider(settings.storage_root)
+    storage = get_storage(settings)
     if model is not None and metadata is not None:
-        model_path = storage.path_for(model.storage_key)
-        metadata_path = storage.path_for(metadata.storage_key)
         try:
             # Keep oversized models on the already-generated artifact path.
-            if model_path.stat().st_size <= 64 * 1024 * 1024:
+            if storage.size(model.storage_key) <= 64 * 1024 * 1024:
                 image = _display_thumbnail(
-                    str(model_path), model.sha256, str(metadata_path), metadata.sha256
+                    storage, model.storage_key, model.sha256, metadata.storage_key, metadata.sha256
                 )
                 return Response(
                     content=image,
@@ -669,9 +687,8 @@ def revision_preview_thumbnail(
             logger.warning("display_thumbnail_failed revision=%s error=%s", revision_id, error)
     if thumbnail is None:
         raise HTTPException(status_code=404, detail="Revision thumbnail is unavailable")
-    path = storage.path_for(thumbnail.storage_key)
-    return FileResponse(
-        path,
+    return storage.file_response(
+        thumbnail.storage_key,
         media_type="image/png",
         filename=thumbnail.original_filename,
         content_disposition_type="inline",
@@ -690,9 +707,8 @@ def revision_preview_metadata(
     if revision is None:
         raise HTTPException(status_code=404, detail="Revision not found")
     artifact = preview_artifact(db, revision_id, "METADATA", snapshot_id)
-    path = LocalStorageProvider(settings.storage_root).path_for(artifact.storage_key)
     return Response(
-        path.read_bytes(),
+        get_storage(settings).read_bytes(artifact.storage_key),
         media_type="application/json",
         headers={"Content-Disposition": 'inline; filename="model-preview.json"'},
     )
@@ -712,9 +728,8 @@ def preview_occurrence_map(
     # are not recorded in this BOM, so nested matches would imply false provenance.
     bom = read_item_bom(item_id, revision_id, db, principal, 1, snapshot_id)
     metadata = preview_artifact(db, revision_id, "METADATA", snapshot_id)
-    path = LocalStorageProvider(settings.storage_root).path_for(metadata.storage_key)
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
+        document = json.loads(get_storage(settings).read_bytes(metadata.storage_key))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise HTTPException(
             status_code=409, detail="Preview navigation data is unavailable"
@@ -766,10 +781,11 @@ def preview_occurrence_map(
 @router.get("/revisions/{revision_id}/preview/drawing", response_class=FileResponse)
 def revision_preview_drawing(
     revision_id: uuid.UUID, db: Db, _: Actor, settings: Config
-) -> FileResponse:
+) -> Response:
     artifact = preview_artifact(db, revision_id, "PDF")
-    path = LocalStorageProvider(settings.storage_root).path_for(artifact.storage_key)
-    return FileResponse(path, media_type="application/pdf", filename="drawing.pdf")
+    return get_storage(settings).file_response(
+        artifact.storage_key, media_type="application/pdf", filename="drawing.pdf"
+    )
 
 
 def _drawing_representation_metadata(
@@ -786,9 +802,8 @@ def _drawing_representation_metadata(
         None,
     )
     if normalized_file is not None:
-        path = LocalStorageProvider(settings.storage_root).path_for(normalized_file.storage_key)
         try:
-            normalized = json.loads(path.read_text(encoding="utf-8"))
+            normalized = json.loads(get_storage(settings).read_bytes(normalized_file.storage_key))
             sheets = normalized.get("native", {}).get("drawing_sheets", [])
             if isinstance(sheets, list) and sheets:
                 result["drawing.pdf"] = {
@@ -808,9 +823,8 @@ def _drawing_representation_metadata(
     )
     if manifest_file is None:
         return result, failures
-    path = LocalStorageProvider(settings.storage_root).path_for(manifest_file.storage_key)
     try:
-        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest = json.loads(get_storage(settings).read_bytes(manifest_file.storage_key))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return result, failures
     drawings = manifest.get("drawings", [])
@@ -965,7 +979,7 @@ def revision_preview_drawing_file(
     _: Actor,
     settings: Config,
     snapshot_id: uuid.UUID | None = None,
-) -> FileResponse:
+) -> Response:
     artifact = next(
         (
             item
@@ -976,8 +990,9 @@ def revision_preview_drawing_file(
     )
     if artifact is None:
         raise HTTPException(status_code=404, detail="Drawing representation not found")
-    path = LocalStorageProvider(settings.storage_root).path_for(artifact.storage_key)
-    return FileResponse(path, media_type="application/pdf", filename=artifact.original_filename)
+    return get_storage(settings).file_response(
+        artifact.storage_key, media_type="application/pdf", filename=artifact.original_filename
+    )
 
 
 @router.get(
@@ -991,7 +1006,7 @@ def revision_preview_image_file(
     _: Actor,
     settings: Config,
     snapshot_id: uuid.UUID | None = None,
-) -> FileResponse:
+) -> Response:
     artifact = next(
         (
             item
@@ -1002,5 +1017,6 @@ def revision_preview_image_file(
     )
     if artifact is None:
         raise HTTPException(status_code=404, detail="Image representation not found")
-    path = LocalStorageProvider(settings.storage_root).path_for(artifact.storage_key)
-    return FileResponse(path, media_type=artifact.mime_type, filename=artifact.original_filename)
+    return get_storage(settings).file_response(
+        artifact.storage_key, media_type=artifact.mime_type, filename=artifact.original_filename
+    )

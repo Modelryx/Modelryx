@@ -49,7 +49,11 @@ class Settings(BaseSettings):
     database_max_overflow: int = 40
     database_pool_timeout: int = 30
     database_pool_recycle: int = 3600
+    storage_backend: Literal["local"] = "local"
     storage_root: Path = Path("data/objects")
+    # Host-local scratch for resumable uploads and derived caches. Defaults to a
+    # hidden directory inside a local object store.
+    work_root: Path | None = None
     jwt_secret: str = "change-this-development-secret"
     jwt_issuer: str = "modelryx"
     jwt_expiry_minutes: int = 60

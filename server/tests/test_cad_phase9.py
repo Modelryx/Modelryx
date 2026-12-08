@@ -29,11 +29,12 @@ from modelryx.cad.registry import worker_capabilities, worker_summaries
 from modelryx.cad.sessions import (
     copy_verified_source,
     expire_if_needed,
-    isolated_workspace_path,
+    isolated_workspace_key,
     remove_workspace,
+    workspace_key_for,
 )
-from modelryx.core.config import Settings
 from modelryx.models import CADOperationPlan, CADSession, WorkerHeartbeat
+from modelryx.services.storage import LocalStorageProvider
 from pydantic import ValidationError
 
 
@@ -229,34 +230,42 @@ def test_inspection_omits_unverified_array_geometry_without_changing_metadata() 
 
 
 def test_session_copy_is_isolated_and_checksum_verified(tmp_path: Path) -> None:
-    source = tmp_path / "authoritative.FCStd"
-    source.write_bytes(b"immutable-freecad-source")
     import hashlib
 
-    digest = hashlib.sha256(source.read_bytes()).hexdigest()
-    target = isolated_workspace_path(tmp_path, uuid.uuid4(), "part.FCStd")
-    copy_verified_source(source, target, digest, 1024)
-    assert target.read_bytes() == source.read_bytes()
-    target.write_bytes(b"working-copy-change")
-    assert source.read_bytes() == b"immutable-freecad-source"
-    remove_workspace(tmp_path, str(target.parent.relative_to(tmp_path)))
-    assert source.is_file()
-    assert not target.parent.exists()
+    storage = LocalStorageProvider(tmp_path)
+    storage.put_bytes("parts/authoritative.FCStd", b"immutable-freecad-source")
+    digest = hashlib.sha256(b"immutable-freecad-source").hexdigest()
+    target = isolated_workspace_key(uuid.uuid4(), "part.FCStd")
+    copy_verified_source(storage, "parts/authoritative.FCStd", target, digest, 1024)
+    assert storage.read_bytes(target) == b"immutable-freecad-source"
+    storage.put_bytes(target, b"working-copy-change")
+    assert storage.read_bytes("parts/authoritative.FCStd") == b"immutable-freecad-source"
+    with pytest.raises(FileExistsError):
+        copy_verified_source(storage, "parts/authoritative.FCStd", target, digest, 1024)
+    remove_workspace(storage, workspace_key_for(target))
+    assert storage.exists("parts/authoritative.FCStd")
+    assert not storage.exists(target)
+    assert not (tmp_path / workspace_key_for(target)).exists()
 
 
 def test_session_copy_rejects_bad_hash_size_and_paths(tmp_path: Path) -> None:
-    source = tmp_path / "source.FCStd"
-    source.write_bytes(b"123456789")
+    storage = LocalStorageProvider(tmp_path)
+    storage.put_bytes("source.FCStd", b"123456789")
     with pytest.raises(ValueError, match="checksum"):
-        copy_verified_source(source, tmp_path / "copy.FCStd", "0" * 64, 100)
+        copy_verified_source(storage, "source.FCStd", "copy.FCStd", "0" * 64, 100)
     with pytest.raises(ValueError, match="size limit"):
-        copy_verified_source(source, tmp_path / "copy.FCStd", "0" * 64, 2)
-    target = isolated_workspace_path(tmp_path, uuid.uuid4(), "safe.step")
-    assert target.name == "source.step"
+        copy_verified_source(storage, "source.FCStd", "copy.FCStd", "0" * 64, 2)
+    with pytest.raises(FileNotFoundError):
+        copy_verified_source(storage, "missing.FCStd", "copy.FCStd", "0" * 64, 100)
+    target = isolated_workspace_key(uuid.uuid4(), "safe.step")
+    assert target.rsplit("/", 1)[-1] == "source.step"
+    assert target.startswith("cad-sessions/")
     with pytest.raises(ValueError, match="safe native extension"):
-        isolated_workspace_path(tmp_path, uuid.uuid4(), "unsafe")
-    with pytest.raises(ValueError, match="Refusing"):
-        remove_workspace(tmp_path, "../outside")
+        isolated_workspace_key(uuid.uuid4(), "unsafe")
+    for invalid in ("../outside", "cad-sessions", "parts/other", "cad-sessions/../parts"):
+        with pytest.raises(ValueError, match="Refusing"):
+            remove_workspace(storage, invalid)
+    assert storage.exists("source.FCStd")
 
 
 def test_active_session_expires_deterministically() -> None:
@@ -561,12 +570,11 @@ def test_cad_result_comparison_and_workspace_are_bounded(tmp_path: Path) -> None
         },
     )
     assert set(comparison["changed"]) == {"material", "volume_mm3"}
-    settings = Settings(environment="test", storage_root=tmp_path)
     session = CADSession(workspace_key="cad-sessions/safe-id")
-    assert _workspace(settings, session) == (tmp_path / "cad-sessions" / "safe-id").resolve()
+    assert _workspace(session) == "cad-sessions/safe-id"
     session.workspace_key = "cad-sessions/../outside"
     with pytest.raises(RuntimeError, match="outside"):
-        _workspace(settings, session)
+        _workspace(session)
 
 
 def test_next_cad_revision_code_is_server_owned_and_deterministic() -> None:

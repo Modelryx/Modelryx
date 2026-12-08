@@ -2,12 +2,12 @@
 
 import uuid
 from dataclasses import dataclass
-from pathlib import Path
 
 from fastapi import HTTPException
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from modelryx.core.config import Settings
 from modelryx.models import EngineeringChangeRevision, Item
 
 
@@ -445,30 +445,23 @@ def purge_item_records(db: Session, item: Item) -> None:
 
 
 def remove_purged_files(
-    storage_root: Path, artifact_keys: list[str], workspace_keys: list[str]
+    settings: Settings, artifact_keys: list[str], workspace_keys: list[str]
 ) -> list[str]:
     """Best-effort post-commit cleanup; the reconciler handles any retained orphan."""
+    from modelryx.cad.sessions import remove_workspace
+    from modelryx.services.storage import get_storage, upload_partial_path
+
     failures: list[str] = []
-    root = storage_root.resolve()
+    storage = get_storage(settings)
     for key in artifact_keys:
         try:
-            target = (root / key).resolve()
-            if not target.is_relative_to(root):
-                raise ValueError("storage key escapes storage root")
-            target.unlink(missing_ok=True)
-            target.with_suffix(target.suffix + ".partial").unlink(missing_ok=True)
+            storage.delete(key)
+            upload_partial_path(settings, key).unlink(missing_ok=True)
         except (OSError, ValueError):
             failures.append(key)
     for key in workspace_keys:
         try:
-            target = (root / key).resolve()
-            session_root = (root / "cad-sessions").resolve()
-            if not target.is_relative_to(session_root):
-                raise ValueError("workspace key escapes CAD session root")
-            if target.exists():
-                import shutil
-
-                shutil.rmtree(target)
+            remove_workspace(storage, key)
         except (OSError, ValueError):
             failures.append(key)
     return failures

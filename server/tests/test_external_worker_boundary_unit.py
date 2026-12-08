@@ -10,6 +10,7 @@ from modelryx.api.artifact_commits import _native_processing_type
 from modelryx.api.previews import _native_processing_type as preview_processing_type
 from modelryx.services import external_workers
 from modelryx.services.processing import prepare_external_source_upload
+from modelryx.services.storage import LocalStorageProvider
 
 
 @pytest.mark.parametrize("route", [_native_processing_type, preview_processing_type])
@@ -64,7 +65,7 @@ def test_native_package_preserves_support_files_and_rejects_traversal(tmp_path):
         original_filename="material.dat",
         reference_name="refs/material.dat",
     )
-    storage = SimpleNamespace(path_for=lambda key: stored / key)
+    storage = LocalStorageProvider(stored)
     package, root_path = prepare_external_source_upload(
         storage, root, [root, support], tmp_path, "example_cad"
     )

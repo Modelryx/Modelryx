@@ -226,16 +226,20 @@ out-of-scope callbacks fail; rotation completes while other workers continue job
 
 ## FE-07: Complete object-storage backend integration
 
-**Status: proposed; local storage is integrated and S3 utilities already exist.**
+**Status: in progress; application workflows use the stream-based storage abstraction,
+S3 backend wiring is next.**
 
-[S3ObjectStorage](../../server/src/server/modelryx/services/s3_storage.py) explicitly
-states that application workflows still use local storage. Several workflows rely
-on the path-returning [local storage abstraction](../../server/src/server/modelryx/services/storage.py).
+Uploads, artifact publication, attachments, bundles, downloads, previews, CAD sessions,
+processing, reconciliation, restore checks and purge now go through the stream-based
+[StorageProvider](../../server/src/server/modelryx/services/storage.py); only
+`LocalStorageProvider` maps storage keys to paths. Upload parts and preview caches live in a
+separate host-local work root. [S3ObjectStorage](../../server/src/server/modelryx/services/s3_storage.py)
+is not yet a `StorageProvider` backend.
 
-- Refactor upload, artifact publication, attachments, bundles, download/range reads,
+- Done: refactor upload, artifact publication, attachments, bundles, downloads,
   retention, and purge behind backend-neutral operations rather than local paths.
-- Keep temporary worker/staging files local where needed, but distinguish those
-  workspaces from authoritative object content and publish only verified objects.
+- Done: keep temporary worker/staging files local where needed, distinguished from
+  authoritative object content, and publish only verified objects.
 - Integrate S3-compatible private buckets with multipart retry/abort behavior,
   checksum verification, least-privilege credentials, and bounded authorized URLs
   only if that delivery mode is explicitly supported.

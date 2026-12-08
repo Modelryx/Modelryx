@@ -16,7 +16,7 @@ backups/modelryx-backup-20261208T164707Z/
   manifest.json      format version, time, schema revision, row count per table,
                      size and SHA-256 of both archives, number of stored files
   database.dump      pg_dump custom format of the modelryx database
-  objects.tar.gz     the object-data volume (without the transient .previews cache)
+  objects.tar.gz     the object-data volume (without host-local scratch in .work and .previews)
 ```
 
 It does not contain `.env`. Keep `.env` (or at least `POSTGRES_PASSWORD`,

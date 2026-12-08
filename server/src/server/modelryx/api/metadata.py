@@ -19,7 +19,7 @@ from modelryx.services.artifact_content import (
     current_artifact_files,
     latest_content_snapshot_id,
 )
-from modelryx.services.storage import LocalStorageProvider
+from modelryx.services.storage import get_storage
 
 router = APIRouter(prefix="/api/v1", tags=["metadata"])
 Db = Annotated[Session, Depends(get_db)]
@@ -124,7 +124,9 @@ def raw_extraction_metadata(
     )
     if artifact is None:
         raise HTTPException(status_code=409, detail="Raw metadata is unavailable")
-    path = LocalStorageProvider(settings.storage_root).path_for(artifact.storage_key)
-    if not path.is_file():
+    storage = get_storage(settings)
+    if not storage.exists(artifact.storage_key):
         raise HTTPException(status_code=409, detail="Raw metadata artifact is unavailable")
-    return FileResponse(path, media_type="application/json", filename="cad-raw-metadata.json")
+    return storage.file_response(
+        artifact.storage_key, media_type="application/json", filename="cad-raw-metadata.json"
+    )
