@@ -70,5 +70,5 @@ FastAPI errors generally use `detail`, which may be structured for validation fa
 assume an invented common error envelope or identical status codes across endpoints.
 
 Use the running schema and `server/tests` as examples. [Testing](testing.md) describes isolated
-fixtures; do not execute destructive examples against production. Schema initialization is an
-[operator command](../operations/database-initialization.md), not an API migration endpoint.
+fixtures; do not execute destructive examples against production. Schema creation and upgrades are an
+[operator command](../operations/database-migrations.md), not an API migration endpoint.

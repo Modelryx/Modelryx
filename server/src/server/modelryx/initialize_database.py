@@ -1,22 +1,24 @@
-"""Create the current PostgreSQL schema for a fresh Modelryx installation.
+"""Schema fingerprinting and the legacy ``initialize_database`` entry point.
 
-This command never upgrades, drops, or resets an existing database.
+Schema creation and upgrades are handled by Alembic migrations (``python -m modelryx.migrate``).
+``python -m modelryx.initialize_database`` remains as an alias for that command. The fingerprint
+recorded in ``database_schema`` identifies installations created before migrations existed.
 """
 
 import hashlib
 import json
 import logging
 
-from sqlalchemy import CheckConstraint, ForeignKeyConstraint, inspect, select, text
+from sqlalchemy import CheckConstraint, ForeignKeyConstraint
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine import Engine
 from sqlalchemy.schema import CreateIndex
 
+import modelryx.models  # noqa: F401  (registers every table and index on Base.metadata)
 from modelryx.core.db import Base, engine
-from modelryx.models import DatabaseSchema, ItemNumberTemplate
 
 LOGGER = logging.getLogger(__name__)
-INITIALIZATION_LOCK = 72895643680769
+INITIALIZATION_LOCK = 72895643680769  # same key as modelryx.migrate.MIGRATION_LOCK
 
 
 def schema_fingerprint(*, exclude_tables: frozenset[str] = frozenset()) -> str:
@@ -65,55 +67,21 @@ def schema_fingerprint(*, exclude_tables: frozenset[str] = frozenset()) -> str:
 
 
 def initialize_database(database_engine: Engine = engine) -> bool:
-    """Return True for a new installation, False for the same initialized schema."""
-    if database_engine.dialect.name != "postgresql":
-        raise RuntimeError("Modelryx database initialization requires PostgreSQL with pgvector.")
+    """Return True for a new installation, False when the database already existed.
 
-    with database_engine.begin() as connection:
-        # Serialize concurrent Compose/deployment initialization commands.
-        connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": INITIALIZATION_LOCK})
-        schema = connection.execute(text("SELECT current_schema()")).scalar_one()
-        tables = set(inspect(connection).get_table_names(schema=schema))
-        fingerprint = schema_fingerprint()
-        if tables:
-            if "database_schema" not in tables:
-                raise RuntimeError(
-                    "Database is not empty and has no current schema identity. "
-                    "Use an empty database for this fresh-install release; existing schemas "
-                    "are never upgraded or reset automatically."
-                )
-            installed = connection.execute(
-                select(DatabaseSchema.fingerprint).where(DatabaseSchema.id == 1)
-            ).scalar_one_or_none()
-            if installed != fingerprint or tables != set(Base.metadata.tables):
-                raise RuntimeError(
-                    "Database schema does not match this application. Initialization cannot "
-                    "upgrade an existing schema; use a matching release or an empty database."
-                )
-            return False
+    Kept for existing scripts; equivalent to ``modelryx.migrate.migrate_database``.
+    """
+    from modelryx.migrate import migrate_database
 
-        connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public"))
-        Base.metadata.create_all(connection, checkfirst=False)
-        connection.execute(
-            ItemNumberTemplate.__table__.insert(),
-            {
-                "name": "Default numbering",
-                "part_pattern": "PART-{sequence:06d}",
-                "assembly_pattern": "ASM-{sequence:06d}",
-                "part_next_value": 1,
-                "assembly_next_value": 1,
-                "is_enabled": True,
-                "is_selected": True,
-            },
-        )
-        connection.execute(DatabaseSchema.__table__.insert(), {"id": 1, "fingerprint": fingerprint})
-    return True
+    return migrate_database(database_engine).created
 
 
 def main() -> None:
+    from modelryx.migrate import main as migrate_main
+
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    created = initialize_database()
-    LOGGER.info("Database initialized." if created else "Database schema is already current.")
+    LOGGER.info("modelryx.initialize_database now runs modelryx.migrate.")
+    migrate_main([])
 
 
 if __name__ == "__main__":

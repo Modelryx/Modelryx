@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from modelryx import migrate
 from modelryx.api.actions import router as actions_router
 from modelryx.api.admin import router as admin_router
 from modelryx.api.ai import router as ai_router
@@ -168,9 +169,15 @@ def live() -> HealthResponse:
 @app.get("/health/ready", response_model=HealthResponse, tags=["health"])
 def ready(db: Annotated[Session, Depends(get_db)]) -> HealthResponse | JSONResponse:
     try:
-        db.execute(text("SELECT 1"))
+        installed = migrate.current_revision(db.connection())
     except Exception:
         return JSONResponse(status_code=503, content={"status": "unavailable"})
+    if installed != migrate.head_revision():
+        # Not ready until `python -m modelryx.migrate` has brought the schema to this release.
+        logger.warning(
+            "readiness schema_revision=%s expected=%s", installed, migrate.head_revision()
+        )
+        return JSONResponse(status_code=503, content={"status": "schema_outdated"})
     return HealthResponse(status="ok")
 
 

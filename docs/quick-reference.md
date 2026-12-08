@@ -51,7 +51,7 @@ There is no frontend `npm test` command.
 - External FreeCAD: [worker README](../workers/freecad/README.md).
 - Native selection/preprocessors: [agent README](../local_cad_agent/README.md).
 - REST API: [reference](development/api.md).
-- Fresh database: [initialization](operations/database-initialization.md).
+- Database schema and upgrades: [migrations](operations/database-migrations.md).
 - Built-in backup and restore support is not included in the first published version.
 - Optional S3 utilities: [scope](development/s3-operations.md).
 

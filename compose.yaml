@@ -36,11 +36,12 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
 
+  # Creates the schema on first start and applies pending migrations on upgrade.
   initialize-db:
     build:
       context: .
       dockerfile: server/Dockerfile
-    command: ["python", "-m", "modelryx.initialize_database"]
+    command: ["python", "-m", "modelryx.migrate"]
     environment: &app-environment
       MODELRYX_DATABASE_URL: "postgresql://modelryx:${POSTGRES_PASSWORD:?Error: POSTGRES_PASSWORD must be set in .env}@db:5432/modelryx"
       MODELRYX_ENVIRONMENT: "${MODELRYX_ENVIRONMENT:?Error: MODELRYX_ENVIRONMENT must be set in .env}"
@@ -191,7 +192,7 @@ services:
     build:
       context: .
       dockerfile: server/Dockerfile
-    command: ["python", "-m", "modelryx.initialize_database"]
+    command: ["python", "-m", "modelryx.migrate"]
     environment:
       <<: *app-environment
       MODELRYX_DATABASE_URL: postgresql://modelryx:modelryx@db-test:5432/modelryx_test

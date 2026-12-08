@@ -16,7 +16,7 @@ are retained after the project-wide additions.
 
 | ID | Priority | Enhancement | Main reason |
 | --- | --- | --- | --- |
-| FE-01 | P1 | Data-preserving schema upgrades | Initializer deliberately rejects incompatible schemas |
+| FE-01 | P1 | Data-preserving schema upgrades | Alembic baseline and upgrade path exist; privileges, preflight and populated-fixture upgrades remain |
 | FE-02 | P1 | Coordinated backup and verified recovery | Database and object files must be restored consistently |
 | FE-03 | P1 | AI history visibility, retention, and embedding compatibility | Stored answers and vectors need source/access/version safeguards |
 | FE-04 | P1 | Shared admission limits and capacity protection | Existing per-request limits do not allocate capacity across users |
@@ -29,16 +29,13 @@ are retained after the project-wide additions.
 
 ## FE-01: Data-preserving schema upgrades
 
-**Status: proposed; fresh initialization and matching-schema validation exist.**
+**Status: in progress; Alembic baseline, adoption of pre-migration installs, and CI upgrade
+checks exist.**
 
-The [initializer documentation](../operations/database-initialization.md) explicitly
-rejects historical or incompatible schemas and provides no incremental upgrade
-workflow. This protects existing data, but deployed installations need a supported
-way to adopt future model and index changes.
+[Schema migrations](../operations/database-migrations.md) create and upgrade the schema with
+`python -m modelryx.migrate`, adopting databases created by the old initializer at the baseline
+fingerprint. Remaining work:
 
-- Establish a versioned migration baseline and supported upgrade paths from
-  released schema fingerprints. Keep fresh initialization and migration ownership
-  consistent; do not bypass fingerprint rejection or recreate production volumes.
 - Separate deployment-time schema privileges from normal API/worker privileges.
 - Preflight extension/runtime compatibility, required disk space, incompatible
   application versions, and long-running jobs. Use an explicit maintenance window

@@ -1,4 +1,9 @@
-"""Install or update engineering change management on supported Modelryx schemas."""
+"""Install or update engineering change management on supported Modelryx schemas.
+
+Pre-migration upgrade for databases created before engineering change management. It brings them
+to the baseline schema, which ``python -m modelryx.migrate`` can then adopt. It only works with
+the release whose models still match the baseline; later schema changes are Alembic migrations.
+"""
 
 from sqlalchemy import inspect, select, text
 from sqlalchemy.engine import Engine
@@ -25,7 +30,8 @@ def upgrade_change_management(database_engine: Engine = engine) -> bool:
     with database_engine.begin() as connection:
         connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": INITIALIZATION_LOCK})
         schema = connection.execute(text("SELECT current_schema()")).scalar_one()
-        actual = set(inspect(connection).get_table_names(schema=schema))
+        # Ignore the Alembic version table: databases migrated to the baseline carry it.
+        actual = set(inspect(connection).get_table_names(schema=schema)) - {"alembic_version"}
         if "database_schema" not in actual:
             raise RuntimeError("The database has no recognized Modelryx schema")
         installed = connection.scalar(

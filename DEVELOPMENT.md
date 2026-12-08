@@ -42,7 +42,8 @@ ports. Use `docker compose up -d --build` from the new clone after that.
 `docker compose down` retains persistent volumes. Do not add `-v` when preserving
 data. To continue an existing installation instead, retain its project name,
 database credentials and other deployment settings; a new clone alone does not
-create a new database or migrate its schema.
+create a new database. `initialize-db` applies pending schema migrations on the next start;
+see [schema upgrades](docs/operations/database-migrations.md).
 
 ## Recommended split setup
 
@@ -51,8 +52,8 @@ docker compose up -d --build
 ```
 
 Default services include `db`, `initialize-db`, `storage-init`, `api`, `general-worker`,
-and `step-worker`. FreeCAD is deployed separately. Initialization creates a fresh schema
-or verifies a matching schema; it does not upgrade an incompatible database.
+and `step-worker`. FreeCAD is deployed separately. `initialize-db` creates a fresh schema or
+applies pending migrations; it refuses an unrecognized database.
 Start the frontend in another terminal:
 
 ```powershell
@@ -154,7 +155,7 @@ Settings load `.env` relative to the working directory; run from `server/`:
 
 ```powershell
 cd server
-python -m modelryx.initialize_database
+python -m modelryx.migrate
 python -m uvicorn modelryx.api.main:app --reload --host 0.0.0.0 --port 8000
 ```
 

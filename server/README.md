@@ -29,9 +29,9 @@ endpoint is implemented.
 
 Compose retains database metadata in `postgres-data` and files in `object-data`, mounted at
 `/var/lib/modelryx/objects`. Back up both together. Application file workflows use local storage;
-the optional S3 helper is not a selectable storage backend. `python -m modelryx.initialize_database`
-creates a fresh schema or verifies a matching one; it does not migrate/reset an incompatible
-database. See [initialization](../docs/operations/database-initialization.md).
+the optional S3 helper is not a selectable storage backend. `python -m modelryx.migrate`
+creates a fresh schema or applies pending Alembic migrations; it refuses an unrecognized
+database and never resets data. See [schema upgrades](../docs/operations/database-migrations.md).
 
 ## Workers
 

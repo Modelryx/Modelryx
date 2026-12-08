@@ -1,0 +1,193 @@
+"""Alembic migrations: baseline equivalence, adoption of pre-migration installs, and drift."""
+
+import uuid
+
+import pytest
+from alembic.script import ScriptDirectory
+from modelryx import migrate
+from modelryx.core.db import Base, engine
+from modelryx.initialize_database import schema_fingerprint
+from modelryx.migrate import alembic_config, head_revision, migrate_database
+from modelryx.migrations.baseline import (
+    BASELINE_FINGERPRINT,
+    BASELINE_REVISION,
+    BASELINE_TABLES,
+)
+from modelryx.models import DatabaseSchema, ItemNumberTemplate
+from sqlalchemy import create_engine, inspect, select, text
+
+CATALOG_QUERIES = {
+    "columns": """
+        SELECT table_name, column_name, data_type, udt_name, character_maximum_length,
+               numeric_precision, is_nullable, column_default
+        FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name <> 'alembic_version'
+    """,
+    "constraints": """
+        SELECT c.conrelid::regclass::text, c.conname, c.contype, pg_get_constraintdef(c.oid)
+        FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
+        WHERE n.nspname = current_schema() AND c.conrelid::regclass::text <> 'alembic_version'
+    """,
+    "indexes": """
+        SELECT tablename, indexname, indexdef FROM pg_indexes
+        WHERE schemaname = current_schema() AND tablename <> 'alembic_version'
+    """,
+}
+
+
+def _isolated_schema():
+    schema = f"migration_test_{uuid.uuid4().hex}"
+    with engine.begin() as connection:
+        connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+    isolated = create_engine(engine.url, connect_args={"options": f"-csearch_path={schema},public"})
+    return schema, isolated
+
+
+@pytest.fixture
+def isolated_schemas():
+    created = []
+
+    def make():
+        schema, isolated = _isolated_schema()
+        created.append((schema, isolated))
+        return isolated
+
+    yield make
+    for schema, isolated in created:
+        isolated.dispose()
+        with engine.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+
+
+def catalog(database_engine):
+    """Every column, constraint and index definition, independent of the schema name."""
+    with database_engine.connect() as connection:
+        schema = connection.execute(text("SELECT current_schema()")).scalar_one()
+        return {
+            kind: sorted(
+                tuple(str(value).replace(f" {schema}.", " ") for value in row)
+                for row in connection.execute(text(query))
+            )
+            for kind, query in CATALOG_QUERIES.items()
+        }
+
+
+def create_pre_migration_install(database_engine, fingerprint=BASELINE_FINGERPRINT):
+    """Reproduce what modelryx.initialize_database created before migrations existed.
+
+    The baseline revision creates exactly that schema (see the catalog test), so build it with the
+    baseline and remove Alembic's bookkeeping. This stays valid after the models move on.
+    """
+    migrate_database(database_engine, revision=BASELINE_REVISION)
+    with database_engine.begin() as connection:
+        connection.execute(text("DROP TABLE alembic_version"))
+        connection.execute(
+            text("UPDATE database_schema SET fingerprint = :fingerprint"),
+            {"fingerprint": fingerprint},
+        )
+        connection.execute(text("UPDATE item_number_templates SET part_next_value = 7"))
+
+
+def all_tables(database_engine):
+    """Every table in the engine's own schema, including Alembic's version table."""
+    with database_engine.connect() as connection:
+        schema = connection.execute(text("SELECT current_schema()")).scalar_one()
+        return inspect(connection).get_table_names(schema=schema)
+
+
+def revision_of(database_engine):
+    with database_engine.connect() as connection:
+        return connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+
+
+def test_migration_history_is_linear():
+    scripts = ScriptDirectory.from_config(alembic_config())
+    assert len(scripts.get_heads()) == 1, "Merge or rebase migration branches to a single head"
+    assert len(scripts.get_bases()) == 1
+    assert scripts.get_base() == BASELINE_REVISION
+
+
+def test_migrated_schema_is_identical_to_the_models(isolated_schemas):
+    """CI drift guard: model changes without a matching migration fail here."""
+    migrated, from_models = isolated_schemas(), isolated_schemas()
+    result = migrate_database(migrated)
+    assert result.created and result.current_revision == head_revision()
+    with from_models.begin() as connection:
+        Base.metadata.create_all(connection, checkfirst=False)
+    assert catalog(migrated) == catalog(from_models)
+
+
+def test_baseline_matches_the_frozen_identity():
+    """The baseline describes the schema at revision 0001; it is never updated afterwards."""
+    if head_revision() == BASELINE_REVISION:
+        assert schema_fingerprint() == BASELINE_FINGERPRINT
+        assert set(Base.metadata.tables) == BASELINE_TABLES
+
+
+def test_fresh_install_seeds_numbering_and_is_idempotent(isolated_schemas):
+    database = isolated_schemas()
+    assert migrate_database(database).created is True
+    with database.begin() as connection:
+        connection.execute(ItemNumberTemplate.__table__.update().values(part_next_value=42))
+    second = migrate_database(database)
+    assert not second.changed
+    with database.connect() as connection:
+        template = connection.execute(select(ItemNumberTemplate.__table__)).mappings().one()
+        assert template["name"] == "Default numbering"
+        assert template["is_selected"] and template["is_enabled"]
+        assert template["part_next_value"] == 42
+        assert template["assembly_next_value"] == 1
+        assert connection.scalar(select(DatabaseSchema.fingerprint)) == BASELINE_FINGERPRINT
+
+
+def test_pre_migration_install_is_adopted_with_data_intact(isolated_schemas):
+    existing, fresh = isolated_schemas(), isolated_schemas()
+    create_pre_migration_install(existing)
+    result = migrate_database(existing)
+    assert result.adopted and not result.created
+    assert result.previous_revision is None
+    assert revision_of(existing) == head_revision()
+    with existing.connect() as connection:
+        assert connection.scalar(select(ItemNumberTemplate.part_next_value)) == 7
+    migrate_database(fresh)
+    assert catalog(existing) == catalog(fresh)
+    assert not migrate_database(existing).changed
+
+
+def test_unrecognized_pre_migration_install_is_left_untouched(isolated_schemas):
+    database = isolated_schemas()
+    create_pre_migration_install(database, fingerprint="0" * 64)
+    with pytest.raises(RuntimeError, match="does not match the baseline"):
+        migrate_database(database)
+    assert "alembic_version" not in all_tables(database)
+
+
+def test_failed_verification_rolls_back_adoption(isolated_schemas, monkeypatch):
+    database = isolated_schemas()
+    create_pre_migration_install(database)
+    monkeypatch.setattr(migrate, "schema_differences", lambda connection: ["simulated drift"])
+    with pytest.raises(RuntimeError, match="does not match the application models"):
+        migrate_database(database)
+    assert "alembic_version" not in all_tables(database)
+
+
+def test_check_reports_pending_migrations(isolated_schemas, monkeypatch):
+    database = isolated_schemas()
+    monkeypatch.setattr(migrate, "engine", database)
+    with pytest.raises(SystemExit) as pending:
+        migrate.main(["--check"])
+    assert pending.value.code == 1
+    migrate_database(database)
+    migrate.main(["--check"])
+
+
+def test_readiness_requires_the_current_schema_revision(monkeypatch):
+    from fastapi.testclient import TestClient
+    from modelryx.api.main import app
+
+    client = TestClient(app)
+    assert client.get("/health/ready").json() == {"status": "ok"}
+    monkeypatch.setattr(migrate, "head_revision", lambda: "newer-release")
+    response = client.get("/health/ready")
+    assert response.status_code == 503
+    assert response.json() == {"status": "schema_outdated"}
