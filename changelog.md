@@ -26,6 +26,10 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- Stop large or slow uploads from stalling the API. Staging, attachment and Additional
+  File uploads, and CAD dependency analysis, now run their database, disk and hashing
+  work in the worker thread pool, release their database connection while the body
+  streams, and re-check that the target is still accepting uploads before publishing.
 - Wait for pending TechDraw background work before closing native documents in
   extraction, controlled CAD edits, and dependency preprocessing. This prevents
   base-view objects being freed while detail-view tasks still use them.
