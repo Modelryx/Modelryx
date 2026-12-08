@@ -66,6 +66,50 @@ the same replica or point `MODELRYX_WORK_ROOT` at a shared filesystem.
 The standard server image includes the S3 client. For a source install, use
 `pip install './server[s3]'`.
 
+### Smoke-test the bucket before production
+
+Run the smoke test once against your bucket, with the settings the deployment will use, before
+you store real files there and again after changing credentials, endpoints or bucket policy.
+
+```bash
+# Inside the running API container (it already has the settings and credentials):
+docker compose exec api python -m modelryx.services.storage_smoke --multipart-mb 70
+# Add the API round trip on a test or staging installation:
+docker compose exec api python -m modelryx.services.storage_smoke \
+  --api-url http://localhost:8000 --multipart-mb 70
+```
+
+It prints a JSON report and exits non-zero if any check fails.
+
+- **Storage checks:** writes only under `<prefix>/smoke-tests/<run>/` and deletes that prefix
+  when it finishes, even after a failure. They check:
+  - upload, download and SHA-256
+  - streamed writes
+  - byte ranges
+  - server-side copy and listing
+  - local copies for tools, and missing objects
+  - prefix deletes
+  - with `--multipart-mb 70`, a multipart upload, and the time it took
+- **API round trip** (`--api-url`): creates a `SMOKE-…` Item, uploads an attachment, confirms the
+  bytes in the bucket, then downloads it whole and as a byte range. It then purges the Item,
+  checks the download now returns 404, and removes the run's content blob from the bucket. It
+  signs in with a short-lived administrator token, so it needs no password. The audit log keeps
+  records of the Item, so prefer a test or staging installation for this part.
+
+A failing check names the operation and the S3 error. For example, `AccessDenied` on
+`CopyObject` means the policy lacks `s3:GetObject` or `s3:PutObject` for server-side copies.
+`NoSuchBucket` usually means the bucket name, region or endpoint is wrong.
+
+The **S3 storage smoke test** GitHub workflow runs the same checks, including the API round trip
+against a throwaway database, from Actions:
+
+1. Add the repository secrets `S3_SMOKE_ACCESS_KEY_ID` and `S3_SMOKE_SECRET_ACCESS_KEY`, with
+   access limited to the test bucket and prefix.
+2. Open *Actions → S3 storage smoke test → Run workflow* and enter the bucket, region, prefix
+   and endpoint.
+
+The JSON report is attached to the run.
+
 ### Behaviour with S3
 
 - Uploads go to a local scratch file first and are published to the bucket only after their size
@@ -85,7 +129,8 @@ The standard server image includes the S3 client. For a source install, use
 Modelryx does not migrate files automatically. Storage keys are the same on both backends, so a
 copy of the volume is enough:
 
-1. Take a backup with `scripts/modelryx_backup.py backup`.
+1. Run the [smoke test](#smoke-test-the-bucket-before-production) against the bucket, and
+   take a backup with `scripts/modelryx_backup.py backup`.
 2. Stop the `api` and `general-worker` services.
 3. Copy the volume contents to the bucket, excluding scratch, for example:
    `aws s3 sync /var/lib/modelryx/objects s3://<bucket>/<prefix>/ --exclude ".work/*" --exclude ".previews/*"`
