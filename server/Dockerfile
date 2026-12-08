@@ -8,7 +8,8 @@ WORKDIR /app
 COPY server/pyproject.toml server/README.md server/LICENSE ./
 COPY server/src/server ./src/server
 COPY worker-sdk /tmp/worker-sdk
-RUN pip install --no-cache-dir /tmp/worker-sdk && pip install --no-cache-dir .
+# The s3 extra lets MODELRYX_STORAGE_BACKEND=s3 work with the standard image.
+RUN pip install --no-cache-dir /tmp/worker-sdk && pip install --no-cache-dir ".[s3]"
 
 RUN groupadd --system --gid 101 modelryx \
     && useradd --system --uid 100 --gid 101 --create-home modelryx \

@@ -31,7 +31,8 @@ class FakeDocker:
     """Answer ``docker compose`` calls the way a small running stack would."""
 
     def __init__(self, tmp_path: Path, *, running="db\napi\ngeneral-worker\n", tables="0",
-                 objects="", fail_on=None, project="modelryx-platform", rows=ROWS):
+                 objects="", fail_on=None, project="modelryx-platform", rows=ROWS,
+                 storage_backend=None):
         self.calls: list[list[str]] = []
         self.running = running
         self.tables = tables
@@ -39,6 +40,7 @@ class FakeDocker:
         self.fail_on = fail_on
         self.project = project
         self.rows = rows
+        self.storage_backend = storage_backend
         self.archive = _objects_archive(tmp_path)
 
     def verbs(self) -> list[str]:
@@ -52,7 +54,12 @@ class FakeDocker:
             return subprocess.CompletedProcess(command, 1, "", "failed")
         out = ""
         if " config " in line:
-            out = json.dumps({"name": self.project})
+            config = {"name": self.project}
+            if self.storage_backend:
+                config["services"] = {"api": {"environment": {
+                    "MODELRYX_STORAGE_BACKEND": self.storage_backend,
+                }}}
+            out = json.dumps(config)
         elif " ps " in line:
             out = self.running
         elif "to_regclass" in line:
@@ -176,3 +183,23 @@ def test_drill_refuses_the_live_project(tmp_path, backup_dir) -> None:
     with pytest.raises(mb.BackupError, match="live project"):
         mb.drill(mb.Compose(runner=docker), backup_dir, tmp_path, mb.DRILL_PROJECT, 5, False)
     assert not any("down" in verb for verb in docker.verbs())
+
+
+def test_backup_refuses_installations_that_store_files_in_s3(tmp_path) -> None:
+    docker = FakeDocker(tmp_path, storage_backend="s3")
+    with pytest.raises(mb.BackupError, match="MODELRYX_STORAGE_BACKEND=s3"):
+        mb.backup(mb.Compose(runner=docker), tmp_path / "backups")
+    assert all(call[2] == "config" for call in docker.calls)
+
+
+def test_restore_refuses_installations_that_store_files_in_s3(tmp_path, backup_dir) -> None:
+    docker = FakeDocker(tmp_path, running="db\n", storage_backend="s3")
+    with pytest.raises(mb.BackupError, match="MODELRYX_STORAGE_BACKEND=s3"):
+        mb.restore(mb.Compose(runner=docker), backup_dir)
+    assert all(call[2] == "config" for call in docker.calls)
+
+
+def test_explicit_local_backend_is_backed_up(tmp_path) -> None:
+    docker = FakeDocker(tmp_path, storage_backend="local")
+    target = mb.backup(mb.Compose(runner=docker), tmp_path / "backups")
+    assert mb.read_manifest(target)["objects"]["files"] == 1

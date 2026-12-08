@@ -66,6 +66,58 @@ jobs:
       - name: Clean up test services
         if: always()
         run: docker compose --profile test down --volumes
+  backend-s3:
+    name: backend (S3 storage)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.run_ci != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.6-pg17
+        env:
+          POSTGRES_DB: modelryx_test
+          POSTGRES_USER: modelryx
+          POSTGRES_PASSWORD: modelryx
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U modelryx -d modelryx_test"
+          --health-interval 2s --health-timeout 3s --health-retries 15
+    env:
+      MODELRYX_DATABASE_URL: postgresql://modelryx:modelryx@localhost:5432/modelryx_test
+      MODELRYX_ENVIRONMENT: test
+      # With S3, storage_root only holds host-local scratch.
+      MODELRYX_STORAGE_ROOT: /tmp/modelryx-scratch
+      MODELRYX_STORAGE_BACKEND: s3
+      MODELRYX_S3_BUCKET: modelryx-ci
+      MODELRYX_S3_PREFIX: suite
+      MODELRYX_S3_ENDPOINT_URL: http://127.0.0.1:9000
+      MODELRYX_S3_REGION: us-east-1
+      MODELRYX_S3_ADDRESSING_STYLE: path
+      AWS_ACCESS_KEY_ID: ci-only
+      AWS_SECRET_ACCESS_KEY: ci-only
+      MODELRYX_INTERNAL_WORKER_KEY: ci-only-worker-key
+      MODELRYX_JWT_SECRET: ci-only-test-secret-1234567890123456
+      MODELRYX_BOOTSTRAP_ADMIN_PASSWORD: change-this-admin-password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Install the server with the S3 extra and an S3-compatible test endpoint
+        run: pip install ./worker-sdk -e './server[dev,s3]' 'moto[server,s3]>=5,<6'
+      - name: Start the S3 endpoint and create the bucket
+        run: |
+          moto_server -H 127.0.0.1 -p 9000 > /tmp/moto.log 2>&1 &
+          for attempt in $(seq 30); do
+            python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/moto-api/')" && break
+            sleep 1
+          done
+          python -c "import boto3; boto3.client('s3', endpoint_url='http://127.0.0.1:9000', region_name='us-east-1').create_bucket(Bucket='modelryx-ci')"
+      - name: Run the backend suite against S3 storage
+        working-directory: server
+        run: |
+          python -m modelryx.migrate
+          python -m pytest -q
   migrations:
     name: Database migration upgrade
     needs: changes

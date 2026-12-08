@@ -31,7 +31,8 @@ chosen prefix; HEAD requires read access. Missing objects map to `FileNotFoundEr
 for reads and `False` for existence checks. Permission, network, and service errors
 propagate. Versioned buckets retain historical versions after delete.
 
-These operations are available to Python callers. The API and processing workflows
-read and write objects only through the stream-based `StorageProvider`
-(`modelryx.services.storage`), which currently has a local backend only. This module
-does not migrate files or enable a deployment backend switch yet.
+`S3ObjectStorage` is also the application's `StorageProvider` when
+`MODELRYX_STORAGE_BACKEND=s3`; see [object storage](../operations/object-storage.md) for
+deployment. The calls above remain available for scripts. The storage contract tests in
+`server/tests/test_storage.py` run against an in-process S3 fake, and the
+`backend (S3 storage)` CI job runs the whole backend suite against an S3-compatible endpoint.

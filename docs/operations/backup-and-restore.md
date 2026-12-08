@@ -113,9 +113,28 @@ project, so it takes longer than later ones.
 Run a drill after the first backup on a new installation, after upgrades, and on a regular
 schedule. It needs enough free disk for a second copy of the data.
 
+## Installations using S3
+
+When files are kept in a bucket ([object-storage.md](object-storage.md)), this script refuses to run
+`backup` and `restore`. It cannot stop the bucket from changing while it dumps PostgreSQL, and it
+cannot restore a bucket. Protect an S3 installation this way instead:
+
+- Enable **bucket versioning** and a lifecycle rule that keeps noncurrent versions for at least
+  your recovery window. Uploaded objects are never overwritten in place, so versions mainly
+  protect against deletes.
+- Replicate the bucket to another region or account, or copy it on a schedule, so the backup does
+  not share the bucket's failure domain or credentials.
+- Take PostgreSQL backups (`pg_dump -Fc`, or your provider's point-in-time recovery) **after**
+  noting the time, so every object the database names already existed when it was taken.
+- After restoring PostgreSQL, restore object versions from that time if needed, then run
+  `python -m modelryx.services.restore_check` in the API container. It confirms that every object
+  the database names exists with its recorded size and SHA-256.
+
+`verify` still works with S3, because it only runs those post-restore checks.
+
 ## Limits
 
 - Backups are full copies; there is no incremental or point-in-time recovery.
-- Storage is the local object volume only. The optional S3 helper is not an application storage
-  backend and is not backed up by this tool.
+- Storage is the local object volume only. Installations with `MODELRYX_STORAGE_BACKEND=s3`
+  are refused; see below.
 - The API is unavailable during the backup window.

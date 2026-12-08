@@ -381,7 +381,11 @@ def test_fast_completed_native_conversion_cannot_publish_after_cancellation(tmp_
 
     monkeypatch.setattr(processing.httpx, "Client", lambda **_: Client())
     settings = get_settings().model_copy(
-        update={"storage_root": tmp_path, "internal_worker_key": "test-key"}
+        update={
+            "storage_backend": "local",
+            "storage_root": tmp_path,
+            "internal_worker_key": "test-key",
+        }
     )
     with pytest.raises(processing.ProcessingCancelled):
         processing.process_external_cad_job(db, job, settings)

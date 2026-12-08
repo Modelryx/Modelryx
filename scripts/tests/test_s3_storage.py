@@ -59,7 +59,7 @@ def test_upload_uses_managed_transfer(tmp_path):
     storage = S3ObjectStorage("bucket", prefix="project/", client=client)
     source = tmp_path / "part.step"
     source.write_bytes(b"cad-data")
-    client.upload_fileobj.side_effect = lambda stream, bucket, key: (
+    client.upload_fileobj.side_effect = lambda stream, bucket, key, **_: (
         stream.read() == b"cad-data" or pytest.fail("wrong upload content")
     )
     storage.upload_file("part.step", source)
