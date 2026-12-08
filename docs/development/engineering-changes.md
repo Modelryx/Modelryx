@@ -31,17 +31,18 @@ identities, metadata fingerprints and the effective approval. The API exposes th
 
 ## Upgrade an existing database
 
-Fresh installations create these tables normally. The upgrade supports the first engineering
-change schema and the schema immediately before engineering changes. Stop application and worker
-writers, build the updated server image, and run the upgrade against the existing database.
-The upgrade is additive and returns successfully if the schema is current.
+Fresh installations create these tables normally. Databases created before schema migrations
+existed, from the first engineering change schema or the schema immediately before engineering
+changes, need this additive pre-migration step once. Stop application and worker writers, build
+the updated server image, run the step, then apply migrations:
 
 ```powershell
-docker compose build api
-docker compose run --rm --no-deps api python -m modelryx.upgrade_change_management
+docker compose build initialize-db api general-worker
+docker compose run --rm --no-deps initialize-db python -m modelryx.upgrade_change_management
+docker compose run --rm initialize-db
 ```
 
-The PostgreSQL service must be running. Start the updated application and workers after the
-command succeeds. The upgrade preserves existing records. It cannot reconstruct historical release
+The PostgreSQL service must be running. Start the updated application and workers after both
+commands succeed. See [schema upgrades](../operations/database-migrations.md). The upgrade preserves existing records. It cannot reconstruct historical release
 evidence, and an older approval without captured evidence must be renewed for a new release.
 For an existing change in review, return it to draft and resubmit it to start package review.

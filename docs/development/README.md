@@ -22,6 +22,7 @@ their working directory and runtime requirements.
   - Test coverage
   - Running tests locally
 
+- **[database-migrations.md](database-migrations.md)** - Writing and testing Alembic migrations for model changes
 - **[tooling-security.md](tooling-security.md)** - Development-server exposure and unresolved build-tool advisories
 - **[todo-list.md](todo-list.md)** - Prioritized project enhancements, AI learning, and CAD preview annotations
 

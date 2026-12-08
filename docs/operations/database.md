@@ -4,12 +4,13 @@ Compose uses PostgreSQL **17** with pgvector. SQLAlchemy models under
 `server/src/server/modelryx/models` are authoritative for tables, indexes and constraints.
 This document does not duplicate SQL definitions that can drift from those models.
 
-## Initialization
+## Schema creation and upgrades
 
-`python -m modelryx.initialize_database` creates a fresh PostgreSQL schema, records its fingerprint
-and seeds numbering templates. Re-runs verify the same schema. It refuses an incompatible schema;
-it does not migrate, drop or reset it. There is no shipped Alembic migration workflow. See
-[database initialization](database-initialization.md) before deploying changed model definitions.
+`python -m modelryx.migrate` creates the schema in an empty database and applies Alembic
+migrations to an existing one, then verifies the result against the models. It refuses an
+unrecognized database and never drops or resets data. See
+[database schema creation and upgrades](database-migrations.md) for the upgrade procedure and
+[writing database migrations](../development/database-migrations.md) before changing models.
 
 The Compose service is `db`, application database/user are `modelryx`, and the connection setting
 is `MODELRYX_DATABASE_URL`. Compose uses `POSTGRES_PASSWORD` for the database and URL interpolation.
@@ -45,4 +46,5 @@ The optional S3 helper is not a selectable application storage backend.
 
 The test database is `modelryx_test`. Tests require test mode and reject the application database.
 Test Compose reset services intentionally reset their isolated schema. Use a separate project as
-shown in [testing](../development/testing.md). Fresh-schema tests do not prove upgrade compatibility.
+shown in [testing](../development/testing.md). Migration tests and the CI upgrade job cover
+upgrades from the previous commit; qualify production upgrades on a restored copy as well.

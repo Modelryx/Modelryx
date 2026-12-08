@@ -9,6 +9,10 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- Alembic schema migrations. `python -m modelryx.migrate` (run by the Compose `initialize-db`
+  service) creates the schema, upgrades existing installations, adopts databases created by the
+  earlier initializer, and verifies the result. `/health/ready` reports an outdated schema, and
+  CI upgrades a database created by the previous commit.
 - CAD data management API and React/TypeScript frontend, with PostgreSQL/pgvector
   and persistent local object storage.
 - Built-in FreeCAD and STEP processing, plus an external CAD worker contract and

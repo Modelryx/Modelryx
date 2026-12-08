@@ -127,9 +127,9 @@ component evidence for operator review; it does not automatically create compone
 
 PostgreSQL is the system of record for users, configuration, Items, Revisions, Artifacts and their
 relations, content snapshots, processing jobs, metadata records, BOM data, approvals, checkouts,
-audit events, search documents, and AI/knowledge records. The initializer creates fresh schemas
-and verifies their fingerprint. It refuses incompatible existing schemas; no Alembic upgrade
-workflow is shipped. Data-preserving upgrades need a separately qualified process.
+audit events, search documents, and AI/knowledge records. Alembic migrations create fresh schemas
+and upgrade existing ones (`python -m modelryx.migrate`), verifying the result against the models.
+Downgrades are not supported; recovery relies on an operator backup.
 
 The development image includes pgvector for vector-backed engineering search when embeddings are
 configured. Structured and lexical search continue to work without an external AI provider.

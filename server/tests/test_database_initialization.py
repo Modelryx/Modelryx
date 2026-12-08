@@ -1,4 +1,4 @@
-"""Exercise fresh initialization on isolated schemas in the test PostgreSQL database."""
+"""Exercise initialization (now Alembic-backed) on isolated schemas in the test database."""
 
 import subprocess
 import sys
@@ -6,8 +6,11 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from modelryx import migrate
 from modelryx.core.db import Base, engine
 from modelryx.initialize_database import initialize_database, schema_fingerprint
+from modelryx.migrate import head_revision
+from modelryx.migrations.baseline import BASELINE_FINGERPRINT, BASELINE_REVISION
 from modelryx.models import DatabaseSchema, EngineeringChange, Item, ItemNumberTemplate, User
 from modelryx.upgrade_change_management import (
     CHANGE_MANAGEMENT_TABLES,
@@ -16,6 +19,13 @@ from modelryx.upgrade_change_management import (
 )
 from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.exc import IntegrityError
+
+# The pre-migration change-management upgrade builds tables from the current models, so it only
+# applies while the models still match the baseline. Later releases upgrade through Alembic.
+baseline_release_only = pytest.mark.skipif(
+    head_revision() != BASELINE_REVISION,
+    reason="pre-migration upgrade only applies to the baseline release",
+)
 
 
 @pytest.fixture
@@ -32,10 +42,22 @@ def empty_database():
             connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
 
 
-def table_names(database_engine):
+def all_tables(database_engine):
+    """Every table in the engine's own schema, including Alembic's version table."""
     with database_engine.connect() as connection:
         schema = connection.execute(text("SELECT current_schema()")).scalar_one()
         return inspect(connection).get_table_names(schema=schema)
+
+
+def table_names(database_engine):
+    """Application tables, excluding Alembic's version table."""
+    with database_engine.connect() as connection:
+        schema = connection.execute(text("SELECT current_schema()")).scalar_one()
+        return [
+            name
+            for name in inspect(connection).get_table_names(schema=schema)
+            if name != "alembic_version"
+        ]
 
 
 def test_initialization_creates_current_schema_and_numbering(empty_database):
@@ -51,10 +73,11 @@ def test_initialization_creates_current_schema_and_numbering(empty_database):
         assert template["assembly_pattern"] == "ASM-{sequence:06d}"
         assert template["part_next_value"] == template["assembly_next_value"] == 1
         assert connection.execute(select(DatabaseSchema.fingerprint)).scalar_one() == (
-            schema_fingerprint()
+            BASELINE_FINGERPRINT
         )
 
 
+@baseline_release_only
 def test_change_management_upgrade_preserves_the_preceding_schema_data(empty_database):
     older_tables = set(Base.metadata.tables) - CHANGE_MANAGEMENT_TABLES
     prior = schema_fingerprint(exclude_tables=CHANGE_MANAGEMENT_TABLES)
@@ -90,6 +113,7 @@ def test_reinitialization_preserves_configuration_and_counters(empty_database):
         assert row["is_enabled"] is False
 
 
+@baseline_release_only
 def test_existing_change_orders_survive_the_package_review_upgrade(empty_database):
     initialize_database(empty_database)
     with empty_database.begin() as connection:
@@ -134,14 +158,16 @@ def test_nonempty_unrecognized_database_is_not_modified(empty_database):
     assert table_names(empty_database) == ["existing_data"]
 
 
-def test_incompatible_schema_is_not_upgraded(empty_database):
+def test_incompatible_pre_migration_schema_is_not_adopted(empty_database):
     initialize_database(empty_database)
     with empty_database.begin() as connection:
+        connection.execute(text("DROP TABLE alembic_version"))
         connection.execute(DatabaseSchema.__table__.update().values(fingerprint="0" * 64))
     with pytest.raises(RuntimeError, match="does not match"):
         initialize_database(empty_database)
     with empty_database.connect() as connection:
         assert connection.execute(select(DatabaseSchema.fingerprint)).scalar_one() == "0" * 64
+    assert "alembic_version" not in all_tables(empty_database)
 
 
 def test_incomplete_schema_is_rejected(empty_database):
@@ -154,16 +180,14 @@ def test_incomplete_schema_is_rejected(empty_database):
 
 
 def test_initialization_failure_rolls_back_tables(empty_database, monkeypatch):
-    create_all = Base.metadata.create_all
-
-    def fail_after_ddl(connection, **kwargs):
-        create_all(connection, **kwargs)
+    def fail_after_ddl(connection):
         raise RuntimeError("simulated initialization failure")
 
-    monkeypatch.setattr(Base.metadata, "create_all", fail_after_ddl)
+    # Verification runs after every migration's DDL, inside the same transaction.
+    monkeypatch.setattr(migrate, "schema_differences", fail_after_ddl)
     with pytest.raises(RuntimeError, match="simulated"):
         initialize_database(empty_database)
-    assert table_names(empty_database) == []
+    assert all_tables(empty_database) == []
 
 
 def test_concurrent_initializers_create_only_one_installation(empty_database):

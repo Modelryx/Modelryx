@@ -53,9 +53,10 @@ binds to loopback by default. See [worker security](../security/worker-security.
 
 ## Updates and verification
 
-`initialize-db` creates a fresh schema or verifies a matching fingerprint. It does not upgrade
-an incompatible schema. Back up and qualify schema changes on isolated copies; do not delete
-volumes to bypass initialization errors. See [initialization](database-initialization.md).
+`initialize-db` runs `python -m modelryx.migrate`: it creates a fresh schema or applies pending
+migrations before the API and workers start. Back up first, stop `api` and `general-worker`
+during upgrades, and qualify schema changes on isolated copies; do not delete volumes to bypass
+migration errors. See [schema creation and upgrades](database-migrations.md).
 
 Rebuild changed API/general-worker code with `docker compose up -d --build api general-worker`.
 Recreate containers for environment-only changes; a plain restart does not reload Compose values.

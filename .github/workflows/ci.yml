@@ -66,6 +66,45 @@ jobs:
       - name: Clean up test services
         if: always()
         run: docker compose --profile test down --volumes
+  migrations:
+    name: Database migration upgrade
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.run_ci != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.6-pg17
+        env:
+          POSTGRES_DB: modelryx_test
+          POSTGRES_USER: modelryx
+          POSTGRES_PASSWORD: modelryx
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U modelryx -d modelryx_test"
+          --health-interval 2s --health-timeout 3s --health-retries 15
+    env:
+      MODELRYX_DATABASE_URL: postgresql://modelryx:modelryx@localhost:5432/modelryx_test
+      MODELRYX_ENVIRONMENT: test
+      MODELRYX_STORAGE_ROOT: /tmp/modelryx-objects
+      MODELRYX_INTERNAL_WORKER_KEY: ci-only-worker-key
+      MODELRYX_JWT_SECRET: ci-only-test-secret-1234567890123456
+      MODELRYX_BOOTSTRAP_ADMIN_PASSWORD: change-this-admin-password
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Upgrade a database created by the previous commit
+        env:
+          PREVIOUS: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          mkdir -p "$MODELRYX_STORAGE_ROOT"
+          if [ -z "$PREVIOUS" ] || ! git cat-file -e "$PREVIOUS^{commit}" 2>/dev/null; then
+            PREVIOUS="$(git rev-parse HEAD^)"
+          fi
+          scripts/check_migration_upgrade.sh "$PREVIOUS"
   frontend:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.run_ci != 'false' }}

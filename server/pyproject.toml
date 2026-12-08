@@ -9,6 +9,7 @@ description = "CAD-neutral part management API"
 license = {file = "LICENSE"}
 requires-python = ">=3.11"
 dependencies = [
+  "alembic>=1.14,<2",
   "fastapi>=0.115,<1",
   "httpx>=0.28,<1",
   "jsonschema[format]>=4.23,<5",
@@ -42,3 +43,7 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# Migration revisions keep generated SQL expressions on one line, as PostgreSQL reports them.
+"src/server/modelryx/migrations/versions/*" = ["E501"]

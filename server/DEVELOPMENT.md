@@ -8,12 +8,12 @@ For host Python development, install the SDK and server editable packages, confi
 PostgreSQL URL and storage root in `server/.env`, then run from `server/`:
 
 ```powershell
-python -m modelryx.initialize_database
+python -m modelryx.migrate
 python -m uvicorn modelryx.api.main:app --reload --port 8000
 ```
 
-Initialization creates a fresh schema or verifies a matching one. There is no automatic
-migration command. Built-in backup and restore support is not included in the first published version.
+`modelryx.migrate` creates a fresh schema or applies pending Alembic migrations. Model changes
+need a migration; see [writing database migrations](../docs/development/database-migrations.md). Built-in backup and restore support is not included in the first published version.
 
 For Docker-backed changes, run from the repository root:
 

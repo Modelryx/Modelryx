@@ -16,11 +16,11 @@ Operators must plan recovery for both database metadata and stored files. Automa
 
 - **[database.md](database.md)** - Database schema and configuration
   - Database schema overview
-  - Fresh-schema initialization and upgrade limitations
+  - Schema creation and upgrade overview
   - Model ownership and connection configuration
   - Troubleshooting
 
-- **[database-initialization.md](database-initialization.md)** - Fresh-schema initialization, matching-schema checks, and incompatible-schema handling
+- **[database-migrations.md](database-migrations.md)** - Creating the schema, upgrading existing installations, and adopting pre-migration databases
 
 - **[third-party-licensing.md](third-party-licensing.md)** - Dependency licenses and release packaging
 
