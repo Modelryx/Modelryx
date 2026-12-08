@@ -49,8 +49,15 @@ class Settings(BaseSettings):
     database_max_overflow: int = 40
     database_pool_timeout: int = 30
     database_pool_recycle: int = 3600
-    storage_backend: Literal["local"] = "local"
+    # "local" keeps objects under storage_root; "s3" uses an existing private bucket
+    # (requires the s3 extra and a host-local work_root).
+    storage_backend: Literal["local", "s3"] = "local"
     storage_root: Path = Path("data/objects")
+    s3_bucket: str = ""
+    s3_prefix: str = ""
+    s3_endpoint_url: str | None = None
+    s3_region: str | None = None
+    s3_addressing_style: Literal["auto", "path", "virtual"] = "auto"
     # Host-local scratch for resumable uploads and derived caches. Defaults to a
     # hidden directory inside a local object store.
     work_root: Path | None = None
@@ -135,6 +142,18 @@ class Settings(BaseSettings):
     duplicate_ai_review_min: float = 0.88
     duplicate_ai_review_max: float = 0.985
     duplicate_max_ai_candidates: int = 5
+
+    @field_validator("s3_endpoint_url", "s3_region", "work_root", mode="before")
+    @classmethod
+    def blank_means_unset(cls, value):
+        # Compose passes unset optional variables as empty strings.
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @model_validator(mode="after")
+    def require_s3_bucket(self) -> "Settings":
+        if self.storage_backend == "s3" and not self.s3_bucket.strip():
+            raise ValueError("MODELRYX_S3_BUCKET is required when MODELRYX_STORAGE_BACKEND=s3")
+        return self
 
     @field_validator("ai_chat_allowed_origins", "ai_embedding_allowed_origins")
     @classmethod

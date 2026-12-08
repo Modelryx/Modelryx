@@ -144,7 +144,10 @@ filesystem paths from database values or from `settings.storage_root`.
 
 - Objects are read and written as streams (`open_read`, `open_write`, `put_file`, `copy`).
   Publication is atomic: readers see the previous object or the complete new one.
-- HTTP downloads use `file_response`, so each backend decides how bytes are served.
+- HTTP downloads use `file_response`, which answers single byte-range requests on every backend.
+- `MODELRYX_STORAGE_BACKEND` selects the backend: `local` (the shared volume) or `s3`
+  (`S3ObjectStorage`, an existing private bucket). See
+  [object storage](../operations/object-storage.md).
 - Tools that need a file on disk (converters, archive writers, external worker uploads) use
   `local_file` for a read-only view or `download_to` for a private copy in their own scratch
   directory, and publish results back with `put_file`.
@@ -248,9 +251,10 @@ general and FreeCAD workers, the FreeCAD preprocessor, and STEP worker. Custom C
 deployed as independent services and are reached through configured URLs.
 
 Operators can change TLS termination, secret delivery, process scheduling and network topology.
-The current application uses a shared local object volume; replacing it with remote object storage
-requires application integration, not only deployment configuration. They must preserve the ownership, authentication,
-validation, immutability, and idempotency boundaries described here.
+By default the API and general worker share a local object volume. With
+`MODELRYX_STORAGE_BACKEND=s3` they share an S3-compatible bucket instead and can run on separate
+hosts. Deployments must preserve the ownership, authentication, validation, immutability, and
+idempotency boundaries described here.
 
 ## Architectural invariants
 

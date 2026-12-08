@@ -5,7 +5,7 @@ workspaces) is addressed by a *storage key*: a relative, ``/``-separated name
 such as ``parts/<id>/revisions/<id>/artifacts/<id>/model.step``. Application
 code reads and writes objects only through :class:`StorageProvider`, using
 streams. It never builds a filesystem path from a storage key, so the API and the
-workers can run on different hosts once a remote provider is configured.
+workers can run on different hosts with a shared backend such as S3.
 
 Files that tools need on disk (converters, archive writers, external worker
 uploads) are materialized with :meth:`StorageProvider.local_file` or
@@ -19,6 +19,7 @@ import hashlib
 import os
 import shutil
 import tempfile
+import threading
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
@@ -192,26 +193,42 @@ class StorageProvider(ABC):
         headers: dict[str, str] | None = None,
         content_disposition_type: str = "attachment",
     ) -> "Response":
-        """Serve an object over HTTP. Raises FileNotFoundError when it is missing."""
-        from starlette.responses import StreamingResponse
+        """Serve an object over HTTP, honouring single byte ranges.
 
-        size = self.size(storage_key)
+        Raises FileNotFoundError when it is missing.
+        """
+        from modelryx.services.object_response import ObjectResponse
+
         response_headers = dict(headers or {})
-        response_headers.setdefault("content-length", str(size))
         if filename is not None:
             response_headers.setdefault(
                 "content-disposition", content_disposition(filename, content_disposition_type)
             )
+        return ObjectResponse(
+            self,
+            storage_key,
+            self.size(storage_key),
+            media_type=media_type,
+            headers=response_headers,
+        )
+
+    def open_range(self, storage_key: str, start: int, end: int) -> BinaryIO:
+        """Open bytes ``start``..``end`` (inclusive) of an object for reading."""
         stream = self.open_read(storage_key)
-
-        def chunks() -> Iterator[bytes]:
-            try:
-                while chunk := stream.read(CHUNK_BYTES):
-                    yield chunk
-            finally:
-                stream.close()
-
-        return StreamingResponse(chunks(), media_type=media_type, headers=response_headers)
+        try:
+            if stream.seekable():
+                stream.seek(start)
+            else:
+                skipped = 0
+                while skipped < start:
+                    chunk = stream.read(min(CHUNK_BYTES, start - skipped))
+                    if not chunk:
+                        break
+                    skipped += len(chunk)
+        except BaseException:
+            stream.close()
+            raise
+        return stream
 
     def free_bytes(self) -> int | None:
         """Free capacity in bytes, or None when the store has no fixed capacity."""
@@ -345,8 +362,9 @@ class LocalStorageProvider(StorageProvider):
     def free_bytes(self) -> int | None:
         return shutil.disk_usage(self.root).free
 
-    def work_root(self) -> Path:
-        return self.root / WORK_DIRECTORY
+
+_REMOTE_PROVIDERS: dict[tuple, StorageProvider] = {}
+_REMOTE_PROVIDERS_LOCK = threading.Lock()
 
 
 def get_storage(settings: Any) -> StorageProvider:
@@ -354,23 +372,47 @@ def get_storage(settings: Any) -> StorageProvider:
     backend = getattr(settings, "storage_backend", "local")
     if backend == "local":
         return LocalStorageProvider(settings.storage_root)
+    if backend == "s3":
+        identity = (
+            "s3",
+            settings.s3_bucket,
+            settings.s3_prefix,
+            settings.s3_endpoint_url,
+            settings.s3_region,
+            settings.s3_addressing_style,
+        )
+        # S3 clients are thread-safe and expensive to build; share one per configuration.
+        with _REMOTE_PROVIDERS_LOCK:
+            provider = _REMOTE_PROVIDERS.get(identity)
+            if provider is None:
+                try:
+                    from modelryx.services.s3_storage import S3ObjectStorage
+                except ImportError as exc:  # pragma: no cover - depends on installed extras
+                    raise RuntimeError(
+                        "MODELRYX_STORAGE_BACKEND=s3 requires the s3 extra (boto3)"
+                    ) from exc
+                provider = S3ObjectStorage(
+                    settings.s3_bucket,
+                    prefix=settings.s3_prefix,
+                    endpoint_url=settings.s3_endpoint_url,
+                    region_name=settings.s3_region,
+                    addressing_style=settings.s3_addressing_style,
+                )
+                _REMOTE_PROVIDERS[identity] = provider
+        return provider
     raise ValueError(f"Unsupported storage backend: {backend!r}")
 
 
 def work_root(settings: Any) -> Path:
     """Host-local scratch directory for resumable uploads and derived caches.
 
-    Defaults to a hidden directory inside a local object store, so uploads can be
-    published with a rename; remote stores require ``MODELRYX_WORK_ROOT``.
+    ``MODELRYX_WORK_ROOT`` when set, otherwise the hidden ``.work`` directory under
+    ``storage_root``. With a local store that keeps uploads on the same filesystem as
+    objects, so they are published with a rename. With S3, ``storage_root`` only holds
+    this scratch space.
     """
     configured = getattr(settings, "work_root", None)
-    if configured is not None:
-        root = Path(configured)
-    else:
-        storage = get_storage(settings)
-        if not isinstance(storage, LocalStorageProvider):
-            raise RuntimeError("MODELRYX_WORK_ROOT is required with a remote storage backend")
-        root = storage.work_root()
+    root = Path(configured) if configured else Path(settings.storage_root) / WORK_DIRECTORY
     root = root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     return root

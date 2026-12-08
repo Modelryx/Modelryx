@@ -11,6 +11,8 @@ Guides for deploying, managing, and maintaining Modelryx in production environme
   - Health check endpoints
   - Service selection and operational verification
 
+- **[object-storage.md](object-storage.md)** - Local volume or S3-compatible bucket for files, credentials, host-local scratch, and moving an installation to S3
+
 - **[backup-and-restore.md](backup-and-restore.md)** - Consistent backups of PostgreSQL and the object volume, restore into an empty stack, and restore drills
 
 - **[database.md](database.md)** - Database schema and configuration

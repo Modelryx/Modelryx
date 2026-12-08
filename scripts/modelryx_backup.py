@@ -10,6 +10,9 @@ started again. A restore goes into an empty stack only and leaves schema upgrade
     python scripts/modelryx_backup.py verify [--project-name NAME]
     python scripts/modelryx_backup.py drill [--backup backups/modelryx-backup-<time>]
 
+Only the local storage backend is supported: with MODELRYX_STORAGE_BACKEND=s3 the files are in a
+bucket this script cannot capture consistently, and it refuses to run backup or restore.
+
 See docs/operations/backup-and-restore.md.
 """
 
@@ -121,8 +124,15 @@ class Compose:
         return self.run("run", "--rm", "--no-deps", "-T", STORAGE_SERVICE, "sh", "-c", script,
                         **kwargs)
 
+    def config(self) -> dict:
+        return json.loads(self.output("config", "--format", "json"))
+
     def project_name(self) -> str:
-        return json.loads(self.output("config", "--format", "json"))["name"]
+        return self.config()["name"]
+
+    def storage_backend(self) -> str:
+        environment = self.config().get("services", {}).get("api", {}).get("environment") or {}
+        return str(environment.get("MODELRYX_STORAGE_BACKEND") or "local").strip().lower()
 
     def running(self) -> set[str]:
         return set(self.output("ps", "--status", "running", "--services").split())
@@ -162,7 +172,19 @@ def archive_summary(path: Path) -> dict[str, int]:
     return {"files": files, "content_bytes": content_bytes}
 
 
+def require_local_storage(compose: Compose) -> None:
+    backend = compose.storage_backend()
+    if backend != "local":
+        raise BackupError(
+            f"This installation stores files with MODELRYX_STORAGE_BACKEND={backend}. This script "
+            "only captures the local object-data volume, so it cannot take or restore a "
+            "consistent backup here. See 'Installations using S3' in "
+            "docs/operations/backup-and-restore.md."
+        )
+
+
 def backup(compose: Compose, output_dir: Path) -> Path:
+    require_local_storage(compose)
     project = compose.project_name()
     running = compose.running()
     started_db = DB_SERVICE not in running
@@ -267,6 +289,7 @@ def require_empty_target(compose: Compose) -> None:
 
 def restore(compose: Compose, backup_dir: Path) -> dict:
     manifest = read_manifest(backup_dir)
+    require_local_storage(compose)
     log(f"Backup verified: schema revision {manifest['schema_revision'] or 'pre-migration'}, "
         f"{manifest['objects']['files']} stored files")
     compose.run("up", "-d", "--wait", DB_SERVICE)

@@ -46,6 +46,14 @@ services:
       MODELRYX_DATABASE_URL: "postgresql://modelryx:${POSTGRES_PASSWORD:?Error: POSTGRES_PASSWORD must be set in .env}@db:5432/modelryx"
       MODELRYX_ENVIRONMENT: "${MODELRYX_ENVIRONMENT:?Error: MODELRYX_ENVIRONMENT must be set in .env}"
       MODELRYX_STORAGE_ROOT: /var/lib/modelryx/objects
+      # Object storage backend: local (the object-data volume) or s3. With s3 the
+      # volume only holds host-local scratch; see docs/operations/object-storage.md.
+      MODELRYX_STORAGE_BACKEND: ${MODELRYX_STORAGE_BACKEND:-local}
+      MODELRYX_S3_BUCKET: ${MODELRYX_S3_BUCKET:-}
+      MODELRYX_S3_PREFIX: ${MODELRYX_S3_PREFIX:-}
+      MODELRYX_S3_ENDPOINT_URL: ${MODELRYX_S3_ENDPOINT_URL:-}
+      MODELRYX_S3_REGION: ${MODELRYX_S3_REGION:-}
+      MODELRYX_S3_ADDRESSING_STYLE: ${MODELRYX_S3_ADDRESSING_STYLE:-auto}
       MODELRYX_JWT_SECRET: "${MODELRYX_JWT_SECRET:?Error: MODELRYX_JWT_SECRET must be set in .env}"
       MODELRYX_AI_GATEWAY_BASE_URL: ${MODELRYX_AI_GATEWAY_BASE_URL:-}
       MODELRYX_AI_GATEWAY_API_KEY: ${MODELRYX_AI_GATEWAY_API_KEY:-}

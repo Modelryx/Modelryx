@@ -873,7 +873,11 @@ def test_external_worker_dispatch_validates_and_publishes(
         db.commit()
         try:
             settings = get_settings().model_copy(
-                update={"storage_root": tmp_path, "internal_worker_key": "test-key"}
+                update={
+                    "storage_backend": "local",
+                    "storage_root": tmp_path,
+                    "internal_worker_key": "test-key",
+                }
             )
             if tamper:
                 with pytest.raises(ValueError, match="Invalid manifest"):

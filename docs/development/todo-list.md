@@ -22,7 +22,7 @@ are retained after the project-wide additions.
 | FE-04 | P1 | Shared admission limits and capacity protection | Existing per-request limits do not allocate capacity across users |
 | FE-05 | P1 | Reproducible release qualification | Some search release gates remain external; browser workflows need qualification |
 | FE-06 | P2 | Per-worker identity and credential rotation | Shared worker credentials couple revocation and rotation |
-| FE-07 | P2 | Complete object-storage backend integration | S3 utilities exist, but application workflows remain local |
+| FE-07 | P2 | Complete object-storage backend integration | S3 backend available; migration tooling and backup integration remain |
 | FE-08 | P2 | Scalable observability and operational alerts | Existing health/metrics need durable latency, queue, and AI cost signals |
 | FE-09 | P2 | Assistant tool coverage and snapshot-aware conversations | Initial tools cover search/revision lookup, with request-local model context |
 | FE-10 | P2 | Drawing visual revision comparison | Structured/text comparison exists; visual page diff is explicitly unavailable |
@@ -226,26 +226,27 @@ out-of-scope callbacks fail; rotation completes while other workers continue job
 
 ## FE-07: Complete object-storage backend integration
 
-**Status: in progress; application workflows use the stream-based storage abstraction,
-S3 backend wiring is next.**
+**Status: S3 backend available; migration tooling and lifecycle policy remain.**
 
 Uploads, artifact publication, attachments, bundles, downloads, previews, CAD sessions,
 processing, reconciliation, restore checks and purge now go through the stream-based
 [StorageProvider](../../server/src/server/modelryx/services/storage.py); only
 `LocalStorageProvider` maps storage keys to paths. Upload parts and preview caches live in a
 separate host-local work root. [S3ObjectStorage](../../server/src/server/modelryx/services/s3_storage.py)
-is not yet a `StorageProvider` backend.
+is the `MODELRYX_STORAGE_BACKEND=s3` backend, with multipart uploads, server-side copies and
+byte-range downloads. CI runs the whole backend suite on both backends.
 
 - Done: refactor upload, artifact publication, attachments, bundles, downloads,
   retention, and purge behind backend-neutral operations rather than local paths.
 - Done: keep temporary worker/staging files local where needed, distinguished from
   authoritative object content, and publish only verified objects.
-- Integrate S3-compatible private buckets with multipart retry/abort behavior,
-  checksum verification, least-privilege credentials, and bounded authorized URLs
-  only if that delivery mode is explicitly supported.
-- Provide a local-to-object-store migration manifest, integrity verification,
-  reconciliation, and a defined rollback strategy. Coordinate backup and deletion
-  semantics with FE-02 rather than relying on bucket versioning alone.
+- Done: integrate S3-compatible private buckets with managed multipart retry/abort,
+  checksum verification before publication, and documented least-privilege access.
+  Downloads stream through the API; presigned URLs are not offered.
+- Partly done: a documented local-to-S3 move (sync, then `restore_check` verifies
+  every object's size and hash) with a rollback window. Still open: a migration
+  manifest tool, and backup and deletion semantics coordinated with FE-02 beyond
+  bucket versioning and replication guidance.
 
 Acceptance: the same artifact lifecycle contract tests pass for local and an
 isolated S3-compatible service, including interrupted uploads, missing objects,

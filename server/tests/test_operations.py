@@ -30,7 +30,10 @@ def test_operational_status_reports_capacity_and_queues() -> None:
     assert status["verified_artifact_bytes"] >= 0
     assert isinstance(status["artifacts"], dict)
     assert isinstance(status["artifact_files"], dict)
-    assert status["storage_free_bytes"] > 0
+    if get_settings().storage_backend == "local":
+        assert status["storage_free_bytes"] > 0
+    else:  # A bucket has no fixed capacity to report.
+        assert status["storage_free_bytes"] is None
     assert isinstance(status["bundle_jobs"], dict)
     assert status["queue_depth"] >= 0
     assert status["checkout_notification_health"] in {"HEALTHY", "WARNING", "DEGRADED"}
@@ -148,6 +151,8 @@ def test_reconciliation_preserves_staging_files_and_deletes_only_orphans(
     tmp_path, monkeypatch
 ) -> None:
     settings = get_settings()
+    # This test plants files on disk, so it exercises the local backend.
+    monkeypatch.setattr(settings, "storage_backend", "local")
     monkeypatch.setattr(settings, "storage_root", tmp_path)
     monkeypatch.setattr(settings, "orphan_grace_seconds", 0)
     content = b"active staged content"

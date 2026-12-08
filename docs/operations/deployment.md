@@ -14,8 +14,9 @@ least 16 characters. Set exact allowed frontend origins using `MODELRYX_CORS_ORI
 
 `postgres-data` contains metadata; `object-data` contains native and derived files. API and general orchestrator share `/var/lib/modelryx/objects`. STEP/external job volumes retain conversion
 jobs according to worker policy. Independent workers need neither database credentials nor
-object-volume access. Local storage is the application backend; optional S3 utilities do not
-switch uploads/downloads to S3.
+object-volume access. Set `MODELRYX_STORAGE_BACKEND=s3` to keep files in an S3-compatible bucket
+instead of the volume, so the API and general worker can run on separate hosts; see
+[object-storage.md](object-storage.md).
 
 Validate without printing resolved secrets:
 

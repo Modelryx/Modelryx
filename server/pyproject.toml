@@ -28,6 +28,9 @@ dev = [
   "pytest>=8.3,<9",
   "pytest-cov>=6,<8",
   "ruff>=0.9,<1",
+  # Storage contract tests run the S3 backend against an in-process fake.
+  "boto3>=1.35,<2",
+  "moto[s3]>=5,<6",
 ]
 
 [tool.hatch.build.targets.wheel]
