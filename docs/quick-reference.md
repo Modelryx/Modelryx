@@ -52,7 +52,7 @@ There is no frontend `npm test` command.
 - Native selection/preprocessors: [agent README](../local_cad_agent/README.md).
 - REST API: [reference](development/api.md).
 - Database schema and upgrades: [migrations](operations/database-migrations.md).
-- Built-in backup and restore support is not included in the first published version.
+- Backup, restore and restore drills: [backup and restore](operations/backup-and-restore.md).
 - Optional S3 utilities: [scope](development/s3-operations.md).
 
 `docker compose down -v` deletes persistent volumes; it is not a normal restart command.

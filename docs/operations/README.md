@@ -11,8 +11,7 @@ Guides for deploying, managing, and maintaining Modelryx in production environme
   - Health check endpoints
   - Service selection and operational verification
 
-The first published version does not include built-in backup or restore support.
-Operators must plan recovery for both database metadata and stored files. Automatic schema upgrades are also outside the initial release scope.
+- **[backup-and-restore.md](backup-and-restore.md)** - Consistent backups of PostgreSQL and the object volume, restore into an empty stack, and restore drills
 
 - **[database.md](database.md)** - Database schema and configuration
   - Database schema overview
