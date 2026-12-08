@@ -10,7 +10,7 @@ from uuid import UUID
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from modelryx_worker_sdk import CONTRACT_VERSION
-from preprocessor_api import analyze
+from preprocessor_api import accepted_worker_keys, analyze
 from pydantic import ValidationError
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
@@ -27,9 +27,11 @@ MAX_BODY_BYTES = MAX_SOURCE_BYTES + MAX_REQUEST_BYTES + 64 * 1024
 def create_app(*, adapter=None, root: Path | None = None, worker_key: str | None = None):
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        key = worker_key or os.environ.get("MODELRYX_INTERNAL_WORKER_KEY")
-        if not key:
-            raise RuntimeError("MODELRYX_INTERNAL_WORKER_KEY is required")
+        keys = [worker_key] if worker_key else accepted_worker_keys()
+        if not keys:
+            raise RuntimeError(
+                "MODELRYX_WORKER_API_KEYS or MODELRYX_INTERNAL_WORKER_KEY is required"
+            )
         native = adapter
         if native is None:
             from modelryx_freecad_adapter import FreeCADWorkerAdapter
@@ -41,7 +43,7 @@ def create_app(*, adapter=None, root: Path | None = None, worker_key: str | None
             else Path(os.environ.get("MODELRYX_FREECAD_JOB_ROOT", "/data/jobs")),
             native,
         )
-        app.state.worker_key = key.encode()
+        app.state.worker_keys = [key.encode() for key in keys]
         app.state.store = store
         app.state.upload_lock = Lock()
         store.start()
@@ -55,7 +57,10 @@ def create_app(*, adapter=None, root: Path | None = None, worker_key: str | None
 
     def authenticate(request: Request):
         supplied = request.headers.get("X-Modelryx-Worker-Key", "").encode()
-        if not hmac.compare_digest(supplied, request.app.state.worker_key):
+        matched = False
+        for key in request.app.state.worker_keys:
+            matched |= hmac.compare_digest(supplied, key)
+        if not supplied or not matched:
             raise HTTPException(401, "Invalid worker key")
 
     def store(request: Request) -> JobStore:

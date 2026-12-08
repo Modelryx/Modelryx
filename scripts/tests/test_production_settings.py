@@ -41,3 +41,23 @@ def test_production_accepts_unique_credentials():
 
 def test_development_keeps_local_defaults():
     assert Settings(_env_file=None, environment="development").environment == "development"
+
+
+def test_production_accepts_per_worker_keys_without_a_shared_key():
+    dedicated = {
+        **VALID,
+        "internal_worker_key": None,
+        "step_worker_key": "Step-c93De84Fg75Hi06Jk17Lm28No39Pq",
+        "step_heartbeat_key": "Beat-d04Ef95Gh86Ij17Kl28Mn39Op40Qr",
+    }
+    assert Settings(_env_file=None, environment="production", **dedicated).step_worker_key
+
+
+def test_production_rejects_one_key_reused_for_two_directions():
+    key = "Step-c93De84Fg75Hi06Jk17Lm28No39Pq"
+    with pytest.raises(ValidationError, match="different key"):
+        Settings(
+            _env_file=None,
+            environment="production",
+            **{**VALID, "step_worker_key": key, "step_heartbeat_key": key},
+        )

@@ -111,8 +111,10 @@ Copy-Item workers/freecad/.env.example workers/freecad/.env
 ```
 
 The script reads `workers/freecad/.env` through Docker Compose, builds the standalone image, starts it
-in the background, and waits for readiness. Set `MODELRYX_INTERNAL_WORKER_KEY` to the same key
-used by Modelryx. Use `-EnvFile` for another environment file, `-Port 8091` for another host port,
+in the background, and waits for readiness. Set `MODELRYX_WORKER_API_KEYS` to this worker's key,
+the value the Modelryx server has for this worker's URL in `MODELRYX_CAD_WORKER_KEYS`; the legacy
+shared `MODELRYX_INTERNAL_WORKER_KEY` is still accepted while set (see
+[worker security](../../docs/security/worker-security.md)). Use `-EnvFile` for another environment file, `-Port 8091` for another host port,
 or `-SkipBuild` to reuse an existing image. The default listener is `127.0.0.1:8090`.
 
 If Modelryx runs in Docker Desktop on the same machine:

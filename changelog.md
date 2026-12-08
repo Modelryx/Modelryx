@@ -28,6 +28,16 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Changed
 
+- Worker credentials are now per worker and per direction (H5). The server uses
+  `MODELRYX_STEP_WORKER_KEY` for the STEP worker and `MODELRYX_CAD_WORKER_KEYS` (by worker origin)
+  for other workers, and accepts heartbeats only with that worker type's key
+  (`MODELRYX_STEP_HEARTBEAT_KEY`, `MODELRYX_WORKER_HEARTBEAT_KEYS`). Workers accept a list of
+  caller keys in `MODELRYX_WORKER_API_KEYS`. The shared `MODELRYX_INTERNAL_WORKER_KEY` keeps
+  working while set; see the upgrade steps in docs/security/worker-security.md.
+- Compose publishes the API and STEP worker on `127.0.0.1` by default. Set
+  `MODELRYX_API_BIND_ADDRESS` / `MODELRYX_STEP_WORKER_BIND_ADDRESS` to expose them on a private
+  interface. **Upgrade note:** installs that relied on ports 8000/8080 being reachable from other
+  hosts must set these before restarting.
 - Reviewed setup, API, security, database, and worker documentation against current
   source and corrected obsolete protocol and migration examples.
 - Clarified external versus embedded FreeCAD processing and CAD-session limits.

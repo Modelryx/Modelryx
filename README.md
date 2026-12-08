@@ -120,7 +120,8 @@ python3 << 'EOF'
 import secrets
 print(f"POSTGRES_PASSWORD={secrets.token_urlsafe(16)}")
 print(f"MODELRYX_JWT_SECRET={secrets.token_urlsafe(32)}")
-print(f"MODELRYX_INTERNAL_WORKER_KEY={secrets.token_urlsafe(32)}")
+print(f"MODELRYX_STEP_WORKER_KEY={secrets.token_urlsafe(32)}")
+print(f"MODELRYX_STEP_HEARTBEAT_KEY={secrets.token_urlsafe(32)}")
 print(f"MODELRYX_BOOTSTRAP_ADMIN_PASSWORD={secrets.token_urlsafe(16)}")
 EOF
 
@@ -139,7 +140,9 @@ Before starting services, review these settings in `.env`:
 |---------|-------------------|
 | `POSTGRES_PASSWORD` | Database password; use a generated URL-safe value |
 | `MODELRYX_JWT_SECRET` | Secret used to sign authentication tokens |
-| `MODELRYX_INTERNAL_WORKER_KEY` | Shared authentication key used by the API and CAD workers |
+| `MODELRYX_STEP_WORKER_KEY`, `MODELRYX_STEP_HEARTBEAT_KEY` | Keys for server-to-STEP calls and STEP heartbeats; add one key per external worker as described in [worker security](docs/security/worker-security.md) |
+| `MODELRYX_INTERNAL_WORKER_KEY` | Legacy shared worker key; still works on its own for existing installs, remove it once every worker has its own key |
+| `MODELRYX_API_BIND_ADDRESS`, `MODELRYX_STEP_WORKER_BIND_ADDRESS` | Host addresses the API and STEP worker are published on (default `127.0.0.1`) |
 | `MODELRYX_BOOTSTRAP_ADMIN_USERNAME`, `MODELRYX_BOOTSTRAP_ADMIN_PASSWORD` | Credentials for the initial administrator account |
 | `MODELRYX_ENVIRONMENT` | `development` for local setup; `production` enables stricter secret validation |
 | `MODELRYX_POSTGRES_PORT` | Host PostgreSQL port (default `5432`) |

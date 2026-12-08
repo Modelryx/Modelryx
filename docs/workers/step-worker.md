@@ -54,9 +54,15 @@ completed data is removed after the configured retention period.
 
 ## Configuration and startup
 
-The root [`compose.yaml`](../../compose.yaml) runs the service on port `8080`. Core settings include:
+The root [`compose.yaml`](../../compose.yaml) runs the service on port `8080`, published on
+`127.0.0.1` unless `MODELRYX_STEP_WORKER_BIND_ADDRESS` is set. Core settings include:
 
-- `MODELRYX_INTERNAL_WORKER_KEY`
+- `MODELRYX_WORKER_API_KEYS`: comma-separated keys accepted from callers. Compose sets it from
+  the server's `MODELRYX_STEP_WORKER_KEY` and `MODELRYX_STEP_WORKER_CLIENT_KEYS` (one key per CAD
+  worker host that converts previews here).
+- `MODELRYX_WORKER_HEARTBEAT_KEY`: key sent on heartbeats; Compose sets it from
+  `MODELRYX_STEP_HEARTBEAT_KEY`.
+- `MODELRYX_INTERNAL_WORKER_KEY`: legacy shared key, accepted and used for heartbeats while set.
 - `STEP_WORKER_DATA_ROOT`
 - `STEP_WORKER_TIMEOUT_SECONDS`
 - `STEP_WORKER_MAX_INPUT_BYTES`
@@ -67,7 +73,8 @@ The root [`compose.yaml`](../../compose.yaml) runs the service on port `8080`. C
 - `STEP_WORKER_RETRY_DELAY_SECONDS`
 - `STEP_WORKER_RETENTION_SECONDS`
 
-Callers must use the same shared worker key. Submissions should include an `Idempotency-Key` so a
+Each caller presents its own key; see [worker security](../security/worker-security.md).
+Submissions should include an `Idempotency-Key` so a
 retry returns the existing durable job rather than starting duplicate conversion.
 
 ## Reliability and security

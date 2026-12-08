@@ -8,7 +8,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path -LiteralPath $EnvFile -PathType Leaf)) {
-    throw "Environment file not found: $EnvFile. Create it from .env.example and set MODELRYX_INTERNAL_WORKER_KEY, or pass -EnvFile."
+    throw "Environment file not found: $EnvFile. Create it from .env.example and set MODELRYX_WORKER_API_KEYS, or pass -EnvFile."
 }
 $environmentFile = (Resolve-Path -LiteralPath $EnvFile).Path
 $composeFile = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\compose.standalone.yaml')).Path

@@ -58,6 +58,7 @@ from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
 from modelryx.core.uploads import run_blocking
+from modelryx.core.worker_credentials import WORKER_KEY_HEADER, outbound_worker_key
 from modelryx.models import (
     ArtifactFile,
     CADCommitPlan,
@@ -171,6 +172,7 @@ async def analyze_cad_upload(
     content = await _read_limited_body(request, settings.max_assembly_upload_bytes)
     if not content:
         raise HTTPException(status_code=413, detail="CAD analysis package is too large")
+    analyzer_key = outbound_worker_key(settings, analyzer_url) or ""
     try:
         async with httpx.AsyncClient(
             timeout=settings.converter_timeout_seconds, follow_redirects=False
@@ -180,7 +182,7 @@ async def analyze_cad_upload(
 
                 capabilities = await client.get(
                     f"{analyzer_url.rstrip('/')}/api/v1/capabilities",
-                    headers={"X-Modelryx-Worker-Key": settings.internal_worker_key},
+                    headers={WORKER_KEY_HEADER: analyzer_key},
                 )
                 capabilities.raise_for_status()
                 if validate_capabilities(capabilities.json()) != external_worker["capabilities"]:
@@ -194,7 +196,7 @@ async def analyze_cad_upload(
                 headers={
                     "Content-Type": "application/zip",
                     "X-Modelryx-Root-Path-B64": encoded_root_path,
-                    "X-Modelryx-Worker-Key": settings.internal_worker_key,
+                    WORKER_KEY_HEADER: analyzer_key,
                 },
             )
     except (httpx.HTTPError, ValueError) as exc:

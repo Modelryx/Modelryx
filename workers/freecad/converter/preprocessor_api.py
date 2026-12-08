@@ -64,10 +64,23 @@ def _root_path(encoded: str | None) -> PurePosixPath:
     return path
 
 
+def accepted_worker_keys() -> list[str]:
+    """Caller keys from MODELRYX_WORKER_API_KEYS, plus the legacy shared key while set."""
+    keys = [
+        key.strip()
+        for key in os.environ.get("MODELRYX_WORKER_API_KEYS", "").split(",")
+        if key.strip()
+    ]
+    shared = os.environ.get("MODELRYX_INTERNAL_WORKER_KEY", "")
+    return [*keys, shared] if shared else keys
+
+
 def _require_key(value: str | None) -> None:
-    expected = os.environ.get("MODELRYX_INTERNAL_WORKER_KEY", "")
-    supplied = value or ""
-    if not expected or not hmac.compare_digest(supplied.encode(), expected.encode()):
+    supplied = (value or "").encode()
+    matched = False
+    for key in accepted_worker_keys():
+        matched |= hmac.compare_digest(supplied, key.encode())
+    if not supplied or not matched:
         raise HTTPException(status_code=401, detail="Invalid worker credential")
 
 

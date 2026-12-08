@@ -7,10 +7,12 @@ for local setup.
 ## Environment and data
 
 Copy `.env.example` to `.env` and replace placeholders with independent secrets. Configure
-`POSTGRES_PASSWORD`, `MODELRYX_JWT_SECRET`, `MODELRYX_INTERNAL_WORKER_KEY`, bootstrap username and
-`MODELRYX_BOOTSTRAP_ADMIN_PASSWORD`. Production requires `MODELRYX_ENVIRONMENT=production`, unique
-non-placeholder JWT/worker keys of at least 32 characters and an administrator password of at
-least 16 characters. Set exact allowed frontend origins using `MODELRYX_CORS_ORIGINS` JSON.
+`POSTGRES_PASSWORD`, `MODELRYX_JWT_SECRET`, the worker keys (`MODELRYX_STEP_WORKER_KEY`,
+`MODELRYX_STEP_HEARTBEAT_KEY` and one per external worker, or the legacy shared
+`MODELRYX_INTERNAL_WORKER_KEY`; see [worker security](../security/worker-security.md)), bootstrap
+username and `MODELRYX_BOOTSTRAP_ADMIN_PASSWORD`. Production requires
+`MODELRYX_ENVIRONMENT=production`, unique non-placeholder JWT/worker keys of at least 32
+characters and an administrator password of at least 16 characters. Set exact allowed frontend origins using `MODELRYX_CORS_ORIGINS` JSON.
 
 `postgres-data` contains metadata; `object-data` contains native and derived files. API and general orchestrator share `/var/lib/modelryx/objects`. STEP/external job volumes retain conversion
 jobs according to worker policy. Independent workers need neither database credentials nor
@@ -47,10 +49,24 @@ In `front-end/`, run `npm ci` and `npm run build`; serve `dist/` with SPA fallba
 Vite port 5173 is the development server, not production hosting. Users enter the API URL in the
 login form. Configure the frontend's exact CORS origin and the Local CAD Agent's allowed origins.
 
-Terminate HTTPS at an ingress/reverse proxy to API port 8000. Worker authentication is the shared
-`X-Modelryx-Worker-Key` header, not signed requests. Keep workers private and use TLS across hosts.
-Compose binds STEP on 8080 and API on 8000; apply suitable host/network restrictions. PostgreSQL
-binds to loopback by default. See [worker security](../security/worker-security.md).
+Terminate HTTPS at an ingress/reverse proxy to API port 8000. Worker authentication is a
+per-worker `X-Modelryx-Worker-Key` header, not signed requests. Keep workers private and use TLS
+across hosts. See [worker security](../security/worker-security.md).
+
+Compose publishes the API, the STEP worker and PostgreSQL on `127.0.0.1` only, so nothing is
+reachable from other hosts until you choose to expose it:
+
+| Service | Address and port settings | Default |
+| --- | --- | --- |
+| API | `MODELRYX_API_BIND_ADDRESS`, `MODELRYX_API_PORT` | `127.0.0.1:8000` |
+| STEP worker | `MODELRYX_STEP_WORKER_BIND_ADDRESS`, `MODELRYX_STEP_WORKER_PORT` | `127.0.0.1:8080` |
+| PostgreSQL | `MODELRYX_POSTGRES_PORT` | `127.0.0.1:5432` |
+
+Run the reverse proxy on the same host (or set the API address to the proxy's private interface).
+An Inventor or other CAD worker host that converts previews through the STEP worker needs it on
+a private address: set `MODELRYX_STEP_WORKER_BIND_ADDRESS` to that interface, not `0.0.0.0` on a
+public interface, and put TLS in front across untrusted networks. Installs upgraded from a release
+that published on `0.0.0.0` must set these addresses to keep remote access working.
 
 ## Updates and verification
 

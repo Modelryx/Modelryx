@@ -151,3 +151,53 @@ def test_converter_process_drains_large_output(monkeypatch, tmp_path: Path) -> N
     stdout, _stderr = worker.run_converter_process("verbose-job", tmp_path, source)
 
     assert len(stdout.strip()) == 250000
+
+
+def test_each_caller_can_have_its_own_key(monkeypatch) -> None:
+    monkeypatch.setattr(worker, "API_KEYS", ["server-key", "inventor-host-key"])
+    monkeypatch.setattr(worker, "WORKER_KEY", "")
+    for key in ("server-key", "inventor-host-key"):
+        response = client.get("/capabilities", headers={"X-Modelryx-Worker-Key": key})
+        assert response.status_code == 200, key
+    for headers in ({"X-Modelryx-Worker-Key": "test-worker-key"}, {}):
+        assert client.get("/capabilities", headers=headers).status_code == 401
+
+
+def test_shared_key_still_works_beside_caller_keys(monkeypatch) -> None:
+    monkeypatch.setattr(worker, "API_KEYS", ["server-key"])
+    monkeypatch.setattr(worker, "WORKER_KEY", "legacy-shared-key")
+    assert (
+        client.get("/capabilities", headers={"X-Modelryx-Worker-Key": "legacy-shared-key"})
+        .status_code
+        == 200
+    )
+
+
+def test_worker_refuses_requests_when_no_key_is_configured(monkeypatch) -> None:
+    monkeypatch.setattr(worker, "API_KEYS", [])
+    monkeypatch.setattr(worker, "WORKER_KEY", "")
+    response = client.get("/capabilities", headers={"X-Modelryx-Worker-Key": ""})
+    assert response.status_code == 503
+
+
+def test_heartbeat_uses_its_own_key(monkeypatch) -> None:
+    sent = {}
+
+    class Response:
+        status = 204
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    def fake_urlopen(request, timeout):
+        sent["key"] = request.get_header("X-modelryx-worker-key")
+        return Response()
+
+    monkeypatch.setattr(worker, "MODELRYX_SERVER_URL", "http://api:8000")
+    monkeypatch.setattr(worker, "HEARTBEAT_KEY", "step-heartbeat-key")
+    monkeypatch.setattr(worker, "urlopen", fake_urlopen)
+    worker.send_heartbeat()
+    assert sent["key"] == "step-heartbeat-key"

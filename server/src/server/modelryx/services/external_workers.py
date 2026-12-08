@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from modelryx.core.config import Settings, get_settings
+from modelryx.core.worker_credentials import WORKER_KEY_HEADER, outbound_worker_key
 from modelryx.models import ApplicationSetting
 from modelryx.services.worker_output_policy import validate_processing_profile
 
@@ -163,18 +164,21 @@ def discover_workers(db: Session, settings: Settings) -> list[dict]:
     contract, without inventing extensions or requiring a second administrator registration.
     """
     workers = registered_workers(db)
-    if not settings.internal_worker_key:
-        return workers
     from modelryx.services.cad_worker_settings import CAD_WORKER_KEY, configured_url, worker_default
 
     url = configured_url(db, CAD_WORKER_KEY, worker_default(settings))
-    if not url or any(w["enabled"] and w["url"].rstrip("/") == url.rstrip("/") for w in workers):
+    worker_key = outbound_worker_key(settings, url)
+    if (
+        not url
+        or not worker_key
+        or any(w["enabled"] and w["url"].rstrip("/") == url.rstrip("/") for w in workers)
+    ):
         return workers
     try:
         with httpx.Client(timeout=3.0, follow_redirects=False) as client:
             response = client.get(
                 f"{url.rstrip('/')}/api/v1/capabilities",
-                headers={"X-Modelryx-Worker-Key": settings.internal_worker_key},
+                headers={WORKER_KEY_HEADER: worker_key},
             )
             response.raise_for_status()
             capabilities = validate_capabilities(response.json())

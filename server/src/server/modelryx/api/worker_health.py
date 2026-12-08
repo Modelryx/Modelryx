@@ -1,4 +1,3 @@
-import hmac
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
@@ -13,6 +12,11 @@ from sqlalchemy.orm import Session
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
+from modelryx.core.worker_credentials import (
+    WORKER_KEY_HEADER,
+    heartbeat_key_matches,
+    outbound_worker_key,
+)
 from modelryx.models import WorkerHeartbeat
 from modelryx.services.cad_systems import CAD_SYSTEMS, cad_system_identity, worker_system_fields
 
@@ -95,12 +99,7 @@ def record_heartbeat(
     settings: Config,
     x_modelryx_worker_key: Annotated[str | None, Header()] = None,
 ) -> Response:
-    expected = settings.internal_worker_key
-    if (
-        not expected
-        or not x_modelryx_worker_key
-        or not hmac.compare_digest(expected, x_modelryx_worker_key)
-    ):
+    if not heartbeat_key_matches(settings, payload.worker_type, x_modelryx_worker_key):
         raise HTTPException(status_code=401, detail="Invalid worker credential")
     values = {
         **payload.model_dump(exclude={"capabilities"}),
@@ -202,14 +201,15 @@ async def worker_preflight(
         available = False
         capabilities = {}
         try:
-            if not settings.internal_worker_key:
-                raise ValueError("The internal worker key is not configured.")
+            worker_key = outbound_worker_key(settings, external["url"])
+            if not worker_key:
+                raise ValueError("No worker key is configured for this worker.")
             async with httpx.AsyncClient(timeout=3.0, follow_redirects=False) as client:
                 readiness = await client.get(f"{external['url'].rstrip('/')}/ready")
                 readiness.raise_for_status()
                 response = await client.get(
                     f"{external['url'].rstrip('/')}/api/v1/capabilities",
-                    headers={"X-Modelryx-Worker-Key": settings.internal_worker_key},
+                    headers={WORKER_KEY_HEADER: worker_key},
                 )
                 response.raise_for_status()
                 capabilities = response.json()

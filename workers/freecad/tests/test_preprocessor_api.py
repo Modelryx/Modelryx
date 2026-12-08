@@ -234,3 +234,17 @@ def test_windows_tree_kill_failure_falls_back_to_kill(monkeypatch) -> None:
     )
     preprocessor_api._terminate_process_tree(Process())
     assert calls == ["kill", "wait"]
+
+
+def test_analyzer_accepts_each_configured_caller_key(monkeypatch) -> None:
+    monkeypatch.delenv("MODELRYX_INTERNAL_WORKER_KEY", raising=False)
+    monkeypatch.setenv("MODELRYX_WORKER_API_KEYS", "server-key, other-key ,")
+    preprocessor_api._require_key("server-key")
+    preprocessor_api._require_key("other-key")
+    for supplied in ("", None, "test-key"):
+        with pytest.raises(HTTPException) as failure:
+            preprocessor_api._require_key(supplied)
+        assert failure.value.status_code == 401
+    monkeypatch.setenv("MODELRYX_WORKER_API_KEYS", "")
+    with pytest.raises(HTTPException):
+        preprocessor_api._require_key("")
