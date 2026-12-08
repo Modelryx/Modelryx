@@ -628,7 +628,7 @@ class StepToGlbConverter:
                 logger.info("Volume %.2f", mesh.volume)
                 logger.info("Surface area %.2f", mesh.area)
 
-    def save_step_colors_as_glb(self, step_file_path, output_path):
+    def read_styled_step_mesh(self, step_file_path):
         """Preserve STEP surface styles per face, with solid and document color fallback."""
         from OCC.Core.Quantity import Quantity_Color
         from OCC.Core.STEPCAFControl import STEPCAFControl_Reader
@@ -648,7 +648,7 @@ class StepToGlbConverter:
         shape_tool.GetFreeShapes(labels)
         if labels.Length() != 1:
             logger.info("STEP color import requires one root; using ordinary geometry conversion")
-            return False
+            return None
         root = shape_tool.GetShape(labels.Value(1))
 
         def color_of(shape):
@@ -671,9 +671,7 @@ class StepToGlbConverter:
                     solid_colors[faces.Current()] = solid_color
                     faces.Next()
             solids.Next()
-        vertex_parts, triangle_parts, color_parts = [], [], []
-        offset = 0
-        colored = root_color is not None
+        styled_faces = []
         face_explorer = TopExp_Explorer(root, TopAbs_FACE)
         while face_explorer.More():
             face = face_explorer.Current()
@@ -682,18 +680,31 @@ class StepToGlbConverter:
                 color = solid_colors.get(face)
             if color is None:
                 color = root_color
-            if color is not None:
-                colored = True
+            styled_faces.append((face, color))
+            face_explorer.Next()
+        if not any(color is not None for _, color in styled_faces):
+            return None
+
+        vertex_parts, triangle_parts, color_parts = [], [], []
+        offset = 0
+        for face, color in styled_faces:
             vertices, triangles = self.tessellate_shape(face)
             vertex_parts.append(vertices)
             triangle_parts.append(triangles + offset)
-            color_parts.append(np.tile(np.rint(np.clip(color if color is not None else default, 0, 1) * 255).astype(np.uint8), (len(vertices), 1)))
+            rgba = np.rint(np.clip(color if color is not None else default, 0, 1) * 255).astype(np.uint8)
+            color_parts.append(np.tile(rgba, (len(vertices), 1)))
             offset += len(vertices)
-            face_explorer.Next()
-        if not colored or not vertex_parts:
-            return False
         mesh = trimesh.Trimesh(vertices=np.concatenate(vertex_parts), faces=np.concatenate(triangle_parts), process=False)
+        if mesh.is_empty:
+            return None
         mesh.visual.vertex_colors = np.concatenate(color_parts)
+        return mesh, root
+
+    def save_step_colors_as_glb(self, step_file_path, output_path):
+        styled = self.read_styled_step_mesh(step_file_path)
+        if styled is None:
+            return False
+        mesh, root = styled
         metadata = {"partId": "step-model"}
         if self.export_edges:
             edge_vertices, edge_indices = self.extract_edges(root)

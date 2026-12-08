@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import logging
 import re
 import tempfile
 import zipfile
@@ -11,6 +12,9 @@ from pathlib import Path
 import trimesh
 import numpy as np
 from glb_utils import export_double_sided_glb
+
+
+logger = logging.getLogger(__name__)
 
 
 def component_color(component):
@@ -117,9 +121,9 @@ def main() -> None:
             base_frame += "-root"
         scene = trimesh.Scene(base_frame=base_frame)
         resolved = {}
-        # Repeated placements share source geometry, not occurrence metadata or appearance.
-        # Keep this cache local to the bundle so another job cannot reuse stale CAD data.
+        # Cache tessellation by source and GLB meshes by source and effective appearance.
         geometry_cache = {}
+        mesh_names = {}
         for index, component in enumerate(components):
             filename = component.get("file", "")
             path = (root / filename).resolve()
@@ -132,24 +136,37 @@ def main() -> None:
                     from step_to_glb import StepToGlbConverter
 
                     converter = StepToGlbConverter(export_edges=True)
-                    shape = converter.read_step_file(path)
-                    vertices, faces = converter.tessellate_shape(shape)
-                    source_mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=True)
+                    try:
+                        styled = converter.read_styled_step_mesh(path)
+                    except Exception:
+                        logger.exception("STEP style extraction failed for %s; using ordinary conversion", filename)
+                        styled = None
+                    if styled is None:
+                        shape = converter.read_step_file(path)
+                        vertices, faces = converter.tessellate_shape(shape)
+                        source_mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=True)
+                        source_color = step_file_color(path)
+                    else:
+                        source_mesh, shape = styled
                     edge_vertices, edge_indices = converter.extract_edges(shape)
                     edge_segments = converter.edge_segments(edge_vertices, edge_indices)
-                    source_color = step_file_color(path)
                 else:
                     source_mesh = trimesh.load(path, force="mesh", process=True)
                 if not isinstance(source_mesh, trimesh.Trimesh) or source_mesh.is_empty:
                     raise ValueError(f"component geometry is empty: {filename}")
                 geometry_cache[path] = (source_mesh, edge_segments, source_color)
             source_mesh, edge_segments, source_color = geometry_cache[path]
-            mesh = source_mesh.copy()
             color = component_color(component)
             if color is None:
                 color = source_color
-            if color is not None:
-                mesh.visual.vertex_colors = np.tile(color, (len(mesh.vertices), 1))
+            mesh_key = (path, color.tobytes() if color is not None else None)
+            if mesh_key not in mesh_names:
+                mesh = source_mesh.copy()
+                if color is not None:
+                    mesh.visual.vertex_colors = np.tile(color, (len(mesh.vertices), 1))
+                mesh_name = f"component-mesh-{len(mesh_names) + 1}"
+                scene.geometry[mesh_name] = mesh
+                mesh_names[mesh_key] = mesh_name
             name = str(component.get("occurrenceId") or f"component-{index + 1}")
             metadata = {
                 "partId": str(component.get("partId") or name),
@@ -159,12 +176,10 @@ def main() -> None:
             if edge_segments:
                 metadata["edgeSegments"] = list(edge_segments)
             transform = component_transform(component, by_id, resolved)
-            mesh.metadata["extras"] = {"modelryx": metadata}
-            scene.add_geometry(
-                mesh,
-                node_name=name,
-                geom_name=name,
-                transform=transform,
+            scene.graph.update(
+                frame_to=name,
+                geometry=mesh_names[mesh_key],
+                matrix=transform,
                 metadata={"modelryx": metadata},
             )
         export_double_sided_glb(scene, args.output, source_units=geometry_units)

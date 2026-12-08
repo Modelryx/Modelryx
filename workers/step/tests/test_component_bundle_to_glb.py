@@ -5,13 +5,10 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import numpy as np
-from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
-from OCC.Core.Geom import Geom_BezierCurve
-from OCC.Core.TColgp import TColgp_Array1OfPnt
-from OCC.Core.gp import gp_Pnt
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "converter"))
@@ -22,7 +19,6 @@ from component_bundle_to_glb import (  # noqa: E402
     main,
     step_file_color,
 )
-from step_to_glb import StepToGlbConverter  # noqa: E402
 
 
 class ComponentColorTests(unittest.TestCase):
@@ -45,7 +41,20 @@ class ComponentColorTests(unittest.TestCase):
                         "partId": "beam",
                         "file": geometry.name,
                         "translation": [0, 0, 0],
-                    }
+                    },
+                    {
+                        "occurrenceId": "frame/beam:2",
+                        "partId": "beam",
+                        "file": geometry.name,
+                        "translation": [25, 0, 0],
+                    },
+                    {
+                        "occurrenceId": "frame/beam:3",
+                        "partId": "beam",
+                        "file": geometry.name,
+                        "translation": [50, 0, 0],
+                        "color": [1, 0, 0],
+                    },
                 ]
             }
             bundle = root / "components.zip"
@@ -61,14 +70,90 @@ class ComponentColorTests(unittest.TestCase):
             json_length, json_type = struct.unpack_from("<I4s", data, 12)
             self.assertEqual(json_type, b"JSON")
             document = json.loads(data[20:20 + json_length].decode("utf-8").rstrip(" \0"))
-            matching_nodes = [node for node in document["nodes"] if node.get("name") == "frame/beam:1"]
-            self.assertEqual(len(matching_nodes), 1)
-            self.assertEqual(
-                matching_nodes[0]["extras"]["modelryx"]["occurrenceId"],
-                "frame/beam:1",
-            )
+            nodes = {
+                node["name"]: node
+                for node in document["nodes"]
+                if node.get("name", "").startswith("frame/beam:")
+            }
+            self.assertEqual(set(nodes), {"frame/beam:1", "frame/beam:2", "frame/beam:3"})
+            for name, node in nodes.items():
+                self.assertEqual(node["extras"]["modelryx"]["occurrenceId"], name)
+            self.assertEqual(len(document["meshes"]), 2)
+            self.assertEqual(nodes["frame/beam:1"]["mesh"], nodes["frame/beam:2"]["mesh"])
+            self.assertNotEqual(nodes["frame/beam:1"]["mesh"], nodes["frame/beam:3"]["mesh"])
+            self.assertEqual(nodes["frame/beam:2"]["matrix"][12], 25)
+            self.assertEqual(nodes["frame/beam:3"]["matrix"][12], 50)
+            colored = document["meshes"][nodes["frame/beam:3"]["mesh"]]
+            self.assertIn("COLOR_0", colored["primitives"][0]["attributes"])
+
+    def test_styled_step_preserves_source_colors_and_occurrence_override(self):
+        import trimesh
+
+        mesh = trimesh.Trimesh(
+            vertices=[[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]],
+            faces=[[0, 1, 2], [1, 3, 2]],
+            process=False,
+        )
+        red = [255, 0, 0, 255]
+        blue = [0, 0, 255, 255]
+        green = [0, 255, 0, 255]
+        mesh.visual.vertex_colors = [red, red, blue, blue]
+        shape = object()
+        edge = [0, 0, 0, 1, 0, 0]
+        converter = Mock()
+        converter.read_styled_step_mesh.return_value = (mesh, shape)
+        converter.extract_edges.return_value = ([], [])
+        converter.edge_segments.return_value = edge
+        module = SimpleNamespace(StepToGlbConverter=Mock(return_value=converter))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle = root / "components.zip"
+            output = root / "preview.glb"
+            components = [
+                {"occurrenceId": "first", "file": "part.step"},
+                {"occurrenceId": "second", "file": "part.step"},
+                {"occurrenceId": "override", "file": "part.step", "color": [0, 1, 0]},
+            ]
+            with zipfile.ZipFile(bundle, "w") as archive:
+                archive.writestr("manifest.json", json.dumps({"components": components}))
+                archive.writestr("part.step", "ISO-10303-21;")
+            with patch.dict(sys.modules, {"step_to_glb": module}), patch.object(
+                sys, "argv", ["component_bundle_to_glb", str(bundle), "-o", str(output)]
+            ):
+                main()
+
+            data = output.read_bytes()
+            json_length = struct.unpack_from("<I", data, 12)[0]
+            document = json.loads(data[20:20 + json_length])
+            nodes = {node["name"]: node for node in document["nodes"]}
+            self.assertEqual(nodes["first"]["mesh"], nodes["second"]["mesh"])
+            self.assertNotEqual(nodes["first"]["mesh"], nodes["override"]["mesh"])
+            for name in ("first", "second", "override"):
+                self.assertEqual(nodes[name]["extras"]["modelryx"]["edgeSegments"], edge)
+
+            def colors(name):
+                primitive = document["meshes"][nodes[name]["mesh"]]["primitives"][0]
+                accessor = document["accessors"][primitive["attributes"]["COLOR_0"]]
+                self.assertEqual(accessor["componentType"], 5121)
+                view = document["bufferViews"][accessor["bufferView"]]
+                offset = 28 + json_length + view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+                return np.frombuffer(data, dtype=np.uint8, count=accessor["count"] * 4, offset=offset).reshape(-1, 4)
+
+            np.testing.assert_array_equal(colors("first"), [red, red, blue, blue])
+            np.testing.assert_array_equal(colors("override"), [green] * 4)
+
+        converter.read_styled_step_mesh.assert_called_once()
+        converter.read_step_file.assert_not_called()
+        converter.extract_edges.assert_called_once_with(shape)
 
     def test_samples_long_curve_by_deflection_instead_of_parameter_span(self):
+        from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
+        from OCC.Core.Geom import Geom_BezierCurve
+        from OCC.Core.TColgp import TColgp_Array1OfPnt
+        from OCC.Core.gp import gp_Pnt
+        from step_to_glb import StepToGlbConverter
+
         poles = TColgp_Array1OfPnt(1, 4)
         poles.SetValue(1, gp_Pnt(0, 0, 0))
         poles.SetValue(2, gp_Pnt(0, 100, 0))
@@ -83,6 +168,8 @@ class ComponentColorTests(unittest.TestCase):
         self.assertEqual(points[-1], [100.0, 0.0, 0.0])
 
     def test_flattens_native_edge_indices_into_segment_coordinates(self):
+        from step_to_glb import StepToGlbConverter
+
         vertices = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0]], dtype=float)
         indices = np.array([[0, 1], [1, 2]], dtype=int)
 
