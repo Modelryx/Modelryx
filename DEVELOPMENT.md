@@ -12,8 +12,9 @@ Copy `.env.example` to `.env` and replace its placeholders. Generate independent
 python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-Set `POSTGRES_PASSWORD`, `MODELRYX_JWT_SECRET`, `MODELRYX_INTERNAL_WORKER_KEY` and
-`MODELRYX_BOOTSTRAP_ADMIN_PASSWORD`. The example is a template, not a production configuration.
+Set `POSTGRES_PASSWORD`, `MODELRYX_JWT_SECRET`, the worker keys (or the legacy
+`MODELRYX_INTERNAL_WORKER_KEY`) and `MODELRYX_BOOTSTRAP_ADMIN_PASSWORD`. The example is a
+template, not a production configuration.
 Production rejects insecure authentication defaults; see [deployment](docs/operations/deployment.md).
 Do not commit real environment files.
 
@@ -126,10 +127,11 @@ for configuration and Linux installation details.
 
 The main Compose stack contains the API, database, general orchestrator and STEP service.
 FreeCAD runs only as a separate HTTP worker, without platform database or object-volume access.
-Copy `workers/freecad/.env.example` to `workers/freecad/.env` and set the shared worker key.
+Copy `workers/freecad/.env.example` to `workers/freecad/.env` and set its worker key.
 Start it with `workers/freecad/scripts/start-freecad-server.ps1`; for Docker Desktop use
 `-ListenAddress 0.0.0.0`, then register `http://host.docker.internal:8090` in
-**Administrator > External CAD Workers**. Both services must use the same internal worker key.
+**Administrator > External CAD Workers**. Give the server the same key for that URL in
+`MODELRYX_CAD_WORKER_KEYS`.
 On another host use a reachable private/TLS URL. See [FreeCAD](workers/freecad/README.md).
 
 Extraction, metadata, geometry and previews run on the external server. Without a registration

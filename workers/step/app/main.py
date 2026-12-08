@@ -34,7 +34,15 @@ MESH_SCRIPT = Path(os.getenv("STEP_WORKER_MESH_PROCESSOR", "/app/converter/mesh_
 COMPONENT_SCRIPT = Path(
     os.getenv("STEP_WORKER_COMPONENT_PROCESSOR", "/app/converter/component_bundle_to_glb.py")
 )
+# Legacy shared key: accepted on requests and used for heartbeats until it is removed.
 WORKER_KEY = os.getenv("MODELRYX_INTERNAL_WORKER_KEY", "")
+# Keys accepted from callers (the Modelryx server, CAD workers that convert previews),
+# comma-separated so each caller can have its own key and be revoked on its own.
+API_KEYS = [
+    key.strip() for key in os.getenv("MODELRYX_WORKER_API_KEYS", "").split(",") if key.strip()
+]
+# Key this worker presents on heartbeats to the Modelryx server.
+HEARTBEAT_KEY = os.getenv("MODELRYX_WORKER_HEARTBEAT_KEY", "").strip() or WORKER_KEY
 RETENTION_SECONDS = int(os.getenv("STEP_WORKER_RETENTION_SECONDS", "86400"))
 MAX_ATTEMPTS = max(1, int(os.getenv("STEP_WORKER_MAX_ATTEMPTS", "3")))
 RETRY_DELAY_SECONDS = max(0.0, float(os.getenv("STEP_WORKER_RETRY_DELAY_SECONDS", "2")))
@@ -121,12 +129,19 @@ def job_lock(job_id: str) -> threading.RLock:
         return job_locks.setdefault(job_id, threading.RLock())
 
 
+def accepted_keys() -> list[str]:
+    return [*API_KEYS, *([WORKER_KEY] if WORKER_KEY else [])]
+
+
 def authorize(x_modelryx_worker_key: str | None) -> None:
-    if not WORKER_KEY:
+    keys = accepted_keys()
+    if not keys:
         raise HTTPException(503, "worker authentication is not configured")
-    if x_modelryx_worker_key is None or not hmac.compare_digest(
-        x_modelryx_worker_key, WORKER_KEY
-    ):
+    supplied = (x_modelryx_worker_key or "").encode()
+    matched = False
+    for key in keys:
+        matched |= hmac.compare_digest(supplied, key.encode())
+    if x_modelryx_worker_key is None or not matched:
         raise HTTPException(401, "invalid worker credential")
 
 
@@ -422,7 +437,7 @@ def heartbeat_payload() -> dict:
 
 
 def send_heartbeat() -> None:
-    if not MODELRYX_SERVER_URL or not WORKER_KEY:
+    if not MODELRYX_SERVER_URL or not HEARTBEAT_KEY:
         return
     body = json.dumps(heartbeat_payload()).encode("utf-8")
     request = Request(
@@ -431,7 +446,7 @@ def send_heartbeat() -> None:
         method="PUT",
         headers={
             "Content-Type": "application/json",
-            "X-Modelryx-Worker-Key": WORKER_KEY,
+            "X-Modelryx-Worker-Key": HEARTBEAT_KEY,
         },
     )
     with urlopen(request, timeout=5) as response:

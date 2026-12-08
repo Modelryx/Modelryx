@@ -122,7 +122,8 @@ publication support. Qualify the exact consumer profile before promising end-to-
 
 ## HTTP lifecycle and reliability
 
-Authenticate with `X-Modelryx-Worker-Key`, matching `MODELRYX_INTERNAL_WORKER_KEY`; public health
+Authenticate with `X-Modelryx-Worker-Key`, matching this worker's entry in the server's
+`MODELRYX_CAD_WORKER_KEYS` (or the legacy shared `MODELRYX_INTERNAL_WORKER_KEY`); public health
 and readiness probes are exceptions. There is no worker payload-signing/timestamp HMAC protocol.
 Use TLS/private networks across hosts. [Worker security](../security/worker-security.md) explains
 shared-secret limits and the separation from user JWT authorization.

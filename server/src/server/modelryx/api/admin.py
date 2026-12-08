@@ -17,6 +17,7 @@ from modelryx.core.auth import Principal, current_principal, hash_password
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
 from modelryx.core.roles import assign_roles, effective_role, roles_for_user, user_has_role
+from modelryx.core.worker_credentials import WORKER_KEY_HEADER, outbound_worker_key
 from modelryx.models import ApplicationSetting, AuditLog, Item, Revision, User
 from modelryx.services.approval_escalations import create_overdue_approval_escalations
 from modelryx.services.cad_systems import cad_system_identity, worker_system_fields
@@ -279,13 +280,13 @@ async def _probe_cad_worker(
         )
     try:
         if not worker_key:
-            raise ValueError("The internal worker key is not configured.")
+            raise ValueError("No worker key is configured for this worker.")
         async with httpx.AsyncClient(timeout=3.0, follow_redirects=False) as client:
             readiness = await client.get(f"{url.rstrip('/')}/ready")
             readiness.raise_for_status()
             response = await client.get(
                 f"{url.rstrip('/')}/api/v1/capabilities",
-                headers={"X-Modelryx-Worker-Key": worker_key},
+                headers={WORKER_KEY_HEADER: worker_key},
             )
             response.raise_for_status()
             capabilities = response.json()
@@ -341,7 +342,7 @@ async def get_cad_worker_status(
 ) -> CadWorkerStatusResponse:
     require_admin(principal)
     url, source = _cad_worker_configurations(db, settings)["worker_url"]
-    worker = await _probe_cad_worker("worker", url, settings.internal_worker_key)
+    worker = await _probe_cad_worker("worker", url, outbound_worker_key(settings, url))
     changes = {"configuration_source": source}
     if url and worker.cad_system_id is None:
         registered_systems = {
@@ -435,8 +436,9 @@ async def external_worker_status(db: Db, principal: Actor, settings: Config) -> 
         }
         if not worker["enabled"]:
             return result
-        if not settings.internal_worker_key:
-            result["detail"] = "The internal worker key is not configured."
+        worker_key = outbound_worker_key(settings, worker["url"])
+        if not worker_key:
+            result["detail"] = "No worker key is configured for this worker."
             return result
         try:
             async with httpx.AsyncClient(timeout=3.0, follow_redirects=False) as client:
@@ -444,7 +446,7 @@ async def external_worker_status(db: Db, principal: Actor, settings: Config) -> 
                 readiness.raise_for_status()
                 response = await client.get(
                     f"{worker['url']}/api/v1/capabilities",
-                    headers={"X-Modelryx-Worker-Key": settings.internal_worker_key},
+                    headers={WORKER_KEY_HEADER: worker_key},
                 )
                 response.raise_for_status()
                 advertised = validate_capabilities(response.json())
@@ -487,13 +489,14 @@ async def register_external_worker(
         except (ValueError, KeyError, TypeError) as exc:
             raise HTTPException(422, f"Invalid stored worker: {exc}") from exc
     else:
-        if not settings.internal_worker_key:
-            raise HTTPException(503, "The internal worker key is not configured")
+        worker_key = outbound_worker_key(settings, url)
+        if not worker_key:
+            raise HTTPException(503, "No worker key is configured for this worker URL")
         try:
             async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
                 response = await client.get(
                     f"{url}/api/v1/capabilities",
-                    headers={"X-Modelryx-Worker-Key": settings.internal_worker_key},
+                    headers={WORKER_KEY_HEADER: worker_key},
                 )
                 response.raise_for_status()
                 capabilities = validate_capabilities(response.json())

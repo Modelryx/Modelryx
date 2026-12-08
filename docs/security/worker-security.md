@@ -5,24 +5,65 @@ from worker authentication. Worker requests do not use signed payload/timestamp 
 
 ## Credentials and transport
 
-Protected CAD/geometry endpoints require the shared `MODELRYX_INTERNAL_WORKER_KEY` value in
-`X-Modelryx-Worker-Key`. Windows APIs configure their expected secret using `Worker__ApiKey`.
-The worker's geometry-client key must also match its converter's configuration.
+Protected CAD/geometry endpoints and the server's heartbeat endpoint require a key in
+`X-Modelryx-Worker-Key`:
 
 ```text
-X-Modelryx-Worker-Key: <shared-secret>
+X-Modelryx-Worker-Key: <key>
 ```
 
-This authenticates possession of a shared secret. It does not encrypt traffic or implement
-request signing, timestamp checking, per-worker identities or cryptographic replay protection.
-Use private networks and TLS for cross-host traffic; TLS termination is an operator responsibility.
-Worker `/health` and `/ready` are public; capabilities, jobs and downloads require the key.
-Worker-to-server heartbeats use the same worker-key header.
+Each worker and each direction has its own key, so a compromised worker host holds only the
+keys that host needs. It cannot call other workers with the server's keys, and it cannot report
+heartbeats for another worker type.
+
+| Direction | Server setting | Worker setting |
+| --- | --- | --- |
+| Server to STEP worker | `MODELRYX_STEP_WORKER_KEY` | in the STEP worker's `MODELRYX_WORKER_API_KEYS` (Compose wires this) |
+| CAD worker host to STEP worker (preview conversion) | none | one key per host in `MODELRYX_STEP_WORKER_CLIENT_KEYS`; Inventor sends it as `StepWorker__ApiKey` |
+| Server to an external CAD worker | `MODELRYX_CAD_WORKER_KEYS`, JSON keyed by worker origin | Inventor `Worker__ApiKey`; FreeCAD and the Python SDK workers `MODELRYX_WORKER_API_KEYS` |
+| STEP worker heartbeats to the server | `MODELRYX_STEP_HEARTBEAT_KEY` | `MODELRYX_WORKER_HEARTBEAT_KEY` (Compose wires this) |
+| Other worker heartbeats to the server | `MODELRYX_WORKER_HEARTBEAT_KEYS`, JSON keyed by worker type | the worker's heartbeat key setting |
+
+For example:
+
+```text
+MODELRYX_STEP_WORKER_KEY=<key 1>
+MODELRYX_STEP_HEARTBEAT_KEY=<key 2>
+MODELRYX_STEP_WORKER_CLIENT_KEYS=<key 3, the Inventor host's StepWorker__ApiKey>
+MODELRYX_CAD_WORKER_KEYS={"http://inventor-host:5091":"<key 4, Inventor's Worker__ApiKey>"}
+MODELRYX_WORKER_HEARTBEAT_KEYS={"INVENTOR":"<key 5>"}
+```
+
+The server sends a key only to the worker origin (`scheme://host:port`) it is configured for.
+An administrator who registers a new worker URL must add a key for that origin; the server does
+not send another worker's key to it. Heartbeat values may be a JSON list, so a new key can be
+added before the old one is removed. Worker `MODELRYX_WORKER_API_KEYS` values are
+comma-separated for the same reason.
+
+These keys authenticate possession of a secret. They do not encrypt traffic or implement
+request signing, timestamp checking or cryptographic replay protection. Use private networks
+and TLS for cross-host traffic; TLS termination is an operator responsibility. Worker `/health`
+and `/ready` are public; capabilities, jobs and downloads require a key.
 
 Generate independent secrets with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
-Production server settings require a unique non-placeholder worker key of at least 32 characters.
-Keep keys out of logs, browser bundles and committed environment files. Coordinate updates across
-services when rotating a shared key; there is no per-worker credential rotation API.
+In production every configured worker key must be a non-placeholder of at least 32 characters,
+dedicated keys must all differ, and the server must have a key for the STEP worker. Keep keys out
+of logs, browser bundles and committed environment files.
+
+### Upgrading from the shared key
+
+`MODELRYX_INTERNAL_WORKER_KEY` is the earlier single shared key. While it is set, it is still
+accepted by every worker and by the heartbeat endpoint, and the server sends it to any worker
+that has no dedicated key. An install configured with only that key works as before. To move to
+per-worker keys without downtime:
+
+1. Add the dedicated keys above on the server and on each worker, keeping the shared key.
+   Restart each service. Calls switch to dedicated keys as each side picks them up.
+2. Check **Administrator > External CAD Workers** and the operations status page: every worker
+   should be online.
+3. Remove `MODELRYX_INTERNAL_WORKER_KEY` from the server, the STEP worker and every worker host
+   (Inventor `.env`, FreeCAD `.env`), then restart. A worker you missed now shows as offline or
+   unauthorized rather than silently using the shared key.
 
 Application login uses `Authorization: Bearer <JWT>` with the separate JWT secret. Passwords use
 PBKDF2-SHA256 hashes. Do not substitute user tokens for worker keys.
@@ -49,6 +90,11 @@ The server checks result identity, requested/allowed roles, hashes, sizes, media
 It downloads job-scoped outputs from the configured worker origin without redirects.
 Partial success still requires every required output. Idempotent job replay is a lifecycle
 feature, not cryptographic replay prevention. Do not publish unfinished outputs.
+
+Compose publishes the API (8000) and STEP worker (8080) on `127.0.0.1` only. Set
+`MODELRYX_API_BIND_ADDRESS` or `MODELRYX_STEP_WORKER_BIND_ADDRESS` to a private interface address
+when another host must reach them, and put TLS in front; see
+[deployment](../operations/deployment.md#frontend-and-networking).
 
 Liveness does not establish licensing or extraction accuracy; readiness checks vary by worker.
 Qualify native fixtures and supported runtimes. Report missing data and ambiguous geometry mapping

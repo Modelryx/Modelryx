@@ -10,12 +10,20 @@ services:
       STEP_WORKER_TIMEOUT_SECONDS: 600
       STEP_WORKER_MAX_INPUT_BYTES: 536870912
       STEP_WORKER_MAX_OUTPUT_BYTES: 268435456
-      MODELRYX_INTERNAL_WORKER_KEY: ${MODELRYX_INTERNAL_WORKER_KEY:?Set MODELRYX_INTERNAL_WORKER_KEY in .env}
+      # Legacy shared key; accepted until removed. See docs/security/worker-security.md.
+      MODELRYX_INTERNAL_WORKER_KEY: ${MODELRYX_INTERNAL_WORKER_KEY:-}
+      # Keys accepted from callers: the server's key plus any CAD worker hosts that convert
+      # previews here (for example Inventor), one key per caller, comma-separated.
+      MODELRYX_WORKER_API_KEYS: "${MODELRYX_STEP_WORKER_KEY:-},${MODELRYX_STEP_WORKER_CLIENT_KEYS:-}"
+      MODELRYX_WORKER_HEARTBEAT_KEY: ${MODELRYX_STEP_HEARTBEAT_KEY:-}
       STEP_WORKER_RETENTION_SECONDS: ${MODELRYX_STEP_WORKER_RETENTION_SECONDS:-86400}
       MODELRYX_SERVER_URL: http://api:8000
       MODELRYX_HEARTBEAT_SECONDS: 10
+    # Loopback only by default. To let CAD worker hosts (for example Inventor) reach this
+    # service, set MODELRYX_STEP_WORKER_BIND_ADDRESS to a private interface address and put
+    # TLS in front of it; see docs/operations/deployment.md.
     ports:
-      - "0.0.0.0:8080:8080"
+      - "${MODELRYX_STEP_WORKER_BIND_ADDRESS:-127.0.0.1}:${MODELRYX_STEP_WORKER_PORT:-8080}:8080"
     volumes:
       - step-worker-data:/data/jobs
 
@@ -82,7 +90,13 @@ services:
       MODELRYX_STEP_WORKER_URL: http://step-worker:8080
       MODELRYX_CAD_WORKER_URL: ${MODELRYX_CAD_WORKER_URL-${MODELRYX_FREECAD_WORKER_URL:-}}
       MODELRYX_CONVERTER_VERSION: ${MODELRYX_CONVERTER_VERSION:-modelryx-cad-1}
-      MODELRYX_INTERNAL_WORKER_KEY: ${MODELRYX_INTERNAL_WORKER_KEY:?Set MODELRYX_INTERNAL_WORKER_KEY in .env}
+      # Worker credentials. Each worker and direction can have its own key; the legacy shared
+      # key remains the fallback while set. See docs/security/worker-security.md.
+      MODELRYX_INTERNAL_WORKER_KEY: ${MODELRYX_INTERNAL_WORKER_KEY:-}
+      MODELRYX_STEP_WORKER_KEY: ${MODELRYX_STEP_WORKER_KEY:-}
+      MODELRYX_STEP_HEARTBEAT_KEY: ${MODELRYX_STEP_HEARTBEAT_KEY:-}
+      MODELRYX_CAD_WORKER_KEYS: ${MODELRYX_CAD_WORKER_KEYS:-{}}
+      MODELRYX_WORKER_HEARTBEAT_KEYS: ${MODELRYX_WORKER_HEARTBEAT_KEYS:-{}}
       MODELRYX_BOOTSTRAP_ADMIN_USERNAME: ${MODELRYX_BOOTSTRAP_ADMIN_USERNAME:-admin}
       MODELRYX_BOOTSTRAP_ADMIN_PASSWORD: "${MODELRYX_BOOTSTRAP_ADMIN_PASSWORD:?Error: MODELRYX_BOOTSTRAP_ADMIN_PASSWORD must be set in .env}"
       MODELRYX_CORS_ORIGINS: ${MODELRYX_CORS_ORIGINS:-["http://localhost:5173"]}
@@ -112,8 +126,10 @@ services:
       context: .
       dockerfile: server/Dockerfile
     environment: *app-environment
+    # Loopback only by default: publish the API through a TLS reverse proxy, or set
+    # MODELRYX_API_BIND_ADDRESS to expose it directly; see docs/operations/deployment.md.
     ports:
-      - "0.0.0.0:8000:8000"
+      - "${MODELRYX_API_BIND_ADDRESS:-127.0.0.1}:${MODELRYX_API_PORT:-8000}:8000"
     volumes:
       - object-data:/var/lib/modelryx/objects
     depends_on:

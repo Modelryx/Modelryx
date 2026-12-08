@@ -39,6 +39,65 @@ def _provider_origin(url: str, *, origin_only: bool = False) -> str | None:
     return f"{parts.scheme}://{authority}:{port or default_port}"
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def worker_origin(url: str | None) -> str | None:
+    """Normalize a worker URL to ``scheme://host:port`` so keys bind to one destination."""
+    if not url:
+        return None
+    try:
+        parts = urlsplit(url.strip())
+        scheme = parts.scheme.lower()
+        host = parts.hostname
+        port = parts.port or _DEFAULT_PORTS.get(scheme)
+    except ValueError:
+        return None
+    if scheme not in _DEFAULT_PORTS or not host or port is None:
+        return None
+    if ":" in host:
+        host = f"[{host}]"
+    return f"{scheme}://{host.lower()}:{port}"
+
+
+def _present(value: str | None) -> str | None:
+    return value if value and value.strip() else None
+
+
+def resolve_worker_key(settings, url: str | None) -> str | None:
+    """The key the server presents to the worker at ``url``.
+
+    Dedicated keys bind to one worker origin; the legacy shared key is the fallback. Accepts any
+    settings-like object so lightweight test doubles work too.
+    """
+    origin = worker_origin(url)
+    if origin is not None:
+        for configured, key in (getattr(settings, "cad_worker_keys", None) or {}).items():
+            if worker_origin(configured) == origin and _present(key):
+                return key
+        step_key = _present(getattr(settings, "step_worker_key", None))
+        step_url = getattr(settings, "step_worker_url", None)
+        if step_key and origin == worker_origin(step_url):
+            return step_key
+    return _present(getattr(settings, "internal_worker_key", None))
+
+
+def resolve_heartbeat_keys(settings, worker_type: str) -> list[str]:
+    """Keys accepted on heartbeats for ``worker_type``, the shared key last."""
+    wanted = worker_type.strip().upper()
+    keys: list[str] = []
+    for configured, value in (getattr(settings, "worker_heartbeat_keys", None) or {}).items():
+        if configured.strip().upper() == wanted:
+            keys.extend([value] if isinstance(value, str) else value)
+    step_heartbeat_key = _present(getattr(settings, "step_heartbeat_key", None))
+    if wanted == "STEP" and step_heartbeat_key:
+        keys.append(step_heartbeat_key)
+    shared = _present(getattr(settings, "internal_worker_key", None))
+    if shared:
+        keys.append(shared)
+    return [key for key in keys if _present(key)]
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="MODELRYX_", env_file=".env", extra="ignore")
 
@@ -86,7 +145,20 @@ class Settings(BaseSettings):
     freecad_preprocessor_url: str | None = None
     step_worker_url: str = "http://localhost:8080"
     freecad_worker_url: str | None = None
+    # Legacy shared worker key. While set, it is still sent to workers that have no
+    # dedicated key and still accepted for heartbeats. Remove it once every worker has
+    # its own credentials (docs/security/worker-security.md).
     internal_worker_key: str | None = None
+    # Key the server presents to the STEP worker.
+    step_worker_key: str | None = None
+    # Keys the server presents to other CAD workers, keyed by worker origin
+    # (scheme://host:port). JSON in the environment.
+    cad_worker_keys: dict[str, str] = Field(default_factory=dict)
+    # Keys workers present on heartbeats, keyed by worker type (STEP, INVENTOR, ...).
+    # Each value is one key or a list of keys, so a key can be rotated with overlap.
+    worker_heartbeat_keys: dict[str, str | list[str]] = Field(default_factory=dict)
+    # Heartbeat key for the STEP worker; merged into worker_heartbeat_keys as STEP.
+    step_heartbeat_key: str | None = None
     max_preview_package_bytes: int = 2 * 1024 * 1024 * 1024
     max_preview_glb_bytes: int = 1024 * 1024 * 1024
     max_preview_bom_bytes: int = 64 * 1024 * 1024
@@ -154,6 +226,18 @@ class Settings(BaseSettings):
         if self.storage_backend == "s3" and not self.s3_bucket.strip():
             raise ValueError("MODELRYX_S3_BUCKET is required when MODELRYX_STORAGE_BACKEND=s3")
         return self
+
+    @field_validator("cad_worker_keys")
+    @classmethod
+    def validate_cad_worker_keys(cls, values: dict[str, str]) -> dict[str, str]:
+        for configured in values:
+            origin = worker_origin(configured)
+            if origin is None or urlsplit(configured).path.strip("/"):
+                raise ValueError(
+                    "MODELRYX_CAD_WORKER_KEYS must be keyed by worker origin, "
+                    "such as http://inventor-host:5091"
+                )
+        return values
 
     @field_validator("ai_chat_allowed_origins", "ai_embedding_allowed_origins")
     @classmethod
@@ -241,13 +325,47 @@ class Settings(BaseSettings):
             raise ValueError(
                 "production requires a unique administrator password of at least 16 characters"
             )
-        if (
-            not self.internal_worker_key
-            or len(self.internal_worker_key.strip()) < 32
-            or is_placeholder(self.internal_worker_key)
-        ):
-            raise ValueError("production requires a unique worker key of at least 32 characters")
+        worker_keys = self.configured_worker_keys()
+        for label, value in worker_keys:
+            if len(value.strip()) < 32 or is_placeholder(value):
+                raise ValueError(
+                    f"production requires {label} to be a unique key of at least 32 characters"
+                )
+        dedicated = [value for label, value in worker_keys if label != "the shared worker key"]
+        if len(set(dedicated)) != len(dedicated):
+            raise ValueError("production requires a different key for each worker credential")
+        if not self.worker_key_for(self.step_worker_url):
+            raise ValueError(
+                "production requires a STEP worker key (MODELRYX_STEP_WORKER_KEY) "
+                "or the shared worker key"
+            )
         return self
+
+    def worker_key_for(self, url: str | None) -> str | None:
+        """The key the server presents to the worker at ``url``; see resolve_worker_key."""
+        return resolve_worker_key(self, url)
+
+    def heartbeat_keys_for(self, worker_type: str) -> list[str]:
+        """Keys accepted on heartbeats for ``worker_type``; see resolve_heartbeat_keys."""
+        return resolve_heartbeat_keys(self, worker_type)
+
+    def configured_worker_keys(self) -> list[tuple[str, str]]:
+        """Every configured worker key with a label that names it but not its value."""
+        keys: list[tuple[str, str]] = []
+        if _present(self.internal_worker_key):
+            keys.append(("the shared worker key", self.internal_worker_key))
+        if _present(self.step_worker_key):
+            keys.append(("MODELRYX_STEP_WORKER_KEY", self.step_worker_key))
+        if _present(self.step_heartbeat_key):
+            keys.append(("MODELRYX_STEP_HEARTBEAT_KEY", self.step_heartbeat_key))
+        for origin, key in self.cad_worker_keys.items():
+            if _present(key):
+                keys.append((f"the CAD worker key for {origin}", key))
+        for worker_type, value in self.worker_heartbeat_keys.items():
+            for key in [value] if isinstance(value, str) else value:
+                if _present(key):
+                    keys.append((f"the {worker_type} heartbeat key", key))
+        return keys
 
 
 @lru_cache

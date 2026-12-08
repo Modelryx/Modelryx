@@ -11,6 +11,8 @@ from datetime import UTC, datetime, timedelta
 import httpx
 from modelryx_worker_sdk import validate_result as validate_worker_result
 
+from modelryx.core.worker_credentials import WORKER_KEY_HEADER, outbound_worker_key
+
 OUTPUTS = {
     "modelryx-preview": ("preview.pfg", "application/zip"),
     "part-metadata": ("preview.part-metadata.json", "application/json"),
@@ -21,8 +23,6 @@ OUTPUTS = {
 def convert_remote(
     source, workspace, output, settings, job, document_kind, check_cancelled, report
 ):
-    if not settings.internal_worker_key:
-        raise RuntimeError("The internal worker key is not configured")
     root_path = source.relative_to(workspace).as_posix()
     dependencies = [path for path in workspace.rglob("*") if path.is_file()]
     if len(dependencies) == 1:
@@ -65,7 +65,10 @@ def convert_remote(
     if not endpoint:
         raise RuntimeError("The external CAD endpoint is not configured")
     base = endpoint.rstrip("/")
-    headers = {"X-Modelryx-Worker-Key": settings.internal_worker_key}
+    worker_key = outbound_worker_key(settings, endpoint)
+    if not worker_key:
+        raise RuntimeError("No worker key is configured for the external CAD endpoint")
+    headers = {WORKER_KEY_HEADER: worker_key}
     deadline = time.monotonic() + settings.converter_timeout_seconds
     try:
         with httpx.Client(timeout=60, follow_redirects=False) as client:

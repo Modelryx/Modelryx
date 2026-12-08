@@ -8,7 +8,10 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     environment:
-      MODELRYX_INTERNAL_WORKER_KEY: ${MODELRYX_INTERNAL_WORKER_KEY:?Set MODELRYX_INTERNAL_WORKER_KEY in the environment file}
+      # This worker's own key (the server's MODELRYX_CAD_WORKER_KEYS entry for it); comma-separate
+      # several keys to rotate. The legacy shared key is accepted while it is set.
+      MODELRYX_WORKER_API_KEYS: ${MODELRYX_WORKER_API_KEYS:-}
+      MODELRYX_INTERNAL_WORKER_KEY: ${MODELRYX_INTERNAL_WORKER_KEY:-}
       MODELRYX_CONVERTER_VERSION: ${MODELRYX_CONVERTER_VERSION:-modelryx-fcstd-29}
       MODELRYX_FREECAD_JOB_ROOT: /data/jobs
       MODELRYX_FREECAD_STAGE_TIMEOUT_SECONDS: ${MODELRYX_FREECAD_STAGE_TIMEOUT_SECONDS:-}

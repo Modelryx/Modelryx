@@ -24,6 +24,7 @@ from modelryx.cad.worker_adapter import MissingCADWorkerAdapter
 from modelryx.core.audit import record_audit
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import SessionLocal
+from modelryx.core.worker_credentials import WORKER_KEY_HEADER, outbound_worker_key
 from modelryx.metadata import MetadataService
 from modelryx.models import (
     Artifact,
@@ -647,11 +648,12 @@ def run_step_processing_job(
     """Submit a STEP document and download the worker's complete output set."""
     if cancellation_callback is not None and job_id is None:
         raise ValueError("Cancellable geometry requests require a unique processing job ID")
-    if not settings.internal_worker_key:
+    step_key = outbound_worker_key(settings, settings.step_worker_url)
+    if not step_key:
         raise RuntimeError("STEP worker authentication is not configured")
     base_url = settings.step_worker_url.rstrip("/") + "/"
     headers = {
-        "X-Modelryx-Worker-Key": settings.internal_worker_key,
+        WORKER_KEY_HEADER: step_key,
         "Idempotency-Key": f"step:{job_id}:{sha256_file(source)}"
         if job_id
         else f"step:{sha256_file(source)}",
@@ -1543,8 +1545,9 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
         raise ValueError("The registered worker cannot select a model state for this source")
     processing_profile = external_worker["capabilities"].get("processingProfile")
     server_url = external_worker["url"]
-    if not settings.internal_worker_key:
-        raise RuntimeError("the internal worker key is not configured")
+    worker_key = outbound_worker_key(settings, server_url)
+    if not worker_key:
+        raise RuntimeError("no worker key is configured for this external worker")
     update_stage(db, job, "INSPECTING", 10)
     revision = db.get(Revision, job.revision_id)
     source_snapshot = db.get(RevisionContentSnapshot, job.snapshot_id)
@@ -1601,7 +1604,7 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
     if document_kind not in supported_kinds:
         raise RuntimeError("External worker does not support this document kind")
     remote_job_id = uuid.uuid5(job.id, f"attempt:{max(job.attempt_count, 1)}")
-    headers = {"X-Modelryx-Worker-Key": settings.internal_worker_key}
+    headers = {WORKER_KEY_HEADER: worker_key}
     base_url = server_url.rstrip("/")
     with tempfile.TemporaryDirectory(prefix=f"modelryx-{cad_system}-{job.id}-") as directory:
         workspace = Path(directory)
