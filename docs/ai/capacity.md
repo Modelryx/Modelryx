@@ -81,15 +81,29 @@ exact tokenizer count, a price calculation or a guarantee about a provider invoi
 Model-specific monetary limits and pricing reconciliation remain unfinished.
 Use the provider's own spend controls for a provider-side financial boundary.
 
-Numeric usage fields returned by providers are retained separately in
-`ai.provider.completed` audit records, without converting absent usage into zero
+Numeric usage fields returned by providers are retained separately in the
+reservation's `usage_json`, without converting absent usage into zero
 or treating it as permission to refund quotas. The transport keeps recognized
 native fields rather than assuming all vendors count cache/reasoning tokens in
 the same way. See the official [OpenAI usage response](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/list),
 [Claude Messages](https://platform.claude.com/docs/en/api/messages/create) and
 [Gemini usage metadata](https://aistudio.google.com/api-reference/generate-content).
-Audit records follow the deployment audit-retention policy, independently of
-conversation deletion. Capacity management and audit reads require an administrator.
+Capacity management and audit reads require an administrator.
+
+## Reservation ledger
+
+Each admitted provider call is one row in `ai_capacity_reservations`: the pseudonymous
+actor hash, call kind, reserved input bytes and output-token ceiling, request id and
+`reserved_at`, plus `completed_at`, `outcome`, `duration_ms` and `usage_json` once the call
+ends. A row with no completion is a call that is still running or whose completion record
+was lost; it keeps its full reservation. Daily sums read only the current UTC day through
+the `reserved_at` and `(actor_hash, reserved_at)` indexes, so admission cost does not grow
+with history. The table is kept independently of conversation deletion and has no automatic
+retention yet; rows older than the current UTC day no longer affect admission.
+
+Migration `0002` moved earlier `ai.provider.reserved` and `ai.provider.completed` audit
+records into this table, so usage already reserved today carried over. Policy changes remain
+`ai.capacity.policy` audit events.
 
 The suite exercises independent database connections, quota races, provider
 failures, caller process exit, disconnects, deadline propagation, bounded bodies,

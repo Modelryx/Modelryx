@@ -59,12 +59,14 @@ From `front-end/`:
 npm ci
 npm run check:lock
 npm run typecheck
+npm test
 npm run build
 npm run lint
 npm run format:check
 ```
 
-There is no `npm test` script. Some CI lint/format checks are informational; inspect the workflow
+`npm test` runs the Vitest unit tests for API helpers, upload model logic and shared
+components (see `front-end/README.md`). It runs in CI. Some CI lint/format checks are informational; inspect the workflow
 before describing them as release gates. Native dialogs and browser workflows require separate
 end-to-end/manual qualification.
 

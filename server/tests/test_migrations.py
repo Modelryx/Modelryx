@@ -1,5 +1,6 @@
 """Alembic migrations: baseline equivalence, adoption of pre-migration installs, and drift."""
 
+import json
 import uuid
 
 import pytest
@@ -227,3 +228,81 @@ def test_projects_migration_places_existing_items_in_the_open_general_project(is
     assert project.id == GENERAL_PROJECT_ID
     assert project.key == "GENERAL"
     assert project.is_open is True
+
+
+def test_ai_capacity_ledger_moves_out_of_the_audit_log_and_back(isolated_schemas):
+    from alembic import command
+
+    database = isolated_schemas()
+    migrate_database(database, revision=BASELINE_REVISION)
+    reserved, unfinished = uuid.uuid4(), uuid.uuid4()
+    audit = text(
+        "INSERT INTO audit_log (id, action, entity_type, entity_id, details_json, request_id, "
+        "occurred_at) VALUES (gen_random_uuid(), :action, :type, :entity, CAST(:details AS jsonb), "
+        ":request, now() - CAST(:age AS interval))"
+    )
+    rows = [
+        ("ai.provider.reserved", reserved,
+         {"actor": "a" * 64, "input_bytes": 120, "output_tokens": 900, "kind": "chat"}, "2 hours"),
+        ("ai.provider.completed", reserved,
+         {"outcome": "completed", "duration_ms": 1500, "usage": {"total_tokens": 7}}, "1 hour"),
+        ("ai.provider.reserved", unfinished,
+         {"actor": "b" * 64, "input_bytes": 5, "output_tokens": 0, "kind": "embedding"}, "0"),
+        ("ai.capacity.policy", uuid.uuid4(), {"version": 1}, "0"),
+    ]
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO audit_log (id, action, entity_type, entity_id, details_json, "
+                "request_id, occurred_at) VALUES (gen_random_uuid(), 'item.created', 'part', "
+                "gen_random_uuid(), '{}', 'r', now())"
+            )
+        )
+        for action, entity, details, age in rows:
+            connection.execute(
+                audit,
+                {"action": action, "type": "ai_capacity", "entity": entity,
+                 "details": json.dumps(details), "request": "req-1", "age": age},
+            )
+
+    migrate_database(database)
+    with database.connect() as connection:
+        ledger = {
+            row.id: row
+            for row in connection.execute(text("SELECT * FROM ai_capacity_reservations"))
+        }
+        remaining = sorted(connection.scalars(text("SELECT action FROM audit_log")))
+    assert remaining == ["ai.capacity.policy", "item.created"]
+    assert set(ledger) == {reserved, unfinished}
+    done = ledger[reserved]
+    assert (done.actor_hash, done.kind, done.input_bytes, done.output_tokens) == (
+        "a" * 64, "chat", 120, 900
+    )
+    assert (done.outcome, done.duration_ms, done.usage_json) == (
+        "completed", 1500, {"total_tokens": 7}
+    )
+    assert done.request_id == "req-1" and done.completed_at > done.reserved_at
+    open_call = ledger[unfinished]
+    assert open_call.completed_at is None and open_call.outcome is None
+    assert open_call.kind == "embedding" and open_call.input_bytes == 5
+
+    with database.begin() as connection:
+        command.downgrade(alembic_config(connection), BASELINE_REVISION)
+    with database.connect() as connection:
+        restored = sorted(
+            (row.action, row.entity_id)
+            for row in connection.execute(text("SELECT action, entity_id FROM audit_log"))
+            if row.action.startswith("ai.provider")
+        )
+        details = connection.scalar(
+            text("SELECT details_json FROM audit_log WHERE action = 'ai.provider.reserved' "
+                 "AND entity_id = :id"),
+            {"id": reserved},
+        )
+    assert "ai_capacity_reservations" not in all_tables(database)
+    assert sorted(restored) == sorted([
+        ("ai.provider.completed", reserved),
+        ("ai.provider.reserved", reserved),
+        ("ai.provider.reserved", unfinished),
+    ])
+    assert details == {"actor": "a" * 64, "input_bytes": 120, "output_tokens": 900, "kind": "chat"}

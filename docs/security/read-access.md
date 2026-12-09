@@ -16,7 +16,7 @@ item whose number exists in a closed project reports a conflict.
 
 ## Defaults and upgrades
 
-The built-in **General** project (key `GENERAL`) is open and cannot be deleted. Migration `0002`
+The built-in **General** project (key `GENERAL`) is open and cannot be deleted. Migration `0004`
 creates it and places every existing item in it, so upgrading does not change who can read
 what. Items created by check-in or by `POST /api/v1/items` without a `project_id` go into
 General. Access changes only when an administrator creates a closed project, adds members and

@@ -1,6 +1,7 @@
 """SQLAlchemy persistence models grouped by domain."""
 
 from modelryx.models.actions import AIActionExecution, AIActionProposal
+from modelryx.models.ai_capacity import AiCapacityReservation
 from modelryx.models.approvals import (
     ApprovalReviewerDelegation,
     ApprovalReviewerGroup,
@@ -124,6 +125,7 @@ __all__ = [
     "ValidationFindingAction",
     "AIActionProposal",
     "AIActionExecution",
+    "AiCapacityReservation",
     "CADSession",
     "CADOperationPlan",
     "CADExecution",

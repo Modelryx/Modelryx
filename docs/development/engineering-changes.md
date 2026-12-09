@@ -33,16 +33,9 @@ identities, metadata fingerprints and the effective approval. The API exposes th
 
 Fresh installations create these tables normally. Databases created before schema migrations
 existed, from the first engineering change schema or the schema immediately before engineering
-changes, need this additive pre-migration step once. Stop application and worker writers, build
-the updated server image, run the step, then apply migrations:
-
-```powershell
-docker compose build initialize-db api general-worker
-docker compose run --rm --no-deps initialize-db python -m modelryx.upgrade_change_management
-docker compose run --rm initialize-db
-```
-
-The PostgreSQL service must be running. Start the updated application and workers after both
-commands succeed. See [schema upgrades](../operations/database-migrations.md). The upgrade preserves existing records. It cannot reconstruct historical release
+changes, need an additive pre-migration step once, run with an older build that still ships
+`modelryx.upgrade_change_management`. See
+[installations created before migrations](../operations/database-migrations.md#installations-created-before-migrations).
+The upgrade preserves existing records. It cannot reconstruct historical release
 evidence, and an older approval without captured evidence must be renewed for a new release.
 For an existing change in review, return it to draft and resubmit it to start package review.
