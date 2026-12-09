@@ -71,3 +71,30 @@ class ItemProject(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ItemDuplicateLink(Base):
+    """A new item whose primary file is identical to an item its creator could not read.
+
+    Such uploads become independent items (own number, owner, projects and lifecycle) and
+    share stored bytes with the original through ``content_blobs``. The link lets
+    administrators find and merge them later; it is never shown to people who cannot
+    read both items.
+    """
+
+    __tablename__ = "item_duplicate_links"
+
+    item_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("parts.id", ondelete="CASCADE"), primary_key=True
+    )
+    duplicate_of_item_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("parts.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    )
+    sha256: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

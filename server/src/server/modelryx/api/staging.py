@@ -785,6 +785,8 @@ ONGOING_STAGING_STATUSES = {
     "COMMITTING",
 }
 RESUMABLE_STAGING_STATUSES = ONGOING_STAGING_STATUSES - {"COMMITTING"}
+# Committed staged objects may be shared content blobs, so they must never be rewritten.
+STAGING_UPLOAD_CLOSED_STATUSES = {"CANCELLED", "PROMOTED", "COMMITTING", "COMPLETED"}
 
 
 @router.get("", response_model=StagingListResponse)
@@ -3259,7 +3261,7 @@ def _staging_upload_target(
     if staged_file is None:
         raise HTTPException(status_code=404, detail="Staged file not found")
     staging = _owned_staging(db, staged_file.staging_id, principal)
-    if staging.status in {"CANCELLED", "PROMOTED"}:
+    if staging.status in STAGING_UPLOAD_CLOSED_STATUSES:
         raise HTTPException(status_code=409, detail="Staging session is no longer editable")
     if content_type != staged_file.mime_type:
         raise HTTPException(status_code=415, detail="Content-Type does not match manifest")
@@ -3278,7 +3280,7 @@ def _finish_staging_upload(
     request_id: str,
 ) -> StagingResponse:
     db.refresh(staging)
-    if staging.status in {"CANCELLED", "PROMOTED"}:
+    if staging.status in STAGING_UPLOAD_CLOSED_STATUSES:
         raise HTTPException(status_code=409, detail="Staging session is no longer editable")
     storage.put_file(staged_file.storage_key, temporary, move=True)
     staged_file.state = "VERIFIED"

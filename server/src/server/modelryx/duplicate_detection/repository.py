@@ -185,16 +185,8 @@ class DuplicateDetectionRepository:
         if administrator:
             visible = Item.status == "ACTIVE"
         visible = and_(visible, item_scope_condition_for_user(actor_id, administrator))
-        if exact_revision_ids:
-            # Identical files are offered even from projects the uploader cannot read, so
-            # they can reuse the item and choose how its project restriction changes.
-            visible = or_(
-                visible,
-                and_(
-                    Revision.id.in_(exact_revision_ids),
-                    Revision.state.in_(["READY", "READY_WITH_WARNINGS"]),
-                ),
-            )
+        # Restricted items the uploader cannot read are never offered, not even identical
+        # files: such an upload becomes an independent item that shares stored bytes.
         coarse = and_(
             MetadataExtraction.kind == source_metadata.kind,
             MetadataExtraction.bbox_max_mm.between(

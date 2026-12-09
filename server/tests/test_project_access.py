@@ -6,6 +6,7 @@ by administrators, on every read path: item and part reads, lists, search, AI se
 history and downloads. Reusing a restricted item from another project needs a choice.
 """
 
+import hashlib
 import uuid
 
 import pytest
@@ -23,13 +24,16 @@ from modelryx.core.access import (
 )
 from modelryx.core.db import SessionLocal
 from modelryx.models import (
+    ArtifactFile,
     Item,
+    ItemDuplicateLink,
     ItemProject,
     Project,
     ProjectMember,
     Revision,
 )
-from sqlalchemy import select
+from modelryx.services.item_purge import item_storage_keys
+from sqlalchemy import delete, func, select
 from test_ai_feedback import identity
 
 client = TestClient(app)
@@ -289,34 +293,53 @@ def test_making_an_item_general_needs_owner_rights(scoped) -> None:
 
 def test_reusing_a_restricted_item_follows_the_uploaders_choice(scoped) -> None:
     outsider_id, outsider, _ = identity("engineer")
+    member_id, member, _ = scoped.who["member"]
     with SessionLocal() as db:
         other = Project(key=f"OTHER-{uuid.uuid4().hex[:8]}".upper(), name="Other program")
         db.add(other)
         db.flush()
         db.add(ProjectMember(project_id=other.id, user_id=outsider_id))
+        db.add(ProjectMember(project_id=other.id, user_id=member_id))
         db.flush()
         secret = db.get(Item, scoped.secret_item)
         general = db.get(Item, scoped.open_item)
 
         # General stays General, and the same project needs no change.
         assert apply_reuse_access(db, general, other.id, "NONE", outsider, outsider_id) is None
-        assert (
-            apply_reuse_access(db, secret, scoped.project_id, "NONE", outsider, outsider_id) is None
-        )
-        # Different projects need a choice.
+        assert apply_reuse_access(db, secret, scoped.project_id, "NONE", member, member_id) is None
+        # Someone who cannot read the item cannot reuse it at all, whatever they choose:
+        # their identical file becomes an independent item instead.
+        for choice in ("NONE", "ADD_PROJECT", "MAKE_GENERAL"):
+            with pytest.raises(HTTPException) as hidden:
+                apply_reuse_access(db, secret, other.id, choice, outsider, outsider_id)
+            assert hidden.value.status_code == 404
+        # A reader uploading into a different project must choose.
         with pytest.raises(HTTPException) as missing:
-            apply_reuse_access(db, secret, other.id, "NONE", outsider, outsider_id)
+            apply_reuse_access(db, secret, other.id, "NONE", member, member_id)
         assert missing.value.status_code == 409
-        # Someone outside the item's projects cannot make it General.
+        # A member of only some of its projects cannot make it General.
+        db.add(ItemProject(item_id=secret.id, project_id=other.id))
+        db.flush()
+        third = Project(key=f"THIRD-{uuid.uuid4().hex[:8]}".upper(), name="Third program")
+        db.add(third)
+        db.flush()
+        db.add(ProjectMember(project_id=third.id, user_id=outsider_id))
+        db.flush()
         with pytest.raises(HTTPException) as refused:
-            apply_reuse_access(db, secret, other.id, "MAKE_GENERAL", outsider, outsider_id)
+            apply_reuse_access(db, secret, third.id, "MAKE_GENERAL", outsider, outsider_id)
         assert refused.value.status_code == 409
+        db.execute(
+            delete(ItemProject).where(
+                ItemProject.item_id == secret.id, ItemProject.project_id == other.id
+            )
+        )
+        db.flush()
         # A General upload cannot add a project.
         with pytest.raises(HTTPException):
-            apply_reuse_access(db, secret, None, "ADD_PROJECT", outsider, outsider_id)
-        # Adding the upload's project gives the uploader's team access.
+            apply_reuse_access(db, secret, None, "ADD_PROJECT", member, member_id)
+        # Adding the upload's project gives that project's members access.
         assert (
-            apply_reuse_access(db, secret, other.id, "ADD_PROJECT", outsider, outsider_id)
+            apply_reuse_access(db, secret, other.id, "ADD_PROJECT", member, member_id)
             == "ADD_PROJECT"
         )
         assert set(item_project_ids(db, secret.id)) == {scoped.project_id, other.id}
@@ -413,3 +436,167 @@ def test_create_and_move_items_between_projects(scoped) -> None:
         for item_id in (new_id, default.json()["id"]):
             db.get(Item, uuid.UUID(item_id)).status = "ARCHIVED"
         db.commit()
+
+
+def _check_in(headers, content: bytes, item_number: str, project_id) -> dict:
+    digest = hashlib.sha256(content).hexdigest()
+    created = client.post(
+        "/api/v1/staging",
+        headers=headers,
+        json={
+            "client_staging_id": str(uuid.uuid4()),
+            "operation": "CREATE_ITEM",
+            "files": [
+                {
+                    "logical_path": "Shared.FCStd",
+                    "filename": "Shared.FCStd",
+                    "byte_size": len(content),
+                    "sha256": digest,
+                    "mime_type": "application/octet-stream",
+                }
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    staging = created.json()
+    staged_file = staging["files"][0]
+    uploaded = client.put(
+        staged_file["upload_url"],
+        headers={**headers, "Content-Type": "application/octet-stream"},
+        content=content,
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    proposal = client.put(
+        f"/api/v1/staging/{staging['id']}/proposal",
+        headers=headers,
+        json={
+            "expected_snapshot_version": staging["snapshot_version"],
+            "operation": "CREATE_ITEM",
+            "project_id": str(project_id) if project_id else None,
+            "item": {"item_number": item_number, "name": "Shared bracket", "item_type": "PART"},
+            "revision": {"revision_code": "A", "cad_system": "FreeCAD", "native_format": "FCStd"},
+            "artifacts": [
+                {
+                    "client_artifact_id": str(uuid.uuid4()),
+                    "artifact_type": "CAD_MODEL",
+                    "name": "Shared bracket",
+                    "classification": "AUTHORITATIVE",
+                    "relation_type": "SPECIFICATION",
+                    "is_primary": True,
+                    "files": [
+                        {
+                            "staged_file_id": staged_file["id"],
+                            "reference_name": "MODEL",
+                            "role": "PRIMARY",
+                        }
+                    ],
+                }
+            ],
+            "identity_decisions": [{"staged_file_id": staged_file["id"], "decision": "CREATE_NEW"}],
+            "bom": [],
+        },
+    )
+    assert proposal.status_code == 200, proposal.text
+    version = proposal.json()["snapshot_version"]
+    validation = client.post(f"/api/v1/staging/{staging['id']}/validate", headers=headers)
+    assert validation.status_code == 200, validation.text
+    ready = client.post(
+        f"/api/v1/staging/{staging['id']}/ready",
+        headers=headers,
+        json={"expected_snapshot_version": version},
+    )
+    assert ready.status_code == 200, ready.text
+    committed = client.post(
+        f"/api/v1/uploads/{staging['id']}/commit",
+        headers=headers,
+        json={"snapshot_version": version, "commit_id": str(uuid.uuid4())},
+    )
+    assert committed.status_code == 200, committed.text
+    return committed.json()
+
+
+def test_identical_file_from_another_project_becomes_an_independent_item(scoped) -> None:
+    """A non-member's identical upload is its own item; the bytes are stored once."""
+    owner_id, _, owner_headers = scoped.who["owner"]
+    outsider_id, outsider, outsider_headers = identity("engineer")
+    _, _, admin_headers = scoped.who["admin"]
+    with SessionLocal() as db:
+        other = Project(key=f"OTHER-{uuid.uuid4().hex[:8]}".upper(), name="Other program")
+        db.add(other)
+        db.flush()
+        db.add(ProjectMember(project_id=other.id, user_id=outsider_id))
+        db.commit()
+        other_id = other.id
+    content = f"shared-cad-{uuid.uuid4()}".encode()
+    original = _check_in(
+        owner_headers, content, f"ACL-ORIG-{uuid.uuid4().hex[:8]}", scoped.project_id
+    )
+    copy = _check_in(outsider_headers, content, f"ACL-COPY-{uuid.uuid4().hex[:8]}", other_id)
+    try:
+        assert copy["item_id"] != original["item_id"]
+        with SessionLocal() as db:
+            original_item = db.get(Item, uuid.UUID(original["item_id"]))
+            copy_item = db.get(Item, uuid.UUID(copy["item_id"]))
+            assert not can_access_item(db, original_item, outsider)
+            assert item_project_ids(db, copy_item.id) == [other_id]
+            files = {
+                revision_id: db.scalar(
+                    select(ArtifactFile).where(
+                        ArtifactFile.revision_id == uuid.UUID(revision_id),
+                        ArtifactFile.role == "PRIMARY",
+                    )
+                )
+                for revision_id in (original["revision_id"], copy["revision_id"])
+            }
+            first, second = files.values()
+            # One stored object, referenced by both independent items.
+            assert first.content_blob_id is not None
+            assert first.content_blob_id == second.content_blob_id
+            assert first.storage_key == second.storage_key
+            # Purging either item must leave the shared bytes to the reconciler.
+            artifact_keys, _ = item_storage_keys(db, copy_item.id)
+            assert first.storage_key not in artifact_keys
+            link = db.get(ItemDuplicateLink, (copy_item.id, original_item.id))
+            assert link is not None
+        # The outsider gets their own file back but cannot see the original or the link.
+        download = client.get(
+            f"/api/v1/artifacts/{copy['artifact_ids'][0]}/files/{second.id}/download",
+            headers=outsider_headers,
+        )
+        assert download.status_code == 200, download.text
+        assert download.content == content
+        assert (
+            client.get(f"/api/v1/items/{original['item_id']}", headers=outsider_headers).status_code
+            == 404
+        )
+        assert (
+            client.get("/api/v1/admin/duplicate-links", headers=outsider_headers).status_code == 403
+        )
+        links = client.get("/api/v1/admin/duplicate-links", headers=admin_headers)
+        assert links.status_code == 200, links.text
+        pair = next(row for row in links.json() if row["item"]["id"] == copy["item_id"])
+        assert pair["duplicate_of"]["id"] == original["item_id"]
+        assert [p["id"] for p in pair["duplicate_of"]["projects"]] == [str(scoped.project_id)]
+        dismissed = client.delete(
+            f"/api/v1/admin/duplicate-links/{copy['item_id']}/{original['item_id']}",
+            headers=admin_headers,
+        )
+        assert dismissed.status_code == 204
+        # A member who can read the original is offered reuse instead, so no link is made.
+        with SessionLocal() as db:
+            assert (
+                db.scalar(
+                    select(func.count())
+                    .select_from(ItemDuplicateLink)
+                    .where(ItemDuplicateLink.duplicate_of_item_id == original_item.id)
+                )
+                == 0
+            )
+    finally:
+        with SessionLocal() as db:
+            for item_id in (original["item_id"], copy["item_id"]):
+                db.get(Item, uuid.UUID(item_id)).status = "ARCHIVED"
+            db.execute(delete(ItemProject).where(ItemProject.project_id == other_id))
+            db.execute(delete(ProjectMember).where(ProjectMember.project_id == other_id))
+            db.delete(db.get(Project, other_id))
+            db.commit()

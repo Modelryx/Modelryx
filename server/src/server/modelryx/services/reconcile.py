@@ -13,6 +13,7 @@ from modelryx.models import (
     ArtifactFile,
     ContentBlob,
     StagingFile,
+    StagingSession,
 )
 from modelryx.services.processing import recover_abandoned_jobs
 from modelryx.services.storage import get_storage, upload_partial_path, work_root
@@ -56,10 +57,14 @@ def reconcile(*, delete: bool = False) -> ReconciliationResult:
             if delete:
                 discard(artifact.storage_key)
         stage_cutoff = datetime.now(UTC).timestamp() - settings.upload_expiry_seconds
-        expired_stages = list(db.scalars(select(AdditionalFileStage).where(
-            AdditionalFileStage.status.in_(["DRAFT", "READY"]),
-            AdditionalFileStage.updated_at < datetime.fromtimestamp(stage_cutoff, UTC),
-        )))
+        expired_stages = list(
+            db.scalars(
+                select(AdditionalFileStage).where(
+                    AdditionalFileStage.status.in_(["DRAFT", "READY"]),
+                    AdditionalFileStage.updated_at < datetime.fromtimestamp(stage_cutoff, UTC),
+                )
+            )
+        )
         for stage in expired_stages:
             stage.status = "CANCELLED"
             if delete:
@@ -71,10 +76,14 @@ def reconcile(*, delete: bool = False) -> ReconciliationResult:
         blobs = list(db.scalars(select(ContentBlob)))
         additional_file_stages = list(db.scalars(select(AdditionalFileStage)))
         staged_files = list(db.scalars(select(StagingFile)))
+        completed_staging_ids = set(
+            db.scalars(select(StagingSession.id).where(StagingSession.status == "COMPLETED"))
+        )
         referenced_blob_ids = {
             row.content_blob_id for row in artifacts if row.content_blob_id is not None
         } | {
-            row.content_blob_id for row in additional_file_stages
+            row.content_blob_id
+            for row in additional_file_stages
             if row.content_blob_id is not None and row.status != "CANCELLED"
         }
         unreferenced_blobs = [blob for blob in blobs if blob.id not in referenced_blob_ids]
@@ -84,12 +93,20 @@ def reconcile(*, delete: bool = False) -> ReconciliationResult:
                 db.delete(blob)
             blobs = [blob for blob in blobs if blob.id in referenced_blob_ids]
         db.commit()
+    blob_digests = {(blob.sha256, blob.byte_size) for blob in blobs if blob.state == "VERIFIED"}
     known = {
         row.storage_key
         for row in [
             *(artifact for artifact in artifacts if artifact.content_blob_id is None),
             *blobs,
-            *staged_files,
+            # A committed upload whose bytes already existed points at the shared blob,
+            # so its own staged copy is redundant and may be swept after the grace period.
+            *(
+                staged
+                for staged in staged_files
+                if staged.staging_id not in completed_staging_ids
+                or (staged.sha256, staged.byte_size) not in blob_digests
+            ),
         ]
     }
     missing = [

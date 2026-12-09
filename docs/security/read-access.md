@@ -27,7 +27,8 @@ The check-in page has a **Project** picker listing the projects you are a member
 "General (everyone can read)". New items in the upload are restricted to the chosen project.
 When you edit an assembly, new components default to the projects of the edited assembly.
 
-When an uploaded file matches an existing item (duplicate detection or reconciliation):
+When an uploaded file matches an existing item that the uploader **can read** (duplicate
+detection or reconciliation):
 
 1. If the existing item is General, or already shares a project with the upload, it is reused
    with no access change.
@@ -38,9 +39,29 @@ When an uploaded file matches an existing item (duplicate detection or reconcili
      creator, or a member of every project the item is restricted to.
 3. If the upload is General, the only choice is **Make General** (same permission as above).
 
-Exact file matches (same content hash) are shown even when the existing item is restricted to
-projects the uploader cannot read, with the restricting projects named, so the same file is not
-checked in twice. Other similarity matches leave out items the uploader cannot read.
+## Identical files the uploader cannot read
+
+Items the uploader cannot read are never offered as duplicates, not even exact file matches,
+and the API refuses to reuse them (`404`). The uploaded file becomes an **independent item**
+with its own number, owner, projects and revision lifecycle. Nothing about the restricted item
+is revealed to the uploader.
+
+Behind the scenes the two items share storage:
+
+- CAD source files are stored once per content (SHA-256 and size) as an immutable
+  `content_blobs` object. Every file record with those bytes points at the same object, in any
+  project. Migration `0005` makes `artifact_files.storage_key` non-unique for this.
+- Purging an item or revision never deletes a shared object. The reconciler
+  (`python -m modelryx.services.reconcile --delete`) deletes a blob only once no file
+  references it, and sweeps the redundant staged copy of an upload whose bytes were already
+  stored, after the orphan grace period.
+- Backups and the restore check already include `content_blobs`, on local disk and S3.
+- Only uploads committed after this change share storage. Existing files keep their own copies.
+
+The new item is linked to the item it duplicates in `item_duplicate_links`. Administrators see
+these pairs under **Admin → Projects → Same file in different projects**
+(`GET /api/v1/admin/duplicate-links`), can merge the items if they are the same part, and
+dismiss the entry (`DELETE /api/v1/admin/duplicate-links/{item_id}/{duplicate_of_item_id}`).
 
 ## Managing projects
 

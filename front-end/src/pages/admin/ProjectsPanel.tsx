@@ -19,6 +19,30 @@ type ProjectMember = {
   added_at: string;
 };
 
+type DuplicateLinkItem = {
+  id: string;
+  item_number: string;
+  name: string;
+  created_by_name: string | null;
+  projects: { id: string; key: string; name: string }[];
+};
+
+type DuplicateLink = {
+  item: DuplicateLinkItem;
+  duplicate_of: DuplicateLinkItem;
+  sha256: string;
+  created_at: string;
+};
+
+function describeItem(item: DuplicateLinkItem): string {
+  const projects = item.projects.length
+    ? item.projects.map((project) => project.key).join(', ')
+    : 'General';
+  return `${item.item_number} · ${item.name} (${projects}${
+    item.created_by_name ? `, by ${item.created_by_name}` : ''
+  })`;
+}
+
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -33,6 +57,7 @@ export function ProjectsPanel() {
   const [users, setUsers] = useState<User[]>([]);
   const [selected, setSelected] = useState<Project | null>(null);
   const [members, setMembers] = useState<ProjectMember[]>([]);
+  const [duplicateLinks, setDuplicateLinks] = useState<DuplicateLink[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -40,12 +65,14 @@ export function ProjectsPanel() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [projectRows, userRows] = await Promise.all([
+      const [projectRows, userRows, linkRows] = await Promise.all([
         api<Project[]>('/projects'),
         api<User[]>('/admin/users'),
+        api<DuplicateLink[]>('/admin/duplicate-links'),
       ]);
       setProjects(projectRows);
       setUsers(userRows);
+      setDuplicateLinks(linkRows);
       setSelected((current) =>
         current ? (projectRows.find((row) => row.id === current.id) ?? null) : null
       );
@@ -248,6 +275,38 @@ export function ProjectsPanel() {
           ))}
           <button disabled={busy}>Save item projects</button>
         </form>
+
+        <h2>Same file in different projects</h2>
+        <p className="muted">
+          These items were checked in from a file identical to an item their creator could not read,
+          so each became its own item. The file is stored once. Merge them if they are the same
+          part, then dismiss the entry. Only administrators see this list.
+        </p>
+        <div className="notification-list">
+          {duplicateLinks.length === 0 && <p className="muted">None found.</p>}
+          {duplicateLinks.map((link) => (
+            <div className="notification-card" key={`${link.item.id}-${link.duplicate_of.id}`}>
+              <strong>{describeItem(link.item)}</strong>
+              <span className="muted"> is identical to {describeItem(link.duplicate_of)}</span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  void run(
+                    () =>
+                      api(
+                        `/admin/duplicate-links/${link.item.id}/${link.duplicate_of.id}`,
+                        'DELETE'
+                      ),
+                    'Entry dismissed'
+                  )
+                }
+              >
+                Dismiss
+              </button>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );

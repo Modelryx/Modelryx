@@ -24,8 +24,10 @@ from modelryx.core.access import (
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.db import get_db
-from modelryx.models import ItemProject, Project, ProjectMember, User
+from modelryx.models import Item, ItemDuplicateLink, ItemProject, Project, ProjectMember, User
 from modelryx.models.schemas import (
+    DuplicateLinkItem,
+    DuplicateLinkResponse,
     ItemProjectsResponse,
     ItemProjectsUpdate,
     ProjectCreate,
@@ -349,3 +351,71 @@ def set_item_projects(
         )
         db.commit()
     return _item_projects_response(db, item.id)
+
+
+def _duplicate_link_item(db: Session, item: Item) -> DuplicateLinkItem:
+    creator = db.get(User, item.created_by) if item.created_by else None
+    return DuplicateLinkItem(
+        id=item.id,
+        item_number=item.part_number,
+        name=item.name,
+        created_by_name=creator.display_name if creator else None,
+        projects=[
+            ProjectSummary(id=p.id, key=p.key, name=p.name) for p in item_projects(db, item.id)
+        ],
+    )
+
+
+@router.get("/admin/duplicate-links", response_model=list[DuplicateLinkResponse])
+def list_duplicate_links(db: Db, principal: Actor) -> list[DuplicateLinkResponse]:
+    """Items checked in from a file identical to an item their creator could not read.
+
+    Administrators only: the link reveals that both items exist.
+    """
+    require_admin(principal)
+    rows = db.scalars(select(ItemDuplicateLink).order_by(ItemDuplicateLink.created_at.desc()))
+    responses = []
+    for link in rows:
+        item = db.get(Item, link.item_id)
+        original = db.get(Item, link.duplicate_of_item_id)
+        if item is None or original is None:
+            continue
+        responses.append(
+            DuplicateLinkResponse(
+                item=_duplicate_link_item(db, item),
+                duplicate_of=_duplicate_link_item(db, original),
+                sha256=link.sha256,
+                created_at=link.created_at,
+            )
+        )
+    return responses
+
+
+@router.delete(
+    "/admin/duplicate-links/{item_id}/{duplicate_of_item_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def dismiss_duplicate_link(
+    item_id: uuid.UUID,
+    duplicate_of_item_id: uuid.UUID,
+    request: Request,
+    db: Db,
+    principal: Actor,
+) -> Response:
+    """Dismiss a link once the items were merged or reviewed as intentionally separate."""
+    require_admin(principal)
+    link = db.get(ItemDuplicateLink, (item_id, duplicate_of_item_id))
+    if link is None:
+        raise HTTPException(status_code=404, detail="Duplicate link not found")
+    db.delete(link)
+    record_audit(
+        db,
+        actor_id=user_for_principal(db, principal).id,
+        action="item.duplicate_link_dismissed",
+        entity_type="item",
+        entity_id=item_id,
+        request_id=request.state.request_id,
+        details={"duplicate_of_item_id": str(duplicate_of_item_id)},
+    )
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

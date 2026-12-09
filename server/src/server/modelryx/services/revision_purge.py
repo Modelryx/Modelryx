@@ -9,6 +9,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from modelryx.models import EngineeringChangeRevision, Item, Revision
+from modelryx.services.content_blobs import without_shared_blob_keys
 
 IMMUTABLE_LIFECYCLE_STATES = {"RELEASED", "SUPERSEDED", "OBSOLETE"}
 
@@ -91,7 +92,7 @@ def revision_storage_keys(db: Session, revision_id: uuid.UUID) -> tuple[list[str
         text("SELECT workspace_key FROM cad_sessions WHERE revision_id = :revision_id"),
         parameters,
     ))
-    return artifact_keys, workspace_keys
+    return without_shared_blob_keys(db, artifact_keys), workspace_keys
 
 
 def purge_revision_records(db: Session, item: Item, revision: Revision) -> None:

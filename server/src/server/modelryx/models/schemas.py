@@ -762,6 +762,21 @@ class ItemProjectsUpdate(BaseModel):
     project_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
 
 
+class DuplicateLinkItem(BaseModel):
+    id: uuid.UUID
+    item_number: str
+    name: str
+    created_by_name: str | None = None
+    projects: list[ProjectSummary]
+
+
+class DuplicateLinkResponse(BaseModel):
+    item: DuplicateLinkItem
+    duplicate_of: DuplicateLinkItem
+    sha256: str
+    created_at: datetime
+
+
 class ItemProjectsResponse(BaseModel):
     item_id: uuid.UUID
     is_general: bool

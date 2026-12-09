@@ -264,6 +264,10 @@ def apply_reuse_access(
     ``None`` when nothing changes. Raises 409 when a choice is needed but missing
     or not allowed. With ``dry_run`` it only validates.
     """
+    if not can_access_item(db, item, principal):
+        # Only readable items are offered for reuse; an identical file from a project
+        # the uploader cannot read must be checked in as a new, independent item.
+        raise HTTPException(status_code=404, detail="A selected duplicate is not available")
     if not reuse_needs_choice(db, item, upload_projects):
         return None
     upload_ids = _as_project_ids(upload_projects)

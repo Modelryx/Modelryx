@@ -51,6 +51,7 @@ EXPECTED_TABLES = {
     "projects",
     "project_members",
     "item_projects",
+    "item_duplicate_links",
     "processing_jobs",
     "recently_viewed_items",
     "revision_approval_decisions",

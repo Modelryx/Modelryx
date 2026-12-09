@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from modelryx.core.config import Settings
 from modelryx.models import EngineeringChangeRevision, Item
+from modelryx.services.content_blobs import without_shared_blob_keys
 
 
 @dataclass(frozen=True)
@@ -251,7 +252,7 @@ def item_storage_keys(db: Session, item_id: uuid.UUID) -> tuple[list[str], list[
             {"item_id": item_id},
         )
     )
-    return artifact_keys, workspace_keys
+    return without_shared_blob_keys(db, artifact_keys), workspace_keys
 
 
 def purge_item_records(db: Session, item: Item) -> None:
