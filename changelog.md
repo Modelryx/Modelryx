@@ -19,6 +19,14 @@ summaries, not evidence of a shipped 1.0.0 release.
 - Security headers: the API sends `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, a
   deny-all CSP on JSON and `no-store` on auth responses; the built web app carries a Content
   Security Policy, and `front-end/deploy/` has nginx and IIS header examples.
+- Database connection pools are sized to the deployment instead of 20 + 40 per process. Set a
+  connection budget (`MODELRYX_DATABASE_MAX_CONNECTIONS`, default 80) and how many API processes
+  and general worker replicas share it (`MODELRYX_API_PROCESSES`, defaulting to
+  `WEB_CONCURRENCY`, and `MODELRYX_GENERAL_WORKER_REPLICAS`); workers size their pool to their
+  slots and API processes split the rest. AI admission connections count toward the budget.
+  Processes log their pool at startup and warn when the plan exceeds the budget or PostgreSQL's
+  limit; `python -m modelryx.core.db_pool` prints the plan. Explicit
+  `MODELRYX_DATABASE_POOL_SIZE`/`MAX_OVERFLOW` still apply.
 - Sign-in throttling. Failed sign-ins are counted per client address and per account and address
   (HTTP 429 with `Retry-After` past the limit), and an account lock no longer blocks addresses
   that signed in to that account in the last 30 days, so failed guesses cannot lock the owner or

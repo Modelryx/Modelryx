@@ -105,8 +105,19 @@ class Settings(BaseSettings):
     app_name: str = "Modelryx API"
     environment: Literal["development", "test", "production"] = "development"
     database_url: str = "postgresql://modelryx:modelryx@localhost:5432/modelryx"
-    database_pool_size: int = 20
-    database_max_overflow: int = 40
+    # Connection pool sizing; see docs/operations/database.md#connection-pools. Pool size and
+    # overflow are derived per process from the budget below unless set explicitly.
+    database_pool_size: int | None = Field(default=None, ge=1, le=500)
+    database_max_overflow: int | None = Field(default=None, ge=0, le=500)
+    # Connections all Modelryx processes together may open. The PostgreSQL default is 100;
+    # the rest is left for migrations, backups, reconcile runs and admin sessions.
+    database_max_connections: int = Field(default=80, ge=10, le=10_000)
+    # How many API processes (uvicorn workers across all API replicas) and general worker
+    # replicas share the budget. API processes default to WEB_CONCURRENCY when it is set.
+    api_processes: int | None = Field(default=None, ge=1, le=256)
+    general_worker_replicas: int = Field(default=1, ge=0, le=256)
+    # Which pool plan this process uses. Entry points set it; the API is the default.
+    process_role: Literal["api", "general-worker", "tool"] = "api"
     database_pool_timeout: int = 30
     database_pool_recycle: int = 3600
     # "local" keeps objects under storage_root; "s3" uses an existing private bucket
@@ -244,6 +255,14 @@ class Settings(BaseSettings):
     duplicate_ai_review_min: float = 0.88
     duplicate_ai_review_max: float = 0.985
     duplicate_max_ai_candidates: int = 5
+
+    @field_validator("database_pool_size", "database_max_overflow", "api_processes", mode="before")
+    @classmethod
+    def blank_pool_setting_is_derived(cls, value):
+        # Compose passes unset variables as empty strings; empty means "derive it".
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @field_validator("s3_endpoint_url", "s3_region", "work_root", mode="before")
     @classmethod
