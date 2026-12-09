@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from modelryx.api.parts import require_engineer
 from modelryx.api.staging import StagingProposalUpdate
-from modelryx.core.access import can_read_revision
+from modelryx.core.access import apply_reuse_access, item_project_ids, require_member_project
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
@@ -27,6 +27,7 @@ from modelryx.models import (
     Checkout,
     ContentBlob,
     Item,
+    ItemProject,
     ProcessingJob,
     Revision,
     RevisionArtifactRelation,
@@ -320,6 +321,11 @@ def _commit_edit(
     created_items: list[Item] = []
     created_revisions: list[Revision] = []
     reused_revision_ids: set[uuid.UUID] = set()
+    new_component_projects = (
+        [require_member_project(db, proposal.project_id, principal).id]
+        if proposal.project_id is not None
+        else item_project_ids(db, item.id)
+    )
     for decision in proposal.identity_decisions:
         source = staged_files.get(decision.staged_file_id)
         if source is None:
@@ -337,9 +343,18 @@ def _commit_edit(
                 existing is None
                 or existing.state not in {"READY", "READY_WITH_WARNINGS"}
                 or matching is None
-                or not can_read_revision(db, existing, principal)
             ):
                 raise HTTPException(status_code=409, detail="A selected duplicate changed")
+            # Reuse is only offered for identical content (matching hash above), so the
+            # uploader may reuse a restricted item; its project list follows their choice.
+            apply_reuse_access(
+                db,
+                db.get(Item, existing.part_id),
+                new_component_projects,
+                decision.access_change,
+                principal,
+                actor_id,
+            )
             revision_by_file[source.id] = existing
             reused_revision_ids.add(existing.id)
             continue
@@ -365,6 +380,10 @@ def _commit_edit(
             created_by=actor_id,
         )
         db.add(new_item)
+        db.flush()
+        # New components follow the upload's project, or else the edited assembly's.
+        for project_id in new_component_projects:
+            db.add(ItemProject(item_id=new_item.id, project_id=project_id, added_by=actor_id))
         db.flush()
         new_revision = Revision(
             part_id=new_item.id,
@@ -1005,12 +1024,19 @@ def commit_staging_upload(
             existing is None
             or existing.state not in {"READY", "READY_WITH_WARNINGS"}
             or matching_file is None
-            or not can_read_revision(db, existing, principal)
         ):
             raise HTTPException(
                 status_code=409,
                 detail="A selected duplicate changed; return to staging and choose it again",
             )
+        apply_reuse_access(
+            db,
+            db.get(Item, existing.part_id),
+            proposal.project_id,
+            decision.access_change,
+            principal,
+            actor.id,
+        )
         reused_revisions[staged_file_id] = existing
         reused_artifact_files[staged_file_id] = matching_file
 
@@ -1019,6 +1045,13 @@ def commit_staging_upload(
     created_revisions: list[Revision] = []
     revision_by_file: dict[uuid.UUID, Revision] = dict(reused_revisions)
     metadata_by_revision: dict[uuid.UUID, dict] = {}
+
+    upload_project = require_member_project(db, proposal.project_id, principal)
+
+    def restrict_new_item(item_id: uuid.UUID, actor_id: uuid.UUID) -> None:
+        if upload_project is not None:
+            db.add(ItemProject(item_id=item_id, project_id=upload_project.id, added_by=actor_id))
+            db.flush()
 
     def create_identity(item_proposal, revision_proposal, source_sha256: str, metadata: dict):
         new_item = Item(
@@ -1031,6 +1064,7 @@ def commit_staging_upload(
         )
         db.add(new_item)
         db.flush()
+        restrict_new_item(new_item.id, actor.id)
         new_revision = Revision(
             part_id=new_item.id,
             revision_code=revision_proposal.revision_code,

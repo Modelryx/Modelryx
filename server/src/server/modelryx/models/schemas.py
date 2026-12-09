@@ -54,7 +54,6 @@ class PartResponse(BaseModel):
     status: str
     part_type: str
     current_revision_id: uuid.UUID | None
-    project_id: uuid.UUID | None = None
     created_by: uuid.UUID
     created_at: datetime
     updated_at: datetime
@@ -114,7 +113,7 @@ class ItemResponse(BaseModel):
     current_revision_id: uuid.UUID | None
     current_revision_code: str | None = None
     cad_system: str | None = None
-    project_id: uuid.UUID | None = None
+    project_ids: list[uuid.UUID] | None = None
     created_by: uuid.UUID
     created_at: datetime
     updated_at: datetime
@@ -714,7 +713,6 @@ class ProjectCreate(BaseModel):
     key: str = Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
     name: str = Field(min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=10_000)
-    is_open: bool = False
 
     @field_validator("key", "name")
     @classmethod
@@ -727,7 +725,12 @@ class ProjectCreate(BaseModel):
 class ProjectUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=10_000)
-    is_open: bool | None = None
+
+
+class ProjectSummary(BaseModel):
+    id: uuid.UUID
+    key: str
+    name: str
 
 
 class ProjectResponse(BaseModel):
@@ -735,8 +738,6 @@ class ProjectResponse(BaseModel):
     key: str
     name: str
     description: str | None
-    is_open: bool
-    is_default: bool
     member_count: int
     item_count: int | None = None
     is_member: bool
@@ -755,5 +756,13 @@ class ProjectMemberResponse(BaseModel):
     added_at: datetime
 
 
-class ItemProjectChange(BaseModel):
-    project_id: uuid.UUID
+class ItemProjectsUpdate(BaseModel):
+    """The complete list of projects an item is restricted to; empty makes it General."""
+
+    project_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
+
+
+class ItemProjectsResponse(BaseModel):
+    item_id: uuid.UUID
+    is_general: bool
+    projects: list[ProjectSummary]

@@ -19,7 +19,7 @@ For deployment configuration, use the [deployment guide](../operations/deploymen
   - Security best practices
 
 - **[read-access.md](read-access.md)** - Who can read which items
-  - Projects, membership and the open General project
+  - Projects, membership, General items and reuse across projects
   - Draft visibility
   - Where the rule is enforced
 

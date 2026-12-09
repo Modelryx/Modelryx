@@ -7,8 +7,6 @@ export type Project = {
   key: string;
   name: string;
   description: string | null;
-  is_open: boolean;
-  is_default: boolean;
   member_count: number;
   item_count: number | null;
   is_member: boolean;
@@ -26,9 +24,9 @@ function errorText(error: unknown): string {
 }
 
 /**
- * Projects decide who can read an item. Open projects (like the built-in General
- * project) are readable by everyone; closed projects only by their members and
- * administrators.
+ * Projects restrict who can read an item. An item with no projects is General and
+ * readable by everyone; an item restricted to projects is readable by members of any
+ * of them and by administrators.
  */
 export function ProjectsPanel() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -101,7 +99,6 @@ export function ProjectsPanel() {
         key: String(data.get('key') ?? ''),
         name: String(data.get('name') ?? ''),
         description: String(data.get('description') ?? '') || null,
-        is_open: data.get('isOpen') === 'on',
       });
       form.reset();
     }, 'Project created');
@@ -120,25 +117,28 @@ export function ProjectsPanel() {
     }, 'Member added');
   };
 
-  const moveItem = (event: FormEvent<HTMLFormElement>) => {
+  const setItemProjects = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
     const itemNumber = String(data.get('itemNumber') ?? '').trim();
-    const projectId = String(data.get('projectId') ?? '');
-    if (!itemNumber || !projectId) return;
-    void run(async () => {
-      const escaped = itemNumber.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const found = await api<{ items: Item[] }>(
-        `/items?include_incomplete=true&limit=1&item_number_regex=${encodeURIComponent(
-          `^${escaped}$`
-        )}`
-      );
-      const item = found.items[0];
-      if (!item) throw new Error(`Item ${itemNumber} not found`);
-      await api(`/items/${item.id}/project`, 'PUT', { project_id: projectId });
-      form.reset();
-    }, `Moved ${itemNumber}`);
+    const projectIds = data.getAll('projectIds').map(String).filter(Boolean);
+    if (!itemNumber) return;
+    void run(
+      async () => {
+        const escaped = itemNumber.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const found = await api<{ items: Item[] }>(
+          `/items?include_incomplete=true&limit=1&item_number_regex=${encodeURIComponent(
+            `^${escaped}$`
+          )}`
+        );
+        const item = found.items[0];
+        if (!item) throw new Error(`Item ${itemNumber} not found`);
+        await api(`/items/${item.id}/projects`, 'PUT', { project_ids: projectIds });
+        form.reset();
+      },
+      projectIds.length ? `Restricted ${itemNumber}` : `${itemNumber} is now General`
+    );
   };
 
   const memberIds = new Set(members.map((member) => member.user_id));
@@ -148,18 +148,15 @@ export function ProjectsPanel() {
       <div className="admin-section" style={{ padding: '0 1.25rem 1.25rem' }}>
         <h2>Projects</h2>
         <p className="muted">
-          Every item belongs to one project. Open projects are readable by every signed-in user.
-          Closed projects are readable only by their members and administrators. Drafts stay visible
-          only to their creator and administrators in every project.
+          Items with no project are General and readable by every signed-in user. An item restricted
+          to one or more projects is readable only by members of those projects and administrators.
+          Drafts stay visible only to their creator and administrators.
         </p>
         {message && <p role="status">{message}</p>}
         <form className="admin-create-user" onSubmit={createProject}>
           <input name="key" placeholder="Key (e.g. PRJ-100)" required maxLength={32} />
           <input name="name" placeholder="Project name" required maxLength={255} />
           <input name="description" placeholder="Description (optional)" />
-          <label>
-            <input name="isOpen" type="checkbox" /> Open to everyone
-          </label>
           <button disabled={busy}>Add project</button>
         </form>
         <div className="notification-list">
@@ -175,39 +172,25 @@ export function ProjectsPanel() {
               </strong>
               <span className="muted">
                 {' '}
-                {project.is_open ? 'Open to everyone' : 'Members only'} · {project.member_count}{' '}
-                member(s) · {project.item_count ?? 0} item(s)
-                {project.is_default ? ' · Default' : ''}
+                {project.member_count} member(s) · {project.item_count ?? 0} restricted item(s)
               </span>
               <button type="button" onClick={() => setSelected(project)}>
                 Members
               </button>
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || (project.item_count ?? 0) > 0}
+                title={
+                  (project.item_count ?? 0) > 0
+                    ? 'Remove this project from its items first'
+                    : 'Delete project'
+                }
                 onClick={() =>
-                  void run(
-                    () => api(`/projects/${project.id}`, 'PATCH', { is_open: !project.is_open }),
-                    project.is_open ? 'Project closed to members only' : 'Project opened'
-                  )
+                  void run(() => api(`/projects/${project.id}`, 'DELETE'), 'Project deleted')
                 }
               >
-                {project.is_open ? 'Make members only' : 'Open to everyone'}
+                Delete
               </button>
-              {!project.is_default && (
-                <button
-                  type="button"
-                  disabled={busy || (project.item_count ?? 0) > 0}
-                  title={
-                    (project.item_count ?? 0) > 0 ? 'Move its items out first' : 'Delete project'
-                  }
-                  onClick={() =>
-                    void run(() => api(`/projects/${project.id}`, 'DELETE'), 'Project deleted')
-                  }
-                >
-                  Delete
-                </button>
-              )}
             </div>
           ))}
         </div>
@@ -215,11 +198,6 @@ export function ProjectsPanel() {
         {selected && (
           <>
             <h2>Members of {selected.key}</h2>
-            {selected.is_open && (
-              <p className="muted">
-                This project is open, so everyone can read it. Members matter once it is closed.
-              </p>
-            )}
             <form className="admin-create-user" onSubmit={addMember}>
               <select name="userId" required aria-label="User to add">
                 <option value="">Choose a user</option>
@@ -257,18 +235,18 @@ export function ProjectsPanel() {
           </>
         )}
 
-        <h2>Move an item to a project</h2>
-        <form className="admin-create-user" onSubmit={moveItem}>
+        <h2>Set the projects of an item</h2>
+        <p className="muted">
+          Tick the projects that may read the item. Leave all unticked to make it General.
+        </p>
+        <form className="admin-create-user" onSubmit={setItemProjects}>
           <input name="itemNumber" placeholder="Item number" required />
-          <select name="projectId" required aria-label="Target project">
-            <option value="">Choose a project</option>
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.key} · {project.name}
-              </option>
-            ))}
-          </select>
-          <button disabled={busy}>Move item</button>
+          {projects.map((project) => (
+            <label key={project.id}>
+              <input name="projectIds" type="checkbox" value={project.id} /> {project.key}
+            </label>
+          ))}
+          <button disabled={busy}>Save item projects</button>
         </form>
       </div>
     </div>

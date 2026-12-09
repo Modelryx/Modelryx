@@ -13,6 +13,9 @@ export function UploadWorkflowView({ controller }: { controller: CheckinControll
     files,
     setFiles,
     numberTemplates,
+    uploadProjects,
+    uploadProjectId,
+    setUploadProjectId,
     selectedNumberTemplateId,
     setSelectedNumberTemplateId,
     identityBusy,
@@ -146,6 +149,31 @@ export function UploadWorkflowView({ controller }: { controller: CheckinControll
             )
           )}
         </p>
+      )}
+
+      {!targetItemId && (
+        <label className="checkin-number-template">
+          Project
+          <select
+            value={uploadProjectId}
+            onChange={(event) => setUploadProjectId(event.target.value)}
+            disabled={files.some(
+              (entry) => entry.status === 'uploading' || entry.status === 'complete'
+            )}
+            aria-describedby="checkin-project-help"
+          >
+            <option value="">General (everyone can read)</option>
+            {uploadProjects.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.key} · {project.name} (members only)
+              </option>
+            ))}
+          </select>
+          <span id="checkin-project-help" className="muted">
+            New Items are restricted to this project. Reused Items keep their access unless you
+            choose otherwise.
+          </span>
+        </label>
       )}
 
       {!targetItemId && numberTemplates.length > 0 && (

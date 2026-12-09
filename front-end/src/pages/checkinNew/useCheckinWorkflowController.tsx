@@ -25,6 +25,7 @@ import {
   type FileEntry,
   type GeneratedItemNumber,
   type ItemNumberTemplateOption,
+  type ProjectOption,
   type StagingCommitResult,
   type StagingResult,
   type StagingArtifact,
@@ -37,6 +38,7 @@ import {
   isDrawing,
   isProcessingSupport,
   logicalPathDepth,
+  reuseNeedsAccessChoice,
   setOccurrenceCheckoutStatus,
   withoutProcessingSupport,
 } from './model';
@@ -69,6 +71,9 @@ export function useCheckinWorkflowController({
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [numberTemplates, setNumberTemplates] = useState<ItemNumberTemplateOption[]>([]);
   const [selectedNumberTemplateId, setSelectedNumberTemplateId] = useState('');
+  // The project this upload belongs to: new Items are restricted to it; '' means General.
+  const [uploadProjects, setUploadProjects] = useState<ProjectOption[]>([]);
+  const [uploadProjectId, setUploadProjectId] = useState('');
   const [identityBusy, setIdentityBusy] = useState(false);
   const [uploadMode, setUploadMode] = useState<'single' | 'folder'>(
     targetItemType === 'ASSEMBLY' ? 'folder' : 'single'
@@ -263,6 +268,12 @@ export function useCheckinWorkflowController({
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [committedRevisionId, commitProcessingRefresh]);
+
+  useEffect(() => {
+    api<ProjectOption[]>('/projects')
+      .then((rows) => setUploadProjects(rows))
+      .catch(() => setUploadProjects([]));
+  }, []);
 
   useEffect(() => {
     if (targetItemId) return;
@@ -1882,6 +1893,7 @@ export function useCheckinWorkflowController({
       staging = await api<StagingResult>(`/staging/${stagingId}/proposal`, 'PUT', {
         expected_snapshot_version: staging.snapshot_version,
         operation: targetItemId ? 'CREATE_REVISION' : 'CREATE_ITEM',
+        project_id: uploadProjectId || null,
         ...(targetItemId && targetRevisionId
           ? { destination: { item_id: targetItemId, revision_id: targetRevisionId } }
           : {}),
@@ -1992,7 +2004,18 @@ export function useCheckinWorkflowController({
         });
         return;
       }
-      if (selected.duplicate_check_id) await api(`/staging/${stagingId}/reuse`, 'POST');
+      if (reuseNeedsAccessChoice(selected, uploadProjectId) && !entry.accessChange) {
+        updateEntry(index, {
+          status: 'ready',
+          formError: `${selected.item_number} is restricted to other projects. Choose how its access changes.`,
+        });
+        return;
+      }
+      if (selected.duplicate_check_id)
+        await api(`/staging/${stagingId}/reuse`, 'POST', {
+          project_id: uploadProjectId || null,
+          access_change: entry.accessChange ?? 'NONE',
+        });
       updateEntry(index, {
         status: 'complete',
         uploadProgress: 100,
@@ -2026,6 +2049,7 @@ export function useCheckinWorkflowController({
       staging = await api<StagingResult>(`/staging/${stagingId}/proposal`, 'PUT', {
         expected_snapshot_version: staging.snapshot_version,
         operation: targetItemId ? 'CREATE_REVISION' : 'CREATE_ITEM',
+        project_id: uploadProjectId || null,
         ...(targetItemId && targetRevisionId
           ? {
               destination: {
@@ -2130,6 +2154,7 @@ export function useCheckinWorkflowController({
     setStagingSnapshotVersion,
     targetItemId,
     targetRevisionId,
+    uploadProjectId,
   });
 
   const readyCount = files.filter((f) => f.status === 'ready').length;
@@ -2175,6 +2200,45 @@ export function useCheckinWorkflowController({
     </div>
   );
 
+  const renderReuseAccessChoice = (entry: FileEntry, index: number) => {
+    if (entry.duplicateChoice !== 'USE_EXISTING') return null;
+    const match = entry.duplicates?.find((row) => row.revision_id === entry.selectedRevisionId);
+    if (!match || !reuseNeedsAccessChoice(match, uploadProjectId)) return null;
+    const keys = (match.restricted_projects ?? []).map((project) => project.key).join(', ');
+    const uploadProject = uploadProjects.find((project) => project.id === uploadProjectId);
+    return (
+      <fieldset className="reuse-access-choice">
+        <legend>
+          {match.item_number} is restricted to {keys}. How should its access change?
+        </legend>
+        <label>
+          <input
+            type="radio"
+            name={`reuse-access-${index}`}
+            disabled={entry.status !== 'ready' || !uploadProject}
+            checked={entry.accessChange === 'ADD_PROJECT'}
+            onChange={() => updateEntry(index, { accessChange: 'ADD_PROJECT', formError: '' })}
+          />{' '}
+          {uploadProject
+            ? `Make it restricted: add ${uploadProject.key} to its projects`
+            : 'Make it restricted: choose a project for this upload first'}
+        </label>
+        <label>
+          <input
+            type="radio"
+            name={`reuse-access-${index}`}
+            disabled={entry.status !== 'ready' || !match.can_make_general}
+            checked={entry.accessChange === 'MAKE_GENERAL'}
+            onChange={() => updateEntry(index, { accessChange: 'MAKE_GENERAL', formError: '' })}
+          />{' '}
+          Make it General: clear all its projects so everyone can read it
+          {!match.can_make_general &&
+            ' (only an administrator, its creator or a member of all its projects can)'}
+        </label>
+      </fieldset>
+    );
+  };
+
   const renderDuplicateChoice = (entry: FileEntry, index: number) =>
     Boolean(entry.duplicates?.length) &&
     !(targetItemId && (uploadMode === 'single' || entry.logicalPath === mainFileName)) && (
@@ -2206,6 +2270,7 @@ export function useCheckinWorkflowController({
           ))}
           <option value="CREATE_NEW">Create new Item</option>
         </select>
+        {renderReuseAccessChoice(entry, index)}
         {entry.isDuplicate &&
           entry.duplicates?.find((match) => match.revision_id === entry.selectedRevisionId) && (
             <Link
@@ -2420,6 +2485,9 @@ export function useCheckinWorkflowController({
     resumeStageId,
     setFiles,
     numberTemplates,
+    uploadProjects,
+    uploadProjectId,
+    setUploadProjectId,
     selectedNumberTemplateId,
     setSelectedNumberTemplateId,
     identityBusy,

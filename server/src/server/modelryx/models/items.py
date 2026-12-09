@@ -19,7 +19,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from modelryx.core.db import Base
 from modelryx.models.common import utcnow
-from modelryx.models.projects import GENERAL_PROJECT_ID
 
 
 class Item(Base):
@@ -38,13 +37,6 @@ class Item(Base):
         UUID(as_uuid=True),
         ForeignKey("revisions.id", name="fk_parts_current_revision", use_alter=True),
         nullable=True,
-    )
-    project_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("projects.id", name="fk_parts_project"),
-        index=True,
-        default=GENERAL_PROJECT_ID,
-        server_default=text(f"'{GENERAL_PROJECT_ID}'::uuid"),
     )
     created_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

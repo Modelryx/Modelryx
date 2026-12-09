@@ -15,9 +15,10 @@ from modelryx.core.access import (
     can_access_item,
     can_read_revision,
     can_see_unreleased,
+    item_project_ids,
     item_scope_condition,
     readable_state_condition,
-    require_project_access,
+    require_member_project,
 )
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
@@ -32,6 +33,7 @@ from modelryx.models import (
     Checkout,
     Favorite,
     Item,
+    ItemProject,
     ProcessingJob,
     RecentlyViewedItem,
     Revision,
@@ -91,7 +93,6 @@ def item_response(
         current_revision_id=item.current_revision_id,
         current_revision_code=current_revision.revision_code if current_revision else None,
         cad_system=current_revision.cad_system if current_revision else None,
-        project_id=item.project_id,
         created_by=item.created_by,
         created_at=item.created_at,
         updated_at=item.updated_at,
@@ -177,19 +178,21 @@ def create_item(payload: ItemCreate, request: Request, db: Db, principal: Actor)
             status_code=409, detail="Item number already exists. Enter a different number."
         )
     user = user_for_principal(db, principal)
-    project = require_project_access(db, payload.project_id, principal)
+    project = require_member_project(db, payload.project_id, principal)
     item = Item(
         part_number=payload.item_number.strip(),
         name=payload.name.strip(),
         description=payload.description,
         category=payload.category,
         part_type=payload.item_type,
-        project_id=project.id,
         created_by=user.id,
     )
     db.add(item)
     try:
         db.flush()
+        if project is not None:
+            db.add(ItemProject(item_id=item.id, project_id=project.id, added_by=user.id))
+            db.flush()
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Item number already exists") from exc
@@ -203,12 +206,14 @@ def create_item(payload: ItemCreate, request: Request, db: Db, principal: Actor)
         details={
             "item_number": item.part_number,
             "item_type": item.part_type,
-            "project": project.key,
+            "project": project.key if project else None,
         },
     )
     db.commit()
     db.refresh(item)
-    return item_response(item)
+    response = item_response(item)
+    response.project_ids = [project.id] if project else []
+    return response
 
 
 @router.get("/items", response_model=ItemListResponse)
@@ -399,7 +404,9 @@ def read_item(item_id: uuid.UUID, db: Db, principal: Actor) -> ItemResponse:
     else:
         recent.viewed_at = func.now()
     db.commit()
-    return item_response(item, checkout_status, revision)
+    response = item_response(item, checkout_status, revision)
+    response.project_ids = item_project_ids(db, item.id)
+    return response
 
 
 @router.patch("/items/{item_id}", response_model=ItemResponse)

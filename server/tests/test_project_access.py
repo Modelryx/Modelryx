@@ -1,27 +1,30 @@
-"""Project-scoped read access (architecture review M1).
+"""Project-restricted read access (architecture review M1).
 
-Items in an open project (the default General project) are readable by everyone, exactly as
-before projects existed. Items in a closed project are readable only by its members and by
-administrators, on every read path: item and part reads, lists, search, AI search, BOMs,
-history and downloads.
+Items with no restricting projects are General and readable by everyone, exactly as before
+projects existed. Items restricted to projects are readable only by members of one of them and
+by administrators, on every read path: item and part reads, lists, search, AI search, BOMs,
+history and downloads. Reusing a restricted item from another project needs a choice.
 """
 
 import uuid
 
 import pytest
 from auth_helpers import AUTH  # noqa: F401 -- provisions the integration-test identity
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from modelryx.api.main import app
 from modelryx.core.access import (
+    apply_reuse_access,
     can_access_item,
     can_read_revision,
+    item_project_ids,
     item_scope_condition,
     readable_revision_condition,
 )
 from modelryx.core.db import SessionLocal
 from modelryx.models import (
-    GENERAL_PROJECT_ID,
     Item,
+    ItemProject,
     Project,
     ProjectMember,
     Revision,
@@ -38,11 +41,13 @@ def _item(db, owner_id, project_id, *, state="READY", part_type="PART"):
         part_number=f"ACL-{token}",
         name=f"Scoped bracket {token}",
         part_type=part_type,
-        project_id=project_id,
         created_by=owner_id,
     )
     db.add(item)
     db.flush()
+    if project_id is not None:
+        db.add(ItemProject(item_id=item.id, project_id=project_id))
+        db.flush()
     revision = Revision(
         part_id=item.id,
         revision_code="A",
@@ -70,7 +75,6 @@ def scoped():
         project = Project(
             key=f"SECRET-{uuid.uuid4().hex[:8]}".upper(),
             name="Secret program",
-            is_open=False,
             created_by=admin_id,
         )
         db.add(project)
@@ -81,7 +85,7 @@ def scoped():
                 ProjectMember(project_id=project.id, user_id=member_id),
             ]
         )
-        open_item, open_revision = _item(db, owner_id, GENERAL_PROJECT_ID)
+        open_item, open_revision = _item(db, owner_id, None)
         secret_item, secret_revision = _item(db, owner_id, project.id)
         draft_item, draft_revision = _item(db, owner_id, project.id, state="DRAFT")
         db.commit()
@@ -106,8 +110,11 @@ def scoped():
     yield type("Scoped", (), {**values, "who": principals})
     # Archive rather than delete: reads record recently-viewed rows that reference the items.
     with SessionLocal() as db:
-        for item in db.scalars(select(Item).where(Item.project_id == values["project_id"])):
-            item.project_id = GENERAL_PROJECT_ID
+        for row in db.scalars(
+            select(ItemProject).where(ItemProject.project_id == values["project_id"])
+        ):
+            db.get(Item, row.item_id).status = "ARCHIVED"
+            db.delete(row)
         for item_id in (open_item.id, secret_item.id, draft_item.id):
             db.get(Item, item_id).status = "ARCHIVED"
         db.flush()
@@ -245,23 +252,88 @@ def test_membership_changes_take_effect_immediately(scoped) -> None:
     assert client.get(path, headers=outsider).status_code == 404
 
 
-def test_opening_a_project_makes_it_readable_to_everyone(scoped) -> None:
+def test_making_an_item_general_needs_owner_rights(scoped) -> None:
     outsider = _headers(scoped, "outsider")
     path = f"/api/v1/items/{scoped.secret_item}"
-    opened = client.patch(
-        f"/api/v1/projects/{scoped.project_id}",
-        headers=_headers(scoped, "admin"),
-        json={"is_open": True},
+    projects_path = f"{path}/projects"
+    # A member who did not create the item and is in all its projects may; here the
+    # member is in the only project, so they may. The outsider cannot even see it.
+    assert client.put(projects_path, headers=outsider, json={"project_ids": []}).status_code == 404
+    current = client.get(projects_path, headers=_headers(scoped, "member"))
+    assert current.status_code == 200
+    assert current.json()["is_general"] is False
+    assert [row["key"] for row in current.json()["projects"]] == [scoped.project_key]
+
+    made_general = client.put(
+        projects_path, headers=_headers(scoped, "owner"), json={"project_ids": []}
     )
-    assert opened.status_code == 200, opened.text
+    assert made_general.status_code == 200, made_general.text
+    assert made_general.json()["is_general"] is True
     assert client.get(path, headers=outsider).status_code == 200
+
+    # Restricting a General item is for its creator or an administrator.
+    refused = client.put(
+        projects_path,
+        headers=_headers(scoped, "member"),
+        json={"project_ids": [str(scoped.project_id)]},
+    )
+    assert refused.status_code == 403
+    restricted = client.put(
+        projects_path,
+        headers=_headers(scoped, "owner"),
+        json={"project_ids": [str(scoped.project_id)]},
+    )
+    assert restricted.status_code == 200, restricted.text
+    assert client.get(path, headers=outsider).status_code == 404
+
+
+def test_reusing_a_restricted_item_follows_the_uploaders_choice(scoped) -> None:
+    outsider_id, outsider, _ = identity("engineer")
+    with SessionLocal() as db:
+        other = Project(key=f"OTHER-{uuid.uuid4().hex[:8]}".upper(), name="Other program")
+        db.add(other)
+        db.flush()
+        db.add(ProjectMember(project_id=other.id, user_id=outsider_id))
+        db.flush()
+        secret = db.get(Item, scoped.secret_item)
+        general = db.get(Item, scoped.open_item)
+
+        # General stays General, and the same project needs no change.
+        assert apply_reuse_access(db, general, other.id, "NONE", outsider, outsider_id) is None
+        assert (
+            apply_reuse_access(db, secret, scoped.project_id, "NONE", outsider, outsider_id) is None
+        )
+        # Different projects need a choice.
+        with pytest.raises(HTTPException) as missing:
+            apply_reuse_access(db, secret, other.id, "NONE", outsider, outsider_id)
+        assert missing.value.status_code == 409
+        # Someone outside the item's projects cannot make it General.
+        with pytest.raises(HTTPException) as refused:
+            apply_reuse_access(db, secret, other.id, "MAKE_GENERAL", outsider, outsider_id)
+        assert refused.value.status_code == 409
+        # A General upload cannot add a project.
+        with pytest.raises(HTTPException):
+            apply_reuse_access(db, secret, None, "ADD_PROJECT", outsider, outsider_id)
+        # Adding the upload's project gives the uploader's team access.
+        assert (
+            apply_reuse_access(db, secret, other.id, "ADD_PROJECT", outsider, outsider_id)
+            == "ADD_PROJECT"
+        )
+        assert set(item_project_ids(db, secret.id)) == {scoped.project_id, other.id}
+        assert can_access_item(db, secret, outsider)
+        # The item's creator can make it General.
+        owner_id, owner, _ = scoped.who["owner"]
+        assert (
+            apply_reuse_access(db, secret, None, "MAKE_GENERAL", owner, owner_id) == "MAKE_GENERAL"
+        )
+        assert item_project_ids(db, secret.id) == []
+        db.rollback()
 
 
 def test_project_listing_and_admin_only_management(scoped) -> None:
     outsider = _headers(scoped, "outsider")
     member = _headers(scoped, "member")
     outsider_keys = {row["key"] for row in client.get("/api/v1/projects", headers=outsider).json()}
-    assert "GENERAL" in outsider_keys
     assert scoped.project_key not in outsider_keys
     member_rows = client.get("/api/v1/projects", headers=member).json()
     assert scoped.project_key in {row["key"] for row in member_rows}
@@ -282,8 +354,7 @@ def test_project_listing_and_admin_only_management(scoped) -> None:
         == 403
     )
     admin = _headers(scoped, "admin")
-    assert client.delete(f"/api/v1/projects/{GENERAL_PROJECT_ID}", headers=admin).status_code == 409
-    # A project that still holds items cannot be deleted.
+    # A project that still restricts items cannot be deleted.
     assert client.delete(f"/api/v1/projects/{scoped.project_id}", headers=admin).status_code == 409
 
 
@@ -307,7 +378,7 @@ def test_create_and_move_items_between_projects(scoped) -> None:
     )
     assert created.status_code == 201, created.text
     new_id = created.json()["id"]
-    assert created.json()["project_id"] == str(scoped.project_id)
+    assert created.json()["project_ids"] == [str(scoped.project_id)]
 
     default = client.post(
         "/api/v1/items",
@@ -315,22 +386,22 @@ def test_create_and_move_items_between_projects(scoped) -> None:
         json={"item_number": f"{number}-G", "name": "Default project"},
     )
     assert default.status_code == 201, default.text
-    assert default.json()["project_id"] == str(GENERAL_PROJECT_ID)
+    assert default.json()["project_ids"] == []
 
-    # Only the creator or an administrator can move an item.
+    # Only the creator or an administrator can restrict a General item.
     refused = client.put(
-        f"/api/v1/items/{scoped.open_item}/project",
+        f"/api/v1/items/{scoped.open_item}/projects",
         headers=member,
-        json={"project_id": str(scoped.project_id)},
+        json={"project_ids": [str(scoped.project_id)]},
     )
     assert refused.status_code == 403
     moved = client.put(
-        f"/api/v1/items/{scoped.open_item}/project",
+        f"/api/v1/items/{scoped.open_item}/projects",
         headers=owner,
-        json={"project_id": str(scoped.project_id)},
+        json={"project_ids": [str(scoped.project_id)]},
     )
     assert moved.status_code == 200, moved.text
-    assert moved.json()["project_id"] == str(scoped.project_id)
+    assert [row["id"] for row in moved.json()["projects"]] == [str(scoped.project_id)]
     assert (
         client.get(
             f"/api/v1/items/{scoped.open_item}", headers=_headers(scoped, "outsider")

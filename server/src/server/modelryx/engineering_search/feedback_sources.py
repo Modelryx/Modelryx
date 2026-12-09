@@ -5,12 +5,12 @@ import uuid
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
-from modelryx.core.access import accessible_project_ids
+from modelryx.core.access import readable_item_ids
 from modelryx.core.audit import user_for_principal
 from modelryx.models import (
     Item,
+    ItemProject,
     MetadataExtraction,
-    Project,
     Revision,
     RevisionContentSnapshot,
 )
@@ -77,17 +77,15 @@ def source_versions(db, principals, pointers, *, fresh=False):
         (principal, user_for_principal(db, principal).id if restricted else None)
         for principal in principals
     ]
-    # Project scope: one query when every source is in an open project (the common case),
-    # otherwise one more per principal.
-    project_ids = {item.project_id for item, _ in selected}
-    closed = set(
-        db.scalars(
-            select(Project.id).where(Project.id.in_(project_ids), Project.is_open.is_not(True))
-        )
+    # Project scope: one query when no source is restricted to a project (the common
+    # case), otherwise one more per principal.
+    item_ids = {item.id for item, _ in selected}
+    restricted = set(
+        db.scalars(select(ItemProject.item_id).where(ItemProject.item_id.in_(item_ids)).distinct())
     )
-    if closed:
+    if restricted:
         for principal in principals:
-            if accessible_project_ids(db, principal, closed) != closed:
+            if readable_item_ids(db, principal, restricted) != restricted:
                 raise HTTPException(404, "Feedback evidence is unavailable")
     for item, revision_id in selected:
         revision = revisions.get(revision_id)

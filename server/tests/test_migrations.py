@@ -14,7 +14,7 @@ from modelryx.migrations.baseline import (
     BASELINE_REVISION,
     BASELINE_TABLES,
 )
-from modelryx.models import GENERAL_PROJECT_ID, DatabaseSchema, ItemNumberTemplate
+from modelryx.models import DatabaseSchema, ItemNumberTemplate
 from sqlalchemy import create_engine, inspect, select, text
 
 CATALOG_QUERIES = {
@@ -194,9 +194,9 @@ def test_readiness_requires_the_current_schema_revision(monkeypatch):
     assert response.json() == {"status": "schema_outdated"}
 
 
-def test_projects_migration_places_existing_items_in_the_open_general_project(isolated_schemas):
+def test_projects_migration_leaves_existing_items_general(isolated_schemas):
     database = isolated_schemas()
-    migrate_database(database, revision=BASELINE_REVISION)
+    migrate_database(database, revision="0003")
     user_id, item_id = uuid.uuid4(), uuid.uuid4()
     with database.begin() as connection:
         connection.execute(
@@ -216,19 +216,14 @@ def test_projects_migration_places_existing_items_in_the_open_general_project(is
             {"id": item_id, "user": user_id},
         )
     result = migrate_database(database)
-    assert result.previous_revision == BASELINE_REVISION
+    assert result.previous_revision == "0003"
     with database.connect() as connection:
-        project = connection.execute(
-            text(
-                "SELECT p.id, p.key, p.is_open FROM parts i "
-                "JOIN projects p ON p.id = i.project_id WHERE i.id = :id"
-            ),
-            {"id": item_id},
-        ).one()
-    assert project.id == GENERAL_PROJECT_ID
-    assert project.key == "GENERAL"
-    assert project.is_open is True
-
+        restrictions = connection.execute(
+            text("SELECT count(*) FROM item_projects WHERE item_id = :id"), {"id": item_id}
+        ).scalar_one()
+        assert connection.execute(text("SELECT count(*) FROM projects")).scalar_one() == 0
+    # No restricting projects: the item stays General, readable by everyone.
+    assert restrictions == 0
 
 def test_ai_capacity_ledger_moves_out_of_the_audit_log_and_back(isolated_schemas):
     from alembic import command

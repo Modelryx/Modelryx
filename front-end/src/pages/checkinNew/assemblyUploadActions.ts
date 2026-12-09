@@ -12,6 +12,7 @@ import {
   managedBomReferences,
   isDrawing,
   relatedSupportPaths,
+  reuseNeedsAccessChoice,
 } from './model';
 
 type Context = {
@@ -29,6 +30,7 @@ type Context = {
   setStagingSnapshotVersion: Dispatch<SetStateAction<number | null>>;
   targetItemId: string | null;
   targetRevisionId: string | null;
+  uploadProjectId: string;
 };
 
 export function createAssemblyUploadActions(context: Context) {
@@ -45,6 +47,7 @@ export function createAssemblyUploadActions(context: Context) {
     targetItemName,
     dependencyReport,
     setStagingSnapshotVersion,
+    uploadProjectId,
   } = context;
   const uploadAssembly = async () => {
     const packageEntries = files.filter((entry) => entry.status === 'ready');
@@ -70,6 +73,18 @@ export function createAssemblyUploadActions(context: Context) {
       }
     }
     if (hasMissingIdentity) return;
+    let missingAccessChoice = false;
+    for (const entry of ready) {
+      if (entry.duplicateChoice !== 'USE_EXISTING' || entry.accessChange) continue;
+      const match = entry.duplicates?.find((row) => row.revision_id === entry.selectedRevisionId);
+      if (reuseNeedsAccessChoice(match, uploadProjectId)) {
+        updateEntry(files.indexOf(entry), {
+          formError: `${match?.item_number} is restricted to other projects. Choose how its access changes.`,
+        });
+        missingAccessChoice = true;
+      }
+    }
+    if (missingAccessChoice) return;
     if (!(await reviewIdentities(ready))) return;
     const mainIndex = files.indexOf(main);
     if (main.duplicateChoice === 'USE_EXISTING') {
@@ -81,7 +96,10 @@ export function createAssemblyUploadActions(context: Context) {
         return;
       }
       if (selected.duplicate_check_id) {
-        await api(`/staging/${stagingId}/reuse`, 'POST');
+        await api(`/staging/${stagingId}/reuse`, 'POST', {
+          project_id: uploadProjectId || null,
+          access_change: main.accessChange ?? 'NONE',
+        });
       }
       setFiles((previous) =>
         previous.map((entry) =>
@@ -231,6 +249,7 @@ export function createAssemblyUploadActions(context: Context) {
                 staged_file_id: stagedFile(entry).id,
                 decision: 'USE_EXISTING',
                 existing_revision_id: entry.selectedRevisionId,
+                access_change: entry.accessChange ?? 'NONE',
               }
             : {
                 staged_file_id: stagedFile(entry).id,
@@ -254,6 +273,7 @@ export function createAssemblyUploadActions(context: Context) {
       staging = await api<StagingResult>(`/staging/${stagingId}/proposal`, 'PUT', {
         expected_snapshot_version: staging.snapshot_version,
         operation: 'CREATE_ITEM',
+        project_id: uploadProjectId || null,
         item: {
           item_number: (targetItemNumber || main.itemNumber).trim(),
           name: (targetItemName || main.itemName).trim(),

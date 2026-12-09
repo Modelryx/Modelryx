@@ -50,6 +50,7 @@ EXPECTED_TABLES = {
     "parts",
     "projects",
     "project_members",
+    "item_projects",
     "processing_jobs",
     "recently_viewed_items",
     "revision_approval_decisions",

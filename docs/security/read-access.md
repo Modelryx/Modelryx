@@ -2,25 +2,45 @@
 
 Modelryx decides who can read an item with two rules, applied together on every read path.
 
-1. **Project scope.** Every item belongs to exactly one project.
-   - An *open* project is readable by every signed-in user.
-   - A *closed* project is readable only by its members.
-   - Administrators can read every project.
+1. **Project restriction.** An item can be restricted to zero or more projects.
+   - An item with no projects is **General**: every signed-in user can read it.
+   - An item restricted to one or more projects is readable by members of *any* of them.
+   - Administrators can read every item.
 2. **Revision state.** Revisions that are `READY` or `READY_WITH_WARNINGS` are readable by
    anyone who can read the item. Drafts and revisions still processing are visible only to the
    item's creator and to administrators. Membership does not reveal other people's drafts.
 
-A request for something the caller cannot read answers `404`, so closed projects and their
-items are not disclosed. Item numbers are still unique across all projects, so creating an
-item whose number exists in a closed project reports a conflict.
+A request for something the caller cannot read answers `404`, so restricted items are not
+disclosed. Item numbers are still unique across all projects, so creating an item whose number
+exists in a restricted item reports a conflict.
 
 ## Defaults and upgrades
 
-The built-in **General** project (key `GENERAL`) is open and cannot be deleted. Migration `0004`
-creates it and places every existing item in it, so upgrading does not change who can read
-what. Items created by check-in or by `POST /api/v1/items` without a `project_id` go into
-General. Access changes only when an administrator creates a closed project, adds members and
-moves items into it.
+Migration `0004` (after `0003`, login throttling) creates the `projects`, `project_members` and
+`item_projects` tables. It restricts nothing, so every existing item stays General and upgrading
+does not change who can read what. Items created by check-in or by `POST /api/v1/items` without
+a project are General.
+
+## Check-in and reuse of existing parts
+
+The check-in page has a **Project** picker listing the projects you are a member of, plus
+"General (everyone can read)". New items in the upload are restricted to the chosen project.
+When you edit an assembly, new components default to the projects of the edited assembly.
+
+When an uploaded file matches an existing item (duplicate detection or reconciliation):
+
+1. If the existing item is General, or already shares a project with the upload, it is reused
+   with no access change.
+2. If its projects differ from the upload's, the uploader must choose:
+   - **Add my project**: the upload's project is added to the item's restriction list. The
+     uploader must be a member of that project. Existing readers keep access.
+   - **Make General**: all restrictions are cleared. Allowed for administrators, the item's
+     creator, or a member of every project the item is restricted to.
+3. If the upload is General, the only choice is **Make General** (same permission as above).
+
+Exact file matches (same content hash) are shown even when the existing item is restricted to
+projects the uploader cannot read, with the restricting projects named, so the same file is not
+checked in twice. Other similarity matches leave out items the uploader cannot read.
 
 ## Managing projects
 
@@ -28,36 +48,41 @@ Administrators use **Admin → Projects** in the web app, or the API:
 
 | Action | API |
 | --- | --- |
-| List projects you can read | `GET /api/v1/projects` |
-| Create a project (admin) | `POST /api/v1/projects` `{key, name, description?, is_open}` |
-| Open or close, rename (admin) | `PATCH /api/v1/projects/{id}` |
-| Delete an empty project (admin) | `DELETE /api/v1/projects/{id}` |
+| List projects (admins: all; others: their own) | `GET /api/v1/projects` |
+| Create a project (admin) | `POST /api/v1/projects` `{key, name, description?}` |
+| Rename (admin) | `PATCH /api/v1/projects/{id}` |
+| Delete a project that restricts no items (admin) | `DELETE /api/v1/projects/{id}` |
 | List members | `GET /api/v1/projects/{id}/members` |
 | Add or remove a member (admin) | `POST /api/v1/projects/{id}/members` `{user_id}`, `DELETE /api/v1/projects/{id}/members/{user_id}` |
-| Move an item | `PUT /api/v1/items/{id}/project` `{project_id}` |
+| Read an item's projects | `GET /api/v1/items/{id}/projects` |
+| Set an item's projects (empty list = General) | `PUT /api/v1/items/{id}/projects` `{project_ids}` |
 | Create an item in a project | `POST /api/v1/items` with `project_id` |
 
-An item can be moved by an administrator, or by its creator into a project the creator can
-read. Every change is written to the audit log (`project.*`, `item.project_changed`).
+Setting an item's projects needs the same permission as **Make General** above, and every
+project set must be one the caller can access. Every change is written to the audit log
+(`project.*`, `item.projects_changed`, and reuse changes during check-in).
 
 ## Where the rule is enforced
 
 The policy lives in one module, `server/src/server/modelryx/core/access.py`:
-`can_access_item` and `can_read_revision` for single objects, and `item_scope_condition` and
-`readable_revision_condition` for list and search queries. Every router uses them, including
-item and part reads, lists, history, keyword search, engineering search and AI search,
-duplicate detection, previews, metadata, artifacts and downloads, BOMs and where-used,
-comparisons, and the assistant's tools and stored history. `server/tests/test_project_access.py`
-checks the read paths and that the Python check and SQL predicate agree.
+`can_access_item` and `can_read_revision` for single objects, `item_scope_condition` and
+`readable_revision_condition` for list and search queries, and `reuse_needs_choice` /
+`apply_reuse_access` for reuse during check-in. Every router uses them, including item and part
+reads, lists, history, keyword search, engineering search and AI search, duplicate detection,
+previews, metadata, artifacts and downloads, BOMs and where-used, comparisons, and the
+assistant's tools and stored history. `server/tests/test_project_access.py` checks the read
+paths, the reuse rules, and that the Python check and SQL predicate agree.
 
-Assemblies: a BOM is shown only when the caller can read every component. If a component is in
-a project the caller cannot read, the BOM, its download bundle and its comparison answer `403`
-("A referenced component is not authorized"). Where-used results leave out parents the caller
-cannot read.
+Assemblies: a BOM is shown only when the caller can read every component. If a component is
+restricted to projects the caller is not in, the BOM, its download bundle and its comparison
+answer `403` ("A referenced component is not authorized"). Where-used results leave out parents
+the caller cannot read.
 
 ## Limits
 
 - Membership grants read access. What a member can change still depends on their role
   (reader, designer, reviewer, administrator).
-- AI search indexes are shared, but results are filtered by project at query time, so a
-  closed item never appears in another user's results or assistant answers.
+- AI search indexes are shared, but results are filtered at query time, so a restricted item
+  never appears in another user's results or assistant answers.
+- The edit-assembly flow has no per-component access choice yet. Reusing a component that is
+  restricted to projects other than the assembly's is refused with a message saying why.

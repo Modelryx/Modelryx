@@ -1,7 +1,7 @@
-"""Projects: the scope that controls who can read an item.
+"""Projects: restricting who can read an item.
 
-Administrators create projects and manage their members. Everyone can list the
-projects they can read, which is what item creation offers as choices.
+Administrators create projects and manage their members. Everyone else sees the
+projects they belong to, which are the projects they can upload into.
 """
 
 import uuid
@@ -12,24 +12,27 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from modelryx.api.items import get_item_or_404, item_response
+from modelryx.api.items import get_item_or_404
 from modelryx.core.access import (
-    accessible_project_ids_query,
     can_access_project,
+    can_make_general,
     is_administrator,
-    require_project_access,
+    item_project_ids,
+    item_projects,
+    member_project_ids,
 )
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.db import get_db
-from modelryx.models import GENERAL_PROJECT_ID, Item, Project, ProjectMember, User
+from modelryx.models import ItemProject, Project, ProjectMember, User
 from modelryx.models.schemas import (
-    ItemProjectChange,
-    ItemResponse,
+    ItemProjectsResponse,
+    ItemProjectsUpdate,
     ProjectCreate,
     ProjectMemberAdd,
     ProjectMemberResponse,
     ProjectResponse,
+    ProjectSummary,
     ProjectUpdate,
 )
 
@@ -62,9 +65,9 @@ def _responses(db: Session, projects: list[Project], principal: Principal) -> li
     item_counts = (
         dict(
             db.execute(
-                select(Item.project_id, func.count())
-                .where(Item.project_id.in_(ids))
-                .group_by(Item.project_id)
+                select(ItemProject.project_id, func.count())
+                .where(ItemProject.project_id.in_(ids))
+                .group_by(ItemProject.project_id)
             ).all()
         )
         if is_administrator(principal)
@@ -84,8 +87,6 @@ def _responses(db: Session, projects: list[Project], principal: Principal) -> li
             key=project.key,
             name=project.name,
             description=project.description,
-            is_open=project.is_open,
-            is_default=project.id == GENERAL_PROJECT_ID,
             member_count=member_counts.get(project.id, 0),
             item_count=item_counts.get(project.id, 0) if is_administrator(principal) else None,
             is_member=project.id in memberships,
@@ -98,10 +99,10 @@ def _responses(db: Session, projects: list[Project], principal: Principal) -> li
 
 @router.get("/projects", response_model=list[ProjectResponse])
 def list_projects(db: Db, principal: Actor) -> list[ProjectResponse]:
-    query = select(Project).order_by(Project.id != GENERAL_PROJECT_ID, Project.key)
+    query = select(Project).order_by(Project.key)
     if not is_administrator(principal):
         query = query.where(
-            Project.id.in_(accessible_project_ids_query(user_for_principal(db, principal).id))
+            Project.id.in_(member_project_ids(db, user_for_principal(db, principal).id))
         )
     return _responses(db, list(db.scalars(query)), principal)
 
@@ -124,7 +125,6 @@ def create_project(
         key=key,
         name=payload.name,
         description=payload.description,
-        is_open=payload.is_open,
         created_by=user.id,
     )
     db.add(project)
@@ -140,7 +140,7 @@ def create_project(
         entity_type="project",
         entity_id=project.id,
         request_id=request.state.request_id,
-        details={"key": project.key, "is_open": project.is_open},
+        details={"key": project.key},
     )
     db.commit()
     db.refresh(project)
@@ -156,8 +156,6 @@ def update_project(
     changes = payload.model_dump(exclude_unset=True)
     if "name" in changes and changes["name"] is None:
         raise HTTPException(status_code=422, detail="Project name is required")
-    if "is_open" in changes and changes["is_open"] is None:
-        raise HTTPException(status_code=422, detail="is_open must be true or false")
     for field, value in changes.items():
         setattr(project, field, value)
     user = user_for_principal(db, principal)
@@ -168,7 +166,7 @@ def update_project(
         entity_type="project",
         entity_id=project.id,
         request_id=request.state.request_id,
-        details={"changes": sorted(changes), "is_open": project.is_open},
+        details={"changes": sorted(changes)},
     )
     db.commit()
     db.refresh(project)
@@ -179,11 +177,13 @@ def update_project(
 def delete_project(project_id: uuid.UUID, request: Request, db: Db, principal: Actor) -> Response:
     require_admin(principal)
     project = _project_or_404(db, project_id, principal)
-    if project.id == GENERAL_PROJECT_ID:
-        raise HTTPException(status_code=409, detail="The General project cannot be deleted")
-    if db.scalar(select(Item.id).where(Item.project_id == project.id).limit(1)) is not None:
+    if (
+        db.scalar(select(ItemProject.item_id).where(ItemProject.project_id == project.id).limit(1))
+        is not None
+    ):
         raise HTTPException(
-            status_code=409, detail="Move every item out of the project before deleting it"
+            status_code=409,
+            detail="Remove this project from every item before deleting it",
         )
     user = user_for_principal(db, principal)
     record_audit(
@@ -284,34 +284,68 @@ def remove_project_member(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.put("/items/{item_id}/project", response_model=ItemResponse)
-def move_item_to_project(
-    item_id: uuid.UUID, payload: ItemProjectChange, request: Request, db: Db, principal: Actor
-) -> ItemResponse:
-    """Move an item to another project.
+def _item_projects_response(db: Session, item_id: uuid.UUID) -> ItemProjectsResponse:
+    projects = item_projects(db, item_id)
+    return ItemProjectsResponse(
+        item_id=item_id,
+        is_general=not projects,
+        projects=[ProjectSummary(id=p.id, key=p.key, name=p.name) for p in projects],
+    )
 
-    Administrators can move any item. The item's creator can move it between
-    projects they can read. Everyone else is refused.
+
+@router.get("/items/{item_id}/projects", response_model=ItemProjectsResponse)
+def read_item_projects(item_id: uuid.UUID, db: Db, principal: Actor) -> ItemProjectsResponse:
+    get_item_or_404(db, item_id, principal)
+    return _item_projects_response(db, item_id)
+
+
+@router.put("/items/{item_id}/projects", response_model=ItemProjectsResponse)
+def set_item_projects(
+    item_id: uuid.UUID, payload: ItemProjectsUpdate, request: Request, db: Db, principal: Actor
+) -> ItemProjectsResponse:
+    """Replace the projects an item is restricted to; an empty list makes it General.
+
+    Administrators can set any list. The item's creator, or a member of every
+    project the item is currently restricted to, can set a list made only of
+    projects they belong to.
     """
     item = get_item_or_404(db, item_id, principal)
     actor = user_for_principal(db, principal)
-    if not is_administrator(principal) and item.created_by != actor.id:
+    target = list(dict.fromkeys(payload.project_ids))
+    if not can_make_general(db, item, principal):
         raise HTTPException(
-            status_code=403, detail="Only the item's creator or an administrator can move it"
+            status_code=403,
+            detail=(
+                "Only an administrator, the item's creator or a member of all its projects "
+                "can change its projects"
+            ),
         )
-    target = require_project_access(db, payload.project_id, principal)
-    previous = item.project_id
-    if previous != target.id:
-        item.project_id = target.id
+    projects = {
+        project.id: project for project in db.scalars(select(Project).where(Project.id.in_(target)))
+    }
+    if len(projects) != len(target) or not all(
+        can_access_project(db, projects[project_id], principal) for project_id in target
+    ):
+        raise HTTPException(status_code=404, detail="Project not found")
+    previous = item_project_ids(db, item.id)
+    if set(previous) != set(target):
+        for row in db.scalars(select(ItemProject).where(ItemProject.item_id == item.id)):
+            if row.project_id not in target:
+                db.delete(row)
+        for project_id in target:
+            if project_id not in previous:
+                db.add(ItemProject(item_id=item.id, project_id=project_id, added_by=actor.id))
         record_audit(
             db,
             actor_id=actor.id,
-            action="item.project_changed",
+            action="item.projects_changed",
             entity_type="item",
             entity_id=item.id,
             request_id=request.state.request_id,
-            details={"from_project_id": str(previous), "to_project": target.key},
+            details={
+                "from": [str(value) for value in previous],
+                "to": [projects[value].key for value in target],
+            },
         )
         db.commit()
-        db.refresh(item)
-    return item_response(item)
+    return _item_projects_response(db, item.id)
