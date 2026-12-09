@@ -9,6 +9,11 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- Sign-in throttling. Failed sign-ins are counted per client address and per account and address
+  (HTTP 429 with `Retry-After` past the limit), and an account lock no longer blocks addresses
+  that signed in to that account in the last 30 days, so failed guesses cannot lock the owner or
+  the administrator out. New `login_attempts` table (migration `0002`), `MODELRYX_LOGIN_*`
+  limits and `MODELRYX_TRUSTED_PROXIES` for deployments behind a reverse proxy.
 - `scripts/configure-project.ps1` generates the STEP worker keys and, with `-CadWorkers`, a
   separate key pair for each Windows CAD worker (Inventor, AutoCAD, Solid Edge, SolidWorks, NX).
   The server side goes into `.env`; each worker's lines go to `.worker-keys/<worker>.env`.
