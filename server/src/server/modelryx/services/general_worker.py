@@ -28,8 +28,9 @@ from dataclasses import dataclass
 
 from sqlalchemy import Connection, func, select, text
 
+from modelryx.core import db as core_db
 from modelryx.core.config import Settings, get_settings
-from modelryx.core.db import SessionLocal, engine
+from modelryx.core.db import SessionLocal
 
 logger = logging.getLogger("modelryx.worker")
 
@@ -234,7 +235,8 @@ class MaintenanceLeader:
 
 
 def maintenance_loop(settings: Settings, stop: threading.Event) -> None:
-    leader = MaintenanceLeader(engine.connect)
+    # Look the engine up at call time: the entry point may resize the pool after import.
+    leader = MaintenanceLeader(core_db.engine.connect)
     try:
         while not stop.is_set():
             try:

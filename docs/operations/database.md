@@ -23,6 +23,56 @@ docker compose exec db psql -U modelryx -d modelryx
 Use PostgreSQL inspection (`\dt`, `\d`) or SQLAlchemy metadata for current definitions. Do not
 create tables from old copied DDL. Keep real connection strings in ignored environment files.
 
+## Connection pools
+
+Every Modelryx process keeps its own connection pool, so fixed per-process sizes multiply as you
+add API processes and general worker replicas. Instead, you declare a connection budget for the
+whole deployment and how many processes share it; each process derives its pool at startup.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `MODELRYX_DATABASE_MAX_CONNECTIONS` | `80` | Connections all API and general worker processes together may hold. Keep it below PostgreSQL's `max_connections` (100 by default) minus reserved slots, leaving room for migrations, backups, `reconcile` and `psql`. |
+| `MODELRYX_API_PROCESSES` | `WEB_CONCURRENCY`, else `1` | API processes across all API replicas (uvicorn workers x replicas). |
+| `MODELRYX_GENERAL_WORKER_REPLICAS` | `1` | General worker replicas, for example after `docker compose up --scale general-worker=3`. |
+| `MODELRYX_DATABASE_POOL_SIZE` | derived | Optional override of persistent connections per process. |
+| `MODELRYX_DATABASE_MAX_OVERFLOW` | derived | Optional override of extra connections per process that close when idle. |
+| `MODELRYX_DATABASE_POOL_TIMEOUT` | `30` | Seconds a request waits for a free pooled connection before failing. |
+| `MODELRYX_DATABASE_POOL_RECYCLE` | `3600` | Seconds before a pooled connection is replaced. |
+
+How the pools are derived:
+
+- **General worker:** one connection per job slot and refresh slot
+  (`MODELRYX_GENERAL_WORKER_CONCURRENCY` + `MODELRYX_GENERAL_WORKER_REFRESH_CONCURRENCY`), plus
+  three for the heartbeat, maintenance and the maintenance leader lock, plus 2 overflow.
+- **API:** the budget left after the general workers, split evenly across API processes, between
+  4 and 40 connections each (40 is the request thread pool). Half are persistent, half overflow.
+- **AI admission:** with `MODELRYX_AI_PROVIDER_LIMITS_ENABLED=true`, each process may open up to 8
+  short-lived connections outside the pool (API) or one per slot (general worker, up to 8). They
+  are counted in the budget.
+- **Tools** (`reconcile`, migrations and checks) use a pool of 2 plus 3 overflow, outside the budget.
+
+With the defaults (one API process, one general worker with 2 job slots and 1 refresh slot) the
+API gets 20 + 20 connections, the worker 6 + 2, and the planned peak is 59 of the 80 budget. With
+four API processes each gets 4 + 5.
+
+When you set the pool size or overflow explicitly, those values apply to every API and general
+worker process, as before this change.
+
+At startup the API and each general worker log one `database_pool` line with their pool, the
+planned peak and what the server allows. They log `database_pool_over_budget` when the planned
+peak exceeds the budget or the budget exceeds what PostgreSQL allows; the process still starts.
+Check a configuration before rolling it out:
+
+```powershell
+docker compose run --rm api python -m modelryx.core.db_pool
+```
+
+It prints the plan, the server's `max_connections`, reserved and in-use connections, and any
+warnings. Add `--offline` to skip the database. When you add API processes or worker replicas,
+update `MODELRYX_API_PROCESSES` and `MODELRYX_GENERAL_WORKER_REPLICAS` on every service so each
+process sizes its pool for the same total. If you need more connections than PostgreSQL allows,
+raise its `max_connections` (and memory) or put PgBouncer in transaction mode in front of it.
+
 ## Domain boundaries
 
 - Users/roles identify authenticated principals. Usernames are external subjects; password hashes
