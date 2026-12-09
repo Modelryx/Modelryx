@@ -9,6 +9,11 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- The general worker runs jobs in parallel: `MODELRYX_GENERAL_WORKER_CONCURRENCY` job slots
+  (default 2) plus a separate knowledge refresh lane (`MODELRYX_GENERAL_WORKER_REFRESH_CONCURRENCY`).
+  Several replicas can share one database: claims use `SKIP LOCKED`, jobs of one revision never run
+  at the same time, recovery skips every claim a live worker reports, and one replica (elected by
+  an advisory lock) runs maintenance. The worker stops cleanly on SIGTERM.
 - `scripts/configure-project.ps1` generates the STEP worker keys and, with `-CadWorkers`, a
   separate key pair for each Windows CAD worker (Inventor, AutoCAD, Solid Edge, SolidWorks, NX).
   The server side goes into `.env`; each worker's lines go to `.worker-keys/<worker>.env`.
