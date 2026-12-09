@@ -7,6 +7,8 @@
     "check:lock": "node scripts/check-native-lock.mjs",
     "dev": "vite --host localhost",
     "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "test:upload": "node scripts/test-neutral-upload.mjs",
     "test:api": "node scripts/test-api-contract.mjs",
     "build": "tsc --noEmit && vite build",
@@ -24,6 +26,10 @@
     "three": "^0.160.0"
   },
   "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.14",
     "@types/react": "^18.2.48",
     "@types/react-dom": "^18.2.18",
     "@types/three": "^0.160.0",
@@ -34,8 +40,10 @@
     "eslint-config-prettier": "^9.1.0",
     "eslint-plugin-react": "^7.33.2",
     "eslint-plugin-react-hooks": "^4.6.0",
+    "jsdom": "^31.0.1",
     "prettier": "^3.1.1",
     "typescript": "^5.3.3",
-    "vite": "^7.3.8"
+    "vite": "^7.3.8",
+    "vitest": "^5.1.2"
   }
 }
