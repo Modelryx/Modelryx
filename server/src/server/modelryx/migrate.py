@@ -105,8 +105,8 @@ def _adopt_pre_migration_install(connection: Connection, tables: set[str]) -> No
         raise RuntimeError(
             "This Modelryx database predates schema migrations and does not match the baseline "
             "schema, so it cannot be adopted automatically. Databases from before engineering "
-            "change management must first run `python -m modelryx.upgrade_change_management` "
-            "with the release that introduced migrations. See "
+            "change management must first be brought to the baseline with an earlier release "
+            "that still ships `python -m modelryx.upgrade_change_management`. See "
             "docs/operations/database-migrations.md."
         )
     LOGGER.info("Adopting existing installation at baseline revision %s.", BASELINE_REVISION)

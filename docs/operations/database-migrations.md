@@ -89,12 +89,20 @@ baseline fingerprint and table set, it records revision `0001` without touching 
 applies later migrations.
 
 A pre-migration database from before engineering change management has an older fingerprint
-and is refused. Bring it to the baseline first, using the release that introduced migrations:
+and is refused. Bring it to the baseline first with a build whose newest revision is still `0001`
+(any `main` commit before the AI capacity ledger revision `0002`), which ships the one-off
+`upgrade_change_management` command, then upgrade with the current release:
 
 ```bash
+# With the older build:
 docker compose run --rm --no-deps initialize-db python -m modelryx.upgrade_change_management
 docker compose run --rm initialize-db
+# Then with the current build:
+docker compose run --rm initialize-db
 ```
+
+The command was removed in revision `0002` because it builds tables from the current models,
+which only matched the baseline until then.
 
 Any other non-empty database without Alembic's `alembic_version` table is refused unchanged.
 
