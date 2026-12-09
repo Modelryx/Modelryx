@@ -1,3 +1,4 @@
+import { authorizedFetch, requireSignIn } from './auth-session';
 export type Item = {
   id: string;
   item_number: string;
@@ -508,7 +509,6 @@ export type AssistantMessageResponse = {
   trace_id: string;
 };
 
-const token = () => localStorage.getItem('modelryx-token');
 const serverUrl = () => localStorage.getItem('modelryx-server') ?? '';
 
 export function serverApiUrl(path: string): string {
@@ -562,21 +562,15 @@ function validationMessage(detail: unknown): string | undefined {
 export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const url = serverApiUrl(path);
 
-  const response = await fetch(url, {
+  const response = await authorizedFetch(url, {
     method,
-    headers: {
-      ...(token() ? { Authorization: `Bearer ${token()}` } : {}),
-      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-    },
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    if (response.status === 401) {
-      localStorage.removeItem('modelryx-token');
-      window.dispatchEvent(new Event('modelryx-auth-required'));
-    }
+    if (response.status === 401) requireSignIn();
     const detail = data.detail;
     throw new ApiError(
       typeof detail === 'string'
@@ -608,27 +602,5 @@ export type Session = {
   roles: string[];
 };
 
-export async function login(
-  server: string,
-  username: string,
-  password: string
-): Promise<LoginResult> {
-  const base = server.replace(/\/$/, '');
-  const response = await fetch(`${base}/api/v1/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password }),
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(
-      typeof data.detail === 'string' ? data.detail : `Login failed (${response.status})`
-    );
-  }
-  return data as LoginResult;
-}
-
-export function authorizationHeader(): Record<string, string> {
-  const value = token();
-  return value ? { Authorization: `Bearer ${value}` } : {};
-}
+/** Direct fetch and upload calls: adds the in-memory token and renews it once on 401. */
+export { authorizationHeader, authorizedFetch } from './auth-session';

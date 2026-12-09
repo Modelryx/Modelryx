@@ -24,6 +24,7 @@ EXPECTED_TABLES = {
     "attachment_checkouts",
     "attachments",
     "audit_log",
+    "auth_sessions",
     "bom_lines",
     "bom_view_revisions",
     "cad_commit_plans",

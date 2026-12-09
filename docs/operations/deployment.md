@@ -80,6 +80,10 @@ is requeued by recovery once it is older than `MODELRYX_PROCESSING_STALE_SECONDS
 In `front-end/`, run `npm ci` and `npm run build`; serve `dist/` with SPA fallback to `index.html`.
 Vite port 5173 is the development server, not production hosting. Users enter the API URL in the
 login form. Configure the frontend's exact CORS origin and the Local CAD Agent's allowed origins.
+Web app sessions use an HttpOnly cookie, so users must enter the API address with the same host
+name they use for the web app (for example both `localhost`, or both `pdm.example.com`). Have the
+web server send the security headers in [browser sessions](../security/browser-sessions.md#web-app-host-headers);
+`front-end/deploy/` has nginx and IIS examples.
 
 Terminate HTTPS at an ingress/reverse proxy to API port 8000. Set `MODELRYX_TRUSTED_PROXIES` to
 the proxy's address as the API sees it, so sign-in throttling counts each client separately

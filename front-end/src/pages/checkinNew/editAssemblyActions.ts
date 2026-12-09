@@ -1,5 +1,5 @@
 import type { Dispatch, SetStateAction } from 'react';
-import { api, authorizationHeader, serverApiUrl } from '../../workflow-api';
+import { api, authorizedFetch, serverApiUrl } from '../../workflow-api';
 import { randomUUID } from '../../uuid';
 import {
   type AssemblyReconciliationEntry,
@@ -168,10 +168,9 @@ export function createPrepareModifiedEditChildren(context: Context) {
             }
             if (!nestedFile) throw new Error(`Unable to stage ${referencedPath}.`);
             if (nestedFile.state !== 'VERIFIED') {
-              const upload = await fetch(serverApiUrl(nestedFile.upload_url), {
+              const upload = await authorizedFetch(serverApiUrl(nestedFile.upload_url), {
                 method: 'PUT',
                 headers: {
-                  ...authorizationHeader(),
                   'Content-Type': referencedSource.type || 'application/octet-stream',
                 },
                 body: referencedSource,
@@ -337,10 +336,9 @@ export function createPrepareModifiedEditChildren(context: Context) {
               (file) => file.logical_path.toLowerCase() === logicalPath.toLowerCase()
             );
             if (!nestedFile) throw new Error(`Unable to stage ${logicalPath}.`);
-            const upload = await fetch(serverApiUrl(nestedFile.upload_url), {
+            const upload = await authorizedFetch(serverApiUrl(nestedFile.upload_url), {
               method: 'PUT',
               headers: {
-                ...authorizationHeader(),
                 'Content-Type': nestedSource.type || 'application/octet-stream',
               },
               body: nestedSource,

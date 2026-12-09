@@ -2,7 +2,7 @@ import { type ChangeEvent, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   api,
-  authorizationHeader,
+  authorizedFetch,
   serverApiUrl,
   type AIActionExecution,
   type AIActionProposal,
@@ -402,10 +402,9 @@ export function useCheckinWorkflowController({
     });
     const stagedFile = staging.files.find((row) => row.logical_path === file.name);
     if (!stagedFile) throw new Error('The CAD file was not added to staging.');
-    const upload = await fetch(serverApiUrl(stagedFile.upload_url), {
+    const upload = await authorizedFetch(serverApiUrl(stagedFile.upload_url), {
       method: 'PUT',
       headers: {
-        ...authorizationHeader(),
         'Content-Type': file.type || 'application/octet-stream',
       },
       body: file,
@@ -484,9 +483,7 @@ export function useCheckinWorkflowController({
   const downloadEditFile = async (file: { download_url: string; filename: string }) => {
     setEditStagingError('');
     try {
-      const response = await fetch(serverApiUrl(file.download_url), {
-        headers: authorizationHeader(),
-      });
+      const response = await authorizedFetch(serverApiUrl(file.download_url), {});
       if (!response.ok) throw new Error(`Download failed (${response.status}).`);
       const url = URL.createObjectURL(await response.blob());
       const anchor = document.createElement('a');
@@ -1017,10 +1014,9 @@ export function useCheckinWorkflowController({
       rootBytes.forEach((value) => {
         rootBinary += String.fromCharCode(value);
       });
-      const response = await fetch(serverApiUrl('/cad/analyze'), {
+      const response = await authorizedFetch(serverApiUrl('/cad/analyze'), {
         method: 'POST',
         headers: {
-          ...authorizationHeader(),
           'Content-Type': 'application/zip',
           'X-Modelryx-Root-Path-B64': btoa(rootBinary),
         },
@@ -1112,12 +1108,11 @@ export function useCheckinWorkflowController({
         binary += String.fromCharCode(value);
       });
       const archive = zipSync(contents);
-      const response = await fetch(
+      const response = await authorizedFetch(
         serverApiUrl(`/cad/analyze?worker_id=${encodeURIComponent(matches[0].id)}`),
         {
           method: 'POST',
           headers: {
-            ...authorizationHeader(),
             'Content-Type': 'application/zip',
             'X-Modelryx-Root-Path-B64': btoa(binary),
           },
@@ -1305,10 +1300,9 @@ export function useCheckinWorkflowController({
           throw new Error(`${expected.logical_path} differs from the analyzed package.`);
         }
         if (staged.state !== 'VERIFIED') {
-          const upload = await fetch(serverApiUrl(staged.upload_url), {
+          const upload = await authorizedFetch(serverApiUrl(staged.upload_url), {
             method: 'PUT',
             headers: {
-              ...authorizationHeader(),
               'Content-Type': source.type || 'application/octet-stream',
             },
             body: source,
@@ -1953,9 +1947,9 @@ export function useCheckinWorkflowController({
       for (const entry of files) {
         const row = staged(entry);
         if (row.state === 'VERIFIED') continue;
-        const response = await fetch(serverApiUrl(row.upload_url), {
+        const response = await authorizedFetch(serverApiUrl(row.upload_url), {
           method: 'PUT',
-          headers: { ...authorizationHeader(), 'Content-Type': 'application/octet-stream' },
+          headers: { 'Content-Type': 'application/octet-stream' },
           body: entry.file,
         });
         if (!response.ok)
@@ -2101,10 +2095,9 @@ export function useCheckinWorkflowController({
       const currentStagedFile = staging.files.find((row) => row.logical_path === entry.logicalPath);
       if (!currentStagedFile) throw new Error('The selected file is missing from staging.');
       if (currentStagedFile.state !== 'VERIFIED') {
-        const response = await fetch(serverApiUrl(currentStagedFile.upload_url), {
+        const response = await authorizedFetch(serverApiUrl(currentStagedFile.upload_url), {
           method: 'PUT',
           headers: {
-            ...authorizationHeader(),
             'Content-Type': 'application/octet-stream',
           },
           body: entry.file,

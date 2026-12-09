@@ -9,6 +9,16 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- Web app sign-in sessions. The access token is kept in memory instead of `localStorage` and
+  lasts 15 minutes; the web app renews it through an HttpOnly, `SameSite=Strict` refresh cookie
+  that rotates on every use (`POST /api/v1/auth/refresh`), and sign-out revokes the session
+  (`POST /api/v1/auth/logout`). New `auth_sessions` table (migration `0006`) and
+  `MODELRYX_SESSION_*` settings. Plain `/auth/login` for scripts is unchanged, and users signed in
+  with an older build stay signed in until their old token expires. The web app and API must use
+  the same host name; see docs/security/browser-sessions.md.
+- Security headers: the API sends `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, a
+  deny-all CSP on JSON and `no-store` on auth responses; the built web app carries a Content
+  Security Policy, and `front-end/deploy/` has nginx and IIS header examples.
 - Sign-in throttling. Failed sign-ins are counted per client address and per account and address
   (HTTP 429 with `Retry-After` past the limit), and an account lock no longer blocks addresses
   that signed in to that account in the last 30 days, so failed guesses cannot lock the owner or

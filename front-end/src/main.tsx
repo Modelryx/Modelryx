@@ -66,6 +66,7 @@ import {
   type SearchResponse,
   type Upload,
 } from './api';
+import { AUTH_REQUIRED_EVENT, clearAccessToken, restoreSession, signOut } from './auth-session';
 import './styles.css';
 
 function useLoad<T>(load: () => Promise<T>) {
@@ -124,13 +125,11 @@ function SignIn({ onSession }: { onSession: (session: Session) => void }) {
     setBusy(true);
     setError('');
     try {
-      const result = await login(url.trim(), username.trim(), password);
-      localStorage.setItem('modelryx-server', url.trim().replace(/\/$/, ''));
+      await login(url.trim(), username.trim(), password);
       localStorage.setItem('modelryx-username', username.trim());
-      localStorage.setItem('modelryx-token', result.access_token);
       onSession(await api<Session>('/session'));
     } catch (reason) {
-      localStorage.removeItem('modelryx-token');
+      clearAccessToken();
       setError(reason instanceof Error ? reason.message : 'Unable to sign in');
     } finally {
       setBusy(false);
@@ -1456,16 +1455,17 @@ function Shell({ session, signOut }: { session: Session; signOut: () => void }) 
 }
 function App() {
   const [session, setSession] = useState<Session | null>(null);
-  const [checking, setChecking] = useState(Boolean(localStorage.getItem('modelryx-token')));
+  const [checking, setChecking] = useState(() => Boolean(localStorage.getItem('modelryx-server')));
   useEffect(() => {
     const reset = () => setSession(null);
-    window.addEventListener('modelryx-auth-required', reset);
-    if (localStorage.getItem('modelryx-token'))
-      api<Session>('/session')
+    window.addEventListener(AUTH_REQUIRED_EVENT, reset);
+    if (localStorage.getItem('modelryx-server'))
+      restoreSession()
+        .then((restored) => (restored ? api<Session>('/session') : null))
         .then(setSession)
         .catch(() => setSession(null))
         .finally(() => setChecking(false));
-    return () => window.removeEventListener('modelryx-auth-required', reset);
+    return () => window.removeEventListener(AUTH_REQUIRED_EVENT, reset);
   }, []);
   if (checking)
     return (
@@ -1478,8 +1478,7 @@ function App() {
     <Shell
       session={session}
       signOut={() => {
-        localStorage.removeItem('modelryx-token');
-        setSession(null);
+        void signOut().finally(() => setSession(null));
       }}
     />
   );

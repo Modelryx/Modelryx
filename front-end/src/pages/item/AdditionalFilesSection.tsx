@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { api, authorizationHeader, serverApiUrl, type Item } from '../../workflow-api';
+import { api, authorizedFetch, serverApiUrl, type Item } from '../../workflow-api';
 import { randomUUID } from '../../uuid';
 import type { AdditionalFile, AdditionalFileVersion } from './types';
 
@@ -274,10 +274,9 @@ export function AdditionalFilesSection({
       );
 
       if (stage.upload_url) {
-        const response = await fetch(serverApiUrl(stage.upload_url), {
+        const response = await authorizedFetch(serverApiUrl(stage.upload_url), {
           method: 'PUT',
           headers: {
-            ...authorizationHeader(),
             'Content-Type': file.type || 'application/octet-stream',
           },
           body: file,
@@ -427,9 +426,7 @@ export function AdditionalFilesSection({
   const download = async (version: AdditionalFileVersion) => {
     if (!version.download_url) return;
     try {
-      const response = await fetch(serverApiUrl(version.download_url), {
-        headers: authorizationHeader(),
-      });
+      const response = await authorizedFetch(serverApiUrl(version.download_url), {});
       if (!response.ok) throw new Error(`Download failed (${response.status}).`);
       const url = URL.createObjectURL(await response.blob());
       const anchor = document.createElement('a');

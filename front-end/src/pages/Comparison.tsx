@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ResourceState, useResource } from '../components/ResourceState';
 import {
   api,
-  authorizationHeader,
+  authorizedFetch,
   serverApiUrl,
   type ComparisonChange,
   type ComparisonDomain,
@@ -1229,10 +1229,12 @@ export function ComparisonViewer({
           for (const suffix of snapshotId
             ? [`preview/model?snapshot_id=${encodeURIComponent(snapshotId)}`]
             : ['preview', 'preview/model']) {
-            const response = await fetch(serverApiUrl(`/revisions/${revisionId}/${suffix}`), {
-              headers: authorizationHeader(),
-              signal: controller.signal,
-            });
+            const response = await authorizedFetch(
+              serverApiUrl(`/revisions/${revisionId}/${suffix}`),
+              {
+                signal: controller.signal,
+              }
+            );
             if (response.ok) {
               const blob = await response.blob();
               return suffix === 'preview'

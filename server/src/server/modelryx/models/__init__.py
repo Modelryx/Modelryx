@@ -36,7 +36,7 @@ from modelryx.models.engineering_changes import (
     EngineeringChangeSubmission,
     RevisionRelease,
 )
-from modelryx.models.identity import LoginAttempt, User, UserRole
+from modelryx.models.identity import AuthSession, LoginAttempt, User, UserRole
 from modelryx.models.items import Item, ItemNumberTemplate, Part, Revision
 from modelryx.models.knowledge import (
     AiDocument,
@@ -67,6 +67,7 @@ __all__ = [
     "utcnow",
     "User",
     "LoginAttempt",
+    "AuthSession",
     "UserRole",
     "ApprovalReviewerGroup",
     "ApprovalReviewerGroupMember",
