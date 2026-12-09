@@ -1,3 +1,4 @@
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -117,3 +118,51 @@ def test_existing_analyzer_url_is_preserved_as_preprocessor_url(project):
     assert env_file(project / ".env")["MODELRYX_FREECAD_PREPROCESSOR_URL"] == (
         "https://old-preprocessor.example"
     )
+
+
+def test_cad_workers_get_their_own_keys_and_reruns_keep_them(project):
+    result = configure(project, "-CadWorkers", "solidedge,inventor")
+    assert result.returncode == 0, result.stderr
+    root = env_file(project / ".env")
+    server = env_file(project / "server/.env")
+    worker_keys = json.loads(root["MODELRYX_CAD_WORKER_KEYS"])
+    assert set(worker_keys) == {
+        "http://host.docker.internal:5092",
+        "http://host.docker.internal:5091",
+    }
+    assert json.loads(server["MODELRYX_CAD_WORKER_KEYS"]) == worker_keys
+    solidedge = env_file(project / ".worker-keys/solidedge.env")
+    inventor = env_file(project / ".worker-keys/inventor.env")
+    assert solidedge["Worker__ApiKey"] == worker_keys["http://host.docker.internal:5092"]
+    client_keys = root["MODELRYX_STEP_WORKER_CLIENT_KEYS"].split(",")
+    assert solidedge["StepWorker__ApiKey"] in client_keys
+    assert inventor["StepWorker__ApiKey"] in client_keys
+    assert inventor["MODELRYX_STEP_WORKER_KEY"] == inventor["StepWorker__ApiKey"]
+    heartbeat = json.loads(root["MODELRYX_WORKER_HEARTBEAT_KEYS"])
+    assert heartbeat == {"INVENTOR": inventor["MODELRYX_WORKER_HEARTBEAT_KEY"]}
+    assert "MODELRYX_WORKER_HEARTBEAT_KEY" not in solidedge
+    keys = [
+        root["MODELRYX_INTERNAL_WORKER_KEY"],
+        root["MODELRYX_STEP_WORKER_KEY"],
+        root["MODELRYX_STEP_HEARTBEAT_KEY"],
+        *worker_keys.values(),
+        *client_keys,
+        *heartbeat.values(),
+    ]
+    assert len(keys) == len(set(keys)) and all(len(key) >= 32 for key in keys)
+
+    result = configure(project, "-CadWorkers", "nx", "-CadWorkerHost", "cad-host.lan")
+    assert result.returncode == 0, result.stderr
+    again = env_file(project / ".env")
+    again_keys = json.loads(again["MODELRYX_CAD_WORKER_KEYS"])
+    assert again_keys["http://host.docker.internal:5092"] == worker_keys["http://host.docker.internal:5092"]
+    assert "http://cad-host.lan:5094" in again_keys
+    assert again["MODELRYX_STEP_WORKER_KEY"] == root["MODELRYX_STEP_WORKER_KEY"]
+    assert set(client_keys) < set(again["MODELRYX_STEP_WORKER_CLIENT_KEYS"].split(","))
+    assert env_file(project / ".worker-keys/solidedge.env") == solidedge
+
+
+def test_cad_worker_host_is_validated(project):
+    result = configure(project, "-CadWorkers", "nx", "-CadWorkerHost", "bad host/")
+    assert result.returncode != 0
+    assert not (project / ".env").exists()

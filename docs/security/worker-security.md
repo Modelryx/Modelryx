@@ -19,8 +19,8 @@ heartbeats for another worker type.
 | Direction | Server setting | Worker setting |
 | --- | --- | --- |
 | Server to STEP worker | `MODELRYX_STEP_WORKER_KEY` | in the STEP worker's `MODELRYX_WORKER_API_KEYS` (Compose wires this) |
-| CAD worker host to STEP worker (preview conversion) | none | one key per host in `MODELRYX_STEP_WORKER_CLIENT_KEYS`; Inventor sends it as `StepWorker__ApiKey` |
-| Server to an external CAD worker | `MODELRYX_CAD_WORKER_KEYS`, JSON keyed by worker origin | Inventor `Worker__ApiKey`; FreeCAD and the Python SDK workers `MODELRYX_WORKER_API_KEYS` |
+| CAD worker host to STEP worker (preview conversion) | none | one key per host in `MODELRYX_STEP_WORKER_CLIENT_KEYS`; the Windows workers send it as `StepWorker__ApiKey` |
+| Server to an external CAD worker | `MODELRYX_CAD_WORKER_KEYS`, JSON keyed by worker origin | Inventor, AutoCAD, Solid Edge, SolidWorks and NX `Worker__ApiKey`; FreeCAD and the Python SDK workers `MODELRYX_WORKER_API_KEYS` |
 | STEP worker heartbeats to the server | `MODELRYX_STEP_HEARTBEAT_KEY` | `MODELRYX_WORKER_HEARTBEAT_KEY` (Compose wires this) |
 | Other worker heartbeats to the server | `MODELRYX_WORKER_HEARTBEAT_KEYS`, JSON keyed by worker type | the worker's heartbeat key setting |
 
@@ -33,6 +33,24 @@ MODELRYX_STEP_WORKER_CLIENT_KEYS=<key 3, the Inventor host's StepWorker__ApiKey>
 MODELRYX_CAD_WORKER_KEYS={"http://inventor-host:5091":"<key 4, Inventor's Worker__ApiKey>"}
 MODELRYX_WORKER_HEARTBEAT_KEYS={"INVENTOR":"<key 5>"}
 ```
+
+Only the Inventor agent sends heartbeats among the Windows workers. AutoCAD, Solid Edge,
+SolidWorks and NX are called by the server and call the STEP worker, so each needs only
+`Worker__ApiKey` and `StepWorker__ApiKey`. Their default ports are:
+
+| Worker | Default port | Example origin from Docker Desktop |
+| --- | --- | --- |
+| Inventor | 5091 | `http://host.docker.internal:5091` |
+| AutoCAD | 5080 | `http://host.docker.internal:5080` |
+| Solid Edge | 5092 | `http://host.docker.internal:5092` |
+| SolidWorks | 5093 | `http://host.docker.internal:5093` |
+| NX | 5094 | `http://host.docker.internal:5094` |
+
+On Windows, `scripts/configure-project.ps1 -CadWorkers solidedge,autocad` (any of `inventor`,
+`autocad`, `solidedge`, `solidworks`, `nx`) generates these keys: it fills the server settings
+in `.env` and writes each worker's lines to `.worker-keys/<worker>.env` (git-ignored) to copy
+into that worker's `.env`. Use `-CadWorkerHost` when workers are not on the Docker Desktop
+host. Rerunning keeps existing keys.
 
 The server sends a key only to the worker origin (`scheme://host:port`) it is configured for.
 An administrator who registers a new worker URL must add a key for that origin; the server does

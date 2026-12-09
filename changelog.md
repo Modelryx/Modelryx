@@ -9,6 +9,9 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- `scripts/configure-project.ps1` generates the STEP worker keys and, with `-CadWorkers`, a
+  separate key pair for each Windows CAD worker (Inventor, AutoCAD, Solid Edge, SolidWorks, NX).
+  The server side goes into `.env`; each worker's lines go to `.worker-keys/<worker>.env`.
 - Backup and restore: `scripts/modelryx_backup.py` takes a consistent backup of PostgreSQL and
   the object volume in a quiesced window, restores it into an empty stack, verifies it with
   `python -m modelryx.services.restore_check` (stored object hashes, downloads, previews,
