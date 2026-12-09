@@ -2291,10 +2291,13 @@ is_freecad_drawing_preview = is_cad_drawing_preview
 
 
 def main() -> None:
+    from modelryx.core import db
     from modelryx.services.general_worker import run
 
     settings = get_settings()
     logging.basicConfig(level=settings.log_level)
+    db.configure_process_role("general-worker")
+    db.check_pool()
     run(settings)
 
 

@@ -53,7 +53,8 @@ from modelryx.api.validation import router as validation_router
 from modelryx.api.worker_health import router as worker_health_router
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import get_settings
-from modelryx.core.db import get_db
+from modelryx.core.db import check_pool, get_db
+from modelryx.core.uploads import run_blocking
 from modelryx.engineering_search.catalog_loader import active_scenario_catalog
 from modelryx.services.ai_request_context import AIRequestContextMiddleware
 from modelryx.services.storage import get_storage, work_root
@@ -68,6 +69,7 @@ async def lifespan(_: FastAPI):
     active_scenario_catalog()
     get_storage(settings)
     work_root(settings)
+    await run_blocking(check_pool)
     yield
 
 

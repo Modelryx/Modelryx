@@ -22,11 +22,14 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
+from modelryx.core.db_pool import AI_ADMISSION_CONNECTIONS
+
 POLICY_ACTION = "ai.capacity.policy"
 POLICY_KEY = "ai.capacity.policy"
 MUTEX = 6384591027621
-MAX_SLOTS = 8
-LOCAL_CONNECTIONS = threading.BoundedSemaphore(MAX_SLOTS)
+MAX_SLOTS = AI_ADMISSION_CONNECTIONS
+# Admission connections bypass the pool; core/db_pool.py counts them in the connection budget.
+LOCAL_CONNECTIONS = threading.BoundedSemaphore(AI_ADMISSION_CONNECTIONS)
 REQUEST_SCOPE = ContextVar("ai_request_scope", default=None)
 
 

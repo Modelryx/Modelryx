@@ -67,8 +67,10 @@ the S3 backend across hosts). Claims are safe across replicas:
   process, listing `running_job_ids` and `running_staging_ids`), and recovery never requeues work
   a live heartbeat reports.
 
-Size the database pool for the slots: each slot holds one connection while it works, plus about
-three per process for the heartbeat and maintenance (`MODELRYX_DATABASE_POOL_SIZE`, default 20).
+Each worker sizes its database pool from its slots: one connection per slot, plus three for the
+heartbeat, maintenance and the maintenance leader lock. When you scale replicas, set
+`MODELRYX_GENERAL_WORKER_REPLICAS` to the replica count so the API leaves room for them; see
+[connection pools](database.md#connection-pools).
 External CAD workers that run one document at a time still do; extra slots then wait on them.
 
 On `docker compose stop` the worker stops claiming and lets running jobs finish until Compose's

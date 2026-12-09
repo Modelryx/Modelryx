@@ -161,6 +161,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Reconcile database artifacts and local storage")
     parser.add_argument("--delete", action="store_true", help="delete aged orphan files")
     args = parser.parse_args()
+    from modelryx.core import db
+
+    db.configure_process_role("tool")
     result = reconcile(delete=args.delete)
     print(
         f"orphaned={len(result.orphaned)} missing={len(result.missing)} "
