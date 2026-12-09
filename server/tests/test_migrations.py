@@ -13,7 +13,7 @@ from modelryx.migrations.baseline import (
     BASELINE_REVISION,
     BASELINE_TABLES,
 )
-from modelryx.models import DatabaseSchema, ItemNumberTemplate
+from modelryx.models import GENERAL_PROJECT_ID, DatabaseSchema, ItemNumberTemplate
 from sqlalchemy import create_engine, inspect, select, text
 
 CATALOG_QUERIES = {
@@ -191,3 +191,39 @@ def test_readiness_requires_the_current_schema_revision(monkeypatch):
     response = client.get("/health/ready")
     assert response.status_code == 503
     assert response.json() == {"status": "schema_outdated"}
+
+
+def test_projects_migration_places_existing_items_in_the_open_general_project(isolated_schemas):
+    database = isolated_schemas()
+    migrate_database(database, revision=BASELINE_REVISION)
+    user_id, item_id = uuid.uuid4(), uuid.uuid4()
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO users (id, external_subject, display_name, role, is_active, "
+                "auth_version, created_at) "
+                "VALUES (:id, 'legacy-owner', 'Legacy owner', 'engineer', true, 0, now())"
+            ),
+            {"id": user_id},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO parts (id, part_number, name, status, part_type, created_by, "
+                "created_at, updated_at) "
+                "VALUES (:id, 'LEGACY-1', 'Legacy item', 'ACTIVE', 'PART', :user, now(), now())"
+            ),
+            {"id": item_id, "user": user_id},
+        )
+    result = migrate_database(database)
+    assert result.previous_revision == BASELINE_REVISION
+    with database.connect() as connection:
+        project = connection.execute(
+            text(
+                "SELECT p.id, p.key, p.is_open FROM parts i "
+                "JOIN projects p ON p.id = i.project_id WHERE i.id = :id"
+            ),
+            {"id": item_id},
+        ).one()
+    assert project.id == GENERAL_PROJECT_ID
+    assert project.key == "GENERAL"
+    assert project.is_open is True

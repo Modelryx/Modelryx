@@ -46,6 +46,8 @@ EXPECTED_TABLES = {
     "knowledge_sources",
     "metadata_extractions",
     "parts",
+    "projects",
+    "project_members",
     "processing_jobs",
     "recently_viewed_items",
     "revision_approval_decisions",

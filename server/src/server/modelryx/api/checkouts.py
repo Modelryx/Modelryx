@@ -68,7 +68,7 @@ def acquire_checkout(
     settings: Config,
 ) -> Checkout:
     require_engineer(principal)
-    part: Part = get_part_or_404(db, part_id)
+    part: Part = get_part_or_404(db, part_id, principal)
     user = user_for_principal(db, principal)
     revision = db.get(Revision, part.current_revision_id) if part.current_revision_id else None
     if revision is not None and revision.lifecycle_state != "WORKING":
@@ -126,7 +126,7 @@ def acquire_revision_checkout(
 ) -> Checkout:
     """Reserve the selected revision without changing its lifecycle state."""
     require_engineer(principal)
-    part = get_part_or_404(db, part_id)
+    part = get_part_or_404(db, part_id, principal)
     revision = db.get(Revision, revision_id)
     if revision is None or revision.part_id != part_id:
         raise HTTPException(status_code=404, detail="Item revision not found")
@@ -195,8 +195,8 @@ def acquire_revision_checkout(
 
 @router.get("/parts/{part_id}/checkout", response_model=CheckoutResponse)
 @router.get("/items/{part_id}/checkout", response_model=ItemCheckoutResponse)
-def read_checkout(part_id: uuid.UUID, db: Db, _: Actor) -> Checkout:
-    part = get_part_or_404(db, part_id)
+def read_checkout(part_id: uuid.UUID, db: Db, principal: Actor) -> Checkout:
+    part = get_part_or_404(db, part_id, principal)
     checkout = active_checkout(db, part_id, part.current_revision_id)
     if checkout is None:
         db.commit()
@@ -209,7 +209,7 @@ def read_checkout(part_id: uuid.UUID, db: Db, _: Actor) -> Checkout:
 @router.delete("/items/{part_id}/checkout", status_code=status.HTTP_204_NO_CONTENT)
 def release_checkout(part_id: uuid.UUID, request: Request, db: Db, principal: Actor) -> Response:
     require_engineer(principal)
-    part = get_part_or_404(db, part_id)
+    part = get_part_or_404(db, part_id, principal)
     checkout = active_checkout(db, part_id, part.current_revision_id)
     if checkout is None:
         db.commit()

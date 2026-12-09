@@ -41,6 +41,7 @@ from modelryx.api.operations import router as operations_router
 from modelryx.api.parts import router as parts_router
 from modelryx.api.personal import router as personal_router
 from modelryx.api.previews import router as previews_router
+from modelryx.api.projects import router as projects_router
 from modelryx.api.relationships import router as relationships_router
 from modelryx.api.revision_approvals import router as revision_approvals_router
 from modelryx.api.revision_comparisons import router as revision_comparisons_router
@@ -88,6 +89,7 @@ app.include_router(bom_analysis_router)
 app.include_router(admin_router)
 app.include_router(approval_delegations_router)
 app.include_router(approval_groups_router)
+app.include_router(projects_router)
 app.include_router(ai_router)
 app.include_router(ai_capacity_router)
 app.include_router(ai_feedback_router)

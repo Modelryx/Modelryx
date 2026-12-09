@@ -54,6 +54,7 @@ class PartResponse(BaseModel):
     status: str
     part_type: str
     current_revision_id: uuid.UUID | None
+    project_id: uuid.UUID | None = None
     created_by: uuid.UUID
     created_at: datetime
     updated_at: datetime
@@ -73,6 +74,7 @@ class ItemCreate(BaseModel):
     description: str | None = Field(default=None, max_length=10_000)
     category: str | None = Field(default=None, max_length=100)
     item_type: str = Field(default="PART", pattern=r"^(PART|ASSEMBLY)$")
+    project_id: uuid.UUID | None = None
 
     @field_validator("item_number", "name")
     @classmethod
@@ -112,6 +114,7 @@ class ItemResponse(BaseModel):
     current_revision_id: uuid.UUID | None
     current_revision_code: str | None = None
     cad_system: str | None = None
+    project_id: uuid.UUID | None = None
     created_by: uuid.UUID
     created_at: datetime
     updated_at: datetime
@@ -705,3 +708,52 @@ class RevisionMetadataResponse(BaseModel):
     revision_id: uuid.UUID
     metadata_status: str
     current: MetadataExtractionResponse
+
+
+class ProjectCreate(BaseModel):
+    key: str = Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+    name: str = Field(min_length=1, max_length=255)
+    description: str | None = Field(default=None, max_length=10_000)
+    is_open: bool = False
+
+    @field_validator("key", "name")
+    @classmethod
+    def strip_project_required(cls, value: str) -> str:
+        if not (value := value.strip()):
+            raise ValueError("must not be blank")
+        return value
+
+
+class ProjectUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    description: str | None = Field(default=None, max_length=10_000)
+    is_open: bool | None = None
+
+
+class ProjectResponse(BaseModel):
+    id: uuid.UUID
+    key: str
+    name: str
+    description: str | None
+    is_open: bool
+    is_default: bool
+    member_count: int
+    item_count: int | None = None
+    is_member: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class ProjectMemberAdd(BaseModel):
+    user_id: uuid.UUID
+
+
+class ProjectMemberResponse(BaseModel):
+    user_id: uuid.UUID
+    username: str
+    display_name: str
+    added_at: datetime
+
+
+class ItemProjectChange(BaseModel):
+    project_id: uuid.UUID

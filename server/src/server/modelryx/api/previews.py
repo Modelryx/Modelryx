@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from modelryx.api.assemblies import read_item_bom
 from modelryx.api.items import readable_item_revision, revision_worker_capabilities
+from modelryx.core.access import require_readable_revision
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
@@ -498,9 +499,10 @@ def revision_preview(
     revision_id: uuid.UUID,
     background_tasks: BackgroundTasks,
     db: Db,
-    _: Actor,
+    principal: Actor,
     settings: Config,
 ) -> Response:
+    require_readable_revision(db, revision_id, principal)
     revision = db.get(Revision, revision_id)
     if revision is None:
         raise HTTPException(status_code=404, detail="Revision not found")
@@ -602,10 +604,11 @@ def preview_artifact(
 def revision_preview_model(
     revision_id: uuid.UUID,
     db: Db,
-    _: Actor,
+    principal: Actor,
     settings: Config,
     snapshot_id: uuid.UUID | None = None,
 ) -> Response:
+    require_readable_revision(db, revision_id, principal)
     artifact = preview_artifact(db, revision_id, "GLB", snapshot_id)
     return get_storage(settings).file_response(
         artifact.storage_key, media_type="model/gltf-binary", filename="model.glb"
@@ -645,10 +648,11 @@ def _display_thumbnail(
 def revision_preview_thumbnail(
     revision_id: uuid.UUID,
     db: Db,
-    _: Actor,
+    principal: Actor,
     settings: Config,
     snapshot_id: uuid.UUID | None = None,
 ) -> Response:
+    require_readable_revision(db, revision_id, principal)
     files = preview_files(db, revision_id, snapshot_id)
     thumbnail = next(
         (
@@ -699,10 +703,11 @@ def revision_preview_thumbnail(
 def revision_preview_metadata(
     revision_id: uuid.UUID,
     db: Db,
-    _: Actor,
+    principal: Actor,
     settings: Config,
     snapshot_id: uuid.UUID | None = None,
 ) -> Response:
+    require_readable_revision(db, revision_id, principal)
     revision = db.get(Revision, revision_id)
     if revision is None:
         raise HTTPException(status_code=404, detail="Revision not found")
@@ -780,8 +785,9 @@ def preview_occurrence_map(
 
 @router.get("/revisions/{revision_id}/preview/drawing", response_class=FileResponse)
 def revision_preview_drawing(
-    revision_id: uuid.UUID, db: Db, _: Actor, settings: Config
+    revision_id: uuid.UUID, db: Db, principal: Actor, settings: Config
 ) -> Response:
+    require_readable_revision(db, revision_id, principal)
     artifact = preview_artifact(db, revision_id, "PDF")
     return get_storage(settings).file_response(
         artifact.storage_key, media_type="application/pdf", filename="drawing.pdf"
@@ -896,10 +902,11 @@ def _drawing_representation_metadata(
 def revision_preview_representations(
     revision_id: uuid.UUID,
     db: Db,
-    _: Actor,
+    principal: Actor,
     settings: Config,
     snapshot_id: uuid.UUID | None = None,
 ) -> list[dict]:
+    require_readable_revision(db, revision_id, principal)
     revision = db.get(Revision, revision_id)
     if revision is None:
         raise HTTPException(status_code=404, detail="Revision not found")
@@ -976,10 +983,11 @@ def revision_preview_drawing_file(
     revision_id: uuid.UUID,
     artifact_file_id: uuid.UUID,
     db: Db,
-    _: Actor,
+    principal: Actor,
     settings: Config,
     snapshot_id: uuid.UUID | None = None,
 ) -> Response:
+    require_readable_revision(db, revision_id, principal)
     artifact = next(
         (
             item
@@ -1003,10 +1011,11 @@ def revision_preview_image_file(
     revision_id: uuid.UUID,
     artifact_file_id: uuid.UUID,
     db: Db,
-    _: Actor,
+    principal: Actor,
     settings: Config,
     snapshot_id: uuid.UUID | None = None,
 ) -> Response:
+    require_readable_revision(db, revision_id, principal)
     artifact = next(
         (
             item

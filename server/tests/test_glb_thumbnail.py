@@ -127,6 +127,8 @@ def test_thumbnail_is_served_separately_from_2d_representations(monkeypatch, tmp
     ]
     (tmp_path / "thumbnail.png").write_bytes(b"PNG fixture")
     monkeypatch.setattr(previews, "current_artifact_files", lambda *_args, **_kwargs: files)
+    # Authorization is covered by test_project_access; this unit test uses a fake session.
+    monkeypatch.setattr(previews, "require_readable_revision", lambda *_args: None)
     db = SimpleNamespace(get=lambda *_args: SimpleNamespace(id=revision_id))
     settings = SimpleNamespace(storage_root=tmp_path)
 
@@ -148,6 +150,8 @@ def test_existing_thumbnail_uses_current_model_display_colors(monkeypatch, tmp_p
                         storage_key="thumbnail.png"),
     ]
     monkeypatch.setattr(previews, "current_artifact_files", lambda *_args, **_kwargs: files)
+    # Authorization is covered by test_project_access; this unit test uses a fake session.
+    monkeypatch.setattr(previews, "require_readable_revision", lambda *_args: None)
     monkeypatch.setattr(previews, "_display_thumbnail", lambda *_args: b"corrected png")
     db = SimpleNamespace(get=lambda *_args: SimpleNamespace(id=revision_id))
 

@@ -11,6 +11,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from modelryx.api.parts import require_engineer
+from modelryx.core.access import (
+    can_access_item,
+    can_read_revision,
+    can_see_unreleased,
+    item_scope_condition,
+    readable_state_condition,
+    require_project_access,
+)
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
@@ -83,6 +91,7 @@ def item_response(
         current_revision_id=item.current_revision_id,
         current_revision_code=current_revision.revision_code if current_revision else None,
         cad_system=current_revision.cad_system if current_revision else None,
+        project_id=item.project_id,
         created_by=item.created_by,
         created_at=item.created_at,
         updated_at=item.updated_at,
@@ -143,9 +152,12 @@ def revision_checkout_status(db: Session, revision_id: uuid.UUID, principal: Pri
     return "CHECKED_OUT_BY_ME" if checkout.owner_id == user.id else "CHECKED_OUT_BY_OTHER"
 
 
-def get_item_or_404(db: Session, item_id: uuid.UUID) -> Item:
+def get_item_or_404(
+    db: Session, item_id: uuid.UUID, principal: Principal | None = None
+) -> Item:
+    """Load an item; with a principal, hide items outside their project scope."""
     item = db.get(Item, item_id)
-    if item is None:
+    if item is None or (principal is not None and not can_access_item(db, item, principal)):
         raise HTTPException(status_code=404, detail="Item not found")
     return item
 
@@ -165,12 +177,14 @@ def create_item(payload: ItemCreate, request: Request, db: Db, principal: Actor)
             status_code=409, detail="Item number already exists. Enter a different number."
         )
     user = user_for_principal(db, principal)
+    project = require_project_access(db, payload.project_id, principal)
     item = Item(
         part_number=payload.item_number.strip(),
         name=payload.name.strip(),
         description=payload.description,
         category=payload.category,
         part_type=payload.item_type,
+        project_id=project.id,
         created_by=user.id,
     )
     db.add(item)
@@ -186,7 +200,11 @@ def create_item(payload: ItemCreate, request: Request, db: Db, principal: Actor)
         entity_type="item",
         entity_id=item.id,
         request_id=request.state.request_id,
-        details={"item_number": item.part_number, "item_type": item.part_type},
+        details={
+            "item_number": item.part_number,
+            "item_type": item.part_type,
+            "project": project.key,
+        },
     )
     db.commit()
     db.refresh(item)
@@ -211,19 +229,18 @@ def list_items(
     item_statuses: Annotated[list[str] | None, Query()] = None,
     include_facets: bool = False,
 ) -> ItemListResponse:
-    ready = Item.current_revision_id.in_(
-        select(Revision.id).where(Revision.state.in_(["READY", "READY_WITH_WARNINGS"]))
-    )
     if include_archived and principal.role != "administrator":
         raise HTTPException(status_code=403, detail="Administrator role required")
     predicate = (
         Item.status.in_(["ACTIVE", "ARCHIVED"]) if include_archived else Item.status == "ACTIVE"
     )
+    ready = Item.current_revision_id.in_(select(Revision.id).where(readable_state_condition()))
     if not include_incomplete:
         predicate &= ready
     elif principal.role != "administrator":
         user = user_for_principal(db, principal)
         predicate &= ready | (Item.created_by == user.id)
+    predicate &= item_scope_condition(db, principal)
     if item_type:
         predicate &= func.lower(Item.part_type) == item_type.lower()
     if item_status:
@@ -336,7 +353,11 @@ def list_favorite_items(db: Db, principal: Actor) -> ItemSearchResponse:
         select(Item, Revision)
         .join(Favorite, Favorite.item_id == Item.id)
         .outerjoin(Revision, Revision.id == Item.current_revision_id)
-        .where(Favorite.user_id == user.id, Item.status == "ACTIVE")
+        .where(
+            Favorite.user_id == user.id,
+            Item.status == "ACTIVE",
+            item_scope_condition(db, principal),
+        )
         .order_by(Favorite.created_at.desc())
     ).all()
     items = [
@@ -351,13 +372,12 @@ def list_favorite_items(db: Db, principal: Actor) -> ItemSearchResponse:
 
 @router.get("/items/{item_id}", response_model=ItemResponse)
 def read_item(item_id: uuid.UUID, db: Db, principal: Actor) -> ItemResponse:
-    item = get_item_or_404(db, item_id)
+    item = get_item_or_404(db, item_id, principal)
     if item.status == "ARCHIVED":
         raise HTTPException(status_code=404, detail="Item not found")
     revision = db.get(Revision, item.current_revision_id) if item.current_revision_id else None
-    if revision is None or revision.state not in {"READY", "READY_WITH_WARNINGS"}:
-        user = user_for_principal(db, principal)
-        if principal.role != "administrator" and item.created_by != user.id:
+    if revision is None or not can_read_revision(db, revision, principal, item):
+        if not can_see_unreleased(db, item, principal):
             raise HTTPException(status_code=404, detail="Item not found")
     checkout = db.scalar(
         select(Checkout).where(
@@ -390,7 +410,7 @@ def update_item(
     changes = payload.model_dump(exclude_unset=True)
     if "status" in changes and principal.role != "administrator":
         raise HTTPException(status_code=403, detail="Administrator role required to archive items")
-    item = get_item_or_404(db, item_id)
+    item = get_item_or_404(db, item_id, principal)
     changed_values = {
         field: {"before": getattr(item, field), "after": value}
         for field, value in changes.items()
@@ -420,7 +440,7 @@ def delete_item(item_id: uuid.UUID, request: Request, db: Db, principal: Actor) 
     """Soft-delete an item while preserving its controlled history and files."""
     if principal.role != "administrator":
         raise HTTPException(status_code=403, detail="Administrator role required")
-    item = get_item_or_404(db, item_id)
+    item = get_item_or_404(db, item_id, principal)
     if item.status == "ARCHIVED":
         return
     item.status = "ARCHIVED"
@@ -446,7 +466,7 @@ def resolve_item_identity(
     principal: Actor,
 ) -> ItemResponse:
     require_engineer(principal)
-    item = get_item_or_404(db, item_id)
+    item = get_item_or_404(db, item_id, principal)
     user = user_for_principal(db, principal)
     if principal.role != "administrator" and item.created_by != user.id:
         raise HTTPException(status_code=403, detail="Only the owner can resolve this identity")
@@ -484,7 +504,7 @@ def create_item_revision(
     item_id: uuid.UUID, payload: RevisionCreate, request: Request, db: Db, principal: Actor
 ) -> ItemRevisionResponse:
     require_engineer(principal)
-    get_item_or_404(db, item_id)
+    get_item_or_404(db, item_id, principal)
     user = user_for_principal(db, principal)
     revision = Revision(
         part_id=item_id,
@@ -564,7 +584,7 @@ def copy_item_revision(
 ) -> ItemRevisionResponse:
     """Revise an Item using relation-specific copy, reuse, and regeneration rules."""
     require_engineer(principal)
-    item = get_item_or_404(db, item_id)
+    item = get_item_or_404(db, item_id, principal)
     source = db.get(Revision, payload.source_revision_id)
     if source is None or source.part_id != item_id:
         raise HTTPException(status_code=404, detail="Source revision not found")
@@ -837,12 +857,9 @@ def copy_item_revision(
 
 @router.get("/items/{item_id}/revisions", response_model=list[ItemRevisionResponse])
 def list_item_revisions(item_id: uuid.UUID, db: Db, principal: Actor) -> list[ItemRevisionResponse]:
-    item = get_item_or_404(db, item_id)
-    can_see_incomplete = principal.role == "administrator"
-    if not can_see_incomplete:
-        can_see_incomplete = item.created_by == user_for_principal(db, principal).id
+    item = get_item_or_404(db, item_id, principal)
     predicate = Revision.part_id == item_id
-    if not can_see_incomplete:
+    if not can_see_unreleased(db, item, principal):
         predicate &= Revision.state.in_(["READY", "READY_WITH_WARNINGS"])
     rows = list(db.scalars(select(Revision).where(predicate).order_by(Revision.created_at.desc())))
     checkouts = {
@@ -871,7 +888,7 @@ def list_item_revisions(item_id: uuid.UUID, db: Db, principal: Actor) -> list[It
 
 @router.get("/items/{item_id}/history", response_model=list[ItemHistoryEntry])
 def list_item_history(item_id: uuid.UUID, db: Db, principal: Actor) -> list[ItemHistoryEntry]:
-    get_item_or_404(db, item_id)
+    get_item_or_404(db, item_id, principal)
     revision_ids = select(Revision.id).where(Revision.part_id == item_id)
     rows = db.execute(
         select(AuditLog, User.display_name)
@@ -894,14 +911,12 @@ def list_item_history(item_id: uuid.UUID, db: Db, principal: Actor) -> list[Item
 def readable_item_revision(
     db: Session, item_id: uuid.UUID, revision_id: uuid.UUID, principal: Principal
 ) -> Revision:
-    item = get_item_or_404(db, item_id)
+    item = get_item_or_404(db, item_id, principal)
     revision = db.get(Revision, revision_id)
     if revision is None or revision.part_id != item_id:
         raise HTTPException(status_code=404, detail="Item revision not found")
-    if revision.state not in {"READY", "READY_WITH_WARNINGS"}:
-        user = user_for_principal(db, principal)
-        if principal.role != "administrator" and item.created_by != user.id:
-            raise HTTPException(status_code=404, detail="Item revision not found")
+    if not can_read_revision(db, revision, principal, item):
+        raise HTTPException(status_code=404, detail="Item revision not found")
     return revision
 
 

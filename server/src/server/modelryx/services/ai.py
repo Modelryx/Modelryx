@@ -505,8 +505,11 @@ def retrieve(
 
         user = user_for_principal(db, principal)
         allowed = or_(allowed, Item.created_by == user.id)
+    from modelryx.core.access import item_scope_condition
+
     filters = [
         allowed,
+        item_scope_condition(db, principal),
         Item.status == "ACTIVE",
         func.coalesce(AiDocument.metadata_json["refreshPending"].astext, "false") != "true",
     ]

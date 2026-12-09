@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from modelryx.core.access import require_readable_revision
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
@@ -64,7 +65,10 @@ def revision_or_404(db: Session, revision_id: uuid.UUID) -> Revision:
     "/revisions/{revision_id}/metadata",
     response_model=RevisionMetadataResponse,
 )
-def current_revision_metadata(revision_id: uuid.UUID, db: Db, _: Actor) -> RevisionMetadataResponse:
+def current_revision_metadata(
+    revision_id: uuid.UUID, db: Db, principal: Actor
+) -> RevisionMetadataResponse:
+    require_readable_revision(db, revision_id, principal)
     revision = revision_or_404(db, revision_id)
     extraction = (
         db.get(MetadataExtraction, revision.current_metadata_extraction_id)
@@ -93,8 +97,9 @@ def current_revision_metadata(revision_id: uuid.UUID, db: Db, _: Actor) -> Revis
     response_model=list[MetadataExtractionResponse],
 )
 def revision_metadata_history(
-    revision_id: uuid.UUID, db: Db, _: Actor
+    revision_id: uuid.UUID, db: Db, principal: Actor
 ) -> list[MetadataExtractionResponse]:
+    require_readable_revision(db, revision_id, principal)
     revision_or_404(db, revision_id)
     extractions = db.scalars(
         select(MetadataExtraction)
@@ -112,9 +117,10 @@ def raw_extraction_metadata(
     revision_id: uuid.UUID,
     extraction_id: uuid.UUID,
     db: Db,
-    _: Actor,
+    principal: Actor,
     settings: Config,
 ) -> FileResponse:
+    require_readable_revision(db, revision_id, principal)
     revision_or_404(db, revision_id)
     extraction = db.get(MetadataExtraction, extraction_id)
     if extraction is None or extraction.revision_id != revision_id:

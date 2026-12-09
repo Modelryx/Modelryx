@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from modelryx.api.admin import require_admin
+from modelryx.core.access import can_read_revision
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
@@ -108,11 +109,7 @@ def _source_for_actor(
         raise HTTPException(status_code=404, detail="Revision not found")
     item = db.get(Item, revision.part_id)
     user = user_for_principal(db, principal)
-    if item is None or (
-        principal.role != "administrator"
-        and revision.state not in {"READY", "READY_WITH_WARNINGS"}
-        and item.created_by != user.id
-    ):
+    if item is None or not can_read_revision(db, revision, principal, item):
         raise HTTPException(status_code=404, detail="Revision not found")
     return revision, user.id
 

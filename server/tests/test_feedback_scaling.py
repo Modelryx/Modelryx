@@ -225,10 +225,11 @@ def test_thousand_source_verification_uses_bounded_sql_batches(large_graph):
             assert versions_available(
                 db, [large_graph.reader, large_graph.owner], large_graph.evidence["source_versions"]
             )
-            assert len(statements) <= 8
+            # Constant per call, independent of source count; +1 is the project-scope lookup.
+            assert len(statements) <= 9
             statements.clear()
             assert evidence_available(db, large_graph.reader, large_graph.evidence)
-            assert len(statements) <= 10
+            assert len(statements) <= 11
         finally:
             event.remove(connection, "before_cursor_execute", record)
 
