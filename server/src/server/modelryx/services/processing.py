@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -637,6 +638,61 @@ def run_converter(
     )
 
 
+DOWNLOAD_CHUNK_BYTES = 1024 * 1024
+
+
+class WorkerOutputTooLarge(RuntimeError):
+    """A worker output exceeded the size the server is willing to accept."""
+
+
+def download_worker_output(
+    client: httpx.Client,
+    url: str,
+    destination: Path,
+    *,
+    headers: dict[str, str],
+    max_bytes: int,
+    label: str,
+    cancellation_callback: Callable[[], None] | None = None,
+) -> int:
+    """Stream one worker output to ``destination`` without holding it in memory.
+
+    The download is refused up front when the worker announces a larger
+    ``Content-Length`` and aborted as soon as the received bytes pass
+    ``max_bytes``. A partial file is removed on any failure.
+    """
+    received = 0
+    try:
+        with client.stream("GET", url, headers=headers) as response:
+            response.raise_for_status()
+            declared = response.headers.get("content-length")
+            if declared is not None and declared.isdigit() and int(declared) > max_bytes:
+                raise WorkerOutputTooLarge(
+                    f"{label} is {int(declared)} bytes, over the {max_bytes} byte limit"
+                )
+            with destination.open("wb") as output_stream:
+                for chunk in response.iter_bytes(DOWNLOAD_CHUNK_BYTES):
+                    if cancellation_callback:
+                        cancellation_callback()
+                    received += len(chunk)
+                    if received > max_bytes:
+                        raise WorkerOutputTooLarge(f"{label} exceeds the {max_bytes} byte limit")
+                    output_stream.write(chunk)
+    except BaseException:
+        destination.unlink(missing_ok=True)
+        raise
+    return received
+
+
+STEP_WORKER_OUTPUTS = {
+    # link name: (filename, settings attribute holding the size limit)
+    "glb": ("model.glb", "max_preview_glb_bytes"),
+    "metadata": ("part-metadata.json", "max_preview_bom_bytes"),
+    "preview": ("model-preview.json", "max_preview_bom_bytes"),
+    "raw_metadata": ("step-raw-metadata.json", "max_preview_bom_bytes"),
+}
+
+
 def run_step_processing_job(
     source: Path,
     output_directory: Path,
@@ -688,20 +744,18 @@ def run_step_processing_job(
             state = str(record.get("state", "")).upper()
             if state == "READY":
                 output_directory.mkdir(parents=True, exist_ok=True)
-                for link_name, filename in {
-                    "glb": "model.glb",
-                    "metadata": "part-metadata.json",
-                    "preview": "model-preview.json",
-                    "raw_metadata": "step-raw-metadata.json",
-                }.items():
+                for link_name, (filename, limit_name) in STEP_WORKER_OUTPUTS.items():
                     if cancellation_callback:
                         cancellation_callback()
-                    output = client.get(
+                    download_worker_output(
+                        client,
                         urljoin(base_url, record["links"][link_name].lstrip("/")),
+                        output_directory / filename,
                         headers=headers,
+                        max_bytes=int(getattr(settings, limit_name)),
+                        label=f"STEP worker output {filename}",
+                        cancellation_callback=cancellation_callback,
                     )
-                    output.raise_for_status()
-                    (output_directory / filename).write_bytes(output.content)
                 return record
             if state == "FAILED":
                 raise RuntimeError(str(record.get("error") or "STEP processing failed"))
@@ -912,6 +966,19 @@ def materialize_cad_workspace(
 materialize_freecad_workspace = materialize_cad_workspace
 
 
+def is_valid_glb2(path: Path) -> bool:
+    """Check the GLB 2.0 header against the file size without reading the body."""
+    size = path.stat().st_size
+    with path.open("rb") as model:
+        header = model.read(12)
+    return (
+        size >= 12
+        and header[:4] == b"glTF"
+        and int.from_bytes(header[4:8], "little") == 2
+        and int.from_bytes(header[8:12], "little") == size
+    )
+
+
 def read_converter_package(
     package_path: Path, destination: Path, settings: Settings
 ) -> tuple[Path, Path, dict, dict]:
@@ -928,21 +995,16 @@ def read_converter_package(
             raise RuntimeError("converted model preview exceeds the configured size limit")
         glb_path = destination / "model.glb"
         bom_path = destination / "model-preview.json"
-        glb_path.write_bytes(package.read("model.glb"))
-        bom_path.write_bytes(package.read("model-preview.json"))
+        for member, target in (("model.glb", glb_path), ("model-preview.json", bom_path)):
+            with package.open(member) as source, target.open("wb") as output:
+                shutil.copyfileobj(source, output, DOWNLOAD_CHUNK_BYTES)
         manifest = json.loads(package.read("manifest.json"))
         diagnostics = (
             json.loads(package.read("diagnostics.json"))
             if "diagnostics.json" in members
             else {"warnings": [], "statistics": {}}
         )
-    glb = glb_path.read_bytes()
-    if (
-        len(glb) < 12
-        or glb[:4] != b"glTF"
-        or int.from_bytes(glb[4:8], "little") != 2
-        or int.from_bytes(glb[8:12], "little") != len(glb)
-    ):
+    if not is_valid_glb2(glb_path):
         raise RuntimeError("converter produced an invalid GLB 2.0 header")
     bom = json.loads(bom_path.read_text(encoding="utf-8"))
     if bom.get("schemaVersion") != 1 or not isinstance(bom.get("items"), list):
@@ -1370,16 +1432,9 @@ def process_step_job(db: Session, job: ProcessingJob, settings: Settings) -> Non
         ).hexdigest()
         db.commit()
         update_stage(db, job, "VALIDATING", 70)
-        glb_size = output_glb.stat().st_size
-        with output_glb.open("rb") as model:
-            glb_header = model.read(12)
-        if (
-            glb_size < 12
-            or glb_header[:4] != b"glTF"
-            or int.from_bytes(glb_header[4:8], "little") != 2
-            or int.from_bytes(glb_header[8:12], "little") != glb_size
-        ):
+        if not is_valid_glb2(output_glb):
             raise RuntimeError("STEP converter produced an invalid GLB 2.0 file")
+        glb_size = output_glb.stat().st_size
         try:
             part_metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
             from modelryx.metadata.engineering_validator import validate_engineering_metadata
@@ -1746,20 +1801,20 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
                 output_path = workspace / external_output_filename(
                     role, cad_system, len(downloaded)
                 )
-                received = 0
-                with client.stream(
-                    "GET", urljoin(f"{base_url}/", download_url.lstrip("/")), headers=headers
-                ) as output_response:
-                    output_response.raise_for_status()
-                    with output_path.open("wb") as output_stream:
-                        for chunk in output_response.iter_bytes():
-                            check_processing_cancelled(db, job)
-                            received += len(chunk)
-                            if received > manifest["size"]:
-                                raise RuntimeError(
-                                    f"CAD worker output {role} exceeds its declared size"
-                                )
-                            output_stream.write(chunk)
+                try:
+                    download_worker_output(
+                        client,
+                        urljoin(f"{base_url}/", download_url.lstrip("/")),
+                        output_path,
+                        headers=headers,
+                        max_bytes=int(manifest["size"]),
+                        label=f"CAD worker output {role}",
+                        cancellation_callback=lambda: check_processing_cancelled(db, job),
+                    )
+                except WorkerOutputTooLarge as exc:
+                    raise RuntimeError(
+                        f"CAD worker output {role} exceeds its declared size"
+                    ) from exc
                 if output_path.stat().st_size != int(manifest.get("size") or -1):
                     raise RuntimeError(f"external CAD output size mismatch for {role}")
                 if sha256_file(output_path) != str(manifest.get("sha256") or "").casefold():
