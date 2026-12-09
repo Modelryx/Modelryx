@@ -1,0 +1,270 @@
+"""IV-05, IV-06, IV-07: retry ownership, waiting for a starting worker, and per-worker slots."""
+
+import hashlib
+import json
+import uuid
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from auth_helpers import AUTH  # noqa: F401 - provisions the test user and native worker
+from modelryx.core.config import get_settings
+from modelryx.core.db import SessionLocal
+from modelryx.models import Artifact, Item, ProcessingJob, Revision, RevisionContentSnapshot
+from modelryx.services import general_worker, processing
+from modelryx.services.external_worker_slots import (
+    ExternalWorkerBusy,
+    advertised_slot_limit,
+    external_worker_slot,
+)
+from modelryx.services.general_worker import WorkerClaims
+from modelryx.services.processing import (
+    ExternalWorkerJobFailed,
+    ProcessingDeferred,
+    classify_processing_failure,
+)
+from test_general_worker import make_revision_jobs, only_these_jobs_due
+
+
+# IV-05: the worker's retry decision wins over our message heuristics.
+@pytest.mark.parametrize(
+    ("code", "retryable", "expected_code"),
+    [
+        ("NATIVE_TIMEOUT", True, "TIMEOUT"),
+        ("INVENTOR_UNAVAILABLE", True, "WORKER_UNAVAILABLE"),
+        ("INVENTOR_UNRESPONSIVE", True, "WORKER_UNAVAILABLE"),
+        ("PROCESSING_FAILED", False, "PROCESSING_ERROR"),
+        ("INVALID_INPUT", False, "PROCESSING_ERROR"),
+    ],
+)
+def test_worker_retry_decision_is_honored(code, retryable, expected_code):
+    failure = classify_processing_failure(
+        ExternalWorkerJobFailed(
+            "Inventor server failed during native_extraction: x", code, retryable
+        )
+    )
+    assert (failure.code, failure.retryable) == (expected_code, retryable)
+
+
+def test_worker_failure_without_a_retry_flag_keeps_message_classification():
+    error = ExternalWorkerJobFailed("Acme server failed during open: missing reference a.ipt")
+    assert classify_processing_failure(error).code == "MISSING_REFERENCE"
+    assert classify_processing_failure(error).retryable is False
+    # A worker that says a missing reference can be retried still keeps our code and advice.
+    flagged = ExternalWorkerJobFailed(str(error), "PROCESSING_FAILED", True)
+    assert classify_processing_failure(flagged).code == "MISSING_REFERENCE"
+    assert classify_processing_failure(flagged).retryable is True
+
+
+# IV-07: slots per worker URL.
+@pytest.mark.parametrize("value", [None, 0, -1, 65, "1", 1.0, True])
+def test_invalid_concurrency_advertisement_means_no_limit(value):
+    assert advertised_slot_limit({"maxConcurrentJobs": value}) is None
+
+
+def test_slots_limit_parallel_dispatch_per_worker():
+    url = f"http://inventor-{uuid.uuid4().hex}:5091"
+    other = f"http://inventor-{uuid.uuid4().hex}:5091"
+    with external_worker_slot(url, None) as unlimited:
+        assert unlimited is None
+    with external_worker_slot(url, 1) as first:
+        assert first == 0
+        with pytest.raises(ExternalWorkerBusy):
+            with external_worker_slot(url + "/", 1):
+                pass
+        with external_worker_slot(other, 1) as independent:
+            assert independent == 0
+    with external_worker_slot(url, 1) as again:
+        assert again == 0, "the slot is free again once released"
+    with external_worker_slot(url, 2) as a, external_worker_slot(url, 2) as b:
+        assert {a, b} == {0, 1}
+        with pytest.raises(ExternalWorkerBusy):
+            with external_worker_slot(url, 2):
+                pass
+
+
+def test_slot_is_released_when_the_block_fails():
+    url = f"http://inventor-{uuid.uuid4().hex}:5091"
+    with pytest.raises(RuntimeError):
+        with external_worker_slot(url, 1):
+            raise RuntimeError("dispatch failed")
+    with external_worker_slot(url, 1) as slot:
+        assert slot == 0
+
+
+# IV-06 and IV-07 through the dispatcher, with a fake worker.
+def _fake_job(tmp_path, monkeypatch, *, ready_status=200, max_concurrent=None, remote_error=None):
+    source = b"native test source"
+    (tmp_path / "source").write_bytes(source)
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        revision_id=uuid.uuid4(),
+        snapshot_id=uuid.uuid4(),
+        attempt_count=1,
+        diagnostics_json={},
+    )
+    revision = SimpleNamespace(id=job.revision_id, part_id=uuid.uuid4(), cad_system="Inventor")
+    artifact = SimpleNamespace(
+        id=uuid.uuid4(), artifact_type="CAD_MODEL", classification="AUTHORITATIVE"
+    )
+    file = SimpleNamespace(
+        id=uuid.uuid4(),
+        artifact_id=artifact.id,
+        role="PRIMARY",
+        reference_name="part.ipt",
+        original_filename="part.ipt",
+        storage_key="source",
+        byte_size=len(source),
+        sha256=hashlib.sha256(source).hexdigest(),
+        mime_type="application/octet-stream",
+    )
+    objects = {
+        Revision: revision,
+        RevisionContentSnapshot: SimpleNamespace(id=job.snapshot_id),
+        Artifact: artifact,
+        Item: SimpleNamespace(part_type="PART"),
+    }
+    db = SimpleNamespace(
+        get=lambda model, _: objects[model], commit=lambda: None, refresh=lambda *_, **__: None
+    )
+    capabilities = {
+        "contractVersion": "1.0",
+        "cadSystem": "inventor",
+        "workerName": "Autodesk Inventor",
+        "workerVersion": "1",
+        "documentKinds": ["part"],
+        "sourceExtensions": [".ipt"],
+        "outputRoles": ["model-preview", "native-snapshot", "part-metadata"],
+        "dependencyAnalysis": False,
+    }
+    advertised = dict(capabilities)
+    if max_concurrent is not None:
+        advertised["maxConcurrentJobs"] = max_concurrent
+    monkeypatch.setattr(processing, "artifact_files_for_snapshot", lambda *_, **__: [file])
+    monkeypatch.setattr(
+        processing,
+        "matching_worker",
+        lambda *_: {"id": "w", "url": "http://inventor:5091", "capabilities": capabilities},
+    )
+    calls = {"posts": 0}
+
+    class Client:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def get(self, url, **_):
+            request = httpx.Request("GET", url)
+            if url.endswith("/capabilities"):
+                return httpx.Response(200, json=advertised, request=request)
+            if url.endswith("/ready"):
+                body = {"status": "starting" if ready_status == 503 else "ready"}
+                body["license"] = {"status": "UNVERIFIED", "detail": "Inventor is being checked."}
+                return httpx.Response(
+                    ready_status, json=body, headers={"Retry-After": "15"}, request=request
+                )
+            return httpx.Response(
+                200,
+                json={"id": url.rsplit("/", 1)[-1], "state": "Failed", "error": remote_error},
+                request=request,
+            )
+
+        def post(self, url, *, files=None, **_):
+            calls["posts"] += 1
+            request = json.load(files["request"][1])
+            return httpx.Response(
+                202,
+                json={"id": request["jobId"], "state": "Failed", "error": remote_error},
+                request=httpx.Request("POST", url),
+            )
+
+    monkeypatch.setattr(processing.httpx, "Client", lambda **_: Client())
+    settings = get_settings().model_copy(
+        update={
+            "storage_backend": "local",
+            "storage_root": tmp_path,
+            "internal_worker_key": "test-key",
+            "external_worker_ready_wait_seconds": 600,
+        }
+    )
+    return db, job, settings, calls
+
+
+def test_starting_worker_defers_the_job_without_uploading(tmp_path, monkeypatch):
+    db, job, settings, calls = _fake_job(tmp_path, monkeypatch, ready_status=503)
+    with pytest.raises(ProcessingDeferred) as deferred:
+        processing.process_external_cad_job(db, job, settings)
+    assert deferred.value.delay_seconds == 15 and deferred.value.limited
+    assert "starting" in str(deferred.value)
+    assert calls["posts"] == 0
+
+
+def test_worker_that_stays_unavailable_fails_after_the_wait_limit(tmp_path, monkeypatch):
+    db, job, settings, calls = _fake_job(tmp_path, monkeypatch, ready_status=503)
+    job.diagnostics_json = {
+        "waiting_for_worker_since": (datetime.now(UTC) - timedelta(seconds=601)).isoformat()
+    }
+    with pytest.raises(RuntimeError) as failed:
+        processing.process_external_cad_job(db, job, settings)
+    assert not isinstance(failed.value, ProcessingDeferred)
+    failure = classify_processing_failure(failed.value)
+    assert (failure.code, failure.retryable) == ("WORKER_UNAVAILABLE", True)
+    assert calls["posts"] == 0
+
+
+def test_busy_worker_defers_the_job_without_uploading(tmp_path, monkeypatch):
+    db, job, settings, calls = _fake_job(tmp_path, monkeypatch, max_concurrent=1)
+    with external_worker_slot("http://inventor:5091", 1):
+        with pytest.raises(ProcessingDeferred) as deferred:
+            processing.process_external_cad_job(db, job, settings)
+    assert deferred.value.delay_seconds == settings.external_worker_busy_retry_seconds
+    assert not deferred.value.limited, "waiting for a busy worker has no time limit"
+    assert calls["posts"] == 0
+
+
+def test_free_worker_dispatches_and_reports_the_worker_retry_decision(tmp_path, monkeypatch):
+    error = {
+        "code": "NATIVE_TIMEOUT",
+        "message": "Inventor adapter timed out after 900 seconds.",
+        "retryable": True,
+        "stage": "native_extraction",
+    }
+    db, job, settings, calls = _fake_job(
+        tmp_path, monkeypatch, max_concurrent=1, remote_error=error
+    )
+    with pytest.raises(ExternalWorkerJobFailed) as failed:
+        processing.process_external_cad_job(db, job, settings)
+    assert calls["posts"] == 1
+    assert (failed.value.code, failed.value.retryable) == ("NATIVE_TIMEOUT", True)
+    assert classify_processing_failure(failed.value).code == "TIMEOUT"
+    with external_worker_slot("http://inventor:5091", 1) as slot:
+        assert slot == 0, "the slot was released after the dispatch"
+
+
+# A deferred job goes back to the queue without using an attempt.
+def test_general_worker_defers_without_using_an_attempt(monkeypatch):
+    job_ids = make_revision_jobs(1, revisions=1)
+    with only_these_jobs_due(job_ids):
+
+        def deferring(db, job, settings):
+            raise ProcessingDeferred("The Inventor worker is starting", 30)
+
+        monkeypatch.setattr(processing, "process_job", deferring)
+        assert general_worker.run_job_slot_once(WorkerClaims(), get_settings())
+        with SessionLocal() as db:
+            job = db.get(ProcessingJob, job_ids[0])
+            assert (job.state, job.stage, job.attempt_count) == ("PENDING", "WAITING_FOR_WORKER", 0)
+            assert job.available_at > datetime.now(UTC) + timedelta(seconds=20)
+            assert job.diagnostics_json["waiting_for_worker"]["reason"].startswith("The Inventor")
+            since = job.diagnostics_json["waiting_for_worker_since"]
+            job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+            db.commit()
+        # A second deferral keeps the first wait's start, so the wait limit counts from there.
+        assert general_worker.run_job_slot_once(WorkerClaims(), get_settings())
+        with SessionLocal() as db:
+            job = db.get(ProcessingJob, job_ids[0])
+            assert job.attempt_count == 0
+            assert job.diagnostics_json["waiting_for_worker_since"] == since

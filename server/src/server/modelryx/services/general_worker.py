@@ -252,7 +252,13 @@ def maintenance_loop(settings: Settings, stop: threading.Event) -> None:
 
 def run_job_slot_once(claims: WorkerClaims, settings: Settings) -> bool:
     """Claim and run one staging commit or processing job. Returns whether there was work."""
-    from modelryx.services.processing import claim_job, fail_job, process_job
+    from modelryx.services.processing import (
+        ProcessingDeferred,
+        claim_job,
+        defer_job,
+        fail_job,
+        process_job,
+    )
     from modelryx.services.staging_workflow import (
         claim_staging_workflow,
         fail_staging_workflow,
@@ -279,6 +285,10 @@ def run_job_slot_once(claims: WorkerClaims, settings: Settings) -> bool:
         with claims.job(job.id):
             try:
                 process_job(db, job, settings)
+            except ProcessingDeferred as deferral:
+                # The external worker is starting, unavailable or busy: wait, keep the attempt.
+                db.rollback()
+                defer_job(db, job, deferral)
             except Exception as exc:
                 db.rollback()
                 fail_job(db, job, exc)

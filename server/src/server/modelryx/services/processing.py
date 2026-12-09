@@ -44,6 +44,11 @@ from modelryx.services.artifact_content import (
     latest_content_snapshot_id,
 )
 from modelryx.services.cad_routing import NATIVE_JOB_TYPES, NEUTRAL_JOB_TYPES
+from modelryx.services.external_worker_slots import (
+    ExternalWorkerBusy,
+    advertised_slot_limit,
+    external_worker_slot,
+)
 from modelryx.services.external_workers import (
     JOB_TYPE as EXTERNAL_CAD_JOB_TYPE,
 )
@@ -94,6 +99,37 @@ class ProcessingCancelled(RuntimeError):
     """Raised at a safe boundary after an authorized cancellation request."""
 
 
+class ProcessingDeferred(RuntimeError):
+    """The job cannot start yet: its external worker is starting, unavailable or busy.
+
+    The general worker puts the job back in the queue after ``delay_seconds`` without using
+    one of its attempts (IV-06, IV-07).
+    """
+
+    def __init__(self, message: str, delay_seconds: int, *, limited: bool = True):
+        super().__init__(message)
+        self.delay_seconds = max(1, int(delay_seconds))
+        self.limited = limited
+
+
+class ExternalWorkerJobFailed(RuntimeError):
+    """An external CAD worker ended the job as Failed and said whether a retry can help (IV-05)."""
+
+    def __init__(self, message: str, code: str | None = None, retryable: bool | None = None):
+        super().__init__(message)
+        self.code = code
+        self.retryable = retryable
+
+
+# Worker error codes that mean the same thing as one of our own failure codes.
+EXTERNAL_WORKER_ERROR_CODES = {
+    "NATIVE_TIMEOUT": "TIMEOUT",
+    "INVENTOR_UNAVAILABLE": "WORKER_UNAVAILABLE",
+    "INVENTOR_UNRESPONSIVE": "WORKER_UNAVAILABLE",
+    "WORKER_STOPPED": "WORKER_UNAVAILABLE",
+}
+
+
 def classify_processing_failure(error: Exception) -> ProcessingFailure:
     """Normalize native/runtime failures without exposing worker-specific internals."""
     message = str(error).casefold()
@@ -103,6 +139,20 @@ def classify_processing_failure(error: Exception) -> ProcessingFailure:
             False,
             "Start a new processing request if a preview is still required.",
         )
+    if isinstance(error, ExternalWorkerJobFailed) and isinstance(error.retryable, bool):
+        # The worker knows whether a retry can help; keep our code and advice for the message,
+        # but take its retry decision so a failure has one retry owner (IV-05).
+        mapped = EXTERNAL_WORKER_ERROR_CODES.get(error.code or "")
+        base = classify_processing_failure(
+            TimeoutError(str(error)) if mapped == "TIMEOUT" else RuntimeError(str(error))
+        )
+        if mapped == "WORKER_UNAVAILABLE":
+            base = ProcessingFailure(
+                "WORKER_UNAVAILABLE",
+                True,
+                "Confirm the required conversion service is running and reachable, then retry.",
+            )
+        return ProcessingFailure(base.code, error.retryable, base.suggestion)
     if "model state" in message:
         return ProcessingFailure(
             "MODEL_STATE_UNAVAILABLE",
@@ -1723,6 +1773,80 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
     remote_job_id = uuid.uuid5(job.id, f"attempt:{max(job.attempt_count, 1)}")
     headers = {WORKER_KEY_HEADER: worker_key}
     base_url = server_url.rstrip("/")
+    # Check the worker before preparing the upload: a starting or busy worker makes the job wait
+    # in the queue (without using an attempt) instead of failing it (IV-06, IV-07).
+    with httpx.Client(timeout=httpx.Timeout(60.0), follow_redirects=False) as client:
+        check_processing_cancelled(db, job)
+        capability_response = client.get(f"{base_url}/api/v1/capabilities", headers=headers)
+        capability_response.raise_for_status()
+        advertised = capability_response.json()
+        capabilities = validate_capabilities(advertised)
+        if capabilities != external_worker["capabilities"]:
+            raise RuntimeError(
+                "External worker capabilities changed; an administrator must re-register it"
+            )
+        readiness = client.get(f"{base_url}/ready")
+        if readiness.status_code == 503:
+            _wait_for_external_worker(job, settings, cad_system, readiness)
+        readiness.raise_for_status()
+    if "waiting_for_worker_since" in (job.diagnostics_json or {}):
+        diagnostics = dict(job.diagnostics_json)
+        diagnostics.pop("waiting_for_worker_since", None)
+        diagnostics.pop("waiting_for_worker", None)
+        job.diagnostics_json = diagnostics
+        db.commit()
+    try:
+        with external_worker_slot(base_url, advertised_slot_limit(advertised)):
+            _dispatch_external_cad_job(
+                db,
+                job,
+                settings,
+                revision,
+                source_snapshot,
+                source_artifact,
+                source_files,
+                all_source_files,
+                primary,
+                external_worker,
+                processing_profile,
+                cad_system,
+                document_kind,
+                model_state,
+                remote_job_id,
+                headers,
+                base_url,
+                storage,
+            )
+    except ExternalWorkerBusy as exc:
+        # Only taking a slot raises this; the dispatch itself never does.
+        raise ProcessingDeferred(
+            f"{exc}; waiting for a free slot",
+            settings.external_worker_busy_retry_seconds,
+            limited=False,
+        ) from exc
+
+
+def _dispatch_external_cad_job(
+    db,
+    job,
+    settings,
+    revision,
+    source_snapshot,
+    source_artifact,
+    source_files,
+    all_source_files,
+    primary,
+    external_worker,
+    processing_profile,
+    cad_system,
+    document_kind,
+    model_state,
+    remote_job_id,
+    headers,
+    base_url,
+    storage,
+) -> None:
+    """Upload the job to the worker (holding one of its slots), wait, then publish the result."""
     with tempfile.TemporaryDirectory(prefix=f"modelryx-{cad_system}-{job.id}-") as directory:
         workspace = Path(directory)
         source_path, root_path = prepare_external_source_upload(
@@ -1764,15 +1888,6 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
         update_stage(db, job, "DISPATCHING", 20)
         with httpx.Client(timeout=httpx.Timeout(60.0), follow_redirects=False) as client:
             check_processing_cancelled(db, job)
-            capability_response = client.get(f"{base_url}/api/v1/capabilities", headers=headers)
-            capability_response.raise_for_status()
-            capabilities = validate_capabilities(capability_response.json())
-            if capabilities != external_worker["capabilities"]:
-                raise RuntimeError(
-                    "External worker capabilities changed; an administrator must re-register it"
-                )
-            readiness = client.get(f"{base_url}/ready")
-            readiness.raise_for_status()
             with request_path.open("rb") as request_stream, source_path.open("rb") as source_stream:
                 response = client.post(
                     f"{base_url}/api/v1/jobs",
@@ -1838,10 +1953,16 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
                 raise TimeoutError(f"{cad_system.title()} server job expired")
             if state not in {"readytopublish", "partial"}:
                 error = remote.get("error") or {}
-                raise RuntimeError(
+                if not isinstance(error, dict):
+                    error = {}
+                raise ExternalWorkerJobFailed(
                     f"{cad_system.title()} server failed during "
                     f"{error.get('stage') or remote.get('stage')}: "
-                    f"{error.get('message') or state}"
+                    f"{error.get('message') or state}",
+                    code=error.get("code") if isinstance(error.get("code"), str) else None,
+                    retryable=error.get("retryable")
+                    if isinstance(error.get("retryable"), bool)
+                    else None,
                 )
             result = remote.get("result") or {}
             from modelryx_worker_sdk import validate_result
@@ -2155,6 +2276,76 @@ def process_job(db: Session, job: ProcessingJob, settings: Settings) -> None:
         process_external_cad_job(db, job, settings)
     else:
         raise RuntimeError(f"unsupported processing job type: {job.type}")
+
+
+def defer_job(db: Session, job: ProcessingJob, deferral: ProcessingDeferred) -> None:
+    """Put a claimed job back in the queue without using an attempt (IV-06, IV-07)."""
+    job = db.get(ProcessingJob, job.id)
+    now = datetime.now(UTC)
+    diagnostics = dict(job.diagnostics_json or {})
+    if deferral.limited:
+        diagnostics.setdefault("waiting_for_worker_since", now.isoformat())
+    diagnostics["waiting_for_worker"] = {
+        "reason": str(deferral)[:500],
+        "next_check_at": (now + timedelta(seconds=deferral.delay_seconds)).isoformat(),
+    }
+    job.diagnostics_json = diagnostics
+    job.state = "PENDING"
+    job.stage = "WAITING_FOR_WORKER"
+    job.progress_percent = 0
+    job.attempt_count = max(0, job.attempt_count - 1)
+    job.started_at = None
+    job.available_at = now + timedelta(seconds=deferral.delay_seconds)
+    db.commit()
+    logger.info(
+        "job_deferred job_id=%s delay_seconds=%s reason=%s",
+        job.id,
+        deferral.delay_seconds,
+        deferral,
+    )
+
+
+def _retry_after_seconds(response: httpx.Response, default: int = 15) -> int:
+    try:
+        value = int(response.headers.get("Retry-After", default))
+    except ValueError:
+        value = default
+    return min(120, max(5, value))
+
+
+def _wait_for_external_worker(
+    job: ProcessingJob, settings: Settings, cad_system: str, response: httpx.Response
+) -> None:
+    """A worker answered /ready with 503: wait for it, up to the configured limit (IV-06)."""
+    try:
+        detail = response.json()
+    except ValueError:
+        detail = {}
+    status = detail.get("status") if isinstance(detail, dict) else None
+    license_detail = (detail.get("license") or {}) if isinstance(detail, dict) else {}
+    reason = (
+        f"The {cad_system} worker is "
+        + ("starting" if status == "starting" else "not ready")
+        + (
+            f": {license_detail.get('detail')}"
+            if isinstance(license_detail, dict) and license_detail.get("detail")
+            else ""
+        )
+    )
+    since_text = (job.diagnostics_json or {}).get("waiting_for_worker_since")
+    if since_text:
+        try:
+            since = datetime.fromisoformat(since_text)
+        except ValueError:
+            since = datetime.now(UTC)
+        if datetime.now(UTC) - since > timedelta(
+            seconds=settings.external_worker_ready_wait_seconds
+        ):
+            raise RuntimeError(
+                f"{reason}. It stayed temporarily unavailable for more than "
+                f"{settings.external_worker_ready_wait_seconds} seconds."
+            )
+    raise ProcessingDeferred(reason, _retry_after_seconds(response))
 
 
 def fail_job(db: Session, job: ProcessingJob, error: Exception) -> None:
