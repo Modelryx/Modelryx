@@ -9,6 +9,11 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- The general worker runs jobs in parallel: `MODELRYX_GENERAL_WORKER_CONCURRENCY` job slots
+  (default 2) plus a separate knowledge refresh lane (`MODELRYX_GENERAL_WORKER_REFRESH_CONCURRENCY`).
+  Several replicas can share one database: claims use `SKIP LOCKED`, jobs of one revision never run
+  at the same time, recovery skips every claim a live worker reports, and one replica (elected by
+  an advisory lock) runs maintenance. The worker stops cleanly on SIGTERM.
 - Frontend unit tests with Vitest and Testing Library (`npm test` in `front-end/`, run in CI).
   They cover the API client's address and error handling, upload model helpers (BOM instance
   names, support-file filtering, occurrence matching, SHA-256), and the shared `DataTable`,

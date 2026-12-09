@@ -6,7 +6,6 @@ import re
 import shutil
 import subprocess
 import tempfile
-import threading
 import time
 import uuid
 import zipfile
@@ -17,14 +16,13 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import urljoin
 
 import httpx
-from sqlalchemy import delete, select
+from sqlalchemy import String, cast, delete, exists, func, select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from modelryx.cad.worker_adapter import MissingCADWorkerAdapter
 from modelryx.core.audit import record_audit
 from modelryx.core.config import Settings, get_settings
-from modelryx.core.db import SessionLocal
 from modelryx.core.worker_credentials import WORKER_KEY_HEADER, outbound_worker_key
 from modelryx.metadata import MetadataService
 from modelryx.models import (
@@ -40,17 +38,12 @@ from modelryx.models import (
     RevisionContentSnapshotArtifact,
     WorkerHeartbeat,
 )
-from modelryx.services.approval_escalations import create_overdue_approval_escalations
 from modelryx.services.artifact_content import (
     artifact_files_for_snapshot,
     has_published_derived_content,
     latest_content_snapshot_id,
 )
 from modelryx.services.cad_routing import NATIVE_JOB_TYPES, NEUTRAL_JOB_TYPES
-from modelryx.services.checkout_notifications import (
-    create_checkout_expiry_notifications,
-    record_checkout_notification_run,
-)
 from modelryx.services.external_workers import (
     JOB_TYPE as EXTERNAL_CAD_JOB_TYPE,
 )
@@ -59,16 +52,14 @@ from modelryx.services.external_workers import (
     validate_capabilities,
 )
 from modelryx.services.glb_thumbnail import THUMBNAIL_NAME, render_glb_thumbnail
-from modelryx.services.staging_workflow import (
-    claim_staging_workflow,
-    fail_staging_workflow,
-    process_staging_workflow,
-    recover_staging_workflows,
-)
 from modelryx.services.storage import StorageProvider, get_storage
 from modelryx.services.worker_output_policy import allowed_worker_outputs, preferred_worker_outputs
 
 MAX_ATTEMPTS = 3
+GENERAL_WORKER_TYPE = "PROCESSING"
+# Advisory lock namespace that keeps two jobs of one revision from running at the same time.
+REVISION_CLAIM_LOCK_NAMESPACE = 0x4D52_5631
+CLAIM_CANDIDATES = 10
 logger = logging.getLogger("modelryx.worker")
 cad_worker_adapter = MissingCADWorkerAdapter()
 
@@ -314,15 +305,31 @@ def report_cad_worker_heartbeat(
     db.commit()
 
 
+def general_worker_machine_name() -> str:
+    return os.environ.get("HOSTNAME") or os.environ.get("COMPUTERNAME") or "worker"
+
+
 def report_general_worker_heartbeat(
     db: Session,
     *,
     status: str,
     current_job_id: uuid.UUID | None = None,
+    running_job_ids: list[uuid.UUID] | None = None,
+    running_staging_ids: list[uuid.UUID] | None = None,
+    running_refreshes: int = 0,
+    concurrency: dict[str, int] | None = None,
 ) -> None:
+    """Upsert this general worker process's heartbeat.
+
+    One row per process. ``running_job_ids`` and ``running_staging_ids`` list every claim the
+    process is working on, so recovery leaves them alone while the heartbeat is fresh.
+    """
+    job_ids = list(running_job_ids or [])
+    if current_job_id is not None and current_job_id not in job_ids:
+        job_ids.insert(0, current_job_id)
     heartbeat = {
-        "worker_type": "PROCESSING",
-        "machine_name": os.environ.get("HOSTNAME") or os.environ.get("COMPUTERNAME") or "worker",
+        "worker_type": GENERAL_WORKER_TYPE,
+        "machine_name": general_worker_machine_name(),
         "worker_version": "modelryx-server",
         "application_version": None,
         "adapter_version": None,
@@ -332,10 +339,14 @@ def report_general_worker_heartbeat(
                 "STEP_TO_MODELRYX",
                 EXTERNAL_CAD_JOB_TYPE,
                 "ASSEMBLY_SOURCE_BUNDLE",
-            ]
+            ],
+            "concurrency": dict(concurrency or {"jobs": 1, "refresh": 1}),
+            "running_job_ids": [str(job_id) for job_id in job_ids],
+            "running_staging_ids": [str(staging_id) for staging_id in running_staging_ids or []],
+            "running_refreshes": running_refreshes,
         },
         "status": status,
-        "current_job_id": current_job_id,
+        "current_job_id": job_ids[0] if job_ids else None,
         "detail": None,
         "last_heartbeat_at": datetime.now(UTC),
     }
@@ -353,21 +364,42 @@ def report_general_worker_heartbeat(
     db.commit()
 
 
-def busy_heartbeat_loop(
-    settings: Settings,
-    job_id: uuid.UUID | None,
-    stop: threading.Event,
-    worker_role: str = "general",
-) -> None:
-    while not stop.wait(10):
+@dataclass(frozen=True)
+class LiveWorkerClaims:
+    job_ids: frozenset[uuid.UUID]
+    staging_ids: frozenset[uuid.UUID]
+
+
+def _uuid_list(values: object) -> set[uuid.UUID]:
+    result: set[uuid.UUID] = set()
+    for value in values if isinstance(values, list) else []:
         try:
-            with SessionLocal() as db:
-                if worker_role == "general":
-                    report_general_worker_heartbeat(db, status="BUSY", current_job_id=job_id)
-                else:
-                    report_cad_worker_heartbeat(db, settings, status="BUSY", current_job_id=job_id)
-        except Exception:
-            logger.exception("cad_worker_busy_heartbeat_failed job_id=%s", job_id)
+            result.add(uuid.UUID(str(value)))
+        except ValueError:
+            continue
+    return result
+
+
+def live_worker_claims(db: Session, settings: Settings) -> LiveWorkerClaims:
+    """Jobs and staging workflows that a worker with a fresh heartbeat is working on."""
+    cutoff = datetime.now(UTC) - timedelta(seconds=settings.worker_heartbeat_timeout_seconds)
+    job_ids: set[uuid.UUID] = set()
+    staging_ids: set[uuid.UUID] = set()
+    rows = db.execute(
+        select(
+            WorkerHeartbeat.worker_type,
+            WorkerHeartbeat.status,
+            WorkerHeartbeat.current_job_id,
+            WorkerHeartbeat.capabilities_json,
+        ).where(WorkerHeartbeat.last_heartbeat_at >= cutoff)
+    )
+    for worker_type, status, current_job_id, capabilities in rows:
+        if status == "BUSY" and current_job_id is not None:
+            job_ids.add(current_job_id)
+        if worker_type == GENERAL_WORKER_TYPE and isinstance(capabilities, dict):
+            job_ids |= _uuid_list(capabilities.get("running_job_ids"))
+            staging_ids |= _uuid_list(capabilities.get("running_staging_ids"))
+    return LiveWorkerClaims(job_ids=frozenset(job_ids), staging_ids=frozenset(staging_ids))
 
 
 def assembly_dependency_files(
@@ -493,23 +525,63 @@ def duplicate_check_best_effort(db: Session, revision: Revision, settings: Setti
         logger.exception("duplicate_check_failed revision_id=%s", revision.id)
 
 
+def _revision_has_running_job(revision_id):
+    running = aliased(ProcessingJob)
+    return exists().where(running.revision_id == revision_id, running.state == "RUNNING")
+
+
 def claim_job(db: Session) -> ProcessingJob | None:
+    """Claim the oldest due job, safely under concurrent workers and replicas.
+
+    Each candidate row is locked with SKIP LOCKED, so two workers never claim the same job and a
+    worker never waits for another. Only the row being claimed is locked, so concurrent claimers
+    move on to the next candidate. Jobs of a revision that already has a RUNNING job wait, and a
+    transaction-scoped advisory lock per revision stops two workers from starting different jobs
+    of the same revision at the same moment.
+    """
     now = datetime.now(UTC)
     eligible = ProcessingJob.type.in_(
         NATIVE_JOB_TYPES | NEUTRAL_JOB_TYPES | {"ASSEMBLY_SOURCE_BUNDLE"}
     )
-    job = db.scalar(
-        select(ProcessingJob)
-        .where(
-            ProcessingJob.state == "PENDING",
-            ProcessingJob.available_at <= now,
-            eligible,
-        )
-        .order_by(ProcessingJob.available_at, ProcessingJob.id)
-        .with_for_update(skip_locked=True)
-        .limit(1)
+    due = (
+        ProcessingJob.state == "PENDING",
+        ProcessingJob.available_at <= now,
+        eligible,
     )
+    candidate_ids = list(
+        db.scalars(
+            select(ProcessingJob.id)
+            .where(*due, ~_revision_has_running_job(ProcessingJob.revision_id))
+            .order_by(ProcessingJob.available_at, ProcessingJob.id)
+            .limit(CLAIM_CANDIDATES)
+        )
+    )
+    job = None
+    for candidate_id in candidate_ids:
+        candidate = db.scalar(
+            select(ProcessingJob)
+            .where(ProcessingJob.id == candidate_id, *due)
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
+        )
+        if candidate is None:
+            continue
+        locked = db.scalar(
+            select(
+                func.pg_try_advisory_xact_lock(
+                    REVISION_CLAIM_LOCK_NAMESPACE,
+                    func.hashtext(cast(candidate.revision_id, String)),
+                )
+            )
+        )
+        # Re-check after the lock: another worker may have committed a claim since the select.
+        if locked and not db.scalar(select(_revision_has_running_job(candidate.revision_id))):
+            job = candidate
+            break
+        # Release the row lock so other workers can still take this job later.
+        db.rollback()
     if job is None:
+        db.rollback()
         return None
     job.state = "RUNNING"
     job.attempt_count += 1
@@ -530,16 +602,7 @@ def claim_job(db: Session) -> ProcessingJob | None:
 def recover_abandoned_jobs(db: Session, settings: Settings) -> AbandonedJobRecovery:
     """Recover expired RUNNING leases while leaving live worker jobs untouched."""
     now = datetime.now(UTC)
-    heartbeat_cutoff = now - timedelta(seconds=settings.worker_heartbeat_timeout_seconds)
-    live_job_ids = set(
-        db.scalars(
-            select(WorkerHeartbeat.current_job_id).where(
-                WorkerHeartbeat.status == "BUSY",
-                WorkerHeartbeat.current_job_id.is_not(None),
-                WorkerHeartbeat.last_heartbeat_at >= heartbeat_cutoff,
-            )
-        )
-    )
+    live_job_ids = set(live_worker_claims(db, settings).job_ids)
     statement = select(ProcessingJob).where(
         ProcessingJob.state == "RUNNING",
         ProcessingJob.started_at < now - timedelta(seconds=settings.processing_stale_seconds),
@@ -1634,8 +1697,7 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
         if (
             not storage.exists(source_file.storage_key)
             or storage.size(source_file.storage_key) != source_file.byte_size
-            or storage.sha256(source_file.storage_key).casefold()
-            != source_file.sha256.casefold()
+            or storage.sha256(source_file.storage_key).casefold() != source_file.sha256.casefold()
         ):
             raise RuntimeError("Verified native source bytes no longer match the snapshot")
     item = db.get(Item, revision.part_id)
@@ -2115,7 +2177,8 @@ def fail_job(db: Session, job: ProcessingJob, error: Exception) -> None:
         "files": file_diagnostics,
         **(
             {"requested_model_state": previous_diagnostics["requested_model_state"]}
-            if "requested_model_state" in previous_diagnostics else {}
+            if "requested_model_state" in previous_diagnostics
+            else {}
         ),
         **(
             {"cancellation": previous_diagnostics["cancellation"]}
@@ -2228,127 +2291,11 @@ is_freecad_drawing_preview = is_cad_drawing_preview
 
 
 def main() -> None:
+    from modelryx.services.general_worker import run
+
     settings = get_settings()
     logging.basicConfig(level=settings.log_level)
-    worker_role = settings.processing_worker_role
-    logger.info("worker_started role=%s poll_seconds=%s", worker_role, settings.worker_poll_seconds)
-    last_maintenance = 0.0
-    while True:
-        with SessionLocal() as db:
-            current_settings = settings
-            if worker_role == "general":
-                report_general_worker_heartbeat(db, status="IDLE")
-            else:
-                report_cad_worker_heartbeat(db, settings, status="IDLE")
-            monotonic_now = time.monotonic()
-            if (
-                worker_role in {"all", "general"}
-                and monotonic_now - last_maintenance >= settings.maintenance_cleanup_seconds
-            ):
-                try:
-                    from modelryx.assistant.history import expire_history
-
-                    expire_history(db, settings)
-                    from modelryx.engineering_search.feedback import expire_feedback
-
-                    expire_feedback(db, settings)
-                    db.commit()
-                    from modelryx.knowledge.refresh import reconcile_refreshes
-
-                    reconcile_refreshes(db, settings)
-                    recovered = recover_abandoned_jobs(db, settings)
-                    recovered_staging_workflows = recover_staging_workflows(
-                        db, settings.processing_stale_seconds
-                    )
-                    notifications = create_checkout_expiry_notifications(
-                        db,
-                        warning_seconds=settings.checkout_expiry_warning_seconds,
-                    )
-                    record_checkout_notification_run(db, result=notifications)
-                    approval_escalations = create_overdue_approval_escalations(db)
-                    db.commit()
-                    logger.info(
-                        "checkout_expiry_notification_run_completed created=%s examined=%s",
-                        notifications.created,
-                        notifications.examined,
-                    )
-                    logger.info(
-                        "approval_escalation_run_completed created=%s overdue=%s expired=%s",
-                        approval_escalations.created,
-                        approval_escalations.overdue_requests,
-                        approval_escalations.expired_emergency_requests,
-                    )
-                    logger.info(
-                        "abandoned_job_recovery_completed requeued=%s failed=%s",
-                        recovered.requeued,
-                        recovered.failed,
-                    )
-                    logger.info(
-                        "staging_workflow_recovery_completed requeued=%s",
-                        recovered_staging_workflows,
-                    )
-                except Exception as exc:
-                    db.rollback()
-                    record_checkout_notification_run(db, failure_detail=str(exc))
-                    db.commit()
-                    logger.exception("checkout_expiry_notification_generation_failed")
-                last_maintenance = monotonic_now
-            staging_workflow = (
-                claim_staging_workflow(db) if worker_role in {"all", "general"} else None
-            )
-            if staging_workflow is not None:
-                staging_id = staging_workflow.id
-                logger.info("staging_workflow_claimed staging_id=%s", staging_id)
-                try:
-                    process_staging_workflow(db, staging_id, settings)
-                    logger.info("staging_workflow_finished staging_id=%s", staging_id)
-                except Exception as exc:
-                    db.rollback()
-                    fail_staging_workflow(db, staging_id, exc)
-                    logger.exception("staging_workflow_failed staging_id=%s", staging_id)
-                continue
-            job = claim_job(db)
-            if job is not None:
-                if worker_role == "general":
-                    report_general_worker_heartbeat(db, status="BUSY", current_job_id=job.id)
-                else:
-                    report_cad_worker_heartbeat(db, settings, status="BUSY", current_job_id=job.id)
-                heartbeat_stop = threading.Event()
-                heartbeat_thread = threading.Thread(
-                    target=busy_heartbeat_loop,
-                    args=(settings, job.id, heartbeat_stop, worker_role),
-                    name=f"processing-worker-heartbeat-{job.id}",
-                    daemon=True,
-                )
-                heartbeat_thread.start()
-                try:
-                    process_job(db, job, current_settings)
-                except Exception as exc:
-                    db.rollback()
-                    fail_job(db, job, exc)
-                finally:
-                    heartbeat_stop.set()
-                    heartbeat_thread.join(timeout=2)
-            if worker_role == "general":
-                from modelryx.knowledge.refresh import claim_refresh, run_one_refresh
-
-                refresh_claim = claim_refresh(db)
-                if refresh_claim:
-                    refresh_stop = threading.Event()
-                    refresh_heartbeat = threading.Thread(
-                        target=busy_heartbeat_loop,
-                        args=(settings, None, refresh_stop, worker_role),
-                        name="knowledge-refresh-heartbeat",
-                        daemon=True,
-                    )
-                    refresh_heartbeat.start()
-                    try:
-                        run_one_refresh(db, settings, claim=refresh_claim)
-                    finally:
-                        refresh_stop.set()
-                        refresh_heartbeat.join(timeout=2)
-        if job is None:
-            time.sleep(settings.worker_poll_seconds)
+    run(settings)
 
 
 if __name__ == "__main__":

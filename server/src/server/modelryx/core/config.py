@@ -168,6 +168,13 @@ class Settings(BaseSettings):
     max_preview_triangles: int = 5_000_000
     worker_poll_seconds: float = 2.0
     processing_worker_role: Literal["general"] = "general"
+    # Processing jobs and staging commits one general worker process runs at the same time.
+    # Each slot holds one database connection while it works; claims use SKIP LOCKED, so several
+    # general worker replicas can share the queue.
+    general_worker_concurrency: int = Field(default=2, ge=1, le=32)
+    # Knowledge index refreshes run in their own lane so slow AI providers do not hold up
+    # processing jobs. 0 leaves refreshes to other replicas.
+    general_worker_refresh_concurrency: int = Field(default=1, ge=0, le=8)
     worker_heartbeat_timeout_seconds: int = 30
     maintenance_cleanup_seconds: float = 300.0
     maintenance_cleanup_failure_threshold: int = 3

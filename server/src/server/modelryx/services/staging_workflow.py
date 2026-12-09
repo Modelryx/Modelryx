@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
@@ -94,14 +95,18 @@ def claim_staging_workflow(db: Session) -> StagingSession | None:
     return staging
 
 
-def recover_staging_workflows(db: Session, stale_seconds: int) -> int:
+def recover_staging_workflows(
+    db: Session, stale_seconds: int, live_ids: Collection[uuid.UUID] = ()
+) -> int:
+    """Requeue RUNNING workflows that went stale, except those a live worker reports."""
     cutoff = datetime.now(UTC) - timedelta(seconds=stale_seconds)
-    rows = list(db.scalars(
-        select(StagingSession).where(
-            StagingSession.result_json["workflow"]["state"].astext == "RUNNING",
-            StagingSession.updated_at < cutoff,
-        )
-    ))
+    statement = select(StagingSession).where(
+        StagingSession.result_json["workflow"]["state"].astext == "RUNNING",
+        StagingSession.updated_at < cutoff,
+    )
+    if live_ids:
+        statement = statement.where(StagingSession.id.notin_(list(live_ids)))
+    rows = list(db.scalars(statement.with_for_update(skip_locked=True)))
     for staging in rows:
         current = workflow_data(staging)
         set_workflow(

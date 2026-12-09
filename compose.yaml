@@ -152,6 +152,11 @@ services:
     environment:
       <<: *app-environment
       MODELRYX_PROCESSING_WORKER_ROLE: general
+      # Jobs this worker runs at once, and knowledge refreshes in their own lane. You can also run
+      # several replicas (docker compose up -d --scale general-worker=2); see
+      # docs/operations/deployment.md#general-worker-concurrency.
+      MODELRYX_GENERAL_WORKER_CONCURRENCY: "${MODELRYX_GENERAL_WORKER_CONCURRENCY:-2}"
+      MODELRYX_GENERAL_WORKER_REFRESH_CONCURRENCY: "${MODELRYX_GENERAL_WORKER_REFRESH_CONCURRENCY:-1}"
       MODELRYX_STEP_WORKER_URL: http://step-worker:8080
     volumes:
       - object-data:/var/lib/modelryx/objects
