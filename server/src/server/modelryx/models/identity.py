@@ -8,6 +8,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     String,
     text,
 )
@@ -67,3 +68,33 @@ class UserRole(Base):
         DateTime(timezone=True), default=utcnow, server_default=text("now()")
     )
     user: Mapped[User] = relationship(back_populates="role_assignments")
+
+
+class LoginAttempt(Base):
+    """One password check at ``/auth/login``, used for throttling and known-client checks.
+
+    ``username`` is the submitted name (it may match no user), so throttling does not reveal
+    which accounts exist. Rows are pruned once they no longer affect any limit.
+    """
+
+    __tablename__ = "login_attempts"
+    __table_args__ = (
+        Index("ix_login_attempts_client_ip_attempted_at", "client_ip", "attempted_at"),
+        Index(
+            "ix_login_attempts_username_client_ip_attempted_at",
+            "username",
+            "client_ip",
+            "attempted_at",
+        ),
+        Index("ix_login_attempts_user_id_client_ip", "user_id", "client_ip"),
+        Index("ix_login_attempts_attempted_at", "attempted_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    attempted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    client_ip: Mapped[str] = mapped_column(String(64))
+    username: Mapped[str] = mapped_column(String(255))
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE")
+    )
+    succeeded: Mapped[bool] = mapped_column(Boolean)

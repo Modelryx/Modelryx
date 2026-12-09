@@ -151,14 +151,16 @@ provider I/O, non-AI request/upload/job quotas, disk watermarks, broader schedul
 fairness and production load qualification. Reserved output ceilings are not actual
 provider token counts or invoice amounts; this item is not complete.
 
-The server already has upload/extraction limits, login lockout, bounded tool calls,
+The server already has upload/extraction limits, per-address and per-account sign-in
+throttling with a lockout that spares known clients
+([sign-in protection](../security/sign-in-protection.md)), bounded tool calls,
 and durable processing jobs. See [authentication](../../server/src/server/modelryx/api/auth.py),
 [settings](../../server/src/server/modelryx/core/config.py), and [tools](../ai/tools.md).
 Add shared controls for concurrent and sustained workload across API replicas.
 
 - Define configurable request, upload-byte, active-job, and expensive-query limits
-  by authenticated actor or deployment scope, plus appropriate unauthenticated
-  login/network limits. Preserve existing account lockout and non-disclosing errors.
+  by authenticated actor or deployment scope, plus network limits for other
+  unauthenticated routes. Preserve sign-in throttling and non-disclosing errors.
 - Reserve capacity before accepting expensive processing, bundle generation, or
   provider calls. Expose retryable responses and fair scheduling rather than
   allowing one user or oversized assembly to monopolize workers.

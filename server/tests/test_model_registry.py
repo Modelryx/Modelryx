@@ -45,6 +45,7 @@ EXPECTED_TABLES = {
     "knowledge_index_jobs",
     "knowledge_relations",
     "knowledge_sources",
+    "login_attempts",
     "metadata_extractions",
     "parts",
     "projects",

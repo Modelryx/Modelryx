@@ -1,3 +1,4 @@
+import logging
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
@@ -12,15 +13,20 @@ from modelryx.core.audit import record_audit
 from modelryx.core.auth import Principal, create_access_token, hash_password, verify_password
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
+from modelryx.core.login_throttle import (
+    check_throttle,
+    client_address,
+    is_known_client,
+    record_attempt,
+)
 from modelryx.core.roles import assign_roles, effective_role, roles_for_user
 from modelryx.models import User
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
 Db = Annotated[Session, Depends(get_db)]
 Config = Annotated[Settings, Depends(get_settings)]
 DUMMY_PASSWORD_HASH = hash_password("modelryx-invalid-password-sentinel")
-MAX_FAILED_LOGIN_ATTEMPTS = 5
-LOGIN_LOCKOUT_DURATION = timedelta(minutes=15)
 
 
 class LoginRequest(BaseModel):
@@ -37,9 +43,27 @@ class LoginResponse(BaseModel):
     roles: list[str]
 
 
-@router.post("/login", response_model=LoginResponse)
+@router.post(
+    "/login",
+    response_model=LoginResponse,
+    responses={429: {"description": "Too many failed sign-ins from this client"}},
+)
 def login(payload: LoginRequest, request: Request, db: Db, settings: Config) -> LoginResponse:
     username = payload.username.strip()
+    now = datetime.now(UTC)
+    client_ip = client_address(request, settings)
+    throttled = check_throttle(db, settings, username=username, client_ip=client_ip, now=now)
+    if throttled is not None:
+        logger.warning("Sign-in throttled for client %s", client_ip)
+        minutes = max(1, -(-throttled.retry_after_seconds // 60))
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                "Too many failed sign-in attempts. "
+                f"Try again in {minutes} minute{'s' if minutes != 1 else ''}."
+            ),
+            headers={"Retry-After": str(throttled.retry_after_seconds)},
+        )
     user = db.scalar(select(User).where(User.external_subject == username).with_for_update())
     is_bootstrap = secrets_match_bootstrap(payload, username, settings)
     if is_bootstrap and (user is None or user.password_hash is None):
@@ -65,15 +89,19 @@ def login(payload: LoginRequest, request: Request, db: Db, settings: Config) -> 
         payload.password,
         user.password_hash if user is not None else DUMMY_PASSWORD_HASH,
     )
-    now = datetime.now(UTC)
-    locked = user is not None and user.locked_until is not None and user.locked_until > now
-    if user is not None and user.is_active and not locked and not password_valid:
+    account_locked = user is not None and user.locked_until is not None and user.locked_until > now
+    # A lock stops unknown clients only: an address that signed in to this account recently
+    # keeps working, so failed guesses from elsewhere cannot lock the owner out.
+    locked = account_locked and not is_known_client(
+        db, settings, user=user, client_ip=client_ip, now=now
+    )
+    if user is not None and user.is_active and not account_locked and not password_valid:
         if user.locked_until is not None:
             user.locked_until = None
             user.failed_login_attempts = 0
         user.failed_login_attempts = (user.failed_login_attempts or 0) + 1
-        if user.failed_login_attempts >= MAX_FAILED_LOGIN_ATTEMPTS:
-            user.locked_until = now + LOGIN_LOCKOUT_DURATION
+        if user.failed_login_attempts >= settings.login_account_lock_failures:
+            user.locked_until = now + timedelta(minutes=settings.login_lockout_minutes)
             record_audit(
                 db,
                 actor_id=user.id,
@@ -81,19 +109,42 @@ def login(payload: LoginRequest, request: Request, db: Db, settings: Config) -> 
                 entity_type="user",
                 entity_id=user.id,
                 request_id=request.state.request_id,
-                details={"locked_until": user.locked_until.isoformat()},
+                details={
+                    "locked_until": user.locked_until.isoformat(),
+                    "client_ip": client_ip,
+                },
             )
-        db.commit()
     if user is None or user.is_active is False or locked or not password_valid:
+        record_attempt(
+            db,
+            settings,
+            username=username,
+            client_ip=client_ip,
+            user=user,
+            succeeded=False,
+            now=now,
+        )
+        db.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid username or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
     roles = tuple(sorted(roles_for_user(user)))
-    user.failed_login_attempts = 0
-    user.locked_until = None
+    if not account_locked:
+        # A known client signing in during a lock leaves the lock in place for everyone else.
+        user.failed_login_attempts = 0
+        user.locked_until = None
     user.last_login_at = now
+    record_attempt(
+        db,
+        settings,
+        username=username,
+        client_ip=client_ip,
+        user=user,
+        succeeded=True,
+        now=now,
+    )
     db.commit()
     principal = Principal(
         subject=user.external_subject,
