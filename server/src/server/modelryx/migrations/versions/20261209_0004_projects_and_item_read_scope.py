@@ -75,6 +75,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    raise NotImplementedError(
-        "Downgrades are not supported; restore the backup taken before upgrading."
-    )
+    # Dropping project_id returns every item to the pre-projects rule (readable by state only).
+    op.drop_constraint("fk_parts_project", "parts", type_="foreignkey")
+    op.drop_index(op.f("ix_parts_project_id"), table_name="parts")
+    op.drop_column("parts", "project_id")
+    op.drop_index(op.f("ix_project_members_user_id"), table_name="project_members")
+    op.drop_table("project_members")
+    op.drop_table("projects")
