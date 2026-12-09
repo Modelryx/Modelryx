@@ -140,6 +140,26 @@ capacity, and return structured errors with stage/retryability. A health respons
 native licensing or semantic correctness. Do not log shared credentials or expose local paths
 through client-visible diagnostics.
 
+How Modelryx schedules and retries external jobs:
+
+- **Readiness.** Modelryx calls `/ready` before each upload. A 503 puts the job back in the queue
+  without using an attempt, and Modelryx checks again after the response's `Retry-After` seconds
+  (5 to 120, default 15). A job fails as `WORKER_UNAVAILABLE` (retryable) once the worker has stayed
+  unavailable for `MODELRYX_EXTERNAL_WORKER_READY_WAIT_SECONDS` (900). Answer 503 with
+  `Retry-After` while the worker is starting, instead of failing the first jobs after a restart.
+- **Capacity.** Advertise `maxConcurrentJobs` (1 to 64) in capabilities. Across every general-worker
+  slot and replica, Modelryx sends at most that many jobs to the worker's URL at once. Further jobs
+  wait in the queue, checked every `MODELRYX_EXTERNAL_WORKER_BUSY_RETRY_SECONDS` (10), without
+  using an attempt and with no time limit. Each running job holds one PostgreSQL advisory lock on
+  its own connection (outside the pool), which PostgreSQL frees if the process dies. Without
+  `maxConcurrentJobs`, Modelryx sets no limit.
+- **Retries.** A `Failed` job's `error.retryable` decides whether Modelryx retries it (up to three
+  attempts, each with a new job ID). `error.code` `NATIVE_TIMEOUT` is reported as `TIMEOUT`;
+  `*_UNAVAILABLE`, `*_UNRESPONSIVE` and `WORKER_STOPPED` as `WORKER_UNAVAILABLE`. Give each failure
+  kind one retry owner. A worker should retry quick transient faults itself, and leave long ones
+  (a native timeout) to Modelryx as retryable, so one bad file does not use its whole budget
+  several times inside one Modelryx attempt.
+
 ## Verification and implementation order
 
 1. Specify supported sources/kinds, root packaging rules, identity conventions and honest limits.

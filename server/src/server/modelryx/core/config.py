@@ -172,6 +172,11 @@ class Settings(BaseSettings):
     orphan_grace_seconds: int = 86400
     converter_version: str = "modelryx-cad-1"
     converter_timeout_seconds: int = 1800
+    # External CAD workers (IV-06, IV-07): how long a job waits for a worker whose /ready says it
+    # is starting or unavailable before it fails, and how soon a job retries when every one of the
+    # worker's advertised maxConcurrentJobs slots is in use. Waiting does not use an attempt.
+    external_worker_ready_wait_seconds: int = Field(default=900, ge=0, le=86_400)
+    external_worker_busy_retry_seconds: int = Field(default=10, ge=1, le=600)
     server_url: str = "http://localhost:8000"
     cad_analyzer_url: str | None = None
     cad_worker_url: str | None = None
