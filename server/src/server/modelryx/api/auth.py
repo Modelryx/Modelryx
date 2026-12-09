@@ -3,7 +3,8 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -20,6 +21,16 @@ from modelryx.core.login_throttle import (
     record_attempt,
 )
 from modelryx.core.roles import assign_roles, effective_role, roles_for_user
+from modelryx.core.sessions import (
+    COOKIE_NAME,
+    clear_session_cookie,
+    create_session,
+    refresh_session,
+    require_session_request,
+    revoke_session,
+    session_expiry,
+    set_session_cookie,
+)
 from modelryx.models import User
 
 logger = logging.getLogger(__name__)
@@ -32,6 +43,9 @@ DUMMY_PASSWORD_HASH = hash_password("modelryx-invalid-password-sentinel")
 class LoginRequest(BaseModel):
     username: str = Field(min_length=1, max_length=255)
     password: str = Field(min_length=1, max_length=1024)
+    # True for the web app: start a browser session (HttpOnly refresh cookie) and return a
+    # short-lived access token. Scripts leave it false and get a plain bearer token.
+    session: bool = False
 
 
 class LoginResponse(BaseModel):
@@ -48,7 +62,11 @@ class LoginResponse(BaseModel):
     response_model=LoginResponse,
     responses={429: {"description": "Too many failed sign-ins from this client"}},
 )
-def login(payload: LoginRequest, request: Request, db: Db, settings: Config) -> LoginResponse:
+def login(
+    payload: LoginRequest, request: Request, response: Response, db: Db, settings: Config
+) -> LoginResponse:
+    if payload.session:
+        require_session_request(request, settings)
     username = payload.username.strip()
     now = datetime.now(UTC)
     client_ip = client_address(request, settings)
@@ -145,7 +163,64 @@ def login(payload: LoginRequest, request: Request, db: Db, settings: Config) -> 
         succeeded=True,
         now=now,
     )
+    expiry_minutes = settings.jwt_expiry_minutes
+    if payload.session:
+        record, token = create_session(db, settings, user=user, client_ip=client_ip, now=now)
+        set_session_cookie(
+            response, request, settings, token, session_expiry(record, settings), now
+        )
+        expiry_minutes = settings.session_access_token_minutes
     db.commit()
+    return _token_response(user, roles, settings, expiry_minutes)
+
+
+@router.post(
+    "/refresh",
+    response_model=LoginResponse,
+    responses={401: {"description": "No valid browser session"}},
+)
+def refresh(
+    request: Request, response: Response, db: Db, settings: Config
+) -> LoginResponse | JSONResponse:
+    """Issue a new short-lived access token from the browser session cookie."""
+    require_session_request(request, settings)
+    now = datetime.now(UTC)
+    result = refresh_session(db, settings, token=request.cookies.get(COOKIE_NAME), now=now)
+    db.commit()
+    if result is None:
+        ended = JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={"detail": "Your session has ended. Sign in again."},
+        )
+        clear_session_cookie(ended, request, settings)
+        return ended
+    if result.token is not None:
+        set_session_cookie(
+            response,
+            request,
+            settings,
+            result.token,
+            session_expiry(result.session, settings),
+            now,
+        )
+    roles = tuple(sorted(roles_for_user(result.user)))
+    return _token_response(result.user, roles, settings, settings.session_access_token_minutes)
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(request: Request, response: Response, db: Db, settings: Config) -> Response:
+    """End the browser session and clear its cookie. Access tokens expire on their own."""
+    require_session_request(request, settings)
+    revoke_session(db, token=request.cookies.get(COOKIE_NAME), now=datetime.now(UTC))
+    db.commit()
+    response.status_code = status.HTTP_204_NO_CONTENT
+    clear_session_cookie(response, request, settings)
+    return response
+
+
+def _token_response(
+    user: User, roles: tuple[str, ...], settings: Settings, expiry_minutes: int
+) -> LoginResponse:
     principal = Principal(
         subject=user.external_subject,
         display_name=user.display_name,
@@ -154,8 +229,8 @@ def login(payload: LoginRequest, request: Request, db: Db, settings: Config) -> 
         roles=roles,
     )
     return LoginResponse(
-        access_token=create_access_token(principal, settings),
-        expires_in=settings.jwt_expiry_minutes * 60,
+        access_token=create_access_token(principal, settings, expiry_minutes=expiry_minutes),
+        expires_in=expiry_minutes * 60,
         display_name=user.display_name,
         role=effective_role(roles),
         roles=list(roles),

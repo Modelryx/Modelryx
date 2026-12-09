@@ -80,8 +80,12 @@ def _b64decode(value: str) -> bytes:
     return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
 
 
-def create_access_token(principal: Principal, settings: Settings | None = None) -> str:
+def create_access_token(
+    principal: Principal, settings: Settings | None = None, *, expiry_minutes: int | None = None
+) -> str:
     settings = settings or get_settings()
+    if expiry_minutes is None:
+        expiry_minutes = settings.jwt_expiry_minutes
     now = int(time.time())
     header = _b64encode(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
     payload = _b64encode(
@@ -90,7 +94,7 @@ def create_access_token(principal: Principal, settings: Settings | None = None) 
                 **asdict(principal),
                 "iss": settings.jwt_issuer,
                 "iat": now,
-                "exp": now + settings.jwt_expiry_minutes * 60,
+                "exp": now + expiry_minutes * 60,
             },
             separators=(",", ":"),
         ).encode()

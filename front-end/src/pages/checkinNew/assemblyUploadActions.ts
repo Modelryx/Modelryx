@@ -1,5 +1,5 @@
 import type { Dispatch, SetStateAction } from 'react';
-import { api, authorizationHeader, serverApiUrl } from '../../workflow-api';
+import { api, authorizedFetch, serverApiUrl } from '../../workflow-api';
 import { randomUUID } from '../../uuid';
 import {
   type CadDependencyReport,
@@ -349,9 +349,9 @@ export function createAssemblyUploadActions(context: Context) {
         const current = staging.files.find((row) => row.logical_path === entry.logicalPath);
         if (!current) throw new Error(`${entry.file.name} is missing from staging.`);
         if (current.state !== 'VERIFIED') {
-          const response = await fetch(serverApiUrl(current.upload_url), {
+          const response = await authorizedFetch(serverApiUrl(current.upload_url), {
             method: 'PUT',
-            headers: { ...authorizationHeader(), 'Content-Type': 'application/octet-stream' },
+            headers: { 'Content-Type': 'application/octet-stream' },
             body: entry.file,
           });
           if (!response.ok) {

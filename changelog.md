@@ -9,6 +9,16 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- Web app sign-in sessions. The access token is kept in memory instead of `localStorage` and
+  lasts 15 minutes; the web app renews it through an HttpOnly, `SameSite=Strict` refresh cookie
+  that rotates on every use (`POST /api/v1/auth/refresh`), and sign-out revokes the session
+  (`POST /api/v1/auth/logout`). New `auth_sessions` table (migration `0006`) and
+  `MODELRYX_SESSION_*` settings. Plain `/auth/login` for scripts is unchanged, and users signed in
+  with an older build stay signed in until their old token expires. The web app and API must use
+  the same host name; see docs/security/browser-sessions.md.
+- Security headers: the API sends `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, a
+  deny-all CSP on JSON and `no-store` on auth responses; the built web app carries a Content
+  Security Policy, and `front-end/deploy/` has nginx and IIS header examples.
 - Database connection pools are sized to the deployment instead of 20 + 40 per process. Set a
   connection budget (`MODELRYX_DATABASE_MAX_CONNECTIONS`, default 80) and how many API processes
   and general worker replicas share it (`MODELRYX_API_PROCESSES`, defaulting to

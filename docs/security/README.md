@@ -7,6 +7,10 @@ For deployment configuration, use the [deployment guide](../operations/deploymen
 
 ## Contents
 
+- **[browser-sessions.md](browser-sessions.md)** - Web app sign-in sessions and security headers
+  - Access token in memory, HttpOnly refresh cookie, rotation and sign-out
+  - Session settings and the same-site requirement
+  - Content Security Policy and headers for the API and the web app host
 - **[sign-in-protection.md](sign-in-protection.md)** - Sign-in throttling and account lockout
   - Per-address and per-account limits
   - Lockout that does not block the account owner's known clients

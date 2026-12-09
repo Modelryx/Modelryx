@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, api, authorizationHeader, login, serverApiUrl } from './workflow-api';
+import { getAccessToken, setAccessToken } from './auth-session';
+import { ApiError, api, authorizationHeader, serverApiUrl } from './workflow-api';
 import { mockFetch } from './test/fetch';
 
 const signIn = (server = 'https://api.example', token = 'test-token') => {
   localStorage.setItem('modelryx-server', server);
-  localStorage.setItem('modelryx-token', token);
+  setAccessToken(token, 900);
 };
 
 describe('serverApiUrl', () => {
@@ -73,7 +74,7 @@ describe('api', () => {
     window.addEventListener('modelryx-auth-required', listener);
     await expect(api('/items')).rejects.toThrow('Token expired');
     window.removeEventListener('modelryx-auth-required', listener);
-    expect(localStorage.getItem('modelryx-token')).toBeNull();
+    expect(getAccessToken()).toBeNull();
     expect(listener).toHaveBeenCalledOnce();
   });
 
@@ -114,23 +115,6 @@ describe('api', () => {
     const fetchMock = mockFetch(200, {});
     await expect(api('https://other.example/api/v1/items')).rejects.toThrow();
     expect(fetchMock).not.toHaveBeenCalled();
-  });
-});
-
-describe('login', () => {
-  it('posts credentials and returns the session', async () => {
-    const fetchMock = mockFetch(200, { access_token: 'abc', display_name: 'Ada' });
-    await expect(login('https://api.example/', 'ada', 'secret')).resolves.toMatchObject({
-      access_token: 'abc',
-    });
-    expect(fetchMock.mock.calls[0][0]).toBe('https://api.example/api/v1/auth/login');
-  });
-
-  it('surfaces the server message on failure', async () => {
-    mockFetch(401, { detail: 'Invalid credentials' });
-    await expect(login('https://api.example', 'ada', 'wrong')).rejects.toThrow(
-      'Invalid credentials'
-    );
   });
 });
 

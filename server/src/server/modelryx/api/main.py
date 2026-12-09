@@ -128,6 +128,29 @@ app.include_router(ui_views_router)
 # For production with integrated frontend, mount static files here
 
 
+# Security headers on every API response. The API serves JSON and files, never pages, so
+# JSON gets a deny-all CSP; files keep their own headers. The web app host sets its own
+# headers (docs/security/browser-sessions.md#web-app-host-headers).
+API_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+}
+API_JSON_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+
+
+def apply_security_headers(request: Request, response) -> None:
+    for name, value in API_SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    content_type = response.headers.get("content-type", "")
+    if "json" in content_type:
+        response.headers.setdefault("Content-Security-Policy", API_JSON_CSP)
+    if request.url.path.startswith("/api/v1/auth/"):
+        response.headers["Cache-Control"] = "no-store"
+    if request.url.scheme == "https":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+
+
 @app.middleware("http")
 async def request_context(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID", str(uuid.uuid4()))
@@ -139,6 +162,7 @@ async def request_context(request: Request, call_next):
         logger.exception("request_failed request_id=%s path=%s", request_id, request.url.path)
         raise
     response.headers["X-Request-ID"] = request_id
+    apply_security_headers(request, response)
     logger.info(
         "request_complete request_id=%s method=%s path=%s status=%s duration_ms=%.2f",
         request_id,

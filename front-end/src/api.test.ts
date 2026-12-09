@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { downloadManagedFile, fetchPreviewBlob, login } from './api';
+import { getAccessToken, setAccessToken } from './auth-session';
 import { mockFetch } from './test/fetch';
 
 const signIn = () => {
   localStorage.setItem('modelryx-server', 'https://api.example');
-  localStorage.setItem('modelryx-token', 'test-token');
+  setAccessToken('test-token', 900);
 };
 
 describe('login', () => {
@@ -61,7 +62,7 @@ describe('downloadManagedFile', () => {
     await expect(downloadManagedFile('/api/v1/files/1', 'part.step')).rejects.toThrow(
       'Download failed (401)'
     );
-    expect(localStorage.getItem('modelryx-token')).toBeNull();
+    expect(getAccessToken()).toBeNull();
   });
 });
 

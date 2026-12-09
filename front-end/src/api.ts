@@ -1,3 +1,4 @@
+import { authorizedFetch, requireSignIn, signIn } from './auth-session';
 import { serverApiUrl } from './workflow-api';
 
 export type Session = {
@@ -157,47 +158,22 @@ export type Upload = {
 };
 const server = () => localStorage.getItem('modelryx-server')?.replace(/\/$/, '') || '';
 export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-  const token = localStorage.getItem('modelryx-token');
-  const response = await fetch(serverApiUrl(path), {
+  const response = await authorizedFetch(serverApiUrl(path), {
     method,
-    headers: {
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-    },
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   if (!response.ok) {
     const result = await response.json().catch(() => ({}));
-    if (response.status === 401) {
-      localStorage.removeItem('modelryx-token');
-      window.dispatchEvent(new Event('modelryx-auth-required'));
-    }
+    if (response.status === 401) requireSignIn();
     throw new Error(
       typeof result.detail === 'string' ? result.detail : `Request failed (${response.status})`
     );
   }
   return response.status === 204 ? (undefined as T) : (response.json() as Promise<T>);
 }
-export async function login(url: string, username: string, password: string) {
-  let response: Response;
-  try {
-    response = await fetch(`${url.replace(/\/$/, '')}/api/v1/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password }),
-    });
-  } catch {
-    throw new Error(
-      `Cannot connect to ${url}. Check the server URL, network connection, and allowed frontend origin.`
-    );
-  }
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok)
-    throw new Error(
-      typeof result.detail === 'string' ? result.detail : `Sign in failed (${response.status})`
-    );
-  return result as { access_token: string };
-}
+/** Sign in and start a browser session; the access token is kept in memory only. */
+export const login = signIn;
 
 export async function downloadManagedFile(path: string, filename: string): Promise<void> {
   const base = new URL(server());
@@ -205,13 +181,9 @@ export async function downloadManagedFile(path: string, filename: string): Promi
   if (url.origin !== base.origin || !url.pathname.startsWith('/api/v1/')) {
     throw new Error('The server returned an unsupported download address.');
   }
-  const token = localStorage.getItem('modelryx-token');
-  const response = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  const response = await authorizedFetch(url);
   if (!response.ok) {
-    if (response.status === 401) {
-      localStorage.removeItem('modelryx-token');
-      window.dispatchEvent(new Event('modelryx-auth-required'));
-    }
+    if (response.status === 401) requireSignIn();
     throw new Error(`Download failed (${response.status})`);
   }
   const objectUrl = URL.createObjectURL(await response.blob());
@@ -231,16 +203,9 @@ export async function fetchPreviewBlob(path: string, signal: AbortSignal): Promi
   if (url.origin !== base.origin || !url.pathname.startsWith('/api/v1/revisions/')) {
     throw new Error('The server returned an unsupported preview address.');
   }
-  const token = localStorage.getItem('modelryx-token');
-  const response = await fetch(url, {
-    signal,
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
+  const response = await authorizedFetch(url, { signal });
   if (!response.ok) {
-    if (response.status === 401) {
-      localStorage.removeItem('modelryx-token');
-      window.dispatchEvent(new Event('modelryx-auth-required'));
-    }
+    if (response.status === 401) requireSignIn();
     const body = await response.json().catch(() => ({}));
     throw new Error(
       typeof body.detail === 'string' ? body.detail : `Preview request failed (${response.status})`

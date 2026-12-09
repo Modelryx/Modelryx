@@ -134,7 +134,19 @@ class Settings(BaseSettings):
     work_root: Path | None = None
     jwt_secret: str = "change-this-development-secret"
     jwt_issuer: str = "modelryx"
+    # Lifetime of bearer tokens from a plain /auth/login (scripts and API clients).
     jwt_expiry_minutes: int = 60
+    # Browser sessions (docs/security/browser-sessions.md): the web app keeps a short-lived
+    # access token in memory and renews it with an HttpOnly refresh cookie.
+    session_access_token_minutes: int = Field(default=15, ge=1, le=60)
+    session_idle_hours: int = Field(default=8, ge=1, le=24 * 30)
+    session_max_days: int = Field(default=7, ge=1, le=90)
+    # None sends a Secure cookie when the request reached the API over HTTPS (directly or via
+    # a trusted proxy's X-Forwarded-Proto). Set true behind TLS that the API cannot see.
+    session_cookie_secure: bool | None = None
+    # "strict" works when the web app and API share a site (same host name, any port).
+    # Use "none" (requires HTTPS) only when they are on different sites.
+    session_cookie_samesite: Literal["strict", "lax", "none"] = "strict"
     bootstrap_admin_username: str = "admin"
     bootstrap_admin_password: str = "change-this-admin-password"
     bootstrap_admin_display_name: str = "Modelryx Administrator"
@@ -264,6 +276,14 @@ class Settings(BaseSettings):
             raise ValueError("MODELRYX_S3_BUCKET is required when MODELRYX_STORAGE_BACKEND=s3")
         return self
 
+    @field_validator("session_cookie_secure", mode="before")
+    @classmethod
+    def session_cookie_secure_auto(cls, value: object) -> object:
+        # Compose passes an empty value when unset; "auto" reads better in .env files.
+        if isinstance(value, str) and value.strip().lower() in {"", "auto"}:
+            return None
+        return value
+
     @field_validator("trusted_proxies")
     @classmethod
     def validate_trusted_proxies(cls, values: list[str]) -> list[str]:
@@ -353,6 +373,8 @@ class Settings(BaseSettings):
             raise ValueError("duplicate AI review minimum must not exceed its maximum")
         if not 0 <= self.duplicate_max_ai_candidates <= 20:
             raise ValueError("duplicate max AI candidates must be between 0 and 20")
+        if self.session_cookie_samesite == "none" and self.session_cookie_secure is False:
+            raise ValueError("session cookie SameSite=None requires a Secure cookie")
         if self.environment != "production":
             return self
 
