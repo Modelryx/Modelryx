@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 
 const stored = new Map([
-  ['modelryx-server', 'https://api.example'], ['modelryx-token', 'test-token'],
+  ['modelryx-server', 'https://api.example'],
 ]);
 globalThis.localStorage = {
   getItem: (key) => stored.get(key) ?? null,
@@ -29,8 +29,12 @@ function load(path, dependencies = {}) {
   }, exports);
   return exports;
 }
-const workflow = load('../src/workflow-api.ts');
-const core = load('../src/api.ts', { './workflow-api': workflow });
+const session = load('../src/auth-session.ts');
+// Not refreshable, so no renewal timer keeps this script running.
+const signIn = () => session.setAccessToken('test-token', 900, false);
+signIn();
+const workflow = load('../src/workflow-api.ts', { './auth-session': session });
+const core = load('../src/api.ts', { './auth-session': session, './workflow-api': workflow });
 for (const api of [workflow.api, core.api]) {
   for (const path of ['https://other.example/api/v1/items',
     'https://api.example/private', '/api/v1/../private',
@@ -47,9 +51,11 @@ for (const api of [workflow.api, core.api]) {
   assert.equal(calls[0][1].headers.Authorization, 'Bearer test-token');
   response = { status: 401, ok: false, json: async () => ({ detail: 'Expired session' }) };
   await assert.rejects(api('/items'), /Expired session/);
-  assert.equal(stored.has('modelryx-token'), false);
+  assert.equal(session.getAccessToken(), null);
+  assert.ok(calls.some(([url]) => url === 'https://api.example/api/v1/auth/refresh'),
+    'A 401 tries to renew the session once');
   assert.equal(events.at(-1), 'modelryx-auth-required');
-  stored.set('modelryx-token', 'test-token');
+  signIn();
   response = { status: 204, ok: true };
 }
 assert.equal(workflow.serverApiUrl('https://api.example/api/v1/items'),
