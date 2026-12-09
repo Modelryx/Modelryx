@@ -36,6 +36,7 @@ Controlled CAD editing sessions are disabled in this release.
 python -m pytest -q worker-sdk/tests
 cd front-end
 npm run typecheck
+npm test
 npm run build
 npm run lint
 ```
