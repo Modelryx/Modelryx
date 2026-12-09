@@ -101,7 +101,11 @@ Processing jobs are durable database records rather than in-memory web requests.
 claim compatible jobs, update stages and heartbeats, read verified inputs, call the appropriate
 converter or CAD service, validate outputs, and publish results.
 
-The Compose deployment uses `general-worker` to orchestrate STEP and external CAD services.
+The Compose deployment uses `general-worker` to orchestrate STEP and external CAD services. Each
+general worker process runs several job slots, a separate knowledge refresh lane and one
+maintenance thread; several replicas can share the database. Claims use `SKIP LOCKED`, jobs of one
+revision never run at the same time, and only the replica holding an advisory lock runs
+maintenance. See [general worker concurrency](../operations/deployment.md#general-worker-concurrency).
 FreeCAD runs in a separate HTTP service with its own native runtime. The database coordinates durable work and
 recovery; there is no separate Redis or message-broker dependency in the current deployment. Job
 claiming, idempotency, timeouts, and reconciliation must remain safe under multiple workers and

@@ -43,6 +43,38 @@ FreeCAD requires an enabled matching registration or configured external URL. Co
 editing sessions are disabled. Open CAD File requires a separately installed preprocessor on
 each client; all extraction runs on the worker server.
 
+## General worker concurrency
+
+The general worker runs queued work in parallel lanes inside one process:
+
+| Setting | Default | What it controls |
+| --- | --- | --- |
+| `MODELRYX_GENERAL_WORKER_CONCURRENCY` | `2` (1 to 32) | Job slots. Each slot runs one processing job (STEP, external CAD, assembly bundle) or staging commit at a time. |
+| `MODELRYX_GENERAL_WORKER_REFRESH_CONCURRENCY` | `1` (0 to 8) | Knowledge index refreshes, in their own lane so a slow AI provider does not hold up processing. `0` leaves refreshes to other replicas. |
+
+Maintenance (abandoned job recovery, checkout and approval notifications, history expiry, refresh
+reconciliation) runs on one thread in one replica: the one holding a PostgreSQL advisory lock. If
+that replica stops, another takes over within `MODELRYX_MAINTENANCE_CLEANUP_SECONDS`.
+
+To scale out, run more replicas, for example `docker compose up -d --scale general-worker=3`.
+Every replica must reach the same object storage (the shared `object-data` volume on one host, or
+the S3 backend across hosts). Claims are safe across replicas:
+
+- each job and staging commit is claimed with `SELECT ... FOR UPDATE SKIP LOCKED`, so no two
+  slots take the same row;
+- jobs of one revision run one at a time, in queue order;
+- each process reports every claim it holds in its `PROCESSING` heartbeat row (one row per
+  process, listing `running_job_ids` and `running_staging_ids`), and recovery never requeues work
+  a live heartbeat reports.
+
+Size the database pool for the slots: each slot holds one connection while it works, plus about
+three per process for the heartbeat and maintenance (`MODELRYX_DATABASE_POOL_SIZE`, default 20).
+External CAD workers that run one document at a time still do; extra slots then wait on them.
+
+On `docker compose stop` the worker stops claiming and lets running jobs finish until Compose's
+stop timeout (10 seconds by default; raise `stop_grace_period` for long jobs). Work cut off there
+is requeued by recovery once it is older than `MODELRYX_PROCESSING_STALE_SECONDS`.
+
 ## Frontend and networking
 
 In `front-end/`, run `npm ci` and `npm run build`; serve `dist/` with SPA fallback to `index.html`.
