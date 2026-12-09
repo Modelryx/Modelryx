@@ -21,10 +21,15 @@ Open http://localhost:5173 and enter the reachable API address in the sign-in fo
 ```sh
 npm run typecheck
 npm run lint
+npm test
 npm run test:api
 npm run test:upload
 npm run build
 ```
+
+`npm test` runs the Vitest unit tests (jsdom + Testing Library). Tests live next to the
+code they cover as `*.test.ts` or `*.test.tsx`; shared helpers are in `src/test/`. Use
+`npm run test:watch` while developing, or `npx vitest run src/components` to run one folder.
 
 The build writes `dist/`. Configure the deployment web server for single-page
 application routing and allow the deployed frontend origin in the API's CORS settings.

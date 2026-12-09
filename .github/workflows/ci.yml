@@ -170,6 +170,8 @@ jobs:
       - run: npm run check:lock
       - run: npm ci
       - run: npm run typecheck
+      - name: Run frontend unit tests
+        run: npm test
       - run: npm run test:upload
       - run: npm run test:api
       - run: npm run build

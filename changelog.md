@@ -14,6 +14,10 @@ summaries, not evidence of a shipped 1.0.0 release.
   that signed in to that account in the last 30 days, so failed guesses cannot lock the owner or
   the administrator out. New `login_attempts` table (migration `0002`), `MODELRYX_LOGIN_*`
   limits and `MODELRYX_TRUSTED_PROXIES` for deployments behind a reverse proxy.
+- Frontend unit tests with Vitest and Testing Library (`npm test` in `front-end/`, run in CI).
+  They cover the API client's address and error handling, upload model helpers (BOM instance
+  names, support-file filtering, occurrence matching, SHA-256), and the shared `DataTable`,
+  `ResourceState`, `ActionDialog` and `Button` components.
 - `scripts/configure-project.ps1` generates the STEP worker keys and, with `-CadWorkers`, a
   separate key pair for each Windows CAD worker (Inventor, AutoCAD, Solid Edge, SolidWorks, NX).
   The server side goes into `.env`; each worker's lines go to `.worker-keys/<worker>.env`.
