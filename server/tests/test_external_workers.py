@@ -947,8 +947,20 @@ def test_inventor_model_state_generation_preserves_selection_on_retry(monkeypatc
             job = db.get(ProcessingJob, job_id)
             job.state, job.attempt_count = "RUNNING", 1
             db.commit()
-            processing.fail_job(db, job, ValueError("Inventor model state was not found"))
+            processing.fail_job(
+                db,
+                job,
+                processing.ExternalWorkerJobFailed(
+                    "Inventor model state was not found", "INVALID_INPUT", False
+                ),
+            )
             assert job.state == "FAILED"
+            # IV-13: the worker's own code is kept beside ours.
+            failure = job.diagnostics_json["errors"][-1]
+            assert (failure["code"], failure["worker_code"]) == (
+                "MODEL_STATE_UNAVAILABLE",
+                "INVALID_INPUT",
+            )
         retried = client.post(f"/api/v1/processing-jobs/{job_id}/retry", headers=AUTH)
         assert retried.status_code == 202, retried.text
         assert retried.json()["diagnostics_json"]["requested_model_state"] == "Machined"

@@ -35,7 +35,8 @@ from test_general_worker import make_revision_jobs, only_these_jobs_due
         ("INVENTOR_UNAVAILABLE", True, "WORKER_UNAVAILABLE"),
         ("INVENTOR_UNRESPONSIVE", True, "WORKER_UNAVAILABLE"),
         ("PROCESSING_FAILED", False, "PROCESSING_ERROR"),
-        ("INVALID_INPUT", False, "PROCESSING_ERROR"),
+        ("INVALID_INPUT", False, "INVALID_DOCUMENT"),
+        ("WORKER_STOPPED", True, "WORKER_UNAVAILABLE"),
     ],
 )
 def test_worker_retry_decision_is_honored(code, retryable, expected_code):
@@ -55,6 +56,33 @@ def test_worker_failure_without_a_retry_flag_keeps_message_classification():
     flagged = ExternalWorkerJobFailed(str(error), "PROCESSING_FAILED", True)
     assert classify_processing_failure(flagged).code == "MISSING_REFERENCE"
     assert classify_processing_failure(flagged).retryable is True
+
+
+# IV-13: the worker's code counts even when it sends no retry flag, and a more specific
+# message still wins over INVALID_INPUT.
+def test_worker_error_code_without_retry_flag():
+    stopped = classify_processing_failure(
+        ExternalWorkerJobFailed("Inventor server failed during starting: x", "WORKER_STOPPED")
+    )
+    assert (stopped.code, stopped.retryable) == ("WORKER_UNAVAILABLE", True)
+    invalid = classify_processing_failure(
+        ExternalWorkerJobFailed(
+            "Inventor server failed during extracting: bad hash", "INVALID_INPUT"
+        )
+    )
+    assert (invalid.code, invalid.retryable) == ("INVALID_DOCUMENT", False)
+    reference = classify_processing_failure(
+        ExternalWorkerJobFailed(
+            "Inventor server failed during native_extraction: missing reference a.ipt",
+            "INVALID_INPUT",
+            False,
+        )
+    )
+    assert reference.code == "MISSING_REFERENCE"
+    unknown = classify_processing_failure(
+        ExternalWorkerJobFailed("Acme server failed during open: x", "SOMETHING_NEW")
+    )
+    assert (unknown.code, unknown.retryable) == ("PROCESSING_ERROR", True)
 
 
 # IV-07: slots per worker URL.

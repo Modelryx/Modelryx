@@ -127,7 +127,21 @@ EXTERNAL_WORKER_ERROR_CODES = {
     "INVENTOR_UNAVAILABLE": "WORKER_UNAVAILABLE",
     "INVENTOR_UNRESPONSIVE": "WORKER_UNAVAILABLE",
     "WORKER_STOPPED": "WORKER_UNAVAILABLE",
+    # The worker rejected the source itself (bad package, hash, unreadable file). A more specific
+    # code from the message (a missing reference, a protected document) still wins (IV-13).
+    "INVALID_INPUT": "INVALID_DOCUMENT",
 }
+
+_WORKER_UNAVAILABLE = ProcessingFailure(
+    "WORKER_UNAVAILABLE",
+    True,
+    "Confirm the required conversion service is running and reachable, then retry.",
+)
+_INVALID_DOCUMENT = ProcessingFailure(
+    "INVALID_DOCUMENT",
+    False,
+    "Open and repair the source in its CAD application, save a clean copy, and upload it again.",
+)
 
 
 def classify_processing_failure(error: Exception) -> ProcessingFailure:
@@ -139,20 +153,22 @@ def classify_processing_failure(error: Exception) -> ProcessingFailure:
             False,
             "Start a new processing request if a preview is still required.",
         )
-    if isinstance(error, ExternalWorkerJobFailed) and isinstance(error.retryable, bool):
-        # The worker knows whether a retry can help; keep our code and advice for the message,
-        # but take its retry decision so a failure has one retry owner (IV-05).
+    if isinstance(error, ExternalWorkerJobFailed) and (
+        isinstance(error.retryable, bool) or error.code in EXTERNAL_WORKER_ERROR_CODES
+    ):
+        # The worker's code says what kind of failure it was, so it is not lost to message text
+        # (IV-13), and the worker knows whether a retry can help, so a failure has one retry
+        # owner (IV-05). Our code and advice still come from the message when it is more specific.
         mapped = EXTERNAL_WORKER_ERROR_CODES.get(error.code or "")
         base = classify_processing_failure(
             TimeoutError(str(error)) if mapped == "TIMEOUT" else RuntimeError(str(error))
         )
         if mapped == "WORKER_UNAVAILABLE":
-            base = ProcessingFailure(
-                "WORKER_UNAVAILABLE",
-                True,
-                "Confirm the required conversion service is running and reachable, then retry.",
-            )
-        return ProcessingFailure(base.code, error.retryable, base.suggestion)
+            base = _WORKER_UNAVAILABLE
+        elif mapped == "INVALID_DOCUMENT" and base.code == "PROCESSING_ERROR":
+            base = _INVALID_DOCUMENT
+        retryable = error.retryable if isinstance(error.retryable, bool) else base.retryable
+        return ProcessingFailure(base.code, retryable, base.suggestion)
     if "model state" in message:
         return ProcessingFailure(
             "MODEL_STATE_UNAVAILABLE",
@@ -2383,6 +2399,12 @@ def fail_job(db: Session, job: ProcessingJob, error: Exception) -> None:
                 "message": job.error_detail,
                 "retryable": failure.retryable,
                 "fix_suggestion": failure.suggestion,
+                # The external worker's own code, kept for support and diagnostics (IV-13).
+                **(
+                    {"worker_code": error.code}
+                    if isinstance(error, ExternalWorkerJobFailed) and error.code
+                    else {}
+                ),
             }
         ],
     }
