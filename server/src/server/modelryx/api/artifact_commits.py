@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from modelryx.api.parts import require_engineer
 from modelryx.api.staging import StagingProposalUpdate
+from modelryx.core.access import can_read_revision
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
@@ -203,6 +204,7 @@ def _commit_edit(
     actor_id: uuid.UUID,
     now: datetime,
     settings: Config,
+    principal: Principal,
     force_reprocess: bool = False,
 ) -> StagingCommitResponse:
     assert proposal.destination is not None
@@ -335,6 +337,7 @@ def _commit_edit(
                 existing is None
                 or existing.state not in {"READY", "READY_WITH_WARNINGS"}
                 or matching is None
+                or not can_read_revision(db, existing, principal)
             ):
                 raise HTTPException(status_code=409, detail="A selected duplicate changed")
             revision_by_file[source.id] = existing
@@ -877,6 +880,7 @@ def commit_staging_upload(
                 actor.id,
                 datetime.now(UTC),
                 settings,
+                principal,
                 force_reprocess=participant.id == staging.id and bool(child_ids),
             )
             participant.status = "COMPLETED"
@@ -1001,6 +1005,7 @@ def commit_staging_upload(
             existing is None
             or existing.state not in {"READY", "READY_WITH_WARNINGS"}
             or matching_file is None
+            or not can_read_revision(db, existing, principal)
         ):
             raise HTTPException(
                 status_code=409,
