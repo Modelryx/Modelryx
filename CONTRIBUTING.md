@@ -152,7 +152,7 @@ Before submitting a pull request:
    docker compose -p modelryx-check --env-file .env.example --profile test run --build --rm test pytest -q
    
    # TypeScript (frontend)
-   cd front-end && npm run typecheck && npm run build
+   cd front-end && npm run typecheck && npm test && npm run build
    ```
 
 2. **Add tests for your changes**
