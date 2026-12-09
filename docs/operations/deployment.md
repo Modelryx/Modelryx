@@ -81,7 +81,10 @@ In `front-end/`, run `npm ci` and `npm run build`; serve `dist/` with SPA fallba
 Vite port 5173 is the development server, not production hosting. Users enter the API URL in the
 login form. Configure the frontend's exact CORS origin and the Local CAD Agent's allowed origins.
 
-Terminate HTTPS at an ingress/reverse proxy to API port 8000. Worker authentication is a
+Terminate HTTPS at an ingress/reverse proxy to API port 8000. Set `MODELRYX_TRUSTED_PROXIES` to
+the proxy's address as the API sees it, so sign-in throttling counts each client separately
+instead of treating every user as the proxy; see [sign-in protection](../security/sign-in-protection.md).
+Worker authentication is a
 per-worker `X-Modelryx-Worker-Key` header, not signed requests. Keep workers private and use TLS
 across hosts. See [worker security](../security/worker-security.md).
 

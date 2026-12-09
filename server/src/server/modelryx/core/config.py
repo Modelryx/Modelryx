@@ -1,3 +1,4 @@
+import ipaddress
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -127,6 +128,16 @@ class Settings(BaseSettings):
     bootstrap_admin_password: str = "change-this-admin-password"
     bootstrap_admin_display_name: str = "Modelryx Administrator"
     cors_origins: list[str] = ["http://localhost:5173"]
+    # Reverse proxies (IP addresses or CIDR ranges) whose X-Forwarded-For header is trusted
+    # to name the real client. Empty means the TCP peer address is the client.
+    trusted_proxies: list[str] = Field(default_factory=list)
+    # Sign-in throttling; see docs/security/README.md.
+    login_window_minutes: int = Field(default=15, ge=1, le=24 * 60)
+    login_max_failures_per_ip: int = Field(default=30, ge=1)
+    login_max_failures_per_account_and_ip: int = Field(default=5, ge=1)
+    login_account_lock_failures: int = Field(default=10, ge=1)
+    login_lockout_minutes: int = Field(default=15, ge=1, le=24 * 60)
+    login_known_client_days: int = Field(default=30, ge=0, le=365)
     log_level: str = "INFO"
     max_upload_bytes: int = 2 * 1024 * 1024 * 1024
     max_assembly_files: int = 500
@@ -233,6 +244,18 @@ class Settings(BaseSettings):
         if self.storage_backend == "s3" and not self.s3_bucket.strip():
             raise ValueError("MODELRYX_S3_BUCKET is required when MODELRYX_STORAGE_BACKEND=s3")
         return self
+
+    @field_validator("trusted_proxies")
+    @classmethod
+    def validate_trusted_proxies(cls, values: list[str]) -> list[str]:
+        for value in values:
+            try:
+                ipaddress.ip_network(value.strip(), strict=False)
+            except ValueError as error:
+                raise ValueError(
+                    "MODELRYX_TRUSTED_PROXIES must list IP addresses or CIDR ranges"
+                ) from error
+        return [value.strip() for value in values]
 
     @field_validator("cad_worker_keys")
     @classmethod

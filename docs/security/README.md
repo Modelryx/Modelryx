@@ -7,6 +7,10 @@ For deployment configuration, use the [deployment guide](../operations/deploymen
 
 ## Contents
 
+- **[sign-in-protection.md](sign-in-protection.md)** - Sign-in throttling and account lockout
+  - Per-address and per-account limits
+  - Lockout that does not block the account owner's known clients
+  - Client addresses behind a reverse proxy
 - **[worker-security.md](worker-security.md)** - CAD worker security model
   - Worker authentication
   - Shared-key headers and TLS boundaries
