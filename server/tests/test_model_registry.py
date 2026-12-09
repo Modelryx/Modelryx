@@ -8,6 +8,7 @@ EXPECTED_TABLES = {
     "additional_file_stages",
     "ai_action_executions",
     "ai_action_proposals",
+    "ai_capacity_reservations",
     "ai_conversations",
     "ai_documents",
     "ai_messages",
