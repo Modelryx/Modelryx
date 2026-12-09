@@ -58,6 +58,5 @@ rolls back if the schema does not match.
   `CREATE INDEX CONCURRENTLY` and other statements that cannot run in a transaction.
 - Do not import application models in revision scripts; they describe the current schema,
   not the schema at that revision. Use `op` operations, `sa.table(...)` stubs or SQL.
-- The pre-migration `modelryx.upgrade_change_management` command only works while the models
-  match the baseline. Its tests are skipped once the first post-baseline revision lands; remove
-  the command and those tests at that point.
+- The pre-migration `modelryx.upgrade_change_management` command was removed with revision
+  `0002`; operators with older databases use an earlier build for that one step.

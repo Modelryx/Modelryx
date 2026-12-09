@@ -18,14 +18,12 @@ from modelryx.api.main import app
 from modelryx.core.auth import Principal, create_access_token, current_principal
 from modelryx.core.config import get_settings
 from modelryx.core.db import SessionLocal
-from modelryx.models import ApplicationSetting, AuditLog, User
+from modelryx.models import AiCapacityReservation, ApplicationSetting, AuditLog, User
 from modelryx.services.ai_adapters import post_json
 from modelryx.services.ai_capacity import (
-    COMPLETED_ACTION,
     POLICY_ACTION,
     POLICY_KEY,
     REQUEST_SCOPE,
-    RESERVED_ACTION,
     CapacityPolicy,
     RequestScope,
     capacity_status,
@@ -44,11 +42,8 @@ client = TestClient(app)
 def capacity():
     with SessionLocal() as db:
         db.execute(delete(ApplicationSetting).where(ApplicationSetting.key == POLICY_KEY))
-        db.execute(
-            delete(AuditLog).where(
-                AuditLog.action.in_([POLICY_ACTION, RESERVED_ACTION, COMPLETED_ACTION])
-            )
-        )
+        db.execute(delete(AuditLog).where(AuditLog.action == POLICY_ACTION))
+        db.execute(delete(AiCapacityReservation))
         actor_id = db.scalar(
             select(User.id).where(User.external_subject == "local-development-user")
         )
@@ -57,11 +52,8 @@ def capacity():
     yield settings, actor_id
     with SessionLocal() as db:
         db.execute(delete(ApplicationSetting).where(ApplicationSetting.key == POLICY_KEY))
-        db.execute(
-            delete(AuditLog).where(
-                AuditLog.action.in_([POLICY_ACTION, RESERVED_ACTION, COMPLETED_ACTION])
-            )
-        )
+        db.execute(delete(AuditLog).where(AuditLog.action == POLICY_ACTION))
+        db.execute(delete(AiCapacityReservation))
         db.commit()
 
 
@@ -130,14 +122,13 @@ def test_daily_reservations_are_atomic_and_failures_do_not_refund_unknown_usage(
                 pytest.fail("Daily quota was exceeded")
         assert budget.value.status_code == 429
     with SessionLocal() as db:
-        records = list(
-            db.scalars(
-                select(AuditLog.details_json).where(
-                    AuditLog.action.in_([RESERVED_ACTION, COMPLETED_ACTION])
-                )
-            )
+        records = list(db.scalars(select(AiCapacityReservation)))
+        assert [row.outcome for row in records] == ["failed"]
+        assert records[0].completed_at is not None
+        assert "private provider body" not in json.dumps(
+            [{**row.usage_json, "kind": row.kind, "request": row.request_id} for row in records]
         )
-        assert "private provider body" not in json.dumps(records)
+        assert not db.scalar(select(AuditLog.id).where(AuditLog.action.like("ai.provider.%")))
     assert capacity_status(settings)["reserved_today"]["calls"] == 1
 
 
@@ -194,9 +185,13 @@ def test_transport_caps_payloads_responses_and_keeps_usage_separate(capacity, mo
         assert oversized.value.status_code == 502
     with SessionLocal() as db:
         completed = list(
-            db.scalars(select(AuditLog.details_json).where(AuditLog.action == COMPLETED_ACTION))
+            db.scalars(
+                select(AiCapacityReservation.usage_json).where(
+                    AiCapacityReservation.outcome == "completed"
+                )
+            )
         )
-        assert any(row["usage"] == {"total_tokens": 7, "completion_tokens": 3} for row in completed)
+        assert {"total_tokens": 7, "completion_tokens": 3} in completed
         assert "private" not in json.dumps(completed)
     assert capacity_status(settings)["reserved_today"]["output_tokens"] == 20
 

@@ -1,4 +1,8 @@
-"""Shared provider admission; prompt content and credentials never enter the ledger."""
+"""Shared provider admission; prompt content and credentials never enter the ledger.
+
+Reservations live in ``ai_capacity_reservations``. Policy changes are administrator actions and
+stay in the audit log.
+"""
 
 import hashlib
 import json
@@ -12,7 +16,7 @@ from functools import lru_cache
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import BigInteger, cast, create_engine, func, insert, select, text
+from sqlalchemy import create_engine, func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
@@ -20,8 +24,6 @@ from sqlalchemy.pool import NullPool
 
 POLICY_ACTION = "ai.capacity.policy"
 POLICY_KEY = "ai.capacity.policy"
-RESERVED_ACTION = "ai.provider.reserved"
-COMPLETED_ACTION = "ai.provider.completed"
 MUTEX = 6384591027621
 MAX_SLOTS = 8
 LOCAL_CONNECTIONS = threading.BoundedSemaphore(MAX_SLOTS)
@@ -95,15 +97,15 @@ def capacity_engine(database_url):
     return create_engine(url, poolclass=NullPool, connect_args={"connect_timeout": 3})
 
 
-def ledger_values(action, entity_id, details, request_id="system", actor_id=None):
+def policy_audit_values(entity_id, details, actor_id):
     return dict(
         id=uuid.uuid4(),
         actor_id=actor_id,
-        action=action,
+        action=POLICY_ACTION,
         entity_type="ai_capacity",
         entity_id=entity_id,
         details_json=details,
-        request_id=request_id,
+        request_id="system",
         occurred_at=func.now(),
     )
 
@@ -141,24 +143,20 @@ def ensure_policy(connection):
 
 
 def usage_today(connection, actor=None):
-    from modelryx.models import AuditLog
+    from modelryx.models import AiCapacityReservation as Ledger
 
+    # Bounded to the current UTC day by the reserved_at indexes, however long history grows.
     filters = [
-        AuditLog.action == RESERVED_ACTION,
-        AuditLog.occurred_at
+        Ledger.reserved_at
         >= text("(date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')"),
     ]
     if actor:
-        filters.append(AuditLog.details_json["actor"].astext == actor)
+        filters.append(Ledger.actor_hash == actor)
     row = connection.execute(
         select(
             func.count(),
-            func.coalesce(
-                func.sum(cast(AuditLog.details_json["input_bytes"].astext, BigInteger)), 0
-            ),
-            func.coalesce(
-                func.sum(cast(AuditLog.details_json["output_tokens"].astext, BigInteger)), 0
-            ),
+            func.coalesce(func.sum(Ledger.input_bytes), 0),
+            func.coalesce(func.sum(Ledger.output_tokens), 0),
         ).where(*filters)
     ).one()
     return {"calls": row[0], "input_bytes": int(row[1]), "output_tokens": int(row[2])}
@@ -246,7 +244,7 @@ def provider_admission(settings, input_bytes, output_tokens, kind):
     locks = []
     connection = None
     try:
-        from modelryx.models import AuditLog
+        from modelryx.models import AiCapacityReservation as Ledger
 
         connection = capacity_engine(settings.database_url).connect()
         reservation_id = uuid.uuid4()
@@ -264,18 +262,14 @@ def provider_admission(settings, input_bytes, output_tokens, kind):
             take_slot(connection, "global", policy.concurrency, locks)
             take_slot(connection, actor, policy.actor_concurrency, locks)
             connection.execute(
-                insert(AuditLog).values(
-                    **ledger_values(
-                        RESERVED_ACTION,
-                        reservation_id,
-                        {
-                            "actor": actor,
-                            "input_bytes": input_bytes,
-                            "output_tokens": output_tokens,
-                            "kind": kind,
-                        },
-                        scope.id if scope else "system",
-                    )
+                insert(Ledger).values(
+                    id=reservation_id,
+                    actor_hash=actor,
+                    kind=kind,
+                    input_bytes=input_bytes,
+                    output_tokens=output_tokens,
+                    request_id=scope.id if scope else "system",
+                    reserved_at=func.now(),
                 )
             )
         reservation = Reservation(policy.max_response_bytes)
@@ -292,17 +286,13 @@ def provider_admission(settings, input_bytes, output_tokens, kind):
                     with connection.begin():
                         connection.execute(text("SET LOCAL statement_timeout = '3000ms'"))
                         connection.execute(
-                            insert(AuditLog).values(
-                                **ledger_values(
-                                    COMPLETED_ACTION,
-                                    reservation_id,
-                                    {
-                                        "outcome": reservation.outcome,
-                                        "duration_ms": int((time.monotonic() - started) * 1000),
-                                        "usage": reservation.usage,
-                                    },
-                                    scope.id if scope else "system",
-                                )
+                            update(Ledger)
+                            .where(Ledger.id == reservation_id)
+                            .values(
+                                completed_at=func.now(),
+                                outcome=reservation.outcome,
+                                duration_ms=int((time.monotonic() - started) * 1000),
+                                usage_json=reservation.usage,
                             )
                         )
                 except SQLAlchemyError:
@@ -381,14 +371,7 @@ def update_policy(settings, policy, actor_id):
                     )
                 )
                 connection.execute(
-                    insert(AuditLog).values(
-                        **ledger_values(
-                            POLICY_ACTION,
-                            uuid.uuid4(),
-                            value,
-                            actor_id=actor_id,
-                        )
-                    )
+                    insert(AuditLog).values(**policy_audit_values(uuid.uuid4(), value, actor_id))
                 )
         finally:
             release_slots(connection, locks)
