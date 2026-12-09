@@ -18,6 +18,11 @@ For deployment configuration, use the [deployment guide](../operations/deploymen
   - Secure communication
   - Security best practices
 
+- **[read-access.md](read-access.md)** - Who can read which items
+  - Projects, membership, General items and reuse across projects
+  - Draft visibility
+  - Where the rule is enforced
+
 ## Quick Links
 
 - **[Back to Documentation Index](../README.md)**

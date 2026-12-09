@@ -22,6 +22,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import Session, aliased
 
 from modelryx.api.assemblies import find_where_used
+from modelryx.core.access import item_scope_condition
 from modelryx.core.audit import user_for_principal
 from modelryx.core.auth import Principal
 from modelryx.engineering_search.catalog_loader import active_scenario_catalog
@@ -293,7 +294,11 @@ def execute_search(
     )
     # AUTO identities are unresolved assembly components, not Library entries.
     # They remain available through their assembly structure and direct Item APIs.
-    conditions = [Item.status == "ACTIVE", ~Item.part_number.startswith("AUTO-")]
+    conditions = [
+        Item.status == "ACTIVE",
+        ~Item.part_number.startswith("AUTO-"),
+        item_scope_condition(db, principal),
+    ]
     current_user = None
     if principal.role == "administrator":
         conditions.append(Revision.state.in_(["READY", "READY_WITH_WARNINGS"]))
@@ -690,6 +695,7 @@ def execute_search(
         source_visibility = [
             Revision.id == request.similarity.source_item_revision_id,
             Item.status == "ACTIVE",
+            item_scope_condition(db, principal),
         ]
         if principal.role == "administrator":
             source_visibility.append(Revision.state.in_(["READY", "READY_WITH_WARNINGS"]))

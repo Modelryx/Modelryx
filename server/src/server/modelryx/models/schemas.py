@@ -73,6 +73,7 @@ class ItemCreate(BaseModel):
     description: str | None = Field(default=None, max_length=10_000)
     category: str | None = Field(default=None, max_length=100)
     item_type: str = Field(default="PART", pattern=r"^(PART|ASSEMBLY)$")
+    project_id: uuid.UUID | None = None
 
     @field_validator("item_number", "name")
     @classmethod
@@ -112,6 +113,7 @@ class ItemResponse(BaseModel):
     current_revision_id: uuid.UUID | None
     current_revision_code: str | None = None
     cad_system: str | None = None
+    project_ids: list[uuid.UUID] | None = None
     created_by: uuid.UUID
     created_at: datetime
     updated_at: datetime
@@ -705,3 +707,77 @@ class RevisionMetadataResponse(BaseModel):
     revision_id: uuid.UUID
     metadata_status: str
     current: MetadataExtractionResponse
+
+
+class ProjectCreate(BaseModel):
+    key: str = Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+    name: str = Field(min_length=1, max_length=255)
+    description: str | None = Field(default=None, max_length=10_000)
+
+    @field_validator("key", "name")
+    @classmethod
+    def strip_project_required(cls, value: str) -> str:
+        if not (value := value.strip()):
+            raise ValueError("must not be blank")
+        return value
+
+
+class ProjectUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    description: str | None = Field(default=None, max_length=10_000)
+
+
+class ProjectSummary(BaseModel):
+    id: uuid.UUID
+    key: str
+    name: str
+
+
+class ProjectResponse(BaseModel):
+    id: uuid.UUID
+    key: str
+    name: str
+    description: str | None
+    member_count: int
+    item_count: int | None = None
+    is_member: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class ProjectMemberAdd(BaseModel):
+    user_id: uuid.UUID
+
+
+class ProjectMemberResponse(BaseModel):
+    user_id: uuid.UUID
+    username: str
+    display_name: str
+    added_at: datetime
+
+
+class ItemProjectsUpdate(BaseModel):
+    """The complete list of projects an item is restricted to; empty makes it General."""
+
+    project_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
+
+
+class DuplicateLinkItem(BaseModel):
+    id: uuid.UUID
+    item_number: str
+    name: str
+    created_by_name: str | None = None
+    projects: list[ProjectSummary]
+
+
+class DuplicateLinkResponse(BaseModel):
+    item: DuplicateLinkItem
+    duplicate_of: DuplicateLinkItem
+    sha256: str
+    created_at: datetime
+
+
+class ItemProjectsResponse(BaseModel):
+    item_id: uuid.UUID
+    is_general: bool
+    projects: list[ProjectSummary]

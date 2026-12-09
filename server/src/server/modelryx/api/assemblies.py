@@ -10,7 +10,7 @@ from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.orm import Session
 
 from modelryx.api.items import item_response, item_revision_response, revision_checkout_status
-from modelryx.core.audit import user_for_principal
+from modelryx.core.access import can_read_revision
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.db import get_db
 from modelryx.models import (
@@ -50,15 +50,6 @@ IDENTITY_TRANSFORM = [
 MAX_WHERE_USED_PATHS = 1000
 WhereUsedScope = Literal["current", "released"]
 ParentLine = tuple[BomLine, Revision, Part]
-
-
-def can_read_revision(db: Session, revision: Revision, principal: Principal) -> bool:
-    if revision.state in {"READY", "READY_WITH_WARNINGS"}:
-        return True
-    if principal.role == "administrator":
-        return True
-    part = db.get(Part, revision.part_id)
-    return part is not None and part.created_by == user_for_principal(db, principal).id
 
 
 def latest_bom(db: Session, revision_id: uuid.UUID) -> BomViewRevision | None:

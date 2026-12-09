@@ -5,6 +5,7 @@ from sqlalchemy import String, and_, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from modelryx.api.items import item_response, item_revision_response
+from modelryx.core.access import item_scope_condition
 from modelryx.core.audit import user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.db import get_db
@@ -25,7 +26,7 @@ Actor = Annotated[Principal, Depends(current_principal)]
 
 
 def search_rows(payload: PartSearchRequest | ItemSearchRequest, db: Session, principal: Principal):
-    conditions = [Part.status == "ACTIVE"]
+    conditions = [Part.status == "ACTIVE", item_scope_condition(db, principal, Part)]
     if not payload.include_incomplete:
         conditions.append(Revision.state.in_(["READY", "READY_WITH_WARNINGS"]))
     elif principal.role != "administrator":

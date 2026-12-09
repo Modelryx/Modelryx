@@ -7,6 +7,13 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from modelryx.core.access import (
+    can_access_item,
+    can_read_revision,
+    can_see_unreleased,
+    item_scope_condition,
+    readable_state_condition,
+)
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.db import get_db
@@ -26,9 +33,10 @@ Db = Annotated[Session, Depends(get_db)]
 Actor = Annotated[Principal, Depends(current_principal)]
 
 
-def get_part_or_404(db: Session, part_id: uuid.UUID) -> Part:
+def get_part_or_404(db: Session, part_id: uuid.UUID, principal: Principal | None = None) -> Part:
+    """Load a part; with a principal, hide parts outside their project scope."""
     part = db.get(Part, part_id)
-    if part is None:
+    if part is None or (principal is not None and not can_access_item(db, part, principal)):
         raise HTTPException(status_code=404, detail="Part not found")
     return part
 
@@ -71,7 +79,7 @@ def list_parts(
     offset: Annotated[int, Query(ge=0)] = 0,
     include_incomplete: bool = False,
 ) -> PartListResponse:
-    predicate = Part.status == "ACTIVE"
+    predicate = (Part.status == "ACTIVE") & item_scope_condition(db, principal)
     if not include_incomplete:
         predicate = predicate & Part.current_revision_id.in_(
             select(Revision.id).where(Revision.state.in_(["READY", "READY_WITH_WARNINGS"]))
@@ -118,13 +126,12 @@ def list_parts(
 
 @router.get("/parts/{part_id}", response_model=PartResponse)
 def read_part(part_id: uuid.UUID, db: Db, principal: Actor) -> PartResponse:
-    part = get_part_or_404(db, part_id)
+    part = get_part_or_404(db, part_id, principal)
     if part.status == "ARCHIVED":
         raise HTTPException(status_code=404, detail="Part not found")
     revision = db.get(Revision, part.current_revision_id) if part.current_revision_id else None
-    if revision is None or revision.state not in {"READY", "READY_WITH_WARNINGS"}:
-        user = user_for_principal(db, principal)
-        if principal.role != "administrator" and part.created_by != user.id:
+    if revision is None or not can_read_revision(db, revision, principal, part):
+        if not can_see_unreleased(db, part, principal):
             raise HTTPException(status_code=404, detail="Part not found")
     checkout = db.scalar(
         select(Checkout).where(
@@ -150,7 +157,7 @@ def update_part(
     changes = payload.model_dump(exclude_unset=True)
     if "status" in changes and principal.role != "administrator":
         raise HTTPException(status_code=403, detail="Administrator role required to archive parts")
-    part = get_part_or_404(db, part_id)
+    part = get_part_or_404(db, part_id, principal)
     for field, value in changes.items():
         setattr(part, field, value)
     user = user_for_principal(db, principal)
@@ -177,7 +184,7 @@ def resolve_provisional_identity(
     principal: Actor,
 ) -> Part:
     require_engineer(principal)
-    part = get_part_or_404(db, part_id)
+    part = get_part_or_404(db, part_id, principal)
     user = user_for_principal(db, principal)
     if principal.role != "administrator" and part.created_by != user.id:
         raise HTTPException(status_code=403, detail="Only the owner can resolve this identity")
@@ -218,7 +225,7 @@ def create_revision(
     part_id: uuid.UUID, payload: RevisionCreate, request: Request, db: Db, principal: Actor
 ) -> Revision:
     require_engineer(principal)
-    get_part_or_404(db, part_id)
+    get_part_or_404(db, part_id, principal)
     user = user_for_principal(db, principal)
     revision = Revision(
         part_id=part_id,
@@ -254,26 +261,16 @@ def create_revision(
 
 @router.get("/parts/{part_id}/revisions", response_model=list[RevisionResponse])
 def list_revisions(part_id: uuid.UUID, db: Db, principal: Actor) -> list[Revision]:
-    part = get_part_or_404(db, part_id)
-    states = ["READY", "READY_WITH_WARNINGS"]
-    can_see_incomplete = principal.role == "administrator"
-    if not can_see_incomplete:
-        user = user_for_principal(db, principal)
-        can_see_incomplete = part.created_by == user.id
+    part = get_part_or_404(db, part_id, principal)
     predicate = Revision.part_id == part_id
-    if not can_see_incomplete:
-        predicate = predicate & Revision.state.in_(states)
+    if not can_see_unreleased(db, part, principal):
+        predicate = predicate & readable_state_condition()
     return list(db.scalars(select(Revision).where(predicate).order_by(Revision.created_at.desc())))
 
 
 @router.get("/revisions/{revision_id}", response_model=RevisionResponse)
 def read_revision(revision_id: uuid.UUID, db: Db, principal: Actor) -> Revision:
     revision = db.get(Revision, revision_id)
-    if revision is None:
+    if revision is None or not can_read_revision(db, revision, principal):
         raise HTTPException(status_code=404, detail="Revision not found")
-    if revision.state not in {"READY", "READY_WITH_WARNINGS"}:
-        part = db.get(Part, revision.part_id)
-        user = user_for_principal(db, principal)
-        if principal.role != "administrator" and part.created_by != user.id:
-            raise HTTPException(status_code=404, detail="Revision not found")
     return revision

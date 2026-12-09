@@ -7,6 +7,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from modelryx.api.items import readable_item_revision
+from modelryx.core.access import can_access_item
 from modelryx.core.audit import user_for_principal
 from modelryx.core.auth import Principal
 from modelryx.core.config import Settings
@@ -58,7 +59,9 @@ def authorize_source(db: Session, principal: Principal, source: KnowledgeSource)
             return False
         if principal.role == "administrator":
             return True
-        return item.created_by == user_for_principal(db, principal).id
+        return can_access_item(db, item, principal) and (
+            item.created_by == user_for_principal(db, principal).id
+        )
     return principal.role == "administrator"
 
 

@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from modelryx.api.items import get_item_or_404, item_response
+from modelryx.core.access import item_scope_condition
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.db import get_db
@@ -176,10 +177,15 @@ def mark_all_notifications_read(db: Db, principal: Actor) -> None:
         db.commit()
 
 
-def visible_items(db: Session, item_ids: list[uuid.UUID]) -> list[Item]:
+def visible_items(db: Session, item_ids: list[uuid.UUID], principal: Principal) -> list[Item]:
     if not item_ids:
         return []
-    found = {item.id: item for item in db.scalars(select(Item).where(Item.id.in_(item_ids)))}
+    found = {
+        item.id: item
+        for item in db.scalars(
+            select(Item).where(Item.id.in_(item_ids), item_scope_condition(db, principal))
+        )
+    }
     return [
         found[item_id]
         for item_id in item_ids
@@ -195,13 +201,14 @@ def list_favorites(db: Db, principal: Actor) -> list[ItemResponse]:
             select(Favorite).where(Favorite.user_id == user.id).order_by(Favorite.created_at.desc())
         )
     )
-    return [item_response(item) for item in visible_items(db, [row.item_id for row in rows])]
+    item_ids = [row.item_id for row in rows]
+    return [item_response(item) for item in visible_items(db, item_ids, principal)]
 
 
 @router.put("/favorites/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
 def add_favorite(item_id: uuid.UUID, request: Request, db: Db, principal: Actor) -> None:
     user = user_for_principal(db, principal)
-    get_item_or_404(db, item_id)
+    get_item_or_404(db, item_id, principal)
     if db.get(Favorite, {"user_id": user.id, "item_id": item_id}) is None:
         db.add(Favorite(user_id=user.id, item_id=item_id))
         record_audit(
@@ -243,7 +250,8 @@ def list_recent(db: Db, principal: Actor) -> list[ItemResponse]:
             .limit(50)
         )
     )
-    return [item_response(item) for item in visible_items(db, [row.item_id for row in rows])]
+    item_ids = [row.item_id for row in rows]
+    return [item_response(item) for item in visible_items(db, item_ids, principal)]
 
 
 @router.get("/activity", response_model=list[ActivityResponse])
@@ -285,7 +293,7 @@ def workspace(db: Db, principal: Actor) -> WorkspaceResponse:
     )
     checkout_by_item = {row.part_id: row for row in checked_out}
     items = sorted(
-        visible_items(db, list(checkout_by_item)),
+        visible_items(db, list(checkout_by_item), principal),
         key=lambda item: item.part_number.casefold(),
     )
     revision_ids = {
@@ -543,11 +551,12 @@ def home(db: Db, principal: Actor) -> HomeResponse:
     )
     return HomeResponse(
         recent=[
-            item_response(item) for item in visible_items(db, [row.item_id for row in recent_rows])
+            item_response(item)
+            for item in visible_items(db, [row.item_id for row in recent_rows], principal)
         ],
         favorites=[
             item_response(item)
-            for item in visible_items(db, [row.item_id for row in favorite_rows])
+            for item in visible_items(db, [row.item_id for row in favorite_rows], principal)
         ],
         activity=[
             ActivityResponse(

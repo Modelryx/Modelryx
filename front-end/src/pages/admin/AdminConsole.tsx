@@ -4,6 +4,7 @@ import type { ColumnDef, ColumnFiltersState, Updater } from '@tanstack/react-tab
 import { BLANK_FILTER_VALUE } from '../../components/DataTable';
 import { OperationsPanel } from './OperationsPanel';
 import { FeedbackPanel } from './FeedbackPanel';
+import { ProjectsPanel } from './ProjectsPanel';
 import { UsersPanel } from './UsersPanel';
 import { AuditPanel, ItemsPanel, NumberingPanel } from './DataPanels';
 
@@ -29,7 +30,15 @@ const roles = ['reader', 'designer', 'reviewer', 'administrator'];
 const formatBytes = (bytes: number) => `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
 const isUserLocked = (user: User) =>
   !!user.locked_until && new Date(user.locked_until).getTime() > Date.now();
-const adminTabs = ['operations', 'users', 'items', 'numbering', 'audit', 'feedback'] as const;
+const adminTabs = [
+  'operations',
+  'users',
+  'projects',
+  'items',
+  'numbering',
+  'audit',
+  'feedback',
+] as const;
 type AdminTab = (typeof adminTabs)[number];
 
 function tabFromHash(): AdminTab {
@@ -1602,6 +1611,14 @@ export function AdminConsole({
             </button>
 
             <button
+              className={activeTab === 'projects' ? 'admin-tab active' : 'admin-tab'}
+              aria-pressed={activeTab === 'projects'}
+              onClick={() => selectTab('projects')}
+            >
+              Projects
+            </button>
+
+            <button
               className={activeTab === 'items' ? 'admin-tab active' : 'admin-tab'}
               aria-pressed={activeTab === 'items'}
               onClick={() => {
@@ -1640,6 +1657,7 @@ export function AdminConsole({
 
         <div className="admin-tab-panels">
           {activeTab === 'feedback' && <FeedbackPanel />}
+          {activeTab === 'projects' && <ProjectsPanel />}
           {activeTab === 'operations' && (
             <OperationsPanel
               status={status}

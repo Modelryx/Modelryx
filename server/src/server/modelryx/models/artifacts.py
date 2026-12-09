@@ -98,7 +98,8 @@ class ArtifactFile(Base):
         UUID(as_uuid=True), ForeignKey("revisions.id"), index=True, nullable=True
     )
     kind: Mapped[str] = mapped_column(String(32))
-    storage_key: Mapped[str] = mapped_column(String(1024), unique=True)
+    # Not unique: CAD source files with identical bytes share one content blob key.
+    storage_key: Mapped[str] = mapped_column(String(1024), index=True)
     original_filename: Mapped[str] = mapped_column(String(255))
     mime_type: Mapped[str] = mapped_column(String(255))
     byte_size: Mapped[int] = mapped_column(BigInteger)

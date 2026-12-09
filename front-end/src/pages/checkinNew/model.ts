@@ -10,7 +10,20 @@ export type DuplicateMatch = {
   duplicate_check_id?: string;
   duplicate_candidate_id?: string;
   classification?: string;
+  /** Projects the existing Item is restricted to; empty or missing means General. */
+  restricted_projects?: ProjectOption[];
+  can_make_general?: boolean;
 };
+
+export type ProjectOption = { id: string; key: string; name: string };
+export type ReuseAccessChange = 'NONE' | 'ADD_PROJECT' | 'MAKE_GENERAL';
+
+/** Whether reusing ``match`` from an upload in ``uploadProjectId`` ('' = General) needs a choice. */
+export function reuseNeedsAccessChoice(match: DuplicateMatch | undefined, uploadProjectId: string) {
+  const restricted = match?.restricted_projects ?? [];
+  if (!restricted.length) return false;
+  return !restricted.some((project) => project.id === uploadProjectId);
+}
 export type IdentityReview = {
   logical_path: string;
   item_number_exists: boolean;
@@ -42,6 +55,7 @@ export type FileEntry = {
   duplicates?: DuplicateMatch[];
   duplicateChoice?: 'USE_EXISTING' | 'CREATE_NEW';
   selectedRevisionId?: string;
+  accessChange?: ReuseAccessChange;
   createdItemId?: string;
 };
 
@@ -74,6 +88,7 @@ export type StagingIdentityDecision = {
   staged_file_id: string;
   decision: 'USE_EXISTING' | 'CREATE_NEW';
   existing_revision_id?: string | null;
+  access_change?: ReuseAccessChange;
   item?: StagingItem | null;
   revision?: StagingRevision | null;
 };

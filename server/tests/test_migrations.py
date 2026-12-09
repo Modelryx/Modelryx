@@ -194,6 +194,37 @@ def test_readiness_requires_the_current_schema_revision(monkeypatch):
     assert response.json() == {"status": "schema_outdated"}
 
 
+def test_projects_migration_leaves_existing_items_general(isolated_schemas):
+    database = isolated_schemas()
+    migrate_database(database, revision="0003")
+    user_id, item_id = uuid.uuid4(), uuid.uuid4()
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO users (id, external_subject, display_name, role, is_active, "
+                "auth_version, created_at) "
+                "VALUES (:id, 'legacy-owner', 'Legacy owner', 'engineer', true, 0, now())"
+            ),
+            {"id": user_id},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO parts (id, part_number, name, status, part_type, created_by, "
+                "created_at, updated_at) "
+                "VALUES (:id, 'LEGACY-1', 'Legacy item', 'ACTIVE', 'PART', :user, now(), now())"
+            ),
+            {"id": item_id, "user": user_id},
+        )
+    result = migrate_database(database)
+    assert result.previous_revision == "0003"
+    with database.connect() as connection:
+        restrictions = connection.execute(
+            text("SELECT count(*) FROM item_projects WHERE item_id = :id"), {"id": item_id}
+        ).scalar_one()
+        assert connection.execute(text("SELECT count(*) FROM projects")).scalar_one() == 0
+    # No restricting projects: the item stays General, readable by everyone.
+    assert restrictions == 0
+
 def test_ai_capacity_ledger_moves_out_of_the_audit_log_and_back(isolated_schemas):
     from alembic import command
 

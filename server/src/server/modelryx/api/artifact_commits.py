@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from modelryx.api.parts import require_engineer
 from modelryx.api.staging import StagingProposalUpdate
+from modelryx.core.access import apply_reuse_access, item_project_ids, require_member_project
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
@@ -26,6 +27,7 @@ from modelryx.models import (
     Checkout,
     ContentBlob,
     Item,
+    ItemProject,
     ProcessingJob,
     Revision,
     RevisionArtifactRelation,
@@ -34,6 +36,7 @@ from modelryx.models import (
     StagingFile,
     StagingSession,
 )
+from modelryx.services.duplicate_links import record_hidden_duplicates
 from modelryx.services.storage import StorageProvider, get_storage
 
 router = APIRouter(prefix="/api/v1/uploads", tags=["artifact-commits"])
@@ -101,6 +104,41 @@ def _content_blob_for_staged_file(
         sha256=source.sha256,
         byte_size=source.byte_size,
         storage_key=blob_key,
+        state="VERIFIED",
+    )
+    db.add(blob)
+    db.flush()
+    return blob
+
+
+def _shared_source_blob(db: Session, source: StagingFile, storage: StorageProvider) -> ContentBlob:
+    """Store a CAD source file once per content hash.
+
+    The first upload of some bytes adopts its staged object as the shared blob, so no copy
+    is made. Later uploads of identical bytes, in any project, point at that blob; their
+    own staged copy is left for the reconciler to remove. Blobs are immutable and are
+    deleted only by the reconciler once no file references them.
+    """
+    db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:identity, 0))"),
+        {"identity": f"{source.sha256}:{source.byte_size}"},
+    )
+    blob = db.scalar(
+        select(ContentBlob).where(
+            ContentBlob.sha256 == source.sha256,
+            ContentBlob.byte_size == source.byte_size,
+            ContentBlob.state == "VERIFIED",
+        )
+    )
+    if blob is not None:
+        if not storage.exists(blob.storage_key):
+            # The staged object holds the same verified bytes, so it can heal the blob.
+            storage.copy(source.storage_key, blob.storage_key)
+        return blob
+    blob = ContentBlob(
+        sha256=source.sha256,
+        byte_size=source.byte_size,
+        storage_key=source.storage_key,
         state="VERIFIED",
     )
     db.add(blob)
@@ -203,6 +241,7 @@ def _commit_edit(
     actor_id: uuid.UUID,
     now: datetime,
     settings: Config,
+    principal: Principal,
     force_reprocess: bool = False,
 ) -> StagingCommitResponse:
     assert proposal.destination is not None
@@ -318,6 +357,11 @@ def _commit_edit(
     created_items: list[Item] = []
     created_revisions: list[Revision] = []
     reused_revision_ids: set[uuid.UUID] = set()
+    new_component_projects = (
+        [require_member_project(db, proposal.project_id, principal).id]
+        if proposal.project_id is not None
+        else item_project_ids(db, item.id)
+    )
     for decision in proposal.identity_decisions:
         source = staged_files.get(decision.staged_file_id)
         if source is None:
@@ -337,6 +381,16 @@ def _commit_edit(
                 or matching is None
             ):
                 raise HTTPException(status_code=409, detail="A selected duplicate changed")
+            # Reuse is only offered for identical content (matching hash above), so the
+            # uploader may reuse a restricted item; its project list follows their choice.
+            apply_reuse_access(
+                db,
+                db.get(Item, existing.part_id),
+                new_component_projects,
+                decision.access_change,
+                principal,
+                actor_id,
+            )
             revision_by_file[source.id] = existing
             reused_revision_ids.add(existing.id)
             continue
@@ -363,6 +417,11 @@ def _commit_edit(
         )
         db.add(new_item)
         db.flush()
+        # New components follow the upload's project, or else the edited assembly's.
+        for project_id in new_component_projects:
+            db.add(ItemProject(item_id=new_item.id, project_id=project_id, added_by=actor_id))
+        db.flush()
+        record_hidden_duplicates(db, new_item, source.sha256, principal, actor_id)
         new_revision = Revision(
             part_id=new_item.id,
             revision_code=decision.revision.revision_code,
@@ -390,7 +449,6 @@ def _commit_edit(
     artifact_ids: list[uuid.UUID] = []
     new_primary_file: ArtifactFile | None = None
     child_primary_files: dict[uuid.UUID, ArtifactFile] = {}
-    used_storage_keys: set[str] = set()
     storage = get_storage(settings)
     for proposed in proposal.artifacts:
         if proposed.existing_relation_id is not None:
@@ -518,15 +576,8 @@ def _commit_edit(
                     f"{artifact.id}/{Path(source.filename).name}"
                 )
             else:
-                storage_key = source.storage_key
-            if attachment is None and storage_key in used_storage_keys:
-                filename = Path(source.filename).name
-                storage_key = (
-                    f"parts/{owner_revision.part_id}/revisions/{owner_revision.id}/"
-                    f"source/{uuid.uuid4()}/{filename}"
-                )
-                storage.copy(source.storage_key, storage_key)
-            used_storage_keys.add(storage_key)
+                content_blob = _shared_source_blob(db, source, storage)
+                storage_key = content_blob.storage_key
             artifact_file = ArtifactFile(
                 artifact_id=artifact.id,
                 content_blob_id=content_blob.id if content_blob is not None else None,
@@ -877,6 +928,7 @@ def commit_staging_upload(
                 actor.id,
                 datetime.now(UTC),
                 settings,
+                principal,
                 force_reprocess=participant.id == staging.id and bool(child_ids),
             )
             participant.status = "COMPLETED"
@@ -1006,6 +1058,14 @@ def commit_staging_upload(
                 status_code=409,
                 detail="A selected duplicate changed; return to staging and choose it again",
             )
+        apply_reuse_access(
+            db,
+            db.get(Item, existing.part_id),
+            proposal.project_id,
+            decision.access_change,
+            principal,
+            actor.id,
+        )
         reused_revisions[staged_file_id] = existing
         reused_artifact_files[staged_file_id] = matching_file
 
@@ -1014,6 +1074,13 @@ def commit_staging_upload(
     created_revisions: list[Revision] = []
     revision_by_file: dict[uuid.UUID, Revision] = dict(reused_revisions)
     metadata_by_revision: dict[uuid.UUID, dict] = {}
+
+    upload_project = require_member_project(db, proposal.project_id, principal)
+
+    def restrict_new_item(item_id: uuid.UUID, actor_id: uuid.UUID) -> None:
+        if upload_project is not None:
+            db.add(ItemProject(item_id=item_id, project_id=upload_project.id, added_by=actor_id))
+            db.flush()
 
     def create_identity(item_proposal, revision_proposal, source_sha256: str, metadata: dict):
         new_item = Item(
@@ -1026,6 +1093,8 @@ def commit_staging_upload(
         )
         db.add(new_item)
         db.flush()
+        restrict_new_item(new_item.id, actor.id)
+        record_hidden_duplicates(db, new_item, source_sha256, principal, actor.id)
         new_revision = Revision(
             part_id=new_item.id,
             revision_code=revision_proposal.revision_code,
@@ -1122,7 +1191,6 @@ def commit_staging_upload(
     }
     primary_file_by_revision: dict[uuid.UUID, ArtifactFile] = {}
     artifact_ids: list[uuid.UUID] = []
-    used_storage_keys: set[str] = set()
     storage = get_storage(settings)
     for proposed in proposal.artifacts:
         owner_revision = (
@@ -1159,26 +1227,15 @@ def commit_staging_upload(
         relations_by_revision[owner_revision.id].append(relation)
         for proposed_file in proposed.files:
             source = staged_files[proposed_file.staged_file_id]
-            reused_source = reused_artifact_files.get(proposed_file.staged_file_id)
-            storage_key = source.storage_key
-            if reused_source is not None or storage_key in used_storage_keys:
-                filename = Path(source.filename).name
-                storage_key = (
-                    f"parts/{owner_revision.part_id}/revisions/{owner_revision.id}/"
-                    f"source/{uuid.uuid4()}/{filename}"
-                )
-                copy_source = (
-                    reused_source.storage_key if reused_source is not None else source.storage_key
-                )
-                storage.copy(copy_source, storage_key)
-            used_storage_keys.add(storage_key)
+            content_blob = _shared_source_blob(db, source, storage)
             artifact_file = ArtifactFile(
                 artifact_id=artifact.id,
+                content_blob_id=content_blob.id,
                 reference_name=proposed_file.reference_name,
                 role=proposed_file.role,
                 revision_id=owner_revision.id,
                 kind=_legacy_kind(proposed.artifact_type),
-                storage_key=storage_key,
+                storage_key=content_blob.storage_key,
                 original_filename=source.filename,
                 mime_type=source.mime_type,
                 byte_size=source.byte_size,

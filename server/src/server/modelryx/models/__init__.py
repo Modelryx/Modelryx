@@ -49,6 +49,7 @@ from modelryx.models.knowledge import (
 )
 from modelryx.models.metadata import MetadataExtraction
 from modelryx.models.personalization import Favorite, RecentlyViewedItem, UserNotification
+from modelryx.models.projects import ItemDuplicateLink, ItemProject, Project, ProjectMember
 from modelryx.models.schema_state import DatabaseSchema
 from modelryx.models.staging import StagingFile, StagingSession
 from modelryx.models.system import ApplicationSetting, WorkerHeartbeat
@@ -133,6 +134,10 @@ __all__ = [
     "ApplicationSetting",
     "WorkerHeartbeat",
     "Part",
+    "Project",
+    "ProjectMember",
+    "ItemDuplicateLink",
+    "ItemProject",
 ]
 
 # Attach PostgreSQL indexes after all model tables have been declared.

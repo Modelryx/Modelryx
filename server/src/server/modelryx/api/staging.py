@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -17,6 +17,12 @@ from modelryx.api.duplicate_checks import (
     build_duplicate_repository,
 )
 from modelryx.api.parts import require_engineer
+from modelryx.core.access import (
+    apply_reuse_access,
+    item_project_ids,
+    require_member_project,
+    reuse_restriction,
+)
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
@@ -54,6 +60,8 @@ from modelryx.services.cad_dependencies import is_managed_bom_reference
 from modelryx.services.item_numbers import allocate_item_number
 from modelryx.services.storage import StorageProvider, get_storage, work_path
 
+ReuseAccessChange = Literal["NONE", "ADD_PROJECT", "MAKE_GENERAL"]
+
 
 class StagingPromoteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -89,6 +97,21 @@ class UploadPreflightRequest(BaseModel):
     files: list[UploadPreflightFile] = Field(min_length=1, max_length=500)
 
 
+class DuplicateProject(BaseModel):
+    id: uuid.UUID
+    key: str
+    name: str
+
+
+class StagingReuseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # The project of this upload (None = General) and the uploader's choice when the
+    # reused item is restricted to other projects.
+    project_id: uuid.UUID | None = None
+    access_change: ReuseAccessChange = "NONE"
+
+
 class UploadDuplicateMatch(BaseModel):
     item_id: uuid.UUID
     item_number: str
@@ -96,6 +119,9 @@ class UploadDuplicateMatch(BaseModel):
     item_type: str
     revision_id: uuid.UUID
     revision_code: str
+    # Projects the existing item is restricted to (empty = General).
+    restricted_projects: list[DuplicateProject] = Field(default_factory=list)
+    can_make_general: bool = False
 
 
 class UploadPreflightResult(BaseModel):
@@ -410,6 +436,7 @@ class AssemblyIdentityDecisionRequest(BaseModel):
     occurrence_key: str = Field(min_length=1, max_length=255)
     decision: Literal["USE_EXISTING", "CREATE_NEW"]
     existing_revision_id: uuid.UUID | None = None
+    access_change: ReuseAccessChange = "NONE"
     item: StagingItemProposal | None = None
     revision: StagingRevisionProposal | None = None
 
@@ -507,6 +534,9 @@ class StagingIdentityDecision(BaseModel):
     staged_file_id: uuid.UUID
     decision: Literal["CREATE_NEW", "USE_EXISTING"]
     existing_revision_id: uuid.UUID | None = None
+    # Reusing an item restricted to other projects: add this upload's project to it, or
+    # make it General. Ignored when no change is needed.
+    access_change: ReuseAccessChange = "NONE"
     item: StagingItemProposal | None = None
     revision: StagingRevisionProposal | None = None
 
@@ -605,6 +635,8 @@ class StagingProposalUpdate(BaseModel):
         "CHECKIN_STRUCTURE",
     ]
     destination: StagingDestinationProposal | None = None
+    # The project this upload belongs to. New items are restricted to it; None means General.
+    project_id: uuid.UUID | None = None
     item: StagingItemProposal | None = None
     revision: StagingRevisionProposal | None = None
     artifacts: list[ProposedArtifact] = Field(default_factory=list, max_length=500)
@@ -753,6 +785,8 @@ ONGOING_STAGING_STATUSES = {
     "COMMITTING",
 }
 RESUMABLE_STAGING_STATUSES = ONGOING_STAGING_STATUSES - {"COMMITTING"}
+# Committed staged objects may be shared content blobs, so they must never be rewritten.
+STAGING_UPLOAD_CLOSED_STATUSES = {"CANCELLED", "PROMOTED", "COMMITTING", "COMPLETED"}
 
 
 @router.get("", response_model=StagingListResponse)
@@ -891,6 +925,7 @@ def upload_preflight(
                 item_type=item.part_type,
                 revision_id=revision.id,
                 revision_code=revision.revision_code,
+                **reuse_restriction(db, item, principal),
             )
             for item, revision in current_rows
             if (entry.sha256.lower(), entry.byte_size) in hashes_by_revision[revision.id]
@@ -1395,6 +1430,35 @@ def update_staging_proposal(
     return _staging_response(db, staging)
 
 
+def validate_reuse_access(db: Session, proposal: "StagingProposalUpdate", principal) -> None:
+    """Refuse an upload that reuses a restricted item without a permitted access choice."""
+    require_member_project(db, proposal.project_id, principal)
+    upload_projects: object = proposal.project_id
+    if (
+        proposal.project_id is None
+        and proposal.operation == "EDIT_ITEM_REVISION"
+        and proposal.destination is not None
+    ):
+        # Editing an assembly: components belong with the assembly's projects.
+        upload_projects = item_project_ids(db, proposal.destination.item_id)
+    for decision in proposal.identity_decisions:
+        if decision.decision != "USE_EXISTING" or decision.existing_revision_id is None:
+            continue
+        revision = db.get(Revision, decision.existing_revision_id)
+        item = db.get(Item, revision.part_id) if revision else None
+        if item is None:
+            continue  # Commit reports a changed duplicate.
+        apply_reuse_access(
+            db,
+            item,
+            upload_projects,
+            decision.access_change,
+            principal,
+            None,  # dry run: nothing is written, so no actor is needed.
+            dry_run=True,
+        )
+
+
 @router.post("/{staging_id}/ready", response_model=StagingResponse)
 def mark_staging_ready(
     staging_id: uuid.UUID,
@@ -1443,6 +1507,7 @@ def mark_staging_ready(
             status_code=422,
             detail=f"Upload is incomplete; these files are not verified: {unverified}",
         )
+    validate_reuse_access(db, proposal, principal)
     staged_ids = {item.id for item in files}
     artifact_ids = {
         item.staged_file_id for artifact in proposal.artifacts for item in artifact.files
@@ -2280,6 +2345,7 @@ def save_assembly_analysis(
                     "item_type": item.part_type,
                     "revision_id": str(revision.id),
                     "revision_code": revision.revision_code,
+                    **reuse_restriction(db, item, principal),
                 }
                 for item, revision in current_rows
                 if (candidate_file["sha256"], candidate_file["byte_size"])
@@ -2470,6 +2536,7 @@ def save_assembly_identity_decision(
         saved = {
             "decision": "USE_EXISTING",
             "existing_revision_id": str(payload.existing_revision_id),
+            "access_change": payload.access_change,
             "item": None,
             "revision": None,
         }
@@ -2657,6 +2724,7 @@ def stage_reconciled_assembly(
                     "staged_file_id": str(child_file.id),
                     "decision": "USE_EXISTING",
                     "existing_revision_id": child_revision_id,
+                    "access_change": decision.get("access_change", "NONE"),
                     "item": None,
                     "revision": None,
                 }
@@ -3193,7 +3261,7 @@ def _staging_upload_target(
     if staged_file is None:
         raise HTTPException(status_code=404, detail="Staged file not found")
     staging = _owned_staging(db, staged_file.staging_id, principal)
-    if staging.status in {"CANCELLED", "PROMOTED"}:
+    if staging.status in STAGING_UPLOAD_CLOSED_STATUSES:
         raise HTTPException(status_code=409, detail="Staging session is no longer editable")
     if content_type != staged_file.mime_type:
         raise HTTPException(status_code=415, detail="Content-Type does not match manifest")
@@ -3212,7 +3280,7 @@ def _finish_staging_upload(
     request_id: str,
 ) -> StagingResponse:
     db.refresh(staging)
-    if staging.status in {"CANCELLED", "PROMOTED"}:
+    if staging.status in STAGING_UPLOAD_CLOSED_STATUSES:
         raise HTTPException(status_code=409, detail="Staging session is no longer editable")
     storage.put_file(staged_file.storage_key, temporary, move=True)
     staged_file.state = "VERIFIED"
@@ -3273,8 +3341,13 @@ async def upload_staging_file(
 
 @router.post("/{staging_id}/reuse", response_model=StagingPromotionResponse)
 def reuse_staging(
-    staging_id: uuid.UUID, request: Request, db: Db, principal: Actor
+    staging_id: uuid.UUID,
+    request: Request,
+    db: Db,
+    principal: Actor,
+    payload: Annotated[StagingReuseRequest | None, Body()] = None,
 ) -> StagingPromotionResponse:
+    payload = payload or StagingReuseRequest()
     staging = _owned_staging(db, staging_id, principal)
     check = db.scalar(
         select(DuplicateCheck)
@@ -3292,6 +3365,15 @@ def reuse_staging(
     revision = db.get(Revision, candidate.candidate_revision_id) if candidate else None
     if revision is None:
         raise HTTPException(status_code=409, detail="Selected candidate is unavailable")
+    actor_id = user_for_principal(db, principal).id
+    access_change = apply_reuse_access(
+        db,
+        db.get(Item, revision.part_id),
+        payload.project_id,
+        payload.access_change,
+        principal,
+        actor_id,
+    )
     staging.status = "PROMOTED"
     record_audit(
         db,
@@ -3300,7 +3382,7 @@ def reuse_staging(
         entity_type="staging",
         entity_id=staging.id,
         request_id=request.state.request_id,
-        details={"revision_id": str(revision.id)},
+        details={"revision_id": str(revision.id), "access_change": access_change},
     )
     db.commit()
     return StagingPromotionResponse(

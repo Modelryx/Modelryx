@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import Session
 
+from modelryx.core.access import item_scope_condition_for_user
 from modelryx.metadata.derived import build_derived_metadata
 from modelryx.models import (
     AiDocument,
@@ -183,6 +184,9 @@ class DuplicateDetectionRepository:
         )
         if administrator:
             visible = Item.status == "ACTIVE"
+        visible = and_(visible, item_scope_condition_for_user(actor_id, administrator))
+        # Restricted items the uploader cannot read are never offered, not even identical
+        # files: such an upload becomes an independent item that shares stored bytes.
         coarse = and_(
             MetadataExtraction.kind == source_metadata.kind,
             MetadataExtraction.bbox_max_mm.between(
