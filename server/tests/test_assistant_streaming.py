@@ -29,6 +29,9 @@ client = TestClient(app)
 
 
 def config(provider="openai", **kwargs):
+    # These tests script every provider request; the claim verifier's extra request is
+    # covered in tests/test_assistant_knowledge.py.
+    kwargs.setdefault("ai_claim_verifier_enabled", False)
     return Settings(
         _env_file=None,
         ai_chat_provider=provider,

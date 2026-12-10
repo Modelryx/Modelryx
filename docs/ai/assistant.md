@@ -106,7 +106,9 @@ explanations and duplicate review. The conversational ones are now one assistant
   - With no part open, a question that matches no supported phrasing is answered from indexed
     revision text (intent `DOCUMENT_SEARCH`, stored tool `search_documents`), with an AI
     explanation when a chat provider is configured. Change requests ("Delete ...") still get the
-    read-only note. With tools on, the model has the `search_documents` tool instead.
+    read-only note. With tools on, the model has the `search_documents` tool instead. Since L1
+    the answer also lists published knowledge (procedures, standards, known issues, change
+    notices) that shares the question's terms, quoted, with the passages in `sources`.
   - "Which (released) assemblies use PF-100?" with no part open is an assembly impact check
     (intent `ASSEMBLY_IMPACT`, see [tools](tools.md)).
   - "Find ..." and material questions with no part open run a library-wide engineering search.
@@ -148,6 +150,18 @@ question nor a partial answer is saved. The browser reads the stream with `fetch
 token stays in memory; `EventSource` cannot send it), so no CSP change is needed. Against an
 older server without this endpoint the panel falls back to `POST .../messages`, which is
 unchanged, as is `POST /api/v1/ai/query`.
+
+## Answers grounded in knowledge (L1)
+
+With a chat provider, published knowledge that matches the question (procedures, standards,
+known issues, best practices, change requests and notices, engineering documents) is given to the
+model as evidence before its first turn, and the model can search the knowledge layer itself
+with `search_knowledge`. Answers cite these passages like any other evidence; the response lists
+the cited passages in `sources` and the panel shows them under the answer, with the source type
+and a draft label. Every passage is authorized per source and rechecked before the answer is
+returned. After the rule check of cited claims, one model call checks the cited claims the rules
+cannot judge (counts, comparisons, materials, free text) and adds any unsupported ones to the
+same warning. Details, settings and limits: [tools](tools.md#knowledge-grounding-and-the-claim-verifier-l1).
 
 ## Follow-up questions (AI-06)
 

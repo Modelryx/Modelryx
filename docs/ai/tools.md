@@ -16,6 +16,11 @@ MODELRYX_AI_TOOL_CALLING_ENABLED=true
 MODELRYX_AI_TOOL_MAX_CALLS=6
 MODELRYX_AI_TOOL_MAX_ROUNDS=3
 MODELRYX_AI_CITATION_WARNINGS_ENABLED=true
+# L1: check the cited claims the rule check cannot judge with one extra model call
+MODELRYX_AI_CLAIM_VERIFIER_ENABLED=true
+# L1: give the model published knowledge that matches the question before its first turn
+MODELRYX_AI_KNOWLEDGE_GROUNDING_ENABLED=true
+MODELRYX_AI_KNOWLEDGE_GROUNDING_LIMIT=3
 MODELRYX_AI_CHAT_STREAMING_ENABLED=true
 MODELRYX_AI_TOOL_TIMEOUT_SECONDS=30
 # Claude only: auto, always or never force the first tool call (see below)
@@ -97,6 +102,7 @@ a warning; it does not execute another provider or mutate engineering records.
 | `get_processing_status` | Explicit `item_id` and `revision_id` | Latest processing/validation job: type, state, stage, recorded errors, native source files, recommended action |
 | `find_similar_parts` | Explicit `item_id` and `revision_id` | Up to 10 readable revisions ranked by stored metadata-embedding similarity (no model call); empty when the AI index has no vectors |
 | `search_documents` | `query` (2-500 characters), `limit` 1-10 | Indexed revision text (titles, descriptions, notes, extracted metadata) matching a free-text question, rechecked for read access; replaces the Ask Modelryx page's former question mode |
+| `search_knowledge` | `query` (2-500 characters), optional `source_types` (knowledge source types such as `PROCEDURE`, `STANDARD`, `KNOWN_ISSUE`, `BEST_PRACTICE`, `CHANGE_NOTICE`; up to 10), optional `item_id`, `limit` 1-10 | Knowledge-layer passages (published knowledge and indexed revision records) with source type, title, section/page, lifecycle state, authority and an 800-character excerpt, authorized per source; see [knowledge grounding](#knowledge-grounding-and-the-claim-verifier-l1) |
 
 The search request defaults to 20 records. Unknown properties, actor/tenant
 arguments, invalid IDs, unsupported options and excessive values are rejected.
@@ -154,8 +160,8 @@ An example model call is:
    check the linked sources." The check is stored with the message as `citation_check`
    (claims checked, claims supported, the failing claims and why: `unsupported` when no
    evidence states the fact, `miscited` when other evidence does). Counts, comparisons,
-   materials and free text are not checked, so this is a floor on unsupported claims, not
-   proof of entailment; a model-based verifier is planned for L1.
+   materials and free text are left to the model claim verifier (L1, below), which adds its
+   unsupported claims to the same warning.
    `MODELRYX_AI_CITATION_WARNINGS_ENABLED=false` hides the warning but keeps the record.
 8. Persist validated arguments, status, duration and bounded reference summaries
    for each executed or rejected call, plus the existing assistant audit event.
@@ -184,6 +190,48 @@ states as validated requests, tool arguments and evidence IDs (no question or an
 text), so the model can resolve follow-ups such as "those" or "it"; facts must be read
 again through tools (see [follow-up questions](assistant.md#follow-up-questions-ai-06)). Results and questions
 sent to providers remain subject to the deployment's engineering-data policy.
+
+## Knowledge grounding and the claim verifier (L1)
+
+The knowledge layer (`knowledge_sources`, `knowledge_chunks`; see
+[knowledge refresh](knowledge-refresh.md)) holds published engineering knowledge
+(procedures, standards, known issues, best practices, change requests and notices,
+engineering documents, published through `POST /api/v1/knowledge/sources`) and each
+revision's indexed record. Answers use it in two ways:
+
+- **Grounding.** Before the model's first turn, the server searches published knowledge
+  (not revision records, which the structured tools read with exact values) for the
+  question, keeps up to `MODELRYX_AI_KNOWLEDGE_GROUNDING_LIMIT` passages (default 3) that
+  share at least two of the question's terms, and adds them to the prompt as evidence `T1`
+  under `knowledge`. The execution is recorded as `search_knowledge` with
+  `"automatic": true`. The first model turn still has to call a tool, and when the model
+  produces no valid answer, grounded passages alone are never shown as one (the answer says
+  no verified result is available). Requests to change records and assembly impact
+  questions are not grounded. `MODELRYX_AI_KNOWLEDGE_GROUNDING_ENABLED=false` turns
+  grounding off; the `search_knowledge` tool stays available.
+- **The `search_knowledge` tool**, for how-to, policy, known-problem and change-reason
+  questions, optionally narrowed by source type or item.
+
+Every passage is authorized per source (withdrawn, superseded, stale and internal sources are
+never returned) and rechecked with its content hash before the answer is returned: a changed,
+withdrawn or stale source invalidates the answer like a changed revision. Passages tied to a
+revision also link to it. The response lists the passages the answer cites in `sources`
+(`evidence_id`, `source_id`, `chunk_id`, `source_type`, `title`, `section`, `page`,
+`lifecycle_state`, `item_id`, `revision_id`); the panel shows them under the answer with the
+source type and a draft label. With no chat provider, an unmatched question asked with nothing
+open lists matching knowledge passages, quoted, beside the indexed revisions.
+
+**Claim verifier.** After the rule check above, one structured model call
+(`modelryx.assistant.claim_verifier`, a fixed system prompt, schema `record_claim_verdicts`)
+receives up to 12 cited claims that the rule check did not already flag, with the evidence they
+cite (6,000 characters per evidence ID), and returns `supported`, `unsupported` or
+`not_checkable` for each. The rule check's result always stands; the verifier can only add
+unsupported claims, which count toward the same warning. The record is stored as
+`citation_check.model_check` (`status` `checked`, `skipped` or `unavailable`, claims checked
+and supported, the unsupported claims with the model's reason). The call is skipped when fewer
+than three seconds of the tool deadline remain, and a provider error, timeout or unusable
+reply leaves the answer unflagged (`unavailable`). It uses one provider call per model answer
+that has claims to check; `MODELRYX_AI_CLAIM_VERIFIER_ENABLED=false` turns it off.
 
 ## Extending the catalog
 

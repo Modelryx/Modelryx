@@ -73,6 +73,22 @@ class AssistantReference(StrictModel):
     label: str
 
 
+class AssistantSource(StrictModel):
+    """A cited passage from the knowledge layer (L1): a procedure, standard, known issue,
+    best practice, change record or engineering document, or a revision's indexed record."""
+
+    evidence_id: str | None = Field(default=None, max_length=16)
+    source_id: uuid.UUID
+    chunk_id: uuid.UUID
+    source_type: str = Field(max_length=64)
+    title: str = Field(max_length=512)
+    section: str | None = Field(default=None, max_length=255)
+    page: int | None = None
+    lifecycle_state: str | None = Field(default=None, max_length=64)
+    item_id: uuid.UUID | None = None
+    revision_id: uuid.UUID | None = None
+
+
 class AssistantAction(StrictModel):
     type: Literal["OPEN_ITEM", "OPEN_REVISION"]
     item_id: uuid.UUID
@@ -163,6 +179,8 @@ class AssistantMessageResponse(StrictModel):
     # Supported phrasings offered when the question could not be answered as asked.
     suggestions: list[str] = Field(default_factory=list, max_length=8)
     assembly_impact: AssistantAssemblyImpact | None = None
+    # Knowledge passages the answer cites (L1).
+    sources: list[AssistantSource] = Field(default_factory=list, max_length=20)
     # How a follow-up question was read against the previous turn (AI-06), when it was.
     follow_up: str | None = None
     trace_id: str

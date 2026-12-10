@@ -63,11 +63,16 @@ Use `--concurrency` (default 4) to stay inside provider rate limits.
   `OSP-`, Heron conveyor `HRN-`, Wren valve `WRN-`) with materials, masses, dimensions, feature
   counts, lifecycle states, finishes, suppliers and BOMs. An item may list
   `previous_revisions` (WRN-1001 has revision A with another material);
-- 94 assistant questions across lookups, current-item context, filtered searches, where-used,
+- six published knowledge entries in `dataset.knowledge` (a torque procedure, a known issue, a
+  change notice, a best practice, a surface finish standard and a draft procedure), seeded into
+  the knowledge layer by `key`;
+- 100 assistant questions across lookups, current-item context, filtered searches, where-used,
   comparisons, empty results, unsupported write requests, ambiguous questions, assembly
   structure (BOM contents and quantities, CAD feature counts, revision history; added with the
-  AI-04 tools) and follow-ups (AI-06: a case's `setup` questions are asked first in the same
-  conversation, and only the last question is scored). Each case lists
+  AI-04 tools), follow-ups (AI-06: a case's `setup` questions are asked first in the same
+  conversation, and only the last question is scored) and knowledge (L1: questions answered from
+  the published knowledge, with the knowledge titles the answer must cite in
+  `expected_sources`). Each case lists
   the tools the answer needs, the facts it must state, the part numbers it must reference, facts
   it must not state, and whether evidence citations are required;
 - 10 `/ai/search` result-membership cases and 5 ranking cases on the same data.
@@ -90,10 +95,11 @@ you pass `--no-deterministic`. `--category search --max-cases 10` runs a cheap s
 `--seed-only` just seeds the data so you can try questions in the UI.
 
 Per model the report gives pass rate, fact recall, tool-selection accuracy, reference recall,
-citation validity, supported-claim rate, forbidden facts stated, model answer rate (answers not
+citation validity, supported-claim rate, source recall (knowledge cases), forbidden facts stated, model answer rate (answers not
 replaced by a server fallback), pass rate per category, latency, cost, and the `/ai/search` result
 and ranking metrics. Release thresholds: pass rate 85%, fact recall 90%, tool selection 90%,
-reference recall 90%, citation validity 95%, supported claims 98%, no forbidden facts.
+reference recall 90%, source recall 90%, citation validity 95%, supported claims 98%, no
+forbidden facts.
 
 Citation validity only says that an answer's `[Tn]` IDs exist. The supported-claim rate (AI-11)
 says whether the cited evidence actually states what the answer claims: the server checks every
@@ -101,7 +107,11 @@ cited sentence's part numbers, values with units, revision codes and lifecycle s
 the evidence it cites and stores the result with the message; the runner reads it back. A case
 with an unsupported or miscited claim fails ("cited claims not backed by their evidence"), and
 each case row lists `unsupported_claims` and `uncited_facts` (checkable facts with no citation).
-The deterministic baseline has no citations, so both citation metrics apply to models only. The
+Since L1 the model claim verifier also judges the cited claims the rule check cannot (counts,
+comparisons, materials, free text); its verdicts count toward the same rate
+(`model_claims_checked` gives their number), and its unsupported claims fail the case with the
+model's reason. The deterministic baseline has no citations, so both citation metrics apply to
+models only. The
 scripted oracle in `test_ai_tool_coverage.py`, which copies tool results, must score 100%; that
 guards against false positives in the check.
 
@@ -189,3 +199,24 @@ The whole set with the deterministic assistant, main against this change (same h
 number with nothing open are now answered by the deterministic handlers (lookup 0/12 to 4/12,
 structure 0/7 to 4/7); no case got worse.
 
+## Knowledge grounding and the claim verifier (L1, 2026-12-10)
+
+Six `knowledge` cases ask about the published knowledge in `dataset.knowledge`: a torque value,
+a known casting issue, the reason for a material change, seal storage, a surface finish and a
+draft deburring procedure (the answer must say it is a draft). Each must cite the expected
+knowledge title in `sources`.
+
+| Assistant | Knowledge cases before L1 | After |
+|---|---|---|
+| Deterministic (no provider) | 0/6 (no knowledge in answers) | 5/6 (matching passages quoted with their sources) |
+| Scripted oracle model (tools on) | 0/6 (no `search_knowledge` tool) | 6/6, grounded before the first turn |
+
+The deterministic miss asks "why" a part changed, which the deterministic assistant reads as
+an item question and answers with guidance. The other 94 questions, deterministic assistant,
+main against this change: 31/94 both, no case changed. The oracle run (`test_ai_tool_coverage.py`)
+now also answers the claim verifier's call; it reports every claim supported, so its
+supported-claim rate stays 100% with the model-checked claims included. Unit tests with a
+scripted verifier (`server/tests/test_assistant_knowledge.py`) cover unsupported verdicts,
+provider failures and the off switch. Real-model results (grounding precision, verifier
+agreement with reviewers, the extra call's latency) wait for a provider key and the pilot gates
+([pilot release](pilot-release.md)).

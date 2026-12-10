@@ -111,6 +111,19 @@ export type AssistantReference = {
   revision_code: string | null;
   label: string;
 };
+/** A cited knowledge passage: procedure, standard, known issue, change record or document. */
+export type AssistantSource = {
+  evidence_id: string | null;
+  source_id: string;
+  chunk_id: string;
+  source_type: string;
+  title: string;
+  section: string | null;
+  page: number | null;
+  lifecycle_state: string | null;
+  item_id: string | null;
+  revision_id: string | null;
+};
 export type AssistantNavigationAction =
   | { type: 'OPEN_ITEM'; item_id: string; revision_id: string | null }
   | { type: 'OPEN_REVISION'; item_id: string; revision_id: string | null };
@@ -142,6 +155,8 @@ export type AssistantMessageResponse = {
   assembly_impact?: AssistantAssemblyImpact | null;
   /** How a follow-up question was read against the previous answer, when it was. */
   follow_up?: string | null;
+  /** Knowledge passages the answer cites. */
+  sources?: AssistantSource[];
   trace_id: string;
 };
 export type AssemblyImpactRevision = {

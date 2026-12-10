@@ -163,6 +163,11 @@
 .assistant-reference.is-static {
   color: var(--muted);
 }
+.assistant-sources {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 .assistant-follow-up {
   margin: 0;
   color: var(--muted);
