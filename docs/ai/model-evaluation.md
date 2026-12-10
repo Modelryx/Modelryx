@@ -103,7 +103,7 @@ citation validity 95%, no forbidden facts.
   open item (for example "What material is KST-1001 made of?") still return 422.
 - A model that returns exactly the deterministic parse still scores 0% required-warning recall,
   because the model path never surfaces interpretation warnings, and `AISearchInterpreter`
-  replaces a limit the user asked for ("newest 10") with the request limit.
+  replaces a limit the user asked for ("newest 10") with the request limit. (Fixed by AI-07.)
 - The Anthropic adapter forces a tool choice (`tool_choice` `tool` for structured output, `any`
   on the first tool turn). Anthropic documents that Claude Opus 5.5 and Claude Sonnet 5.5 reject
   forced tool choice with HTTP 400, so with those models every call would fall back. Expect a
@@ -133,6 +133,28 @@ need exist. Same harness, same 86 questions, before (main at c088a1c) and after:
 - Claude Opus 5.5 / Sonnet 5.5 now work with tools: the adapter no longer forces `tool_choice`.
 - Answers to write requests ("Delete KST-1003") now say the assistant is read-only.
 - A real model still has to be run with an API key for quality numbers (pass rate, fact recall).
+
+## Parser constraints kept on the model path (AI-07, 2026-12-10)
+
+`server/tests/test_search_interpretation_merge.py` runs the 252-case search corpus through
+`AISearchInterpreter` with two stand-in models (`server/tests/search_model_doubles.py`): an echo
+model that returns the parser's request, and a lossy model with typical slips (drops "no
+material", reads "without holes" as "with holes", drops exact counts, mass, lifecycle,
+identifiers and material grades, skips inch conversion, leaves ignored words in the text terms).
+Before is the model path as it was (model request as validated, page size forced, no warnings):
+
+| Model | Critical-filter match | All-field match | Warning recall | Cases passed |
+|---|---|---|---|---|
+| Parser only (reference) | 100% | 100% | 100% | 252/252 |
+| Echo model, before | 98.1% | 84.1% | 0% | 212/252 |
+| Echo model, after | 100% | 100% | 100% | 252/252 |
+| Lossy model, before | 43.9% | 38.1% | 0% | 96/252 |
+| Lossy model, after | 100% | 100% | 100% | 252/252 |
+
+The 10 `/ai/search` result cases of the assistant eval set, through the real endpoint with the
+lossy model: precision 27.3% to 100%, recall 15.8% to 57.9% (the parser-only figure), exclusion
+correctness 92.8% to 100%, unexpected results 8 to 0. The merge cannot add what the parser cannot
+read, so recall above 57.9% still depends on the model itself; a real provider run is still due.
 
 ## Follow-up questions (AI-06, 2026-12-10)
 

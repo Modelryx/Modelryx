@@ -160,18 +160,11 @@ def test_corpus_provider_mode_scores_model_answers_latency_and_cost(monkeypatch)
     assert "deterministic_interpretation_p95_ms" not in oracle["metrics"]
     assert oracle["metrics"]["interpretation_p95_ms"] >= oracle["metrics"]["interpretation_p50_ms"]
     assert {case["source"] for case in oracle["cases"]} == {"llm"}
-    # The oracle returns the deterministic request, so scores agree except for two known gaps
-    # in the model path that this evaluation exists to expose: it surfaces no parser warnings,
-    # and AISearchInterpreter replaces a limit the user asked for with the request limit.
+    # The oracle returns the deterministic request. Since AI-07 the model path keeps the
+    # parser's warnings and an explicit "top N" limit, so every case scores the same.
     baseline = evaluate_corpus(corpus, max_cases=40)
-    warning_ids = {
-        case["id"] for case in corpus["cases"][:40] if case.get("warning_contains")
-    }
     for model_case, parser_case in zip(oracle["cases"], baseline["cases"], strict=True):
-        if model_case["passed"] != parser_case["passed"]:
-            assert model_case["id"] in warning_ids or all(
-                failure.startswith("limit:") for failure in model_case["failures"]
-            ), model_case
+        assert model_case["passed"] == parser_case["passed"], model_case
     usage = oracle["usage"]
     assert usage["provider_calls"] == 40
     assert (usage["input_tokens"], usage["output_tokens"]) == (4000, 800)

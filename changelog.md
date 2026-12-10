@@ -105,6 +105,15 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- AI search with a chat provider keeps the parser's critical constraints (AI-07). When the model's
+  reading of a question misses or contradicts what the parser extracts with high confidence
+  (identifiers, material and "no material", feature presence and counts, sizes and mass in
+  canonical units, lifecycle, status, revision, dates, approval and artifact filters, BOM
+  relationships, "top N"), the parser value is used; a contradiction adds a warning ("AI reading
+  of hole presence (present) conflicted with the question; kept absent") and lowers confidence.
+  Parser warnings are no longer dropped on the model path, and negated values such as "not
+  released" are left to the model. With a stand-in model that makes typical slips the search
+  corpus goes from 96/252 to 252/252 cases.
 - Stop large or slow uploads from stalling the API. Staging, attachment and Additional
   File uploads, and CAD dependency analysis, now run their database, disk and hashing
   work in the worker thread pool, release their database connection while the body

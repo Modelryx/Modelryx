@@ -243,6 +243,27 @@ Deterministic critical constraints take precedence when they are unambiguous. A 
 critical deterministic constraint and LLM output must not be silently resolved; it must use the
 deterministic value and emit a traceable warning.
 
+### Implemented merge rules (AI-07)
+
+`engineering_search/interpretation_merge.py` runs after a model request validates:
+
+- The parser reads the current question alone. On a follow-up the model's complete request is the
+  base, so a filter the user drops is not restored from the previous request.
+- Enforced constraints: identifiers, material, material presence, feature presence and counts,
+  geometry and mass (canonical units), lifecycle, processing status, revision, created/modified
+  dates, approval, checkout and artifact coverage filters, extraction status, processing warnings,
+  BOM relationships, similarity and an explicit "top N" limit.
+- A constraint the model left out is added without a warning. A constraint the model read
+  differently is replaced and reported as "AI reading of ... conflicted with the question; kept
+  ...", and the confidence drops from 0.95 to 0.75.
+- A material, lifecycle or status value preceded by a negation ("not released", "non-steel",
+  "except aluminum") is ambiguous for the parser and is left to the model.
+- Parser warnings (unsupported features, contradictions, subjective words, missing context) are
+  returned on the model path too, and a contradicted feature is removed from the model output.
+- Words consumed into an enforced filter (for example "material" in "no material") are removed
+  from the model's residual text terms.
+- The parser mode stays `llm`; if the merged request fails validation the parser is used alone.
+
 ## Evaluation datasets
 
 Maintain three version-controlled datasets.
