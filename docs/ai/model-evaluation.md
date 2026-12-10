@@ -59,13 +59,15 @@ Use `--concurrency` (default 4) to stay inside provider rate limits.
 
 `server/tests/ai_eval/assistant_eval_v1.json` holds:
 
-- a synthetic dataset of 39 items in three product lines (Kestrel gearbox `KST-`, Osprey pump
-  `OSP-`, Heron conveyor `HRN-`) with materials, masses, dimensions, feature counts, lifecycle
-  states, finishes, suppliers and BOMs;
-- 86 assistant questions across lookups, current-item context, filtered searches, where-used,
-  comparisons, empty results, unsupported write requests, ambiguous questions and assembly
+- a synthetic dataset of 43 items in four product lines (Kestrel gearbox `KST-`, Osprey pump
+  `OSP-`, Heron conveyor `HRN-`, Wren valve `WRN-`) with materials, masses, dimensions, feature
+  counts, lifecycle states, finishes, suppliers and BOMs. An item may list
+  `previous_revisions` (WRN-1001 has revision A with another material);
+- 94 assistant questions across lookups, current-item context, filtered searches, where-used,
+  comparisons, empty results, unsupported write requests, ambiguous questions, assembly
   structure (BOM contents and quantities, CAD feature counts, revision history; added with the
-  AI-04 tools). Each case lists
+  AI-04 tools) and follow-ups (AI-06: a case's `setup` questions are asked first in the same
+  conversation, and only the last question is scored). Each case lists
   the tools the answer needs, the facts it must state, the part numbers it must reference, facts
   it must not state, and whether evidence citations are required;
 - 10 `/ai/search` result-membership cases and 5 ranking cases on the same data.
@@ -131,4 +133,23 @@ need exist. Same harness, same 86 questions, before (main at c088a1c) and after:
 - Claude Opus 5.5 / Sonnet 5.5 now work with tools: the adapter no longer forces `tool_choice`.
 - Answers to write requests ("Delete KST-1003") now say the assistant is read-only.
 - A real model still has to be run with an API key for quality numbers (pass rate, fact recall).
+
+## Follow-up questions (AI-06, 2026-12-10)
+
+Eight `follow_up` cases on the Wren valve line ask a setup question, then a follow-up: "Now only
+the released ones" and "Only the ones made of brass" after a search, "What about rev A?" (with
+the part open, and after naming it), "What about rev C?" (no such revision), "Where is it used?",
+"Only the released ones" after a where-used question, and "What about WRN-1003?".
+`server/tests/test_assistant_follow_up.py` scores them with follow-ups off
+(`MODELRYX_AI_ASSISTANT_FOLLOW_UP_TURNS=0`, the behaviour before AI-06) and on:
+
+| Assistant | Follow-ups off (before) | Follow-ups on (after) |
+|---|---|---|
+| Deterministic (no provider) | 0/8 | 8/8 |
+| Scripted oracle model (tools on) | 0/8 | 8/8 |
+
+The whole set with the deterministic assistant, main against this change (same harness and
+94 questions): pass 15/94 to 31/94. Besides the 8 follow-ups, item questions that name one part
+number with nothing open are now answered by the deterministic handlers (lookup 0/12 to 4/12,
+structure 0/7 to 4/7); no case got worse.
 

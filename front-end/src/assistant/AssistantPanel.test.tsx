@@ -159,6 +159,30 @@ describe('Ask Modelryx panel', () => {
     });
   });
 
+  it('says how a follow-up was read and keeps it in the same conversation', async () => {
+    const fetchMock = routeFetch([
+      {
+        method: 'POST',
+        path: /assistant\/messages$/,
+        status: 201,
+        body: answer({
+          intent: 'ITEM_METADATA',
+          answer: 'Revision A of P-100 uses carbon steel.',
+          follow_up: 'Follow-up: your previous question for P-100, revision A.',
+        }),
+      },
+    ]);
+    renderPanel(revisionPage());
+    ask('What material is this part made of?');
+    await screen.findAllByText('Revision A of P-100 uses carbon steel.');
+    ask('What about rev A?');
+    await waitFor(() => expect(sentBodies(fetchMock)).toHaveLength(2));
+    expect(sentBodies(fetchMock)[1].conversation_id).toBe('c1');
+    expect(
+      screen.getAllByText('Follow-up: your previous question for P-100, revision A.')
+    ).toHaveLength(2);
+  });
+
   it('hands viewer answers to the page and closes the panel', async () => {
     const onViewerAction = vi.fn<(command: AssistantViewerCommand) => void>();
     routeFetch([

@@ -252,6 +252,9 @@ class Settings(BaseSettings):
     ai_search_history_retention_days: int = 30
     ai_feedback_retention_days: int = Field(default=30, ge=1, le=3650)
     ai_assistant_retention_days: int = Field(default=30, ge=1, le=3650)
+    # Earlier turns (validated requests and evidence, not answer text) a follow-up question
+    # can build on, such as "now only the released ones". 0 turns follow-ups off.
+    ai_assistant_follow_up_turns: int = Field(default=5, ge=0, le=10)
     require_release_approval: bool = False
     approval_required_count: int = 1
     approval_assembly_required_count: int = 1

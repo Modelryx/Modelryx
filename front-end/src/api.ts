@@ -140,6 +140,8 @@ export type AssistantMessageResponse = {
   suggestions?: string[];
   /** Grouped assembly usage, for usage questions asked with no part open. */
   assembly_impact?: AssistantAssemblyImpact | null;
+  /** How a follow-up question was read against the previous answer, when it was. */
+  follow_up?: string | null;
   trace_id: string;
 };
 export type AssemblyImpactRevision = {

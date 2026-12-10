@@ -163,9 +163,12 @@ timeout of at most ten seconds and the remaining budget at tool start. These are
 cooperative limits: an in-flight synchronous handler or source verification can
 finish after the orchestration deadline. No automatic retry occurs.
 
-The current loop uses the new question and fresh workspace context, not stored
-conversation text as model input. It supports dependent calls within that request;
-cross-message model memory is not added by this change. Results and questions
+The loop uses the new question and fresh workspace context, not stored
+conversation text, as model input. It supports dependent calls within that request.
+Since AI-06 the prompt also carries `previous_turns`: the conversation's recent turn
+states as validated requests, tool arguments and evidence IDs (no question or answer
+text), so the model can resolve follow-ups such as "those" or "it"; facts must be read
+again through tools (see docs/ai/assistant.md). Results and questions
 sent to providers remain subject to the deployment's engineering-data policy.
 
 ## Extending the catalog

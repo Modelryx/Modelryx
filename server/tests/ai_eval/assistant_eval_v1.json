@@ -1,6 +1,6 @@
 {
   "version": "1",
-  "description": "Ask Modelryx assistant evaluation set on a seeded synthetic dataset (AI-01 / S2). Part numbers are resolved to IDs at run time.",
+  "description": "Ask Modelryx assistant evaluation set on a seeded synthetic dataset (AI-01 / S2). Part numbers are resolved to IDs at run time. Follow-up cases (AI-06) ask setup questions in the same conversation first.",
   "dataset": {
     "name": "modelryx-eval-synthetic-v1",
     "items": [
@@ -801,6 +801,98 @@
         "metadata": {
           "supplier": "in-house"
         }
+      },
+      {
+        "part_number": "WRN-1001",
+        "family": "Wren",
+        "name": "Wren Valve Lever",
+        "description": "Hand lever for the Wren valve line",
+        "category": "Lever",
+        "item_type": "PART",
+        "material": "stainless steel",
+        "mass_kg": 0.21,
+        "dimensions_mm": [95.0, 20, 6],
+        "hole_count": 2,
+        "feature_counts": {
+          "fillet": 2
+        },
+        "lifecycle_state": "RELEASED",
+        "revision_code": "B",
+        "metadata": {
+          "finish": "passivated",
+          "supplier": "Ridge Aerospace"
+        },
+        "previous_revisions": [
+          {
+            "revision_code": "A",
+            "lifecycle_state": "SUPERSEDED",
+            "material": "carbon steel",
+            "hole_count": 1,
+            "metadata": {
+              "finish": "zinc plated",
+              "supplier": "Northfield Metals"
+            }
+          }
+        ]
+      },
+      {
+        "part_number": "WRN-1002",
+        "family": "Wren",
+        "name": "Wren Valve Pivot Pin",
+        "description": "Pivot pin for the Wren valve line",
+        "category": "Pin",
+        "item_type": "PART",
+        "material": "brass",
+        "mass_kg": 0.03,
+        "dimensions_mm": [40.0, 6, 6],
+        "hole_count": 0,
+        "feature_counts": {
+          "chamfer": 2,
+          "revolution": 1
+        },
+        "lifecycle_state": "RELEASED",
+        "revision_code": "A",
+        "metadata": {
+          "finish": "none",
+          "supplier": "Precision Turned"
+        }
+      },
+      {
+        "part_number": "WRN-1003",
+        "family": "Wren",
+        "name": "Wren Valve Return Spring",
+        "description": "Return spring for the Wren valve line",
+        "category": "Spring",
+        "item_type": "PART",
+        "material": "steel",
+        "mass_kg": 0.01,
+        "dimensions_mm": [30.0, 12, 12],
+        "hole_count": 0,
+        "feature_counts": {},
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "metadata": {
+          "finish": "none",
+          "supplier": "Sealtech"
+        }
+      },
+      {
+        "part_number": "WRN-2001",
+        "family": "Wren",
+        "name": "Wren Valve Actuator Assembly",
+        "description": "Actuator assembly for the Wren valve",
+        "category": "Assembly",
+        "item_type": "ASSEMBLY",
+        "material": null,
+        "mass_kg": null,
+        "dimensions_mm": null,
+        "hole_count": null,
+        "feature_counts": {},
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "metadata": {
+          "supplier": "in-house"
+        }
       }
     ],
     "bom": [
@@ -967,6 +1059,21 @@
       {
         "parent": "HRN-3001",
         "child": "HRN-1004",
+        "quantity": 1
+      },
+      {
+        "parent": "WRN-2001",
+        "child": "WRN-1001",
+        "quantity": 1
+      },
+      {
+        "parent": "WRN-2001",
+        "child": "WRN-1002",
+        "quantity": 2
+      },
+      {
+        "parent": "WRN-2001",
+        "child": "WRN-1003",
         "quantity": 1
       }
     ]
@@ -2267,6 +2374,165 @@
       ],
       "forbidden_facts": [],
       "citations_required": true
+    },
+    {
+      "id": "followup-wren-search-released",
+      "category": "follow_up",
+      "setup": [
+        {
+          "question": "Find Wren valve parts",
+          "expected_tools": ["search_items"]
+        }
+      ],
+      "question": "Now only the released ones",
+      "expected_tools": [],
+      "expected_facts": [
+        ["WRN-1001"],
+        ["WRN-1002"]
+      ],
+      "expected_references": ["WRN-1001", "WRN-1002"],
+      "forbidden_facts": ["WRN-1003"],
+      "citations_required": false,
+      "closed_set": true,
+      "closed_set_scope": "Wren"
+    },
+    {
+      "id": "followup-wren-search-brass",
+      "category": "follow_up",
+      "setup": [
+        {
+          "question": "Find Wren valve parts",
+          "expected_tools": ["search_items"]
+        }
+      ],
+      "question": "Only the ones made of brass",
+      "expected_tools": [],
+      "expected_facts": [
+        ["WRN-1002"]
+      ],
+      "expected_references": ["WRN-1002"],
+      "forbidden_facts": ["WRN-1001", "WRN-1003"],
+      "citations_required": false,
+      "closed_set": true,
+      "closed_set_scope": "Wren"
+    },
+    {
+      "id": "followup-wren-lever-rev-a",
+      "category": "follow_up",
+      "setup": [
+        {
+          "question": "What material is this part made of?",
+          "context": {
+            "item": "WRN-1001"
+          }
+        }
+      ],
+      "question": "What about rev A?",
+      "context": {
+        "item": "WRN-1001"
+      },
+      "expected_tools": [],
+      "expected_facts": [
+        ["carbon steel"]
+      ],
+      "expected_references": ["WRN-1001"],
+      "forbidden_facts": ["stainless"],
+      "citations_required": false
+    },
+    {
+      "id": "followup-wren-lever-revision-a-by-number",
+      "category": "follow_up",
+      "setup": [
+        {
+          "question": "What material is WRN-1001 made of?",
+          "expected_tools": ["search_items"]
+        }
+      ],
+      "question": "And revision A?",
+      "expected_tools": [],
+      "expected_facts": [
+        ["carbon steel"]
+      ],
+      "expected_references": ["WRN-1001"],
+      "forbidden_facts": ["stainless"],
+      "citations_required": false
+    },
+    {
+      "id": "followup-wren-lever-rev-c-missing",
+      "category": "follow_up",
+      "setup": [
+        {
+          "question": "What material is this part made of?",
+          "context": {
+            "item": "WRN-1001"
+          }
+        }
+      ],
+      "question": "What about rev C?",
+      "context": {
+        "item": "WRN-1001"
+      },
+      "expected_tools": [],
+      "expected_facts": [
+        ["no revision C"]
+      ],
+      "expected_references": [],
+      "forbidden_facts": ["carbon steel"],
+      "citations_required": false
+    },
+    {
+      "id": "followup-wren-pin-where-used-it",
+      "category": "follow_up",
+      "setup": [
+        {
+          "question": "What material is WRN-1002 made of?",
+          "expected_tools": ["search_items"]
+        }
+      ],
+      "question": "Where is it used?",
+      "expected_tools": ["get_where_used"],
+      "expected_facts": [
+        ["WRN-2001"]
+      ],
+      "expected_references": ["WRN-2001"],
+      "forbidden_facts": [],
+      "citations_required": false
+    },
+    {
+      "id": "followup-wren-pin-where-used-released",
+      "category": "follow_up",
+      "setup": [
+        {
+          "question": "Where is WRN-1002 used?",
+          "expected_tools": ["search_items", "get_where_used"]
+        }
+      ],
+      "question": "Only the released ones",
+      "expected_tools": [],
+      "expected_facts": [
+        ["released"]
+      ],
+      "expected_references": ["WRN-1002"],
+      "forbidden_facts": ["WRN-2001"],
+      "citations_required": false
+    },
+    {
+      "id": "followup-wren-pin-to-spring",
+      "category": "follow_up",
+      "setup": [
+        {
+          "question": "What material is WRN-1002 made of?",
+          "expected_tools": ["search_items"]
+        }
+      ],
+      "question": "What about WRN-1003?",
+      "expected_tools": [],
+      "expected_facts": [
+        ["steel"]
+      ],
+      "expected_references": ["WRN-1003"],
+      "forbidden_facts": ["brass"],
+      "citations_required": false
     }
   ],
   "search_result_cases": [

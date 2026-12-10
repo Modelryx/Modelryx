@@ -395,6 +395,13 @@ class AssistantToolGateway:
         )
         return self._search_result(response, heading="Engineering search complete.")
 
+    def refined_search(self, request: SearchRequest) -> ToolResult:
+        """Run a follow-up's merged search request (AI-06); access is checked again."""
+        response = execute_search(
+            self.db, self.principal, request, parser="deterministic", confidence=0.9
+        )
+        return self._search_result(response, heading="Engineering search refined.")
+
     def _similar_parts(self, item: Item, revision: Revision) -> ToolResult:
         request = SearchRequest(
             entity_type="item",

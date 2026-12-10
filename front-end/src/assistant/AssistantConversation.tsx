@@ -121,6 +121,7 @@ function Answer({
   return (
     <article className="assistant-answer">
       <span>Modelryx</span>
+      {response.follow_up && <p className="assistant-follow-up">{response.follow_up}</p>}
       <p>{response.answer}</p>
       {showImpact && impact && <AssemblyImpactResults impact={impact} />}
       {!showImpact &&
