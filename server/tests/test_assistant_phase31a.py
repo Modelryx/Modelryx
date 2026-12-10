@@ -593,6 +593,36 @@ def test_assistant_runs_natural_language_engineering_search(monkeypatch) -> None
         ]
 
 
+def test_assistant_searches_the_library_with_no_item_open(monkeypatch) -> None:
+    # AI-05: the shared Ask Modelryx panel runs on pages with no item open.
+    def deterministic_interpreter(self, payload, previous_request=None):
+        request, warnings, confidence = deterministic_interpret(payload, previous_request)
+        return request, warnings, confidence, "deterministic"
+
+    monkeypatch.setattr(AISearchInterpreter, "interpret", deterministic_interpreter)
+    target_item_id, _ = _assistant_item()
+    with SessionLocal() as db:
+        target = db.get(Item, uuid.UUID(target_item_id))
+        query = f"Find {target.part_number}"
+
+    response = client.post(
+        "/api/v1/ai/assistant/messages",
+        headers=AUTH,
+        json={"message": query, "context": {"workspace": {"page": "library"}}},
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["intent"] == "ENGINEERING_SEARCH"
+    assert target_item_id in [row["item_id"] for row in body["references"]]
+    with SessionLocal() as db:
+        execution = db.scalar(
+            select(AiToolExecution).where(
+                AiToolExecution.message_id == uuid.UUID(body["message_id"])
+            )
+        )
+        assert execution.tool_name == "search_parts"
+
+
 def test_assistant_finds_similar_parts_from_current_revision() -> None:
     source_item_id, source_revision_id = _assistant_item()
     neighbor_item_id, _ = _assistant_item()

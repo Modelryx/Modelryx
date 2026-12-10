@@ -773,7 +773,7 @@ def test_exact_lookup_validates_scope_and_distinct_prompt_limits(question, optio
     ],
 )
 def test_assembly_impact_coverage_comes_from_verified_search_and_usage(state, status, counts):
-    from modelryx.api.ai import _assembly_impact_coverage
+    from modelryx.assistant.assembly_impact import assembly_impact_coverage
 
     args = WhereUsedArguments(item_id=uuid.uuid4(), revision_id=uuid.uuid4(), scope="current")
     run = ToolRun("Provider answer")
@@ -795,7 +795,7 @@ def test_assembly_impact_coverage_comes_from_verified_search_and_usage(state, st
                 ),
             )
         )
-    coverage = _assembly_impact_coverage(run)
+    coverage = assembly_impact_coverage(run)
     assert coverage.status == status
     assert (coverage.retrieved_revisions, coverage.checked_revisions) == counts
 
@@ -924,8 +924,14 @@ def test_assistant_endpoint_persists_each_tool_execution(monkeypatch, question, 
         Principal("reader", "Reader", "viewer"),
         config(ai_tool_calling_enabled=True),
     )
-    assert response.intent == "TOOL_ASSISTED" and response.trace_id == "trace"
-    assert ("Assembly usage could not be verified" in response.answer) is requires_usage
+    assert response.trace_id == "trace"
+    if requires_usage:
+        # AI-05: with no part open, usage questions run as an assembly impact check.
+        assert response.intent == "ASSEMBLY_IMPACT"
+        assert response.assembly_impact.scope == "released"
+        assert response.assembly_impact.matches == []
+    else:
+        assert response.intent == "TOOL_ASSISTED"
     executions = [row for row in saved if isinstance(row, AiToolExecution)]
     assert len(executions) == 1 and executions[0].tool_name == "search_items"
     assert executions[0].arguments_json == {"query": "housing"}

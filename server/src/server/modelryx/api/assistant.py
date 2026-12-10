@@ -7,11 +7,18 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from modelryx.assistant.assembly_impact import lookup_assembly_impact_by_part_number
 from modelryx.assistant.feedback import (
     AssistantFeedbackRequest,
     create_assistant_candidate,
     delete_conversation_feedback,
     seal_exchange,
+)
+from modelryx.assistant.global_answers import (
+    assembly_impact_available,
+    assembly_impact_result,
+    document_search_result,
+    exact_part_number,
 )
 from modelryx.assistant.history import WITHHELD, expire_history, visible_message
 from modelryx.assistant.models import (
@@ -86,15 +93,31 @@ def list_assistant_conversations(
         .limit(limit)
     )
     # Titles may quote revoked source content; do not replay raw query-derived titles.
-    return [
-        {
-            "id": value.id,
-            "title": "Modelryx Assistant",
-            "created_at": value.created_at,
-            "updated_at": value.updated_at,
-        }
-        for value in conversations
-    ]
+    # The preview is the first question, shown only when that message is still visible
+    # under the same rules as replay (its item context must still be readable).
+    rows = []
+    for value in conversations:
+        first = db.scalar(
+            select(AiMessage)
+            .where(AiMessage.conversation_id == value.id, AiMessage.role == "user")
+            .order_by(AiMessage.created_at, AiMessage.id)
+            .limit(1)
+        )
+        preview = (
+            first.content[:120]
+            if first is not None and visible_message(db, principal, first)
+            else None
+        )
+        rows.append(
+            {
+                "id": value.id,
+                "title": "Modelryx Assistant",
+                "preview": preview,
+                "created_at": value.created_at,
+                "updated_at": value.updated_at,
+            }
+        )
+    return rows
 
 
 @router.delete("/conversations/{conversation_id}", status_code=204)
@@ -162,7 +185,7 @@ def create_assistant_message(
     executions = []
 
     def run_tools():
-        registry = EngineeringToolRegistry(db, principal)
+        registry = EngineeringToolRegistry(db, principal, settings)
         context = registry.validate_context(payload.context)
         return run_tool_loop(
             gateway.chat_adapter,
@@ -177,13 +200,63 @@ def create_assistant_message(
     # validation, comparisons, feature/material). The model gets searches, summaries,
     # unrecognized questions, and any recognized question that lacks the context the
     # deterministic handler needs (for example a material question with no item open).
-    use_tools = tools_enabled and (
-        require_where_used or intent in {"TOOL_ASSISTED", "ENGINEERING_SEARCH", "ITEM_SUMMARY"}
-    )
     tool_result = None
-    if not use_tools:
+    no_item = payload.context.item is None and payload.context.assembly is None
+    if intent == "ITEM_METADATA" and no_item and not tools_enabled:
+        # A material question with nothing open ("Which parts are made of stainless steel?")
+        # is a library-wide search. With tools on, the model answers it instead.
+        intent = "ENGINEERING_SEARCH"
+    impact_run = None
+    if intent == "WHERE_USED" and no_item:
+        # Assembly impact with no part open (formerly a separate mode of the Ask Modelryx
+        # page): an exact part number is checked deterministically; a description needs the
+        # model to search first, then check each match.
+        impact_scope = AssistantToolGateway._where_used_scope(payload.context, payload.message)
+        part_number = exact_part_number(db, payload.message)
+        if part_number is not None:
+            impact_run = lookup_assembly_impact_by_part_number(
+                EngineeringToolRegistry(db, principal, settings),
+                part_number,
+                impact_scope,
+                settings.ai_tool_timeout_seconds,
+            )
+        elif tools_enabled and assembly_impact_available(settings, gateway):
+            impact_run = run_tool_loop(
+                gateway.chat_adapter,
+                EngineeringToolRegistry(db, principal, settings),
+                settings,
+                payload.message,
+                {},
+                assembly_scope=impact_scope,
+            )
+        if impact_run is not None:
+            intent = "ASSEMBLY_IMPACT"
+            tool_result = assembly_impact_result(impact_run, impact_scope)
+            executions = impact_run.executions
+            warnings = impact_run.warnings
+            where_used_checks = impact_run.where_used_checks
+    use_tools = (
+        impact_run is None
+        and tools_enabled
+        and (
+            require_where_used
+            or intent in {"TOOL_ASSISTED", "ENGINEERING_SEARCH", "ITEM_SUMMARY"}
+        )
+    )
+    if impact_run is None and not use_tools:
         started = time.perf_counter()
-        if intent == "GUIDANCE":
+        indexed = (
+            document_search_result(db, principal, settings, payload.message, payload.context)
+            if intent == "GUIDANCE" and no_item
+            else None
+        )
+        if indexed is not None:
+            # No supported phrasing matched and nothing is open: answer from indexed
+            # revision text (formerly the Ask Modelryx page's question mode).
+            intent = "DOCUMENT_SEARCH"
+            tool_name = "search_documents"
+            tool_result, warnings = indexed
+        elif intent == "GUIDANCE":
             tool_name = "suggest_questions"
             tool_result = guidance_result(payload.message, payload.context)
         elif require_where_used:
@@ -192,7 +265,8 @@ def create_assistant_message(
             tool_result = guidance_result(
                 payload.message,
                 payload.context,
-                "Open the revision of the part to ask where it is used",
+                "Name the exact part number, or open the part's revision, to ask where it "
+                "is used",
             )
         else:
             try:
@@ -244,6 +318,7 @@ def create_assistant_message(
         actions=tool_result.actions,
         warnings=warnings,
         suggestions=getattr(tool_result, "suggestions", []),
+        assembly_impact=getattr(tool_result, "assembly_impact", None),
         trace_id=trace_id,
     )
     assistant_message = AiMessage(

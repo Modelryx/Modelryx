@@ -48,11 +48,16 @@ one workspace assistant request. Where-used questions without item context can
 also use the tool endpoint. With tools disabled, open a revision and ask which
 current or released assemblies use it.
 
-On the main **Ask Modelryx** page, choose **Check assembly impact**, select current
-or released assemblies, and choose **Exact part number** or **Description**.
-Exact part numbers are matched case-insensitively against the Library and start
-from the item's current revision. This works without a chat provider or an AI
-index. The API uses `POST /api/v1/ai/query` with `question` and `assembly_scope`
+Since AI-05, assembly impact is asked in the assistant conversation itself, from
+any page with no part open: "Which assemblies use PF-100?" or "Which released
+assemblies use PF-100?". A part number named verbatim in the question (matched
+case-insensitively) is checked without a chat provider or an AI index; the answer
+has intent `ASSEMBLY_IMPACT` and an `assembly_impact` object (`scope`, `coverage`,
+`matches`) with the grouped evidence described below. A description ("Which
+assemblies use aluminum housings?") runs the scoped search-then-where-used tool
+loop when tools are available; otherwise the assistant asks for the exact part
+number. The legacy API, kept for API clients and the pilot benchmark, uses
+`POST /api/v1/ai/query` with `question` and `assembly_scope`
 (`current` or `released`). For exact lookup, set `assembly_lookup` to
 `part_number` and put only the part number in `question`. The selected scope
 applies to the parent assemblies. Each
@@ -88,6 +93,7 @@ a warning; it does not execute another provider or mutate engineering records.
 | `get_item_properties` | Explicit `item_id`, `revision_id`, optional `features` (hole, fillet, chamfer, extrusion, revolution, pocket, pattern, thread, slot, boss, rib; up to 12) | Recorded material and, per requested feature, count and presence (`present`, `absent` or `unknown`; unknown never means zero) |
 | `get_processing_status` | Explicit `item_id` and `revision_id` | Latest processing/validation job: type, state, stage, recorded errors, native source files, recommended action |
 | `find_similar_parts` | Explicit `item_id` and `revision_id` | Up to 10 readable revisions ranked by stored metadata-embedding similarity (no model call); empty when the AI index has no vectors |
+| `search_documents` | `query` (2-500 characters), `limit` 1-10 | Indexed revision text (titles, descriptions, notes, extracted metadata) matching a free-text question, rechecked for read access; replaces the Ask Modelryx page's former question mode |
 
 The search request defaults to 20 records. Unknown properties, actor/tenant
 arguments, invalid IDs, unsupported options and excessive values are rejected.

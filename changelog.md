@@ -9,6 +9,16 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- One Ask Modelryx assistant on every page (AI-05). An **Ask Modelryx** button opens the same
+  conversation from any page; the item workspace, item pages and saved comparisons pass in what
+  they show. The panel has conversation history (reopen, delete, start new), works on historical
+  content versions (answers use the revision's current content, viewer commands off), and `/ai`
+  shows the same conversation full size. The `/ai` page's separate question and assembly-impact
+  forms are replaced by assistant questions: library-wide searches, "Which assemblies use
+  PF-100?" (intent `ASSEMBLY_IMPACT`, works without a provider) and free-text questions answered
+  from indexed revision text (intent `DOCUMENT_SEARCH`; new read-only tool `search_documents`
+  when tools are on). The conversation list returns a `preview` of the first question.
+  `POST /api/v1/ai/query` is unchanged for API clients.
 - Web app sign-in sessions. The access token is kept in memory instead of `localStorage` and
   lasts 15 minutes; the web app renews it through an HttpOnly, `SameSite=Strict` refresh cookie
   that rotates on every use (`POST /api/v1/auth/refresh`), and sign-out revokes the session

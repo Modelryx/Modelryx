@@ -9,6 +9,7 @@ import {
   Routes,
   useNavigate,
   useSearchParams,
+  useLocation,
 } from 'react-router-dom';
 import type {
   ColumnDef,
@@ -19,6 +20,8 @@ import type {
   Updater,
   VisibilityState,
 } from '@tanstack/react-table';
+import { AssistantPanel } from './assistant/AssistantPanel';
+import { AssistantProvider } from './assistant/AssistantProvider';
 import { Button } from './components/Button';
 import { useCadSystemCatalog } from './cad-systems';
 import { ItemWorkspace } from './pages/ItemWorkspace';
@@ -1208,249 +1211,253 @@ function Shell({ session, signOut }: { session: Session; signOut: () => void }) 
     };
   }, []);
   const [dark, setDark] = useState(() => localStorage.getItem('modelryx-new-theme') === 'dark');
+  const location = useLocation();
   return (
-    <div className="app" data-theme={dark ? 'dark' : 'light'}>
-      <a className="skip-link" href="#main">
-        Skip to content
-      </a>
-      <header className="topbar">
-        <Link className="brand" to="/">
-          <span className="brand-mark">P</span> Modelryx <span className="tag">NEW UI</span>
-        </Link>
-        <div className="top-actions">
-          <a href={`${import.meta.env.BASE_URL}third-party-licenses.txt`}>Open-source licenses</a>
-          <span>{session.display_name}</span>
-          <Button
-            variant="secondary"
-            onClick={() =>
-              setDark((current) => {
-                localStorage.setItem('modelryx-new-theme', current ? 'light' : 'dark');
-                return !current;
-              })
-            }
-          >
-            {dark ? 'Light mode' : 'Dark mode'}
-          </Button>
-          <Button variant="ghost" onClick={signOut}>
-            Sign out
-          </Button>
-        </div>
-      </header>
-      <div className="shell">
-        <nav className="sidebar" aria-label="Main navigation">
-          <NavLink to="/" end>
-            Home
-          </NavLink>
-          <div className="sidebar-label">PRODUCT DATA</div>
-          <NavLink to="/library">Library</NavLink>
-          <NavLink to="/engineering-search">Engineering search</NavLink>
-          <NavLink to="/favorites">Favorites</NavLink>
-          <NavLink to="/recent">Recent</NavLink>
-          <div className="sidebar-label">MY WORK</div>
-          <NavLink to="/workspace">Workspace</NavLink>
-          {session.roles.some((role) =>
-            ['designer', 'engineer', 'reviewer', 'administrator'].includes(role)
-          ) && <NavLink to="/checkin">New Item</NavLink>}
-          {['engineer', 'reviewer', 'administrator'].includes(session.role) && (
-            <NavLink to="/engineering-changes">Engineering changes</NavLink>
-          )}
-          <NavLink to="/stages">Stages</NavLink>
-          <NavLink to="/notifications">Notifications{unread > 0 && ` (${unread})`}</NavLink>
-          {session.roles.some((role) => ['reviewer', 'administrator'].includes(role)) && (
-            <NavLink to="/reviews">Reviews</NavLink>
-          )}
-          <NavLink to="/ai">Ask Modelryx</NavLink>
-          {session.roles.includes('administrator') && (
-            <>
-              <div className="sidebar-label">SYSTEM</div>
-              <NavLink to="/admin">Administration</NavLink>
-            </>
-          )}
-        </nav>
-        <main id="main" className="content">
-          <Routes>
-            <Route path="/" element={<Home session={session} />} />
-            <Route
-              path="/engineering-search"
-              element={
-                <Suspense fallback={<p>Loading…</p>}>
-                  <AdvancedSearch />
-                </Suspense>
+    <AssistantProvider>
+      <div className="app" data-theme={dark ? 'dark' : 'light'}>
+        <a className="skip-link" href="#main">
+          Skip to content
+        </a>
+        <header className="topbar">
+          <Link className="brand" to="/">
+            <span className="brand-mark">P</span> Modelryx <span className="tag">NEW UI</span>
+          </Link>
+          <div className="top-actions">
+            <a href={`${import.meta.env.BASE_URL}third-party-licenses.txt`}>Open-source licenses</a>
+            <span>{session.display_name}</span>
+            <Button
+              variant="secondary"
+              onClick={() =>
+                setDark((current) => {
+                  localStorage.setItem('modelryx-new-theme', current ? 'light' : 'dark');
+                  return !current;
+                })
               }
-            />
-            <Route
-              path="/library"
-              element={
-                <Library
-                  username={session.subject}
-                  isAdmin={session.roles.includes('administrator')}
-                  canCreate={session.roles.some((role) =>
-                    ['designer', 'engineer', 'reviewer', 'administrator'].includes(role)
-                  )}
-                />
-              }
-            />
-            <Route
-              path="/checkin"
-              element={
-                session.roles.some((role) =>
-                  ['designer', 'engineer', 'reviewer', 'administrator'].includes(role)
-                ) ? (
-                  <Suspense fallback={<p role="status">Loading New Item…</p>}>
-                    <CheckinWorkflow />
+            >
+              {dark ? 'Light mode' : 'Dark mode'}
+            </Button>
+            <Button variant="ghost" onClick={signOut}>
+              Sign out
+            </Button>
+          </div>
+        </header>
+        <div className="shell">
+          <nav className="sidebar" aria-label="Main navigation">
+            <NavLink to="/" end>
+              Home
+            </NavLink>
+            <div className="sidebar-label">PRODUCT DATA</div>
+            <NavLink to="/library">Library</NavLink>
+            <NavLink to="/engineering-search">Engineering search</NavLink>
+            <NavLink to="/favorites">Favorites</NavLink>
+            <NavLink to="/recent">Recent</NavLink>
+            <div className="sidebar-label">MY WORK</div>
+            <NavLink to="/workspace">Workspace</NavLink>
+            {session.roles.some((role) =>
+              ['designer', 'engineer', 'reviewer', 'administrator'].includes(role)
+            ) && <NavLink to="/checkin">New Item</NavLink>}
+            {['engineer', 'reviewer', 'administrator'].includes(session.role) && (
+              <NavLink to="/engineering-changes">Engineering changes</NavLink>
+            )}
+            <NavLink to="/stages">Stages</NavLink>
+            <NavLink to="/notifications">Notifications{unread > 0 && ` (${unread})`}</NavLink>
+            {session.roles.some((role) => ['reviewer', 'administrator'].includes(role)) && (
+              <NavLink to="/reviews">Reviews</NavLink>
+            )}
+            <NavLink to="/ai">Ask Modelryx</NavLink>
+            {session.roles.includes('administrator') && (
+              <>
+                <div className="sidebar-label">SYSTEM</div>
+                <NavLink to="/admin">Administration</NavLink>
+              </>
+            )}
+          </nav>
+          <main id="main" className="content">
+            <Routes>
+              <Route path="/" element={<Home session={session} />} />
+              <Route
+                path="/engineering-search"
+                element={
+                  <Suspense fallback={<p>Loading…</p>}>
+                    <AdvancedSearch />
                   </Suspense>
-                ) : (
-                  <p role="alert">Creating items requires engineering access.</p>
-                )
-              }
-            />
-            <Route
-              path="/stages"
-              element={
-                <Suspense fallback={<p role="status">Loading stages…</p>}>
-                  <StagesPage isAdmin={session.roles.includes('administrator')} />
-                </Suspense>
-              }
-            />
-            <Route path="/recent" element={<PersonalItems kind="recent" />} />
-            <Route path="/favorites" element={<PersonalItems kind="favorites" />} />
-            <Route path="/workspace" element={<Workspace />} />
-            <Route
-              path="/notifications"
-              element={
-                <Suspense fallback={<p>Loading…</p>}>
-                  <Notifications />
-                </Suspense>
-              }
-            />
-            <Route
-              path="/reviews"
-              element={
-                <Suspense fallback={<p>Loading…</p>}>
-                  <Reviews
+                }
+              />
+              <Route
+                path="/library"
+                element={
+                  <Library
+                    username={session.subject}
+                    isAdmin={session.roles.includes('administrator')}
+                    canCreate={session.roles.some((role) =>
+                      ['designer', 'engineer', 'reviewer', 'administrator'].includes(role)
+                    )}
+                  />
+                }
+              />
+              <Route
+                path="/checkin"
+                element={
+                  session.roles.some((role) =>
+                    ['designer', 'engineer', 'reviewer', 'administrator'].includes(role)
+                  ) ? (
+                    <Suspense fallback={<p role="status">Loading New Item…</p>}>
+                      <CheckinWorkflow />
+                    </Suspense>
+                  ) : (
+                    <p role="alert">Creating items requires engineering access.</p>
+                  )
+                }
+              />
+              <Route
+                path="/stages"
+                element={
+                  <Suspense fallback={<p role="status">Loading stages…</p>}>
+                    <StagesPage isAdmin={session.roles.includes('administrator')} />
+                  </Suspense>
+                }
+              />
+              <Route path="/recent" element={<PersonalItems kind="recent" />} />
+              <Route path="/favorites" element={<PersonalItems kind="favorites" />} />
+              <Route path="/workspace" element={<Workspace />} />
+              <Route
+                path="/notifications"
+                element={
+                  <Suspense fallback={<p>Loading…</p>}>
+                    <Notifications />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/reviews"
+                element={
+                  <Suspense fallback={<p>Loading…</p>}>
+                    <Reviews
+                      canReview={session.roles.some((role) =>
+                        ['reviewer', 'administrator'].includes(role)
+                      )}
+                    />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/ai"
+                element={
+                  <Suspense fallback={<p>Loading…</p>}>
+                    <Assistant />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/items/:itemId/attachments/edit"
+                element={
+                  <Suspense fallback={<p>Loading…</p>}>
+                    <AttachmentEditor />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/engineering-changes"
+                element={
+                  <Suspense fallback={<p>Loading…</p>}>
+                    <EngineeringChanges />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/engineering-changes/new"
+                element={
+                  <Suspense fallback={<p>Loading…</p>}>
+                    <EngineeringChanges create />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/engineering-changes/:changeId"
+                element={
+                  <Suspense fallback={<p>Loading…</p>}>
+                    <EngineeringChanges />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/items/:itemId/revisions/:revisionId/attachments/edit"
+                element={
+                  <Suspense fallback={<p>Loading…</p>}>
+                    <AttachmentEditor />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/items/:itemId/compare"
+                element={
+                  <Suspense fallback={<p>Loading…</p>}>
+                    <Comparison />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/items/:itemId/revisions/:revisionId/generate-preview"
+                element={<Navigate to="..?section=generate" relative="path" replace />}
+              />
+              <Route
+                path="/admin"
+                element={
+                  <AdminConsole
+                    isAdmin={session.roles.includes('administrator')}
+                    currentUsername={session.subject}
+                  />
+                }
+              />
+              <Route
+                path="/items/:itemId"
+                element={
+                  <ItemWorkspace
+                    isAdmin={session.roles.includes('administrator')}
                     canReview={session.roles.some((role) =>
                       ['reviewer', 'administrator'].includes(role)
                     )}
+                    canRelease={session.roles.some((role) =>
+                      ['designer', 'engineer', 'administrator'].includes(role)
+                    )}
+                    canEdit={session.roles.some((role) =>
+                      ['designer', 'engineer', 'reviewer', 'administrator'].includes(role)
+                    )}
                   />
-                </Suspense>
-              }
-            />
-            <Route
-              path="/ai"
-              element={
-                <Suspense fallback={<p>Loading…</p>}>
-                  <Assistant />
-                </Suspense>
-              }
-            />
-            <Route
-              path="/items/:itemId/attachments/edit"
-              element={
-                <Suspense fallback={<p>Loading…</p>}>
-                  <AttachmentEditor />
-                </Suspense>
-              }
-            />
-            <Route
-              path="/engineering-changes"
-              element={
-                <Suspense fallback={<p>Loading…</p>}>
-                  <EngineeringChanges />
-                </Suspense>
-              }
-            />
-            <Route
-              path="/engineering-changes/new"
-              element={
-                <Suspense fallback={<p>Loading…</p>}>
-                  <EngineeringChanges create />
-                </Suspense>
-              }
-            />
-            <Route
-              path="/engineering-changes/:changeId"
-              element={
-                <Suspense fallback={<p>Loading…</p>}>
-                  <EngineeringChanges />
-                </Suspense>
-              }
-            />
-            <Route
-              path="/items/:itemId/revisions/:revisionId/attachments/edit"
-              element={
-                <Suspense fallback={<p>Loading…</p>}>
-                  <AttachmentEditor />
-                </Suspense>
-              }
-            />
-            <Route
-              path="/items/:itemId/compare"
-              element={
-                <Suspense fallback={<p>Loading…</p>}>
-                  <Comparison />
-                </Suspense>
-              }
-            />
-            <Route
-              path="/items/:itemId/revisions/:revisionId/generate-preview"
-              element={<Navigate to="..?section=generate" relative="path" replace />}
-            />
-            <Route
-              path="/admin"
-              element={
-                <AdminConsole
-                  isAdmin={session.roles.includes('administrator')}
-                  currentUsername={session.subject}
-                />
-              }
-            />
-            <Route
-              path="/items/:itemId"
-              element={
-                <ItemWorkspace
-                  isAdmin={session.roles.includes('administrator')}
-                  canReview={session.roles.some((role) =>
-                    ['reviewer', 'administrator'].includes(role)
-                  )}
-                  canRelease={session.roles.some((role) =>
-                    ['designer', 'engineer', 'administrator'].includes(role)
-                  )}
-                  canEdit={session.roles.some((role) =>
-                    ['designer', 'engineer', 'reviewer', 'administrator'].includes(role)
-                  )}
-                />
-              }
-            />
-            <Route
-              path="/items/:itemId/revisions/:revisionId"
-              element={
-                <ItemWorkspace
-                  isAdmin={session.roles.includes('administrator')}
-                  canReview={session.roles.some((role) =>
-                    ['reviewer', 'administrator'].includes(role)
-                  )}
-                  canRelease={session.roles.some((role) =>
-                    ['designer', 'engineer', 'administrator'].includes(role)
-                  )}
-                  canEdit={session.roles.some((role) =>
-                    ['designer', 'engineer', 'reviewer', 'administrator'].includes(role)
-                  )}
-                />
-              }
-            />
-            <Route
-              path="*"
-              element={
-                <>
-                  <h1>Page not found</h1>
-                  <Link to="/">Return home</Link>
-                </>
-              }
-            />
-          </Routes>
-        </main>
+                }
+              />
+              <Route
+                path="/items/:itemId/revisions/:revisionId"
+                element={
+                  <ItemWorkspace
+                    isAdmin={session.roles.includes('administrator')}
+                    canReview={session.roles.some((role) =>
+                      ['reviewer', 'administrator'].includes(role)
+                    )}
+                    canRelease={session.roles.some((role) =>
+                      ['designer', 'engineer', 'administrator'].includes(role)
+                    )}
+                    canEdit={session.roles.some((role) =>
+                      ['designer', 'engineer', 'reviewer', 'administrator'].includes(role)
+                    )}
+                  />
+                }
+              />
+              <Route
+                path="*"
+                element={
+                  <>
+                    <h1>Page not found</h1>
+                    <Link to="/">Return home</Link>
+                  </>
+                }
+              />
+            </Routes>
+          </main>
+        </div>
+        <AssistantPanel hidden={location.pathname === '/ai'} />
       </div>
-    </div>
+    </AssistantProvider>
   );
 }
 function App() {

@@ -13,7 +13,9 @@ from modelryx.api.assemblies import WhereUsedScope
 from modelryx.api.items import readable_item_revision
 from modelryx.api.parts import require_engineer
 from modelryx.assistant.assembly_impact import (
+    AssemblyImpactCoverage,
     AssemblyImpactMatch,
+    assembly_impact_coverage,
     describe_assembly_impact,
     group_assembly_impact,
     lookup_assembly_impact_by_part_number,
@@ -23,13 +25,14 @@ from modelryx.assistant.feature_search import (
     requested_features,
     validate_feature_question,
 )
+from modelryx.assistant.global_answers import assembly_impact_available
 from modelryx.assistant.query_feedback import (
     capture_assembly_impact,
     capture_features,
     capture_indexed,
     retain_query,
 )
-from modelryx.assistant.tool_loop import ToolRun, run_tool_loop
+from modelryx.assistant.tool_loop import run_tool_loop
 from modelryx.assistant.tools import EngineeringToolRegistry
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import ProviderAvailability, Settings, get_settings
@@ -91,10 +94,7 @@ class AiSource(BaseModel):
     metadata: dict
 
 
-class AiAssemblyImpactCoverage(BaseModel):
-    retrieved_revisions: int = Field(ge=0)
-    checked_revisions: int = Field(ge=0)
-    status: Literal["complete", "partial", "unverified"]
+AiAssemblyImpactCoverage = AssemblyImpactCoverage
 
 
 class AiQueryResponse(BaseModel):
@@ -126,15 +126,6 @@ class AiStatusResponse(BaseModel):
     feedback_retention_days: int
 
 
-def _assembly_impact_available(settings: Settings, gateway: AiGateway) -> bool:
-    return (
-        settings.ai_tool_calling_enabled
-        and gateway.chat_enabled
-        and settings.ai_tool_max_rounds >= 2
-        and settings.ai_tool_max_calls >= 2
-    )
-
-
 @router.get("/status", response_model=AiStatusResponse)
 def ai_status(db: Db, _: Actor, settings: Config) -> AiStatusResponse:
     from modelryx.knowledge.generations import generation_settings
@@ -154,7 +145,7 @@ def ai_status(db: Db, _: Actor, settings: Config) -> AiStatusResponse:
         gateway_configured=gateway.chat_enabled,
         embeddings_configured=gateway.embeddings_enabled,
         chat_status=gateway.chat_status,
-        assembly_impact_available=_assembly_impact_available(settings, gateway),
+        assembly_impact_available=assembly_impact_available(settings, gateway),
         embedding_status=gateway.embedding_status,
         indexed_chunks=db.scalar(select(func.count()).select_from(AiDocument)) or 0,
         indexed_revisions=(
@@ -272,26 +263,6 @@ def authorize_query_sources(db, principal, sources):
             raise HTTPException(404, "Query evidence is unavailable") from None
 
 
-def _assembly_impact_coverage(run: ToolRun) -> AiAssemblyImpactCoverage:
-    searches = [result for _, result in run.evidence if result.where_used_check is None]
-    retrieved = {
-        (item_id, revision_id) for result in searches for item_id, revision_id, _ in result.versions
-    }
-    checked = {
-        (check.arguments.item_id, check.arguments.revision_id) for check in run.where_used_checks
-    }
-    status = "unverified"
-    if searches:
-        limited = any(
-            result.data.get("truncated") or result.data.get("warnings")
-            for _, result in run.evidence
-        )
-        status = "partial" if checked != retrieved or limited else "complete"
-    return AiAssemblyImpactCoverage(
-        retrieved_revisions=len(retrieved), checked_revisions=len(checked), status=status
-    )
-
-
 def _query_assembly_impact(
     payload: AiQueryRequest,
     request: Request,
@@ -311,7 +282,7 @@ def _query_assembly_impact(
         )
     else:
         gateway = AiGateway(settings)
-        if not _assembly_impact_available(settings, gateway):
+        if not assembly_impact_available(settings, gateway):
             raise HTTPException(
                 409,
                 "Assembly impact search is unavailable. Enter an exact part number to check usage.",
@@ -354,7 +325,7 @@ def _query_assembly_impact(
                     metadata={"reference_type": ref.type},
                 )
             )
-    coverage = _assembly_impact_coverage(run)
+    coverage = assembly_impact_coverage(run)
     matches = group_assembly_impact(run)
     response = AiQueryResponse(
         answer=describe_assembly_impact(matches, scope, unverified=coverage.status == "unverified"),

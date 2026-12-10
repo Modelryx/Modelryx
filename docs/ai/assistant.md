@@ -76,6 +76,42 @@ validation errors (unknown context fields, empty message) and not-found or acces
 their status codes. Every phrasing in `assistant/suggestions.py` is tested to route to a
 deterministic intent.
 
+## One assistant entry point (AI-05)
+
+Ask Modelryx used to be five surfaces with different inputs and histories: the revision drawer,
+the `/ai` page (with separate question and assembly-impact modes), library search, comparison
+explanations and duplicate review. The conversational ones are now one assistant:
+
+- **One panel on every page.** The app shell renders an **Ask Modelryx** button and drawer
+  (`front-end/src/assistant/`). Pages describe what they show with `useAssistantPage`: the item
+  workspace publishes the item, revision, selected component and a viewer callback; an item page
+  without a revision publishes the item (its current revision); a saved comparison publishes its
+  newer revision. Other pages publish nothing and the assistant answers library-wide questions.
+  The conversation continues while you move between pages; every message carries the context of
+  the page it was asked on.
+- **Full-size view.** `/ai` shows the same conversation full size (the drawer is hidden there).
+  The former question and assembly-impact forms are gone; both run as assistant questions:
+  - With no part open, a question that matches no supported phrasing is answered from indexed
+    revision text (intent `DOCUMENT_SEARCH`, stored tool `search_documents`), with an AI
+    explanation when a chat provider is configured. Change requests ("Delete ...") still get the
+    read-only note. With tools on, the model has the `search_documents` tool instead.
+  - "Which (released) assemblies use PF-100?" with no part open is an assembly impact check
+    (intent `ASSEMBLY_IMPACT`, see [tools](tools.md)).
+  - "Find ..." and material questions with no part open run a library-wide engineering search.
+  `POST /api/v1/ai/query` remains for API clients and the pilot benchmark.
+- **History.** The panel's **History** view lists the caller's conversations (newest first),
+  reopens one, deletes one, and **New** starts a fresh conversation. The list shows the first
+  question as `preview` only while that message passes the same replay checks as the
+  conversation itself; otherwise `preview` is `null`.
+- **Historical content versions.** The assistant is no longer disabled when a historical
+  content version is open. It answers from the revision's current content (the assistant API
+  resolves live revisions) and says so in a notice; viewer commands and component selection are
+  not sent for historical versions. Answers pinned to a historical content snapshot remain a
+  follow-up.
+
+Library search, comparison explanations and duplicate review stay inline features of their
+pages; the panel is available next to them.
+
 ## Phase 3.1B implementation
 
 Phase 3.1B embeds a reusable, collapsible assistant panel directly in the item-revision workspace.
@@ -103,11 +139,8 @@ new context and assistant component integration.
 The new `front-end` revision workspace also exposes this assistant in a collapsible drawer. Its 3D
 preview translates selected render occurrences to managed BOM occurrence IDs only when the server's
 occurrence map has a unique match; unmapped selections do not become assistant context. Typed viewer
-actions are translated back through the same map. The assistant is disabled while a historical
-content version is selected because the current assistant API resolves the live Revision and does not
-accept a content-snapshot context. Conversation history currently remains in the open workspace panel;
-the backend supports owner-scoped listing and reopening by ID. History controls in
-the embedded UI remain a follow-up task.
+actions are translated back through the same map. Historical content versions and
+history controls are covered by the AI-05 section above.
 
 ## History access and retention
 
