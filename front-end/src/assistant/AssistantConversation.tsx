@@ -122,8 +122,7 @@ const SOURCE_TYPE_LABELS: Record<string, string> = {
 
 export function sourceTypeLabel(type: string): string {
   return (
-    SOURCE_TYPE_LABELS[type] ??
-    type.charAt(0) + type.slice(1).toLowerCase().replaceAll('_', ' ')
+    SOURCE_TYPE_LABELS[type] ?? type.charAt(0) + type.slice(1).toLowerCase().replaceAll('_', ' ')
   );
 }
 
