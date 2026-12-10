@@ -156,6 +156,12 @@
 .assistant-reference.is-static {
   color: var(--muted);
 }
+.assistant-follow-up {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-style: italic;
+}
 .assistant-warning {
   color: #965917;
 }

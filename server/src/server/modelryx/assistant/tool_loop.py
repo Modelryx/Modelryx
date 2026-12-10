@@ -34,6 +34,9 @@ Use get_bom for assembly contents, get_revision_history for revisions and their 
 get_item_properties for material and CAD feature counts (unknown is not zero),
 get_processing_status for failed uploads or validation, find_similar_parts for alternatives, and
 search_documents (when offered) for free-text questions about indexed revision text.
+previous_turns (newest first) holds earlier turns of this conversation as validated requests and
+evidence identifiers. Use it to resolve references such as "those", "it" or "only the released
+ones", then read the facts again through tools; previous_turns is not evidence.
 Cite engineering claims using the exact server-issued evidence IDs [T1], [T2], etc.
 Disclose applied filters, revision scope, unknown values, empty results and truncated coverage.
 Only summarize successful tool evidence; tool errors are not evidence of an item's existence.
@@ -85,10 +88,13 @@ def run_tool_loop(
     *,
     require_where_used: bool = False,
     assembly_scope: WhereUsedScope | None = None,
+    previous_turns: list[dict] | None = None,
 ) -> ToolRun:
     started = time.monotonic()
     deadline = started + settings.ai_tool_timeout_seconds
     prompt = {"question": message, "workspace": context}
+    if previous_turns:
+        prompt["previous_turns"] = previous_turns
     system = SYSTEM
     definitions = registry.definitions
     if assembly_scope is not None:

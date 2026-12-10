@@ -163,6 +163,8 @@ class AssistantMessageResponse(StrictModel):
     # Supported phrasings offered when the question could not be answered as asked.
     suggestions: list[str] = Field(default_factory=list, max_length=8)
     assembly_impact: AssistantAssemblyImpact | None = None
+    # How a follow-up question was read against the previous turn (AI-06), when it was.
+    follow_up: str | None = None
     trace_id: str
 
 

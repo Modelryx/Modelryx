@@ -14,6 +14,13 @@ from modelryx.assistant.feedback import (
     delete_conversation_feedback,
     seal_exchange,
 )
+from modelryx.assistant.follow_up import (
+    STATE_KEY,
+    build_turn_state,
+    named_item,
+    recent_turns,
+    resolve_follow_up,
+)
 from modelryx.assistant.global_answers import (
     assembly_impact_available,
     assembly_impact_result,
@@ -33,7 +40,7 @@ from modelryx.assistant.service import (
     UnsupportedQuestion,
     classify_intent,
 )
-from modelryx.assistant.suggestions import guidance_result
+from modelryx.assistant.suggestions import guidance_result, is_change_request
 from modelryx.assistant.tool_loop import ToolExecution, run_tool_loop
 from modelryx.assistant.tools import EngineeringToolRegistry
 from modelryx.core.audit import record_audit, user_for_principal
@@ -52,6 +59,10 @@ Actor = Annotated[Principal, Depends(current_principal)]
 Config = Annotated[Settings, Depends(get_settings)]
 # Problems with an understood question that the assistant explains instead of failing.
 GUIDANCE_STATUSES = frozenset({409, 422})
+# Item-scoped questions that, with nothing open, are about the one part number they name.
+NAMED_PART_INTENTS = frozenset(
+    {"ITEM_METADATA", "ITEM_SUMMARY", "REVISION_HISTORY", "BOM_QUERY", "SIMILAR_PART_SEARCH"}
+)
 
 
 def owned_conversation(
@@ -171,12 +182,61 @@ def create_assistant_message(
 
     gateway = AiGateway(settings)
     tools_enabled = settings.ai_tool_calling_enabled and gateway.chat_enabled
-    try:
-        intent = classify_intent(payload.message, payload.context)
-    except UnsupportedQuestion:
-        # Never reject a question: let the model try when tools are on, otherwise answer
-        # with supported phrasings close to what was asked.
-        intent = "TOOL_ASSISTED" if tools_enabled else "GUIDANCE"
+    # AI-06: a short follow-up ("now only the released ones", "what about rev B?") builds on
+    # the latest still-visible turn of this conversation. Re-runs go through the normal
+    # routing below with the earlier question and the new revision, part or scope.
+    turns = (
+        recent_turns(db, principal, conversation.id, settings.ai_assistant_follow_up_turns)
+        if payload.conversation_id is not None
+        else []
+    )
+    asked = payload.message
+    follow_up = resolve_follow_up(db, principal, payload.message, payload.context, turns)
+    preset = None
+    if follow_up is not None:
+        if follow_up.unavailable:
+            preset = (
+                "GUIDANCE",
+                "suggest_questions",
+                guidance_result(asked, payload.context, follow_up.unavailable),
+            )
+        elif follow_up.search_request is not None:
+            preset = (
+                "ENGINEERING_SEARCH",
+                "search_parts",
+                AssistantToolGateway(db, principal, settings).refined_search(
+                    follow_up.search_request
+                ),
+            )
+        else:
+            payload = payload.model_copy(
+                update={"message": follow_up.message, "context": follow_up.context}
+            )
+    if preset is not None:
+        intent = preset[0]
+    else:
+        try:
+            intent = classify_intent(payload.message, payload.context)
+        except UnsupportedQuestion:
+            # Never reject a question: let the model try when tools are on, otherwise
+            # answer with supported phrasings close to what was asked.
+            intent = "TOOL_ASSISTED" if tools_enabled else "GUIDANCE"
+    if (
+        preset is None
+        and not tools_enabled
+        and intent in NAMED_PART_INTENTS
+        and payload.context.item is None
+        and payload.context.assembly is None
+        and not is_change_request(payload.message)
+    ):
+        # "What material is KST-1001 made of?" with nothing open: the named part is the
+        # subject, so the deterministic handler answers it (and a follow-up can build on it).
+        # With tools on, the model resolves the part through search instead.
+        named = named_item(db, principal, payload.message)
+        if named is not None:
+            payload = payload.model_copy(
+                update={"context": payload.context.model_copy(update={"item": named})}
+            )
     warnings = []
     where_used_checks = []
     require_where_used = intent == "WHERE_USED" and (
@@ -194,6 +254,7 @@ def create_assistant_message(
             payload.message,
             context,
             require_where_used=require_where_used,
+            previous_turns=[turn.for_model() for turn in turns],
         )
 
     # Deterministic handlers answer the questions they recognize in context (BOM, viewer,
@@ -237,6 +298,7 @@ def create_assistant_message(
             where_used_checks = impact_run.where_used_checks
     use_tools = (
         impact_run is None
+        and preset is None
         and tools_enabled
         and (
             require_where_used
@@ -247,10 +309,12 @@ def create_assistant_message(
         started = time.perf_counter()
         indexed = (
             document_search_result(db, principal, settings, payload.message, payload.context)
-            if intent == "GUIDANCE" and no_item
+            if preset is None and intent == "GUIDANCE" and no_item
             else None
         )
-        if indexed is not None:
+        if preset is not None:
+            _, tool_name, tool_result = preset
+        elif indexed is not None:
             # No supported phrasing matched and nothing is open: answer from indexed
             # revision text (formerly the Ask Modelryx page's question mode).
             intent = "DOCUMENT_SEARCH"
@@ -319,6 +383,7 @@ def create_assistant_message(
         warnings=warnings,
         suggestions=getattr(tool_result, "suggestions", []),
         assembly_impact=getattr(tool_result, "assembly_impact", None),
+        follow_up=follow_up.note if follow_up is not None else None,
         trace_id=trace_id,
     )
     assistant_message = AiMessage(
@@ -344,6 +409,21 @@ def create_assistant_message(
                 if ref.revision_id is not None
                 for snapshot_id in [latest_content_snapshot_id(db, ref.revision_id)]
             ],
+            # What a later follow-up can build on: validated requests and evidence IDs,
+            # never the answer text. Guidance answers leave the previous turn in place.
+            **(
+                {
+                    STATE_KEY: build_turn_state(
+                        intent=intent,
+                        question=payload.message,
+                        context=payload.context,
+                        executions=executions,
+                        references=response.references,
+                    )
+                }
+                if intent != "GUIDANCE"
+                else {}
+            ),
         },
     )
     db.add(assistant_message)

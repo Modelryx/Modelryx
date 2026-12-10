@@ -36,8 +36,19 @@ def reply(**body):
     return io.BytesIO(json.dumps({"usage": USAGE, **body}).encode())
 
 
+FAMILY = re.compile(r"\b(Kestrel|Osprey|Heron|Wren)\b")
+
+
 def oracle_for(cases):
     plans = {case["question"]: case["expected_tools"] for case in cases}
+    # Follow-up cases (AI-06) ask setup questions first; the oracle follows their plans too and
+    # searches those by family name when they name no part number.
+    setup = {
+        turn["question"]: turn.get("expected_tools", [])
+        for case in cases
+        for turn in case.get("setup", [])
+    }
+    plans = {**setup, **plans}
 
     def target(question, workspace, results):
         """The revision a follow-up tool should use: the open item, else a search match."""
@@ -86,6 +97,9 @@ def oracle_for(cases):
             if name == "search_items":
                 numbers = PART_NUMBER.findall(question)
                 arguments = {"request": {"filters": {"identifiers": numbers}, "limit": 20}}
+                if not numbers and question in setup and FAMILY.search(question):
+                    terms = [FAMILY.search(question).group(1).casefold()]
+                    arguments = {"request": {"text": {"terms": terms}, "limit": 20}}
             elif name == "get_revision_history":
                 found = target(question, workspace, results)
                 arguments = {"item_id": found["item_id"]} if found else None
@@ -172,7 +186,8 @@ def test_tool_calling_is_on_by_default():
 def test_oracle_reaches_the_tool_loop_and_needed_tools_for_every_question(
     monkeypatch, eval_set, model
 ):
-    cases = eval_set["cases"]
+    # Follow-up cases are scored in tests/test_assistant_follow_up.py.
+    cases = [case for case in eval_set["cases"] if case["category"] != "follow_up"]
     report = oracle_report(monkeypatch, eval_set, cases, model)
     by_id = {case["id"]: case for case in report["cases"]}
     # Material, hole and feature questions with no item open used to end as guidance

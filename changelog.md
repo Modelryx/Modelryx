@@ -9,6 +9,16 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- Follow-up questions in Ask Modelryx (AI-06). In one conversation, "Now only the released
+  ones" refines the previous search, "What about rev A?" / "What about OSP-1001?" asks the
+  previous question again for that revision or part, "Only the released ones" after a where-used
+  answer switches to released assemblies, and "Where is it used?" carries the previous part over.
+  The answer says how the follow-up was read (`follow_up` field). Each answer stores a turn state
+  (validated requests and evidence IDs, never answer text) that is re-authorized before use; with
+  tools on, the model gets recent turn states as `previous_turns`. New setting
+  `MODELRYX_AI_ASSISTANT_FOLLOW_UP_TURNS` (default 5, 0 turns it off). Item questions that name
+  one part number with nothing open are answered by the deterministic handlers. The assistant
+  evaluation set has 8 multi-turn `follow_up` cases (0/8 before, 8/8 after).
 - One Ask Modelryx assistant on every page (AI-05). An **Ask Modelryx** button opens the same
   conversation from any page; the item workspace, item pages and saved comparisons pass in what
   they show. The panel has conversation history (reopen, delete, start new), works on historical

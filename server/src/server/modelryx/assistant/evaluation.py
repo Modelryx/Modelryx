@@ -6,6 +6,8 @@ The evaluation set (``tests/ai_eval/assistant_eval_v1.json``) holds:
   writes them idempotently, keyed by part number, so a run can repeat against one database.
 * ``cases``: assistant questions with the tools the answer needs, the facts it must state, the
   part numbers it must reference, facts it must not state, and whether citations are required.
+  A ``follow_up`` case (AI-06) first asks its ``setup`` questions in the same conversation and
+  scores only the last question. Items may carry ``previous_revisions`` (older revisions).
 * ``search_result_cases`` / ``search_ranking_cases``: ``/api/v1/ai/search`` queries scored with
   the existing result and ranking evaluators, so the search ranking checks also run through
   ``AISearchInterpreter`` with a real model.
@@ -66,6 +68,7 @@ CATEGORIES = (
     "limitation",
     "ambiguous",
     "structure",
+    "follow_up",
 )
 KNOWN_TOOLS = {
     "search_items",
@@ -121,7 +124,16 @@ def load_eval_set(path: Path) -> dict[str, Any]:
         unknown_tools = set(case["expected_tools"]) - KNOWN_TOOLS
         if unknown_tools:
             problems.append(f"{case['id']}: unknown tools {sorted(unknown_tools)}")
-        for part in [*case["expected_references"], *(case.get("context") or {}).values()]:
+        setup_parts = [
+            part for turn in case.get("setup", []) for part in (turn.get("context") or {}).values()
+        ]
+        if case["category"] == "follow_up" and not case.get("setup"):
+            problems.append(f"{case['id']}: follow-up cases need setup questions")
+        for part in [
+            *case["expected_references"],
+            *(case.get("context") or {}).values(),
+            *setup_parts,
+        ]:
             if part not in items:
                 problems.append(f"{case['id']}: {part} is not in the dataset")
         if not all(isinstance(group, list) and group for group in case["expected_facts"]):
@@ -157,6 +169,64 @@ def _eval_user(db: Session) -> User:
     return user
 
 
+def _seed_revision(db: Session, item: Item, spec: dict[str, Any], user: User) -> Revision:
+    is_part = spec["item_type"] == "PART"
+    metadata = {
+        **spec.get("metadata", {}),
+        **({"material": spec["material"]} if spec.get("material") else {}),
+        **({"mass_kg": spec["mass_kg"]} if spec.get("mass_kg") is not None else {}),
+        **({"bounding_box_mm": spec["dimensions_mm"]} if spec.get("dimensions_mm") else {}),
+        **({"hole_count": spec["hole_count"]} if spec.get("hole_count") is not None else {}),
+    }
+    revision = Revision(
+        part_id=item.id,
+        revision_code=spec.get("revision_code", "A"),
+        cad_system="FreeCAD",
+        native_format="FCStd",
+        metadata_json=metadata,
+        derived_metadata_json={},
+        search_text=" ".join(str(value) for value in metadata.values()),
+        state="READY",
+        lifecycle_state=spec.get("lifecycle_state", "WORKING"),
+        metadata_status="READY",
+        created_by=user.id,
+    )
+    db.add(revision)
+    db.flush()
+    dims = spec.get("dimensions_mm")
+    counts = spec.get("feature_counts", {})
+    extraction = MetadataExtraction(
+        revision_id=revision.id,
+        schema_version="1.0",
+        worker_type="evaluation",
+        worker_version="1",
+        source_system="FreeCAD",
+        status="READY",
+        extracted_at=datetime.now(UTC),
+        metadata_json=metadata,
+        derived_json={},
+        kind=spec["item_type"],
+        material=spec.get("material"),
+        bbox_x_mm=dims[0] if dims else None,
+        bbox_y_mm=dims[1] if dims else None,
+        bbox_z_mm=dims[2] if dims else None,
+        bbox_min_mm=min(dims) if dims else None,
+        bbox_mid_mm=sorted(dims)[1] if dims else None,
+        bbox_max_mm=max(dims) if dims else None,
+        mass_kg=spec.get("mass_kg"),
+        hole_count=spec.get("hole_count"),
+        # Parts record every supported feature, so "without X" has a known answer.
+        **{
+            f"{feature}_count": counts.get(feature, 0) if is_part else None
+            for feature in FEATURES
+        },
+    )
+    db.add(extraction)
+    db.flush()
+    revision.current_metadata_extraction_id = extraction.id
+    return revision
+
+
 def seed_dataset(db: Session, dataset: dict[str, Any]) -> dict[str, tuple[uuid.UUID, uuid.UUID]]:
     """Create the synthetic items once; return part number -> (item ID, revision ID)."""
     user = _eval_user(db)
@@ -168,14 +238,6 @@ def seed_dataset(db: Session, dataset: dict[str, Any]) -> dict[str, tuple[uuid.U
                 raise ValueError(f"{spec['part_number']} exists without a current revision")
             ids[spec["part_number"]] = (existing.id, existing.current_revision_id)
             continue
-        is_part = spec["item_type"] == "PART"
-        metadata = {
-            **spec.get("metadata", {}),
-            **({"material": spec["material"]} if spec.get("material") else {}),
-            **({"mass_kg": spec["mass_kg"]} if spec.get("mass_kg") is not None else {}),
-            **({"bounding_box_mm": spec["dimensions_mm"]} if spec.get("dimensions_mm") else {}),
-            **({"hole_count": spec["hole_count"]} if spec.get("hole_count") is not None else {}),
-        }
         item = Item(
             part_number=spec["part_number"],
             name=spec["name"],
@@ -186,52 +248,10 @@ def seed_dataset(db: Session, dataset: dict[str, Any]) -> dict[str, tuple[uuid.U
         )
         db.add(item)
         db.flush()
-        revision = Revision(
-            part_id=item.id,
-            revision_code=spec.get("revision_code", "A"),
-            cad_system="FreeCAD",
-            native_format="FCStd",
-            metadata_json=metadata,
-            derived_metadata_json={},
-            search_text=" ".join(str(value) for value in metadata.values()),
-            state="READY",
-            lifecycle_state=spec.get("lifecycle_state", "WORKING"),
-            metadata_status="READY",
-            created_by=user.id,
-        )
-        db.add(revision)
-        db.flush()
-        dims = spec.get("dimensions_mm")
-        counts = spec.get("feature_counts", {})
-        extraction = MetadataExtraction(
-            revision_id=revision.id,
-            schema_version="1.0",
-            worker_type="evaluation",
-            worker_version="1",
-            source_system="FreeCAD",
-            status="READY",
-            extracted_at=datetime.now(UTC),
-            metadata_json=metadata,
-            derived_json={},
-            kind=spec["item_type"],
-            material=spec.get("material"),
-            bbox_x_mm=dims[0] if dims else None,
-            bbox_y_mm=dims[1] if dims else None,
-            bbox_z_mm=dims[2] if dims else None,
-            bbox_min_mm=min(dims) if dims else None,
-            bbox_mid_mm=sorted(dims)[1] if dims else None,
-            bbox_max_mm=max(dims) if dims else None,
-            mass_kg=spec.get("mass_kg"),
-            hole_count=spec.get("hole_count"),
-            # Parts record every supported feature, so "without X" has a known answer.
-            **{
-                f"{feature}_count": counts.get(feature, 0) if is_part else None
-                for feature in FEATURES
-            },
-        )
-        db.add(extraction)
-        db.flush()
-        revision.current_metadata_extraction_id = extraction.id
+        # Older revisions first, so the current one is the newest (AI-06 follow-ups).
+        for older in spec.get("previous_revisions", []):
+            _seed_revision(db, item, {**spec, **older}, user)
+        revision = _seed_revision(db, item, spec, user)
         item.current_revision_id = revision.id
         ids[spec["part_number"]] = (item.id, revision.id)
     db.flush()
@@ -486,11 +506,30 @@ def run_assistant_evaluation(
         with record_provider_usage() as recorder:
             started = time.perf_counter()
             for case in cases:
+                # Follow-up cases ask their setup questions first in the same conversation;
+                # only the last answer is scored and timed.
+                conversation: dict[str, str] = {}
+                for turn in case.get("setup", []):
+                    setup = client.post(
+                        "/api/v1/ai/assistant/messages",
+                        headers=headers,
+                        json={
+                            "message": turn["question"],
+                            "context": _context(turn, ids),
+                            **conversation,
+                        },
+                    )
+                    if setup.status_code < 400:
+                        conversation = {"conversation_id": setup.json()["conversation_id"]}
                 call_started = time.perf_counter()
                 response = client.post(
                     "/api/v1/ai/assistant/messages",
                     headers=headers,
-                    json={"message": case["question"], "context": _context(case, ids)},
+                    json={
+                        "message": case["question"],
+                        "context": _context(case, ids),
+                        **conversation,
+                    },
                 )
                 durations.append((time.perf_counter() - call_started) * 1000)
                 body = response.json() if response.status_code < 400 else None

@@ -112,6 +112,42 @@ explanations and duplicate review. The conversational ones are now one assistant
 Library search, comparison explanations and duplicate review stay inline features of their
 pages; the panel is available next to them.
 
+## Follow-up questions (AI-06)
+
+A short follow-up builds on the latest answer of the same conversation, so refinements work the
+way people ask them. Each assistant answer stores a turn state in its `response_json`
+(`follow_up_state`): the intent, the question it answered, the effective context, the validated
+search request, the subject item revision, model tool arguments and evidence references. The
+answer text is never stored there.
+
+| Follow-up | What happens |
+|---|---|
+| "Now only the released ones", "only the steel ones", "with holes" after a search | The stored search request is refined with the same deterministic merge as the search page's refinements and run again. |
+| "What about rev A?" after a question about one item | The earlier question runs again on that revision (only revisions the caller can read; otherwise the answer lists the readable ones). |
+| "What about OSP-1001?" | The earlier question runs again about the named part. |
+| "Only the released ones" after a where-used answer | The earlier where-used question runs again with released assemblies. |
+| "Where is it used?" with nothing open | The earlier subject becomes the open item. |
+
+Re-runs go through the normal routing (deterministic handlers or the tool loop) and read the
+data again with the caller's permissions. The response's `follow_up` field says how the message
+was read, and the panel shows it above the answer. A message is treated as a follow-up only in an
+existing conversation, when it is short (12 words or fewer) and starts like one ("now", "and",
+"what about", "only", ...) or refers back ("it", "those"). Change requests ("and delete it") are
+never follow-ups. A stored turn is used only while its message passes the history replay checks
+below; with another item open than the earlier subject, the inherited subject is dropped.
+Guidance answers do not replace the turn being built on, so "what about rev C?" followed by
+"what about rev A?" still works.
+
+With tool calling on, a follow-up the server cannot resolve itself ("which of those is the
+lightest?") goes to the model with `previous_turns`: up to
+`MODELRYX_AI_ASSISTANT_FOLLOW_UP_TURNS` (default 5) recent turn states as validated requests,
+tool arguments and evidence IDs, with no question or answer text. The model must read facts again
+through tools; `previous_turns` is not evidence. Set the setting to `0` to turn follow-ups off.
+
+With nothing open and tools off, item questions that name one exact part number ("What material
+is KST-1001 made of?") now open that part's current readable revision and are answered by the
+deterministic handler, so later follow-ups have a subject.
+
 ## Phase 3.1B implementation
 
 Phase 3.1B embeds a reusable, collapsible assistant panel directly in the item-revision workspace.
@@ -160,8 +196,10 @@ from an answer whose source has become inaccessible.
 User queries, answers, contexts and tool arguments are stored for at most
 `MODELRYX_AI_ASSISTANT_RETENTION_DAYS` days since the conversation's last message
 (default 30). Expired conversations are removed during assistant requests and
-periodic general-worker maintenance. They are not retained as model training data
-or reused as cross-message provider context. Database backups have their own
+periodic general-worker maintenance. They are not retained as model training data.
+Follow-up questions build on earlier answers of the same conversation only through each
+answer's stored turn state (validated requests and evidence IDs, never answer text); see
+[Follow-up questions (AI-06)](#follow-up-questions-ai-06). Database backups have their own
 retention policy; deleting a live conversation does not rewrite old backups.
 
 ## Phase 3.2 implementation
