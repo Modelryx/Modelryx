@@ -1,0 +1,358 @@
+"""AI-01: provider-mode search evaluation and the assistant evaluation set, run with a fake
+provider at the HTTP boundary so the real adapters, validation and usage recording are used."""
+
+import io
+import json
+import re
+from pathlib import Path
+
+import pytest
+from modelryx.assistant.evaluation import (
+    CATEGORIES,
+    load_eval_set,
+    run_assistant_evaluation,
+    score_case,
+    seed_dataset,
+)
+from modelryx.core.config import get_settings
+from modelryx.core.db import SessionLocal
+from modelryx.engineering_search.evaluation import (
+    evaluate_corpus,
+    evaluate_corpus_with_providers,
+    format_comparison,
+    load_corpus,
+)
+from modelryx.engineering_search.interpreter import deterministic_interpret
+from modelryx.engineering_search.models import AISearchRequest
+from modelryx.services.ai_adapters import record_provider_usage
+from modelryx.services.ai_evaluation import (
+    Price,
+    ProviderSpec,
+    load_pricing,
+    normalized_tokens,
+    parse_provider_spec,
+    provider_api_key,
+    provider_settings,
+    usage_summary,
+)
+
+SEARCH_DIR = Path(__file__).parent / "search"
+EVAL_SET = Path(__file__).parent / "ai_eval" / "assistant_eval_v1.json"
+PRICING_EXAMPLE = Path(__file__).parent / "ai_eval" / "provider_pricing.example.json"
+USAGE = {"input_tokens": 100, "output_tokens": 20}
+
+
+def anthropic_reply(**body):
+    return io.BytesIO(json.dumps({"usage": USAGE, **body}).encode())
+
+
+def oracle_structured_search(request, timeout):
+    """A perfect "model": answers SearchRequest prompts with the deterministic parse."""
+    payload = json.loads(request.data)
+    query = json.loads(payload["messages"][0]["content"])["query"]
+    parsed, _, _ = deterministic_interpret(AISearchRequest(query=query))
+    result = parsed.model_dump(mode="json")
+    return anthropic_reply(
+        stop_reason="tool_use",
+        content=[
+            {
+                "type": "tool_use",
+                "id": "s1",
+                "name": payload["tool_choice"]["name"],
+                "input": result,
+            }
+        ],
+    )
+
+
+def broken_structured_search(request, timeout):
+    return anthropic_reply(stop_reason="end_turn", content=[{"type": "text", "text": "SQL!"}])
+
+
+def eval_settings():
+    return get_settings().model_copy(update={"ai_chat_allowed_origins": None})
+
+
+def test_provider_spec_keys_and_settings():
+    spec = parse_provider_spec("anthropic:claude-sonnet-5-5")
+    assert spec == ProviderSpec("anthropic", "claude-sonnet-5-5")
+    assert spec.label == "anthropic:claude-sonnet-5-5"
+    for bad in ("anthropic", "unknown:model", "openai:"):
+        with pytest.raises(ValueError):
+            parse_provider_spec(bad)
+    env = {"ANTHROPIC_API_KEY": "vendor", "MODELRYX_EVAL_GEMINI_API_KEY": "eval"}
+    assert provider_api_key("anthropic", env) == "vendor"
+    assert provider_api_key("gemini", env) == "eval"
+    assert provider_api_key("openai", env) is None
+    settings = provider_settings(eval_settings(), spec, api_key="k", ai_tool_calling_enabled=True)
+    assert settings.ai_chat_provider == "anthropic"
+    assert settings.ai_chat_model == "claude-sonnet-5-5"
+    assert settings.ai_provider_limits_enabled is False
+    assert settings.ai_tool_calling_enabled is True
+
+
+def test_usage_is_normalized_and_priced_per_provider():
+    assert normalized_tokens({"prompt_tokens": 10, "completion_tokens": 3}) == (10, 3)
+    assert normalized_tokens(
+        {"input_tokens": 10, "cache_read_input_tokens": 5, "output_tokens": 2}
+    ) == (15, 2)
+    assert normalized_tokens(
+        {"promptTokenCount": 7, "candidatesTokenCount": 2, "thoughtsTokenCount": 4}
+    ) == (7, 6)
+    calls = [{"kind": "chat", "usage": USAGE}] * 4 + [{"kind": "embedding", "usage": USAGE}]
+    summary = usage_summary(calls, Price(2.0, 10.0), cases=4)
+    assert summary["provider_calls"] == 4
+    assert summary["input_tokens"] == 400
+    assert summary["output_tokens"] == 80
+    assert summary["estimated_cost_usd"] == pytest.approx(0.0016)
+    assert summary["estimated_cost_per_1000_cases_usd"] == pytest.approx(0.4)
+    assert usage_summary(calls, None, cases=4)["estimated_cost_usd"] is None
+    prices = load_pricing(PRICING_EXAMPLE)
+    assert prices["anthropic:claude-sonnet-5-5"] == Price(2.0, 10.0)
+    assert not any(label.startswith("_") for label in prices)
+
+
+def test_usage_recorder_is_only_active_inside_its_block(monkeypatch):
+    monkeypatch.setattr(
+        "modelryx.services.ai_adapters._PROVIDER_OPENER.open", oracle_structured_search
+    )
+    from modelryx.services.ai import AiGateway
+    from modelryx.services.ai_evaluation import provider_settings as settings_for
+
+    settings = settings_for(eval_settings(), ProviderSpec("anthropic", "m"), api_key="k")
+    gateway = AiGateway(settings)
+    schema = {"type": "object"}
+    payload = {"query": "steel brackets"}
+    gateway.structured_chat(system="s", payload=payload, schema=schema)
+    with record_provider_usage() as recorder:
+        gateway.structured_chat(system="s", payload=payload, schema=schema)
+        with pytest.raises(RuntimeError):
+            record_provider_usage().__enter__()
+    assert recorder.calls == [{"kind": "chat", "usage": USAGE}]
+    gateway.structured_chat(system="s", payload=payload, schema=schema)
+    assert len(recorder.calls) == 1
+
+
+def test_corpus_provider_mode_scores_model_answers_latency_and_cost(monkeypatch):
+    corpus = load_corpus(
+        SEARCH_DIR / "search_reliability_v1.json", SEARCH_DIR / "search_reliability.schema.json"
+    )
+    monkeypatch.setattr(
+        "modelryx.services.ai_adapters._PROVIDER_OPENER.open", oracle_structured_search
+    )
+    monkeypatch.setenv("MODELRYX_EVAL_ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("MODELRYX_EVAL_OPENAI_API_KEY", raising=False)
+    report = evaluate_corpus_with_providers(
+        corpus,
+        [ProviderSpec("anthropic", "oracle-model"), ProviderSpec("openai", "no-key-model")],
+        base_settings=eval_settings(),
+        pricing={"anthropic:oracle-model": Price(2.0, 10.0)},
+        max_cases=40,
+        concurrency=4,
+    )
+    oracle, missing_key = report["reports"]
+    assert missing_key["error"].startswith("chat provider is not_configured")
+    assert oracle["mode"] == "provider"
+    assert oracle["case_count"] == 40
+    assert oracle["metrics"]["model_answer_rate"] == 1.0
+    assert oracle["metrics"]["fallback_count"] == 0
+    assert "deterministic_interpretation_p95_ms" not in oracle["metrics"]
+    assert oracle["metrics"]["interpretation_p95_ms"] >= oracle["metrics"]["interpretation_p50_ms"]
+    assert {case["source"] for case in oracle["cases"]} == {"llm"}
+    # The oracle returns the deterministic request, so scores agree except for two known gaps
+    # in the model path that this evaluation exists to expose: it surfaces no parser warnings,
+    # and AISearchInterpreter replaces a limit the user asked for with the request limit.
+    baseline = evaluate_corpus(corpus, max_cases=40)
+    warning_ids = {
+        case["id"] for case in corpus["cases"][:40] if case.get("warning_contains")
+    }
+    for model_case, parser_case in zip(oracle["cases"], baseline["cases"], strict=True):
+        if model_case["passed"] != parser_case["passed"]:
+            assert model_case["id"] in warning_ids or all(
+                failure.startswith("limit:") for failure in model_case["failures"]
+            ), model_case
+    usage = oracle["usage"]
+    assert usage["provider_calls"] == 40
+    assert (usage["input_tokens"], usage["output_tokens"]) == (4000, 800)
+    assert usage["estimated_cost_usd"] == pytest.approx(0.016)
+    table = format_comparison(report["comparison"])
+    assert "anthropic:oracle-model" in table and "error: chat provider" in table
+
+
+def test_corpus_provider_mode_flags_answers_that_fell_back_to_the_parser(monkeypatch):
+    corpus = load_corpus(
+        SEARCH_DIR / "search_reliability_v1.json", SEARCH_DIR / "search_reliability.schema.json"
+    )
+    monkeypatch.setattr(
+        "modelryx.services.ai_adapters._PROVIDER_OPENER.open", broken_structured_search
+    )
+    monkeypatch.setenv("MODELRYX_EVAL_ANTHROPIC_API_KEY", "test-key")
+    report = evaluate_corpus_with_providers(
+        corpus,
+        [ProviderSpec("anthropic", "broken")],
+        base_settings=eval_settings(),
+        max_cases=10,
+        concurrency=1,
+    )
+    broken = report["reports"][0]
+    assert broken["metrics"]["model_answer_rate"] == 0.0
+    assert broken["metrics"]["fallback_count"] == 10
+    assert "model_answer_rate" in broken["threshold_failures"]
+    assert broken["usage"]["estimated_cost_usd"] is None
+
+
+def test_assistant_eval_set_is_consistent_and_sized_for_s2():
+    eval_set = load_eval_set(EVAL_SET)
+    cases = eval_set["cases"]
+    assert 60 <= len(cases) <= 100
+    assert {case["category"] for case in cases} == set(CATEGORIES)
+    assert len(eval_set["search_result_cases"]) >= 10
+    assert len(eval_set["search_ranking_cases"]) >= 5
+    families = {item["family"] for item in eval_set["dataset"]["items"]}
+    for case in cases:
+        if case.get("closed_set"):
+            assert case["closed_set_scope"] in families
+
+
+def test_scoring_counts_tools_facts_references_and_citations():
+    case = {
+        "id": "c",
+        "category": "search",
+        "question": "q",
+        "expected_tools": ["search_items"],
+        "expected_facts": [["KST-1001"], ["1.85 kg", "1850 g"]],
+        "expected_references": ["KST-1001"],
+        "forbidden_facts": ["KST-1002"],
+        "citations_required": True,
+        "closed_set": True,
+    }
+    response = {
+        "answer": "KST-1001 weighs 1850 g [T1]",
+        "warnings": [],
+        "references": [{"item_number": "KST-1001"}, {"item_number": "KST-1003"}],
+    }
+    scope = {"KST-1001", "KST-1002", "KST-1003"}
+    good = score_case(
+        case, status_code=201, response=response, tools_called=["search_items"],
+        scope_parts={"KST-1001", "KST-1002"},
+    )
+    assert good["passed"], good
+    bad = score_case(
+        case,
+        status_code=201,
+        response={
+            **response,
+            "answer": "KST-1001 and KST-1002",
+            "warnings": ["The model answer lacked valid evidence citations."],
+        },
+        tools_called=[],
+        scope_parts=scope,
+    )
+    assert not bad["passed"]
+    assert bad["forbidden_hits"] == ["KST-1002"]
+    assert bad["unexpected_references"] == ["KST-1003"]
+    assert not bad["tools_ok"] and not bad["citation_ok"] and not bad["model_answered"]
+    rejected = score_case(case, status_code=422, response=None, tools_called=[], scope_parts=scope)
+    assert rejected["failures"][0] == "HTTP 422"
+    deterministic = score_case(
+        case, status_code=201, response={**response, "answer": "KST-1001 1.85 kg"},
+        tools_called=[], scope_parts=scope - {"KST-1003"}, check_tools=False,
+    )
+    assert deterministic["passed"] and not deterministic["citation_required"]
+
+
+def _scripted_tool_model(request, timeout):
+    """A minimal tool-using "model": search or open the context item, then cite the result."""
+    payload = json.loads(request.data)
+    last = payload["messages"][-1]
+    if isinstance(last["content"], str):
+        prompt = json.loads(last["content"])
+        item = prompt["workspace"].get("item")
+        if item:
+            call = {"name": "get_item_revision", "input": item}
+        else:
+            numbers = re.findall(r"\b[A-Z]{3}-\d{4}\b", prompt["question"])
+            body = {"filters": {"identifiers": numbers}, "limit": 20}
+            call = {"name": "search_items", "input": {"request": body}}
+        return anthropic_reply(
+            stop_reason="tool_use", content=[{"type": "tool_use", "id": "t1", **call}]
+        )
+    result = json.loads(last["content"][0]["content"])["data"]
+    if "results" in result:
+        text = "; ".join(
+            f"{row['item_number']} {row['name']}: material {row['material']}, "
+            f"mass {row['mass_kg']} kg"
+            for row in result["results"]
+        )
+    else:
+        text = result["metadata_excerpt"]
+    return anthropic_reply(
+        stop_reason="end_turn", content=[{"type": "text", "text": text + " [T1]"}]
+    )
+
+
+def test_assistant_evaluation_runs_the_tool_loop_with_a_provider(monkeypatch):
+    eval_set = load_eval_set(EVAL_SET)
+    with SessionLocal() as db:
+        first = seed_dataset(db, eval_set["dataset"])
+    with SessionLocal() as db:
+        assert seed_dataset(db, eval_set["dataset"]) == first  # idempotent
+    monkeypatch.setattr(
+        "modelryx.services.ai_adapters._PROVIDER_OPENER.open", _scripted_tool_model
+    )
+    settings = provider_settings(
+        eval_settings(),
+        ProviderSpec("anthropic", "scripted"),
+        api_key="test-key",
+        ai_tool_calling_enabled=True,
+    )
+    subset = {
+        **eval_set,
+        "cases": [
+            case
+            for case in eval_set["cases"]
+            if case["id"]
+            in {"lookup-hrn-1008-mass", "lookup-kst-1002-mass", "context-kst-1004"}
+        ],
+    }
+    report = run_assistant_evaluation(
+        subset,
+        settings,
+        mode="provider",
+        label="anthropic:scripted",
+        session_factory=SessionLocal,
+        include_search=False,
+        pricing={"anthropic:scripted": Price(1.0, 5.0)},
+    )
+    assert report["case_count"] == 3
+    cases = {case["id"]: case for case in report["cases"]}
+    assert all(case["passed"] for case in cases.values()), [
+        (case["id"], case["failures"]) for case in cases.values()
+    ]
+    assert cases["context-kst-1004"]["tools_called"] == ["get_item_revision"]
+    assert cases["lookup-kst-1002-mass"]["tools_called"] == ["search_items"]
+    assert report["metrics"]["citation_validity_rate"] == 1.0
+    assert report["metrics"]["model_answer_rate"] == 1.0
+    assert report["usage"]["provider_calls"] == 6
+    assert report["usage"]["estimated_cost_usd"] == pytest.approx(6 * (100 + 20 * 5) / 1e6)
+    assert report["latency"]["p95_ms"] > 0
+
+
+def test_deterministic_baseline_scores_search_membership_and_ranking():
+    eval_set = load_eval_set(EVAL_SET)
+    report = run_assistant_evaluation(
+        eval_set,
+        eval_settings().model_copy(update={"ai_tool_calling_enabled": False}),
+        mode="deterministic",
+        label="deterministic",
+        session_factory=SessionLocal,
+    )
+    assert report["case_count"] == len(eval_set["cases"])
+    assert "tool_selection_accuracy" not in report["thresholds"]
+    search = report["search"]
+    # Membership and ranking are scored on dataset records only, so leftovers from other
+    # tests in the shared database cannot leak into these numbers.
+    assert search["results"]["metrics"]["supported_exact_filter_precision"] == 1.0
+    assert search["results"]["metrics"]["exclusion_correctness"] == 1.0
+    assert search["ranking"]["metrics"]["required_top_result_accuracy"] == 1.0

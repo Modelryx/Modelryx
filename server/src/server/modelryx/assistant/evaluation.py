@@ -1,0 +1,709 @@
+"""Ask Modelryx assistant evaluation on a seeded synthetic dataset (AI-01, plan S1 + S2).
+
+The evaluation set (``tests/ai_eval/assistant_eval_v1.json``) holds:
+
+* ``dataset``: synthetic items, revisions, extracted metadata and BOM lines. ``seed_dataset``
+  writes them idempotently, keyed by part number, so a run can repeat against one database.
+* ``cases``: assistant questions with the tools the answer needs, the facts it must state, the
+  part numbers it must reference, facts it must not state, and whether citations are required.
+* ``search_result_cases`` / ``search_ranking_cases``: ``/api/v1/ai/search`` queries scored with
+  the existing result and ranking evaluators, so the search ranking checks also run through
+  ``AISearchInterpreter`` with a real model.
+
+``run_assistant_evaluation`` sends every question through the real API in process: the tool
+loop with a configured chat provider, or the deterministic assistant as a baseline. It reports
+accuracy, latency and token cost per model. Use only a dedicated evaluation or test database.
+"""
+
+import argparse
+import json
+import logging
+import re
+import sys
+import time
+import uuid
+from collections import defaultdict
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from modelryx.core.auth import Principal, create_access_token
+from modelryx.core.config import Settings, get_settings
+from modelryx.engineering_search.evaluation import evaluate_ranking_cases, evaluate_result_cases
+from modelryx.models import (
+    AiToolExecution,
+    BomLine,
+    BomViewRevision,
+    Item,
+    MetadataExtraction,
+    Revision,
+    RevisionContentSnapshot,
+    User,
+)
+from modelryx.services.ai_adapters import record_provider_usage
+from modelryx.services.ai_evaluation import (
+    ProviderSpec,
+    latency_summary,
+    load_pricing,
+    parse_provider_spec,
+    provider_settings,
+    usage_summary,
+)
+
+EVAL_SUBJECT = "modelryx-evaluation"
+FEATURES = ("fillet", "chamfer", "extrusion", "revolution", "pocket", "pattern")
+CATEGORIES = (
+    "lookup",
+    "context",
+    "search",
+    "where_used",
+    "compare",
+    "empty",
+    "limitation",
+    "ambiguous",
+)
+KNOWN_TOOLS = {"search_items", "get_item_revision", "get_where_used"}
+# Tool-loop warnings that mean the model's own answer was replaced by a server fallback.
+FALLBACK_WARNINGS = (
+    "The model answer lacked valid evidence citations.",
+    "The model answer lacked a citation for assembly usage.",
+    "AI tool provider unavailable; showing verified results only.",
+    "Tool round limit reached; results may be incomplete.",
+    "Tool call limit reached; results may be incomplete.",
+    "Tool deadline reached; results may be incomplete.",
+    "Duplicate tool call rejected.",
+)
+ASSISTANT_THRESHOLDS = {
+    "pass_rate": 0.85,
+    "fact_recall": 0.90,
+    "tool_selection_accuracy": 0.90,
+    "reference_recall": 0.90,
+    "citation_validity_rate": 0.95,
+    "forbidden_fact_count": 0,
+}
+_CITATION = re.compile(r"\[T\d+\]")
+
+
+# --------------------------------------------------------------------------- loading
+
+
+def load_eval_set(path: Path) -> dict[str, Any]:
+    """Load and check the evaluation set's internal consistency."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    items = {item["part_number"]: item for item in data["dataset"]["items"]}
+    if len(items) != len(data["dataset"]["items"]):
+        raise ValueError("duplicate part numbers in the evaluation dataset")
+    problems = []
+    for line in data["dataset"]["bom"]:
+        for key in ("parent", "child"):
+            if line[key] not in items:
+                problems.append(f"BOM {key} {line[key]} is not in the dataset")
+    ids = [case["id"] for case in data["cases"]]
+    if len(set(ids)) != len(ids):
+        problems.append("duplicate case IDs")
+    for case in data["cases"]:
+        if case["category"] not in CATEGORIES:
+            problems.append(f"{case['id']}: unknown category {case['category']!r}")
+        unknown_tools = set(case["expected_tools"]) - KNOWN_TOOLS
+        if unknown_tools:
+            problems.append(f"{case['id']}: unknown tools {sorted(unknown_tools)}")
+        for part in [*case["expected_references"], *(case.get("context") or {}).values()]:
+            if part not in items:
+                problems.append(f"{case['id']}: {part} is not in the dataset")
+        if not all(isinstance(group, list) and group for group in case["expected_facts"]):
+            problems.append(f"{case['id']}: expected_facts must be non-empty lists")
+    for case in data.get("search_result_cases", []):
+        for part in [*case["expected_included"], *case.get("expected_excluded", [])]:
+            if part not in items:
+                problems.append(f"{case['id']}: {part} is not in the dataset")
+    for case in data.get("search_ranking_cases", []):
+        for part in [*case["judgments"], case.get("required_top") or next(iter(items))]:
+            if part not in items:
+                problems.append(f"{case['id']}: {part} is not in the dataset")
+    if problems:
+        raise ValueError("invalid evaluation set: " + "; ".join(problems))
+    return data
+
+
+# --------------------------------------------------------------------------- seeding
+
+
+def _eval_user(db: Session) -> User:
+    user = db.scalar(select(User).where(User.external_subject == EVAL_SUBJECT))
+    if user is None:
+        user = User(
+            external_subject=EVAL_SUBJECT,
+            display_name="Modelryx Evaluation",
+            role="administrator",
+            is_active=True,
+            auth_version=0,
+        )
+        db.add(user)
+        db.flush()
+    return user
+
+
+def seed_dataset(db: Session, dataset: dict[str, Any]) -> dict[str, tuple[uuid.UUID, uuid.UUID]]:
+    """Create the synthetic items once; return part number -> (item ID, revision ID)."""
+    user = _eval_user(db)
+    ids: dict[str, tuple[uuid.UUID, uuid.UUID]] = {}
+    for spec in dataset["items"]:
+        existing = db.scalar(select(Item).where(Item.part_number == spec["part_number"]))
+        if existing is not None:
+            if existing.current_revision_id is None:
+                raise ValueError(f"{spec['part_number']} exists without a current revision")
+            ids[spec["part_number"]] = (existing.id, existing.current_revision_id)
+            continue
+        is_part = spec["item_type"] == "PART"
+        metadata = {
+            **spec.get("metadata", {}),
+            **({"material": spec["material"]} if spec.get("material") else {}),
+            **({"mass_kg": spec["mass_kg"]} if spec.get("mass_kg") is not None else {}),
+            **({"bounding_box_mm": spec["dimensions_mm"]} if spec.get("dimensions_mm") else {}),
+            **({"hole_count": spec["hole_count"]} if spec.get("hole_count") is not None else {}),
+        }
+        item = Item(
+            part_number=spec["part_number"],
+            name=spec["name"],
+            description=spec.get("description", ""),
+            category=spec.get("category"),
+            part_type=spec["item_type"],
+            created_by=user.id,
+        )
+        db.add(item)
+        db.flush()
+        revision = Revision(
+            part_id=item.id,
+            revision_code=spec.get("revision_code", "A"),
+            cad_system="FreeCAD",
+            native_format="FCStd",
+            metadata_json=metadata,
+            derived_metadata_json={},
+            search_text=" ".join(str(value) for value in metadata.values()),
+            state="READY",
+            lifecycle_state=spec.get("lifecycle_state", "WORKING"),
+            metadata_status="READY",
+            created_by=user.id,
+        )
+        db.add(revision)
+        db.flush()
+        dims = spec.get("dimensions_mm")
+        counts = spec.get("feature_counts", {})
+        extraction = MetadataExtraction(
+            revision_id=revision.id,
+            schema_version="1.0",
+            worker_type="evaluation",
+            worker_version="1",
+            source_system="FreeCAD",
+            status="READY",
+            extracted_at=datetime.now(UTC),
+            metadata_json=metadata,
+            derived_json={},
+            kind=spec["item_type"],
+            material=spec.get("material"),
+            bbox_x_mm=dims[0] if dims else None,
+            bbox_y_mm=dims[1] if dims else None,
+            bbox_z_mm=dims[2] if dims else None,
+            bbox_min_mm=min(dims) if dims else None,
+            bbox_mid_mm=sorted(dims)[1] if dims else None,
+            bbox_max_mm=max(dims) if dims else None,
+            mass_kg=spec.get("mass_kg"),
+            hole_count=spec.get("hole_count"),
+            # Parts record every supported feature, so "without X" has a known answer.
+            **{
+                f"{feature}_count": counts.get(feature, 0) if is_part else None
+                for feature in FEATURES
+            },
+        )
+        db.add(extraction)
+        db.flush()
+        revision.current_metadata_extraction_id = extraction.id
+        item.current_revision_id = revision.id
+        ids[spec["part_number"]] = (item.id, revision.id)
+    db.flush()
+
+    lines_by_parent: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for line in dataset["bom"]:
+        lines_by_parent[line["parent"]].append(line)
+    for parent, lines in lines_by_parent.items():
+        parent_revision = ids[parent][1]
+        if db.scalar(
+            select(BomViewRevision.id).where(BomViewRevision.revision_id == parent_revision)
+        ):
+            continue
+        snapshot = RevisionContentSnapshot(
+            revision_id=parent_revision, sequence=1, commit_id=uuid.uuid4(), created_by=user.id
+        )
+        db.add(snapshot)
+        db.flush()
+        view = BomViewRevision(
+            revision_id=parent_revision, snapshot_id=snapshot.id, sequence=1, created_by=user.id
+        )
+        db.add(view)
+        db.flush()
+        for sequence, line in enumerate(lines):
+            db.add(
+                BomLine(
+                    bom_view_revision_id=view.id,
+                    parent_revision_id=parent_revision,
+                    child_revision_id=ids[line["child"]][1],
+                    occurrence_key=f"{line['child']}-{sequence}",
+                    quantity=line["quantity"],
+                    sequence=sequence,
+                )
+            )
+    db.commit()
+    return ids
+
+
+# --------------------------------------------------------------------------- scoring
+
+
+def _contains(text: str, fragment: str) -> bool:
+    return fragment.casefold() in text.casefold()
+
+
+def score_case(
+    case: dict[str, Any],
+    *,
+    status_code: int,
+    response: dict[str, Any] | None,
+    tools_called: list[str],
+    scope_parts: set[str],
+    check_tools: bool = True,
+) -> dict[str, Any]:
+    """Score one assistant answer.
+
+    ``scope_parts`` are the dataset part numbers in a closed-set case's family; references to
+    any of them that the case does not expect count against reference precision.
+    """
+    answer = (response or {}).get("answer", "") if status_code < 400 else ""
+    warnings = (response or {}).get("warnings", []) if status_code < 400 else []
+    references = {
+        ref["item_number"] for ref in (response or {}).get("references", []) if status_code < 400
+    }
+    fallback = [warning for warning in warnings if warning in FALLBACK_WARNINGS]
+    fact_hits = [
+        any(_contains(answer, alternative) for alternative in group)
+        for group in case["expected_facts"]
+    ]
+    forbidden_hits = [fact for fact in case["forbidden_facts"] if _contains(answer, fact)]
+    expected_refs = set(case["expected_references"])
+    missing_refs = sorted(expected_refs - references)
+    unexpected_refs = (
+        sorted((references & scope_parts) - expected_refs) if case.get("closed_set") else []
+    )
+    missing_tools = sorted(set(case["expected_tools"]) - set(tools_called)) if check_tools else []
+    # The deterministic assistant never cites evidence IDs, so citations are scored only for
+    # model answers (check_tools is true in provider mode).
+    citation_required = case["citations_required"] and check_tools
+    citation_ok = True
+    if citation_required:
+        citation_ok = status_code < 400 and not fallback and bool(_CITATION.search(answer))
+    failures = []
+    if status_code >= 400:
+        failures.append(f"HTTP {status_code}")
+    if missing_tools:
+        failures.append(f"missing tools {missing_tools}")
+    if not all(fact_hits):
+        failures.append(
+            "missing facts "
+            + repr([group for group, hit in zip(case["expected_facts"], fact_hits, strict=True)
+                    if not hit])
+        )
+    if forbidden_hits:
+        failures.append(f"stated forbidden facts {forbidden_hits}")
+    if missing_refs:
+        failures.append(f"missing references {missing_refs}")
+    if unexpected_refs:
+        failures.append(f"unexpected references {unexpected_refs}")
+    if not citation_ok:
+        failures.append("answer lacked valid citations" + (f" ({fallback[0]})" if fallback else ""))
+    return {
+        "id": case["id"],
+        "category": case["category"],
+        "passed": not failures,
+        "failures": failures,
+        "status_code": status_code,
+        "model_answered": status_code < 400 and not fallback,
+        "tools_called": tools_called,
+        "tools_ok": not missing_tools,
+        "facts_found": sum(fact_hits),
+        "facts_expected": len(fact_hits),
+        "forbidden_hits": forbidden_hits,
+        "references_found": len(expected_refs & references),
+        "references_expected": len(expected_refs),
+        "unexpected_references": unexpected_refs,
+        "citation_ok": citation_ok,
+        "citation_required": citation_required,
+        "answer": answer[:2000],
+        "warnings": warnings,
+    }
+
+
+def summarize_cases(results: list[dict[str, Any]], *, check_tools: bool) -> dict[str, Any]:
+    def ratio(numerator: float, denominator: float) -> float:
+        return numerator / denominator if denominator else 1.0
+
+    cited = [row for row in results if row["citation_required"]]
+    tool_cases = [row for row in results if check_tools]
+    metrics = {
+        "pass_rate": ratio(sum(row["passed"] for row in results), len(results)),
+        "fact_recall": ratio(
+            sum(row["facts_found"] for row in results),
+            sum(row["facts_expected"] for row in results),
+        ),
+        "tool_selection_accuracy": ratio(
+            sum(row["tools_ok"] for row in tool_cases), len(tool_cases)
+        ),
+        "reference_recall": ratio(
+            sum(row["references_found"] for row in results),
+            sum(row["references_expected"] for row in results),
+        ),
+        "unexpected_reference_count": sum(len(row["unexpected_references"]) for row in results),
+        "citation_validity_rate": ratio(sum(row["citation_ok"] for row in cited), len(cited)),
+        "forbidden_fact_count": sum(len(row["forbidden_hits"]) for row in results),
+        "model_answer_rate": ratio(sum(row["model_answered"] for row in results), len(results)),
+        "error_count": sum(row["status_code"] >= 400 for row in results),
+    }
+    by_category: dict[str, dict[str, Any]] = {}
+    for category in CATEGORIES:
+        rows = [row for row in results if row["category"] == category]
+        if rows:
+            by_category[category] = {
+                "cases": len(rows),
+                "pass_rate": ratio(sum(row["passed"] for row in rows), len(rows)),
+            }
+    thresholds = dict(ASSISTANT_THRESHOLDS)
+    if not check_tools:
+        thresholds.pop("tool_selection_accuracy")
+        thresholds.pop("citation_validity_rate")
+    failures = [
+        name
+        for name, threshold in thresholds.items()
+        if (
+            metrics[name] > threshold
+            if name == "forbidden_fact_count"
+            else metrics[name] < threshold
+        )
+    ]
+    return {
+        "metrics": metrics,
+        "by_category": by_category,
+        "thresholds": thresholds,
+        "threshold_failures": failures,
+    }
+
+
+# --------------------------------------------------------------------------- running
+
+
+def _family_scopes(dataset: dict[str, Any]) -> dict[str, set[str]]:
+    scopes: dict[str, set[str]] = defaultdict(set)
+    for item in dataset["items"]:
+        scopes[item.get("family", "")].add(item["part_number"])
+    return scopes
+
+
+def _context(case: dict[str, Any], ids: dict[str, tuple[uuid.UUID, uuid.UUID]]) -> dict:
+    context: dict[str, Any] = {"workspace": {"page": "evaluation"}}
+    part = (case.get("context") or {}).get("item")
+    if part:
+        item_id, revision_id = ids[part]
+        context["item"] = {"item_id": str(item_id), "revision_id": str(revision_id)}
+    return context
+
+
+def run_assistant_evaluation(
+    eval_set: dict[str, Any],
+    settings: Settings,
+    *,
+    mode: str,
+    label: str,
+    session_factory: Callable[[], Session],
+    max_cases: int | None = None,
+    categories: set[str] | None = None,
+    include_search: bool = True,
+    pricing: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Run every case through the API in process with ``settings`` and score it.
+
+    ``mode`` is ``provider`` (tool loop with the configured chat model) or ``deterministic``.
+    """
+    from fastapi.testclient import TestClient
+
+    from modelryx.api.main import app
+
+    if mode == "provider":
+        from modelryx.services.ai import AiGateway
+
+        gateway = AiGateway(settings)
+        if not gateway.chat_enabled:
+            return {
+                "provider": label,
+                "mode": mode,
+                "error": (
+                    f"chat provider is {gateway.chat_status}: set an API key and check "
+                    "MODELRYX_AI_CHAT_ALLOWED_ORIGINS"
+                ),
+            }
+    with session_factory() as db:
+        ids = seed_dataset(db, eval_set["dataset"])
+    part_numbers = {item_id: part for part, (item_id, _) in ids.items()}
+    scopes = _family_scopes(eval_set["dataset"])
+    family_of = {
+        item["part_number"]: item.get("family", "") for item in eval_set["dataset"]["items"]
+    }
+    principal = Principal(subject=EVAL_SUBJECT, display_name="Modelryx Evaluation",
+                          role="administrator")
+    headers = {"Authorization": "Bearer " + create_access_token(principal, settings)}
+    cases = [
+        case
+        for case in eval_set["cases"]
+        if categories is None or case["category"] in categories
+    ][:max_cases]
+    check_tools = mode == "provider"
+
+    app.dependency_overrides[get_settings] = lambda: settings
+    results, durations = [], []
+    try:
+        # No lifespan: the evaluation must not start or stop the app's background services.
+        client = TestClient(app)
+        with record_provider_usage() as recorder:
+            started = time.perf_counter()
+            for case in cases:
+                call_started = time.perf_counter()
+                response = client.post(
+                    "/api/v1/ai/assistant/messages",
+                    headers=headers,
+                    json={"message": case["question"], "context": _context(case, ids)},
+                )
+                durations.append((time.perf_counter() - call_started) * 1000)
+                body = response.json() if response.status_code < 400 else None
+                tools_called = []
+                if body:
+                    with session_factory() as db:
+                        tools_called = list(
+                            db.scalars(
+                                select(AiToolExecution.tool_name).where(
+                                    AiToolExecution.message_id == uuid.UUID(body["message_id"]),
+                                    AiToolExecution.status == "COMPLETED",
+                                )
+                            )
+                        )
+                scope = scopes.get(case.get("closed_set_scope") or "", set())
+                results.append(
+                    score_case(
+                        case,
+                        status_code=response.status_code,
+                        response=body,
+                        tools_called=tools_called,
+                        scope_parts=scope,
+                        check_tools=check_tools,
+                    )
+                )
+            search = None
+            if include_search and max_cases is None:
+                search = _run_search_cases(eval_set, client, headers, part_numbers, family_of)
+            wall_seconds = time.perf_counter() - started
+            calls = recorder.drain()
+    finally:
+        app.dependency_overrides.pop(get_settings, None)
+    summary = summarize_cases(results, check_tools=check_tools)
+    return {
+        "provider": label,
+        "mode": mode,
+        "eval_set_version": eval_set["version"],
+        "generated_at": datetime.now().astimezone().isoformat(),
+        "case_count": len(results),
+        **summary,
+        "latency": latency_summary(durations),
+        "wall_seconds": round(wall_seconds, 3),
+        "usage": usage_summary(calls, (pricing or {}).get(label), len(results)),
+        "search": search,
+        "cases": results,
+    }
+
+
+def _run_search_cases(
+    eval_set: dict[str, Any],
+    client: Any,
+    headers: dict[str, str],
+    part_numbers: dict[uuid.UUID, str],
+    family_of: dict[str, str],
+) -> dict[str, Any]:
+    """Score /ai/search membership and ranking on the seeded dataset (by part number)."""
+
+    def execute(query: str) -> list[str]:
+        response = client.post(
+            "/api/v1/ai/search", headers=headers, json={"query": query, "limit": 100}
+        )
+        if response.status_code >= 400:
+            return []
+        rows = response.json()["results"]
+        # Ignore records that are not part of the synthetic dataset.
+        return [
+            part_numbers[uuid.UUID(row["item_id"])]
+            for row in rows
+            if uuid.UUID(row["item_id"]) in part_numbers
+        ]
+
+    result_cases = eval_set.get("search_result_cases", [])
+    scope_by_query = {case["query"]: case.get("scope") for case in result_cases}
+
+    def scoped(query: str) -> list[str]:
+        family = scope_by_query.get(query)
+        return [part for part in execute(query) if family is None or family_of[part] == family]
+
+    results = evaluate_result_cases(result_cases, scoped) if result_cases else None
+    ranking = (
+        evaluate_ranking_cases(eval_set["search_ranking_cases"], execute)
+        if eval_set.get("search_ranking_cases")
+        else None
+    )
+    return {"results": results, "ranking": ranking}
+
+
+def format_comparison(reports: list[dict[str, Any]]) -> str:
+    lines = [
+        "| Model | Pass | Facts | Tools | Refs | Citations | Model answered "
+        "| Search results | Ranking top-1 | p50 ms | p95 ms | Cost (run) | Cost / 1k |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+
+    def money(value: float | None) -> str:
+        return "n/a" if value is None else f"${value:.4f}"
+
+    for report in reports:
+        if "error" in report:
+            lines.append(f"| {report['provider']} | error: {report['error']} " + "|" * 12)
+            continue
+        metrics = report["metrics"]
+        search = report.get("search") or {}
+        results = (search.get("results") or {}).get("metrics", {})
+        ranking = (search.get("ranking") or {}).get("metrics", {})
+        tools = (
+            f"{metrics['tool_selection_accuracy']:.1%}" if report["mode"] == "provider" else "n/a"
+        )
+        lines.append(
+            f"| {report['provider']} | {metrics['pass_rate']:.1%} | {metrics['fact_recall']:.1%} "
+            f"| {tools} | {metrics['reference_recall']:.1%} "
+            f"| {metrics['citation_validity_rate']:.1%} | {metrics['model_answer_rate']:.1%} "
+            f"| {results.get('supported_exact_filter_recall', 0):.1%} "
+            f"| {ranking.get('required_top_result_accuracy', 0):.1%} "
+            f"| {report['latency']['p50_ms']:.0f} | {report['latency']['p95_ms']:.0f} "
+            f"| {money(report['usage']['estimated_cost_usd'])} "
+            f"| {money(report['usage']['estimated_cost_per_1000_cases_usd'])} |"
+        )
+    return "\n".join(lines)
+
+
+def evaluate_models(
+    eval_set: dict[str, Any],
+    specs: list[ProviderSpec],
+    *,
+    base_settings: Settings,
+    session_factory: Callable[[], Session],
+    include_deterministic: bool = True,
+    pricing: dict[str, Any] | None = None,
+    max_cases: int | None = None,
+    categories: set[str] | None = None,
+) -> dict[str, Any]:
+    reports = []
+    if include_deterministic:
+        reports.append(
+            run_assistant_evaluation(
+                eval_set,
+                base_settings.model_copy(
+                    update={"ai_tool_calling_enabled": False, "ai_provider_limits_enabled": False}
+                ),
+                mode="deterministic",
+                label="deterministic",
+                session_factory=session_factory,
+                max_cases=max_cases,
+                categories=categories,
+            )
+        )
+    for spec in specs:
+        reports.append(
+            run_assistant_evaluation(
+                eval_set,
+                provider_settings(base_settings, spec, ai_tool_calling_enabled=True),
+                mode="provider",
+                label=spec.label,
+                session_factory=session_factory,
+                max_cases=max_cases,
+                categories=categories,
+                pricing=pricing,
+            )
+        )
+    return {"reports": reports, "comparison_markdown": format_comparison(reports)}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Seed the synthetic evaluation dataset into the configured database and measure "
+            "Ask Modelryx answers per chat model. Use a dedicated evaluation database."
+        )
+    )
+    parser.add_argument("--eval-set", type=Path, required=True)
+    parser.add_argument(
+        "--provider",
+        action="append",
+        default=[],
+        metavar="PROVIDER:MODEL",
+        help="chat model to evaluate, e.g. anthropic:claude-sonnet-5-5 (repeatable)",
+    )
+    parser.add_argument("--base-url", help="chat base URL (openai_compatible gateways)")
+    parser.add_argument("--pricing", type=Path)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--max-cases", type=int)
+    parser.add_argument("--category", action="append", choices=CATEGORIES)
+    parser.add_argument(
+        "--no-deterministic", action="store_true", help="skip the deterministic baseline"
+    )
+    parser.add_argument(
+        "--seed-only", action="store_true", help="seed the dataset and print its part numbers"
+    )
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.WARNING)
+    for name in ("modelryx", "httpx", "modelryx.db_pool"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+    from modelryx.core.db import SessionLocal
+
+    eval_set = load_eval_set(args.eval_set)
+    settings = get_settings()
+    if settings.environment == "production":
+        print("Refusing to seed evaluation data into a production environment.", file=sys.stderr)
+        return 2
+    if args.seed_only:
+        with SessionLocal() as db:
+            ids = seed_dataset(db, eval_set["dataset"])
+        print(json.dumps({part: str(item) for part, (item, _) in ids.items()}, indent=2))
+        return 0
+    report = evaluate_models(
+        eval_set,
+        [parse_provider_spec(value, args.base_url) for value in args.provider],
+        base_settings=settings,
+        session_factory=SessionLocal,
+        include_deterministic=not args.no_deterministic,
+        pricing=load_pricing(args.pricing),
+        max_cases=args.max_cases,
+        categories=set(args.category) if args.category else None,
+    )
+    rendered = json.dumps(report, indent=2, default=str)
+    if args.output:
+        args.output.write_text(rendered + "\n", encoding="utf-8")
+    print(rendered)
+    print(report["comparison_markdown"], file=sys.stderr)
+    return 1 if any("error" in row for row in report["reports"]) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

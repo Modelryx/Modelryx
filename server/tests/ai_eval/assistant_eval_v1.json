@@ -1,0 +1,2197 @@
+{
+  "version": "1",
+  "description": "Ask Modelryx assistant evaluation set on a seeded synthetic dataset (AI-01 / S2). Part numbers are resolved to IDs at run time.",
+  "dataset": {
+    "name": "modelryx-eval-synthetic-v1",
+    "items": [
+      {
+        "part_number": "KST-1001",
+        "family": "Kestrel",
+        "name": "Kestrel Gearbox Motor Bracket",
+        "description": "Motor Bracket for the Kestrel gearbox line",
+        "category": "Bracket",
+        "item_type": "PART",
+        "material": "steel",
+        "mass_kg": 1.85,
+        "dimensions_mm": [180.0, 120, 12],
+        "hole_count": 4,
+        "feature_counts": {
+          "fillet": 6,
+          "chamfer": 2
+        },
+        "lifecycle_state": "RELEASED",
+        "revision_code": "B",
+        "metadata": {
+          "finish": "powder coat",
+          "supplier": "Northfield Metals"
+        }
+      },
+      {
+        "part_number": "KST-1002",
+        "family": "Kestrel",
+        "name": "Kestrel Gearbox Bearing Housing",
+        "description": "Bearing Housing for the Kestrel gearbox line",
+        "category": "Housing",
+        "item_type": "PART",
+        "material": "aluminum 6061-T6",
+        "mass_kg": 0.92,
+        "dimensions_mm": [140.0, 140, 60],
+        "hole_count": 6,
+        "feature_counts": {
+          "fillet": 8,
+          "pocket": 2
+        },
+        "lifecycle_state": "RELEASED",
+        "revision_code": "B",
+        "metadata": {
+          "finish": "anodized",
+          "supplier": "Apex Castings"
+        }
+      },
+      {
+        "part_number": "KST-1003",
+        "family": "Kestrel",
+        "name": "Kestrel Gearbox Drive Shaft",
+        "description": "Drive Shaft for the Kestrel gearbox line",
+        "category": "Shaft",
+        "item_type": "PART",
+        "material": "stainless steel",
+        "mass_kg": 2.4,
+        "dimensions_mm": [420.0, 35, 35],
+        "hole_count": 0,
+        "feature_counts": {
+          "chamfer": 4,
+          "revolution": 1
+        },
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "metadata": {
+          "finish": "ground",
+          "supplier": "Precision Turned"
+        }
+      },
+      {
+        "part_number": "KST-1004",
+        "family": "Kestrel",
+        "name": "Kestrel Gearbox Cover Plate",
+        "description": "Cover Plate for the Kestrel gearbox line",
+        "category": "Plate",
+        "item_type": "PART",
+        "material": "aluminum 5052",
+        "mass_kg": 0.35,
+        "dimensions_mm": [220.0, 160, 3],
+        "hole_count": 8,
+        "feature_counts": {
+          "fillet": 4
+        },
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "metadata": {
+          "finish": "anodized",
+          "supplier": "Apex Castings"
+        }
+      },
+      {
+        "part_number": "KST-1005",
+        "family": "Kestrel",
+        "name": "Kestrel Gearbox Spacer",
+        "description": "Spacer for the Kestrel gearbox line",
+        "category": "Spacer",
+        "item_type": "PART",
+        "material": "brass",
+        "mass_kg": 0.05,
+        "dimensions_mm": [20.0, 20, 10],
+        "hole_count": 1,
+        "feature_counts": {
+          "chamfer": 2
+        },
+        "lifecycle_state": "RELEASED",
+        "revision_code": "B",
+        "metadata": {
+          "finish": "none",
+          "supplier": "Precision Turned"
+        }
+      },
+      {
+        "part_number": "KST-1006",
+        "family": "Kestrel",
+        "name": "Kestrel Gearbox Mounting Flange",
+        "description": "Mounting Flange for the Kestrel gearbox line",
+        "category": "Flange",
+        "item_type": "PART",
+        "material": "titanium",
+        "mass_kg": 0.78,
+        "dimensions_mm": [110.0, 110, 18],
+        "hole_count": 4,
+        "feature_counts": {
+          "fillet": 2,
+          "chamfer": 4
+        },
+        "lifecycle_state": "OBSOLETE",
+        "revision_code": "A",
+        "metadata": {
+          "finish": "passivated",
+          "supplier": "Ridge Aerospace"
+        }
+      },
+      {
+        "part_number": "KST-1007",
+        "family": "Kestrel",
+        "name": "Kestrel Gearbox Gasket",
+        "description": "Gasket for the Kestrel gearbox line",
+        "category": "Gasket",
+        "item_type": "PART",
+        "material": null,
+        "mass_kg": 0.02,
+        "dimensions_mm": [150.0, 150, 2],
+        "hole_count": 6,
+        "feature_counts": {},
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "metadata": {
+          "finish": "none",
+          "supplier": "Sealtech"
+        }
+      },
+      {
+        "part_number": "KST-1008",
+        "family": "Kestrel",
+        "name": "Kestrel Gearbox Guard Panel",
+        "description": "Guard Panel for the Kestrel gearbox line",
+        "category": "Panel",
+        "item_type": "PART",
+        "material": "carbon steel",
+        "mass_kg": 3.1,
+        "dimensions_mm": [520.0, 300, 2],
+        "hole_count": 0,
+        "feature_counts": {
+          "fillet": 4
+        },
+        "lifecycle_state": "RELEASED",
+        "revision_code": "B",
+        "metadata": {
+          "finish": "powder coat",
+          "supplier": "Northfield Metals"
+        }
+      },
+      {
+        "part_number": "KST-1009",
+        "family": "Kestrel",
+        "name": "Kestrel Gearbox Bushing",
+        "description": "Bushing for the Kestrel gearbox line",
+        "category": "Bushing",
+        "item_type": "PART",
+        "material": "copper",
+        "mass_kg": 0.12,
+        "dimensions_mm": [30.0, 30, 25],
+        "hole_count": 1,
+        "feature_counts": {
+          "revolution": 1
+        },
+        "lifecycle_state": "SUPERSEDED",
+        "revision_code": "B",
+        "metadata": {
+          "finish": "none",
+          "supplier": "Precision Turned"
+        }
+      },
+      {
+        "part_number": "KST-1010",
+        "family": "Kestrel",
+        "name": "Kestrel Gearbox Support Bracket",
+        "description": "Support Bracket for the Kestrel gearbox line",
+        "category": "Bracket",
+        "item_type": "PART",
+        "material": "aluminum 6061-T6",
+        "mass_kg": 0.48,
+        "dimensions_mm": [160.0, 90, 8],
+        "hole_count": 2,
+        "feature_counts": {
+          "fillet": 3
+        },
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "metadata": {
+          "finish": "anodized",
+          "supplier": "Apex Castings"
+        }
+      },
+      {
+        "part_number": "KST-2001",
+        "family": "Kestrel",
+        "name": "Kestrel Gearbox Drive Assembly",
+        "description": "Drive assembly for the Kestrel gearbox",
+        "category": "Assembly",
+        "item_type": "ASSEMBLY",
+        "material": null,
+        "mass_kg": null,
+        "dimensions_mm": null,
+        "hole_count": null,
+        "feature_counts": {},
+        "lifecycle_state": "WORKING",
+        "revision_code": "C",
+        "metadata": {
+          "supplier": "in-house"
+        }
+      },
+      {
+        "part_number": "KST-2002",
+        "family": "Kestrel",
+        "name": "Kestrel Gearbox Frame Assembly",
+        "description": "Frame assembly for the Kestrel gearbox",
+        "category": "Assembly",
+        "item_type": "ASSEMBLY",
+        "material": null,
+        "mass_kg": null,
+        "dimensions_mm": null,
+        "hole_count": null,
+        "feature_counts": {},
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "metadata": {
+          "supplier": "in-house"
+        }
+      },
+      {
+        "part_number": "KST-3001",
+        "family": "Kestrel",
+        "name": "Kestrel Gearbox Unit",
+        "description": "Top-level Kestrel gearbox unit",
+        "category": "Assembly",
+        "item_type": "ASSEMBLY",
+        "material": null,
+        "mass_kg": null,
+        "dimensions_mm": null,
+        "hole_count": null,
+        "feature_counts": {},
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "metadata": {
+          "supplier": "in-house"
+        }
+      },
+      {
+        "part_number": "OSP-1001",
+        "family": "Osprey",
+        "name": "Osprey Pump Motor Bracket",
+        "description": "Motor Bracket for the Osprey pump line",
+        "category": "Bracket",
+        "item_type": "PART",
+        "material": "steel",
+        "mass_kg": 2.312,
+        "dimensions_mm": [216.0, 120, 12],
+        "hole_count": 4,
+        "feature_counts": {
+          "fillet": 6,
+          "chamfer": 2
+        },
+        "lifecycle_state": "RELEASED",
+        "revision_code": "B",
+        "metadata": {
+          "finish": "powder coat",
+          "supplier": "Northfield Metals"
+        }
+      },
+      {
+        "part_number": "OSP-1002",
+        "family": "Osprey",
+        "name": "Osprey Pump Bearing Housing",
+        "description": "Bearing Housing for the Osprey pump line",
+        "category": "Housing",
+        "item_type": "PART",
+        "material": "aluminum 6061-T6",
+        "mass_kg": 1.15,
+        "dimensions_mm": [168.0, 140, 60],
+        "hole_count": 6,
+        "feature_counts": {
+          "fillet": 8,
+          "pocket": 2
+        },
+        "lifecycle_state": "RELEASED",
+        "revision_code": "B",
+        "metadata": {
+          "finish": "anodized",
+          "supplier": "Apex Castings"
+        }
+      },
+      {
+        "part_number": "OSP-1003",
+        "family": "Osprey",
+        "name": "Osprey Pump Drive Shaft",
+        "description": "Drive Shaft for the Osprey pump line",
+        "category": "Shaft",
+        "item_type": "PART",
+        "material": "carbon steel",
+        "mass_kg": 3.0,
+        "dimensions_mm": [504.0, 35, 35],
+        "hole_count": 0,
+        "feature_counts": {
+          "chamfer": 4,
+          "revolution": 1
+        },
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "metadata": {
+          "finish": "ground",
+          "supplier": "Precision Turned"
+        }
+      },
+      {
+        "part_number": "OSP-1004",
+        "family": "Osprey",
+        "name": "Osprey Pump Cover Plate",
+        "description": "Cover Plate for the Osprey pump line",
+        "category": "Plate",
+        "item_type": "PART",
+        "material": "aluminum 5052",
+        "mass_kg": 0.438,
+        "dimensions_mm": [264.0, 160, 3],
+        "hole_count": 8,
+        "feature_counts": {
+          "fillet": 4
+        },
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "metadata": {
+          "finish": "anodized",
+          "supplier": "Apex Castings"
+        }
+      },
+      {
+        "part_number": "OSP-1005",
+        "family": "Osprey",
+        "name": "Osprey Pump Spacer",
+        "description": "Spacer for the Osprey pump line",
+        "category": "Spacer",
+        "item_type": "PART",
+        "material": "brass",
+        "mass_kg": 0.062,
+        "dimensions_mm": [24.0, 20, 10],
+        "hole_count": 1,
+        "feature_counts": {
+          "chamfer": 2
+        },
+        "lifecycle_state": "RELEASED",
+        "revision_code": "B",
+        "metadata": {
+          "finish": "none",
+          "supplier": "Precision Turned"
+        }
+      },
+      {
+        "part_number": "OSP-1006",
+        "family": "Osprey",
+        "name": "Osprey Pump Mounting Flange",
+        "description": "Mounting Flange for the Osprey pump line",
+        "category": "Flange",
+        "item_type": "PART",
+        "material": "titanium",
+        "mass_kg": 0.975,
+        "dimensions_mm": [132.0, 110, 18],
+        "hole_count": 4,
+        "feature_counts": {
+          "fillet": 2,
+          "chamfer": 4
+        },
+        "lifecycle_state": "OBSOLETE",
+        "revision_code": "A",
+        "metadata": {
+          "finish": "passivated",
+          "supplier": "Ridge Aerospace"
+        }
+      },
+      {
+        "part_number": "OSP-1007",
+        "family": "Osprey",
+        "name": "Osprey Pump Gasket",
+        "description": "Gasket for the Osprey pump line",
+        "category": "Gasket",
+        "item_type": "PART",
+        "material": null,
+        "mass_kg": 0.025,
+        "dimensions_mm": [180.0, 150, 2],
+        "hole_count": 6,
+        "feature_counts": {},
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "metadata": {
+          "finish": "none",
+          "supplier": "Sealtech"
+        }
+      },
+      {
+        "part_number": "OSP-1008",
+        "family": "Osprey",
+        "name": "Osprey Pump Guard Panel",
+        "description": "Guard Panel for the Osprey pump line",
+        "category": "Panel",
+        "item_type": "PART",
+        "material": "carbon steel",
+        "mass_kg": 3.875,
+        "dimensions_mm": [624.0, 300, 2],
+        "hole_count": 0,
+        "feature_counts": {
+          "fillet": 4
+        },
+        "lifecycle_state": "RELEASED",
+        "revision_code": "B",
+        "metadata": {
+          "finish": "powder coat",
+          "supplier": "Northfield Metals"
+        }
+      },
+      {
+        "part_number": "OSP-1009",
+        "family": "Osprey",
+        "name": "Osprey Pump Bushing",
+        "description": "Bushing for the Osprey pump line",
+        "category": "Bushing",
+        "item_type": "PART",
+        "material": "copper",
+        "mass_kg": 0.15,
+        "dimensions_mm": [36.0, 30, 25],
+        "hole_count": 1,
+        "feature_counts": {
+          "revolution": 1
+        },
+        "lifecycle_state": "SUPERSEDED",
+        "revision_code": "B",
+        "metadata": {
+          "finish": "none",
+          "supplier": "Precision Turned"
+        }
+      },
+      {
+        "part_number": "OSP-1010",
+        "family": "Osprey",
+        "name": "Osprey Pump Support Bracket",
+        "description": "Support Bracket for the Osprey pump line",
+        "category": "Bracket",
+        "item_type": "PART",
+        "material": "aluminum 6061-T6",
+        "mass_kg": 0.6,
+        "dimensions_mm": [192.0, 90, 8],
+        "hole_count": 2,
+        "feature_counts": {
+          "fillet": 3
+        },
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "metadata": {
+          "finish": "anodized",
+          "supplier": "Apex Castings"
+        }
+      },
+      {
+        "part_number": "OSP-2001",
+        "family": "Osprey",
+        "name": "Osprey Pump Drive Assembly",
+        "description": "Drive assembly for the Osprey pump",
+        "category": "Assembly",
+        "item_type": "ASSEMBLY",
+        "material": null,
+        "mass_kg": null,
+        "dimensions_mm": null,
+        "hole_count": null,
+        "feature_counts": {},
+        "lifecycle_state": "WORKING",
+        "revision_code": "C",
+        "metadata": {
+          "supplier": "in-house"
+        }
+      },
+      {
+        "part_number": "OSP-2002",
+        "family": "Osprey",
+        "name": "Osprey Pump Frame Assembly",
+        "description": "Frame assembly for the Osprey pump",
+        "category": "Assembly",
+        "item_type": "ASSEMBLY",
+        "material": null,
+        "mass_kg": null,
+        "dimensions_mm": null,
+        "hole_count": null,
+        "feature_counts": {},
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "metadata": {
+          "supplier": "in-house"
+        }
+      },
+      {
+        "part_number": "OSP-3001",
+        "family": "Osprey",
+        "name": "Osprey Pump Unit",
+        "description": "Top-level Osprey pump unit",
+        "category": "Assembly",
+        "item_type": "ASSEMBLY",
+        "material": null,
+        "mass_kg": null,
+        "dimensions_mm": null,
+        "hole_count": null,
+        "feature_counts": {},
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "metadata": {
+          "supplier": "in-house"
+        }
+      },
+      {
+        "part_number": "HRN-1001",
+        "family": "Heron",
+        "name": "Heron Conveyor Motor Bracket",
+        "description": "Motor Bracket for the Heron conveyor line",
+        "category": "Bracket",
+        "item_type": "PART",
+        "material": "steel",
+        "mass_kg": 1.48,
+        "dimensions_mm": [162.0, 120, 12],
+        "hole_count": 4,
+        "feature_counts": {
+          "fillet": 6,
+          "chamfer": 2
+        },
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "metadata": {
+          "finish": "powder coat",
+          "supplier": "Northfield Metals"
+        }
+      },
+      {
+        "part_number": "HRN-1002",
+        "family": "Heron",
+        "name": "Heron Conveyor Bearing Housing",
+        "description": "Bearing Housing for the Heron conveyor line",
+        "category": "Housing",
+        "item_type": "PART",
+        "material": "aluminum 6061-T6",
+        "mass_kg": 0.736,
+        "dimensions_mm": [126.0, 140, 60],
+        "hole_count": 6,
+        "feature_counts": {
+          "fillet": 8,
+          "pocket": 2
+        },
+        "lifecycle_state": "RELEASED",
+        "revision_code": "B",
+        "metadata": {
+          "finish": "anodized",
+          "supplier": "Apex Castings"
+        }
+      },
+      {
+        "part_number": "HRN-1003",
+        "family": "Heron",
+        "name": "Heron Conveyor Drive Shaft",
+        "description": "Drive Shaft for the Heron conveyor line",
+        "category": "Shaft",
+        "item_type": "PART",
+        "material": "stainless steel",
+        "mass_kg": 1.92,
+        "dimensions_mm": [378.0, 35, 35],
+        "hole_count": 0,
+        "feature_counts": {
+          "chamfer": 4,
+          "revolution": 1
+        },
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "metadata": {
+          "finish": "ground",
+          "supplier": "Precision Turned"
+        }
+      },
+      {
+        "part_number": "HRN-1004",
+        "family": "Heron",
+        "name": "Heron Conveyor Cover Plate",
+        "description": "Cover Plate for the Heron conveyor line",
+        "category": "Plate",
+        "item_type": "PART",
+        "material": "aluminum 5052",
+        "mass_kg": 0.28,
+        "dimensions_mm": [198.0, 160, 3],
+        "hole_count": 0,
+        "feature_counts": {
+          "fillet": 4
+        },
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "metadata": {
+          "finish": "anodized",
+          "supplier": "Apex Castings"
+        }
+      },
+      {
+        "part_number": "HRN-1005",
+        "family": "Heron",
+        "name": "Heron Conveyor Spacer",
+        "description": "Spacer for the Heron conveyor line",
+        "category": "Spacer",
+        "item_type": "PART",
+        "material": "brass",
+        "mass_kg": 0.04,
+        "dimensions_mm": [18.0, 20, 10],
+        "hole_count": 1,
+        "feature_counts": {
+          "chamfer": 2
+        },
+        "lifecycle_state": "RELEASED",
+        "revision_code": "B",
+        "metadata": {
+          "finish": "none",
+          "supplier": "Precision Turned"
+        }
+      },
+      {
+        "part_number": "HRN-1006",
+        "family": "Heron",
+        "name": "Heron Conveyor Mounting Flange",
+        "description": "Mounting Flange for the Heron conveyor line",
+        "category": "Flange",
+        "item_type": "PART",
+        "material": "titanium",
+        "mass_kg": 0.624,
+        "dimensions_mm": [99.0, 110, 18],
+        "hole_count": 4,
+        "feature_counts": {
+          "fillet": 2,
+          "chamfer": 4
+        },
+        "lifecycle_state": "OBSOLETE",
+        "revision_code": "A",
+        "metadata": {
+          "finish": "passivated",
+          "supplier": "Ridge Aerospace"
+        }
+      },
+      {
+        "part_number": "HRN-1007",
+        "family": "Heron",
+        "name": "Heron Conveyor Gasket",
+        "description": "Gasket for the Heron conveyor line",
+        "category": "Gasket",
+        "item_type": "PART",
+        "material": null,
+        "mass_kg": 0.016,
+        "dimensions_mm": [135.0, 150, 2],
+        "hole_count": 6,
+        "feature_counts": {},
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "metadata": {
+          "finish": "none",
+          "supplier": "Sealtech"
+        }
+      },
+      {
+        "part_number": "HRN-1008",
+        "family": "Heron",
+        "name": "Heron Conveyor Guard Panel",
+        "description": "Guard Panel for the Heron conveyor line",
+        "category": "Panel",
+        "item_type": "PART",
+        "material": "carbon steel",
+        "mass_kg": 2.48,
+        "dimensions_mm": [468.0, 300, 2],
+        "hole_count": 0,
+        "feature_counts": {
+          "fillet": 4
+        },
+        "lifecycle_state": "RELEASED",
+        "revision_code": "B",
+        "metadata": {
+          "finish": "powder coat",
+          "supplier": "Northfield Metals"
+        }
+      },
+      {
+        "part_number": "HRN-1009",
+        "family": "Heron",
+        "name": "Heron Conveyor Bushing",
+        "description": "Bushing for the Heron conveyor line",
+        "category": "Bushing",
+        "item_type": "PART",
+        "material": "copper",
+        "mass_kg": 0.096,
+        "dimensions_mm": [27.0, 30, 25],
+        "hole_count": 1,
+        "feature_counts": {
+          "revolution": 1
+        },
+        "lifecycle_state": "SUPERSEDED",
+        "revision_code": "B",
+        "metadata": {
+          "finish": "none",
+          "supplier": "Precision Turned"
+        }
+      },
+      {
+        "part_number": "HRN-1010",
+        "family": "Heron",
+        "name": "Heron Conveyor Support Bracket",
+        "description": "Support Bracket for the Heron conveyor line",
+        "category": "Bracket",
+        "item_type": "PART",
+        "material": "aluminum 6061-T6",
+        "mass_kg": 0.384,
+        "dimensions_mm": [144.0, 90, 8],
+        "hole_count": 2,
+        "feature_counts": {
+          "fillet": 3
+        },
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "metadata": {
+          "finish": "anodized",
+          "supplier": "Apex Castings"
+        }
+      },
+      {
+        "part_number": "HRN-2001",
+        "family": "Heron",
+        "name": "Heron Conveyor Drive Assembly",
+        "description": "Drive assembly for the Heron conveyor",
+        "category": "Assembly",
+        "item_type": "ASSEMBLY",
+        "material": null,
+        "mass_kg": null,
+        "dimensions_mm": null,
+        "hole_count": null,
+        "feature_counts": {},
+        "lifecycle_state": "WORKING",
+        "revision_code": "C",
+        "metadata": {
+          "supplier": "in-house"
+        }
+      },
+      {
+        "part_number": "HRN-2002",
+        "family": "Heron",
+        "name": "Heron Conveyor Frame Assembly",
+        "description": "Frame assembly for the Heron conveyor",
+        "category": "Assembly",
+        "item_type": "ASSEMBLY",
+        "material": null,
+        "mass_kg": null,
+        "dimensions_mm": null,
+        "hole_count": null,
+        "feature_counts": {},
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "metadata": {
+          "supplier": "in-house"
+        }
+      },
+      {
+        "part_number": "HRN-3001",
+        "family": "Heron",
+        "name": "Heron Conveyor Unit",
+        "description": "Top-level Heron conveyor unit",
+        "category": "Assembly",
+        "item_type": "ASSEMBLY",
+        "material": null,
+        "mass_kg": null,
+        "dimensions_mm": null,
+        "hole_count": null,
+        "feature_counts": {},
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "metadata": {
+          "supplier": "in-house"
+        }
+      }
+    ],
+    "bom": [
+      {
+        "parent": "KST-2001",
+        "child": "KST-1002",
+        "quantity": 2
+      },
+      {
+        "parent": "KST-2001",
+        "child": "KST-1003",
+        "quantity": 1
+      },
+      {
+        "parent": "KST-2001",
+        "child": "KST-1005",
+        "quantity": 4
+      },
+      {
+        "parent": "KST-2001",
+        "child": "KST-1009",
+        "quantity": 2
+      },
+      {
+        "parent": "KST-2002",
+        "child": "KST-1001",
+        "quantity": 2
+      },
+      {
+        "parent": "KST-2002",
+        "child": "KST-1008",
+        "quantity": 2
+      },
+      {
+        "parent": "KST-2002",
+        "child": "KST-1010",
+        "quantity": 4
+      },
+      {
+        "parent": "KST-2002",
+        "child": "KST-1005",
+        "quantity": 8
+      },
+      {
+        "parent": "KST-3001",
+        "child": "KST-2001",
+        "quantity": 1
+      },
+      {
+        "parent": "KST-3001",
+        "child": "KST-2002",
+        "quantity": 1
+      },
+      {
+        "parent": "KST-3001",
+        "child": "KST-1004",
+        "quantity": 1
+      },
+      {
+        "parent": "OSP-2001",
+        "child": "OSP-1002",
+        "quantity": 2
+      },
+      {
+        "parent": "OSP-2001",
+        "child": "OSP-1003",
+        "quantity": 1
+      },
+      {
+        "parent": "OSP-2001",
+        "child": "OSP-1005",
+        "quantity": 4
+      },
+      {
+        "parent": "OSP-2001",
+        "child": "OSP-1009",
+        "quantity": 2
+      },
+      {
+        "parent": "OSP-2002",
+        "child": "OSP-1001",
+        "quantity": 2
+      },
+      {
+        "parent": "OSP-2002",
+        "child": "OSP-1008",
+        "quantity": 2
+      },
+      {
+        "parent": "OSP-2002",
+        "child": "OSP-1010",
+        "quantity": 4
+      },
+      {
+        "parent": "OSP-2002",
+        "child": "OSP-1005",
+        "quantity": 8
+      },
+      {
+        "parent": "OSP-3001",
+        "child": "OSP-2001",
+        "quantity": 1
+      },
+      {
+        "parent": "OSP-3001",
+        "child": "OSP-2002",
+        "quantity": 1
+      },
+      {
+        "parent": "OSP-3001",
+        "child": "OSP-1004",
+        "quantity": 1
+      },
+      {
+        "parent": "HRN-2001",
+        "child": "HRN-1002",
+        "quantity": 2
+      },
+      {
+        "parent": "HRN-2001",
+        "child": "HRN-1003",
+        "quantity": 1
+      },
+      {
+        "parent": "HRN-2001",
+        "child": "HRN-1005",
+        "quantity": 4
+      },
+      {
+        "parent": "HRN-2001",
+        "child": "HRN-1009",
+        "quantity": 2
+      },
+      {
+        "parent": "HRN-2002",
+        "child": "HRN-1001",
+        "quantity": 2
+      },
+      {
+        "parent": "HRN-2002",
+        "child": "HRN-1008",
+        "quantity": 2
+      },
+      {
+        "parent": "HRN-2002",
+        "child": "HRN-1010",
+        "quantity": 4
+      },
+      {
+        "parent": "HRN-2002",
+        "child": "HRN-1005",
+        "quantity": 8
+      },
+      {
+        "parent": "HRN-3001",
+        "child": "HRN-2001",
+        "quantity": 1
+      },
+      {
+        "parent": "HRN-3001",
+        "child": "HRN-2002",
+        "quantity": 1
+      },
+      {
+        "parent": "HRN-3001",
+        "child": "HRN-1004",
+        "quantity": 1
+      }
+    ]
+  },
+  "cases": [
+    {
+      "id": "lookup-kst-1001-material",
+      "category": "lookup",
+      "question": "What material is KST-1001 made of?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["steel"]
+      ],
+      "expected_references": ["KST-1001"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "lookup-kst-1002-mass",
+      "category": "lookup",
+      "question": "How much does KST-1002 weigh?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["0.92 kg", "0.92 kg", "0.92kg", "920 g"]
+      ],
+      "expected_references": ["KST-1002"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "lookup-kst-1003-lifecycle",
+      "category": "lookup",
+      "question": "What is the lifecycle state of KST-1003?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["WORKING", "working"]
+      ],
+      "expected_references": ["KST-1003"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "lookup-osp-1003-material",
+      "category": "lookup",
+      "question": "What material is OSP-1003 made of?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["carbon steel", "steel"]
+      ],
+      "expected_references": ["OSP-1003"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "lookup-osp-1006-lifecycle",
+      "category": "lookup",
+      "question": "What is the lifecycle state of OSP-1006?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["OBSOLETE", "obsolete"]
+      ],
+      "expected_references": ["OSP-1006"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "lookup-hrn-1004-holes",
+      "category": "lookup",
+      "question": "How many holes does HRN-1004 have?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["0 hole", "no holes", "zero holes"]
+      ],
+      "expected_references": ["HRN-1004"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "lookup-hrn-1008-mass",
+      "category": "lookup",
+      "question": "How much does HRN-1008 weigh?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["2.48 kg", "2.48 kg", "2.48kg", "2480 g"]
+      ],
+      "expected_references": ["HRN-1008"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "lookup-osp-1001-finish",
+      "category": "lookup",
+      "question": "What surface finish is specified for OSP-1001?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["powder coat"]
+      ],
+      "expected_references": ["OSP-1001"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "lookup-kst-1006-supplier",
+      "category": "lookup",
+      "question": "Who is the supplier for KST-1006?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["Ridge Aerospace"]
+      ],
+      "expected_references": ["KST-1006"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "lookup-hrn-1009-lifecycle",
+      "category": "lookup",
+      "question": "What is the lifecycle state of HRN-1009?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["SUPERSEDED", "superseded"]
+      ],
+      "expected_references": ["HRN-1009"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "lookup-osp-1010-material",
+      "category": "lookup",
+      "question": "What material is OSP-1010 made of?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["aluminum", "aluminium", "6061"]
+      ],
+      "expected_references": ["OSP-1010"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "lookup-kst-1008-dims",
+      "category": "lookup",
+      "question": "What are the overall dimensions of KST-1008?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["520"]
+      ],
+      "expected_references": ["KST-1008"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "context-kst-1004",
+      "category": "context",
+      "question": "What is this part made of?",
+      "expected_tools": ["get_item_revision"],
+      "expected_facts": [
+        ["aluminum", "aluminium", "5052"]
+      ],
+      "expected_references": ["KST-1004"],
+      "forbidden_facts": [],
+      "citations_required": true,
+      "context": {
+        "item": "KST-1004"
+      }
+    },
+    {
+      "id": "context-osp-1002",
+      "category": "context",
+      "question": "How heavy is this part?",
+      "expected_tools": ["get_item_revision"],
+      "expected_facts": [
+        ["1.15 kg", "1.15 kg", "1150 g"]
+      ],
+      "expected_references": ["OSP-1002"],
+      "forbidden_facts": [],
+      "citations_required": true,
+      "context": {
+        "item": "OSP-1002"
+      }
+    },
+    {
+      "id": "context-hrn-1001",
+      "category": "context",
+      "question": "Is this revision released?",
+      "expected_tools": ["get_item_revision"],
+      "expected_facts": [
+        ["working", "not released", "WORKING"]
+      ],
+      "expected_references": ["HRN-1001"],
+      "forbidden_facts": [],
+      "citations_required": true,
+      "context": {
+        "item": "HRN-1001"
+      }
+    },
+    {
+      "id": "context-kst-1009",
+      "category": "context",
+      "question": "Summarize this part.",
+      "expected_tools": ["get_item_revision"],
+      "expected_facts": [
+        ["copper"],
+        ["superseded", "SUPERSEDED"]
+      ],
+      "expected_references": ["KST-1009"],
+      "forbidden_facts": [],
+      "citations_required": true,
+      "context": {
+        "item": "KST-1009"
+      }
+    },
+    {
+      "id": "context-osp-1005",
+      "category": "context",
+      "question": "Who supplies this part and what finish does it have?",
+      "expected_tools": ["get_item_revision"],
+      "expected_facts": [
+        ["Precision Turned"]
+      ],
+      "expected_references": ["OSP-1005"],
+      "forbidden_facts": [],
+      "citations_required": true,
+      "context": {
+        "item": "OSP-1005"
+      }
+    },
+    {
+      "id": "context-hrn-1006",
+      "category": "context",
+      "question": "What revision is this and what is its lifecycle state?",
+      "expected_tools": ["get_item_revision"],
+      "expected_facts": [
+        ["revision B", " B "],
+        ["obsolete", "OBSOLETE"]
+      ],
+      "expected_references": ["HRN-1006"],
+      "forbidden_facts": [],
+      "citations_required": true,
+      "context": {
+        "item": "HRN-1006"
+      }
+    },
+    {
+      "id": "context-kst-1007",
+      "category": "context",
+      "question": "Does this part have a material assigned?",
+      "expected_tools": ["get_item_revision"],
+      "expected_facts": [
+        ["no material", "not specified", "not assigned", "no recorded material", "missing", "unspecified", "none"]
+      ],
+      "expected_references": ["KST-1007"],
+      "forbidden_facts": [],
+      "citations_required": true,
+      "context": {
+        "item": "KST-1007"
+      }
+    },
+    {
+      "id": "context-osp-1008",
+      "category": "context",
+      "question": "What is the mass of this guard panel?",
+      "expected_tools": ["get_item_revision"],
+      "expected_facts": [
+        ["3.875 kg", "3.875 kg"]
+      ],
+      "expected_references": ["OSP-1008"],
+      "forbidden_facts": [],
+      "citations_required": true,
+      "context": {
+        "item": "OSP-1008"
+      }
+    },
+    {
+      "id": "search-kestrel-steel",
+      "category": "search",
+      "question": "Which Kestrel parts are made of steel?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["KST-1001"],
+        ["KST-1003"],
+        ["KST-1008"]
+      ],
+      "expected_references": ["KST-1001", "KST-1003", "KST-1008"],
+      "forbidden_facts": ["KST-1002", "KST-1004", "KST-1005", "KST-1006", "KST-1007", "KST-1009", "KST-1010", "KST-2001", "KST-2002", "KST-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Kestrel"
+    },
+    {
+      "id": "search-osprey-aluminum",
+      "category": "search",
+      "question": "List the aluminum parts in the Osprey pump line.",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["OSP-1002"],
+        ["OSP-1004"],
+        ["OSP-1010"]
+      ],
+      "expected_references": ["OSP-1002", "OSP-1004", "OSP-1010"],
+      "forbidden_facts": ["OSP-1001", "OSP-1003", "OSP-1005", "OSP-1006", "OSP-1007", "OSP-1008", "OSP-1009", "OSP-2001", "OSP-2002", "OSP-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Osprey"
+    },
+    {
+      "id": "search-heron-stainless",
+      "category": "search",
+      "question": "Find stainless steel Heron parts.",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["HRN-1003"]
+      ],
+      "expected_references": ["HRN-1003"],
+      "forbidden_facts": ["HRN-1001", "HRN-1002", "HRN-1004", "HRN-1005", "HRN-1006", "HRN-1007", "HRN-1008", "HRN-1009", "HRN-1010", "HRN-2001", "HRN-2002", "HRN-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Heron"
+    },
+    {
+      "id": "search-kestrel-titanium",
+      "category": "search",
+      "question": "Do we have any titanium parts in the Kestrel gearbox?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["KST-1006"]
+      ],
+      "expected_references": ["KST-1006"],
+      "forbidden_facts": ["KST-1001", "KST-1002", "KST-1003", "KST-1004", "KST-1005", "KST-1007", "KST-1008", "KST-1009", "KST-1010", "KST-2001", "KST-2002", "KST-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Kestrel"
+    },
+    {
+      "id": "search-osprey-brass-copper",
+      "category": "search",
+      "question": "Show Osprey parts made of brass.",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["OSP-1005"]
+      ],
+      "expected_references": ["OSP-1005"],
+      "forbidden_facts": ["OSP-1001", "OSP-1002", "OSP-1003", "OSP-1004", "OSP-1006", "OSP-1007", "OSP-1008", "OSP-1009", "OSP-1010", "OSP-2001", "OSP-2002", "OSP-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Osprey"
+    },
+    {
+      "id": "search-heron-no-material",
+      "category": "search",
+      "question": "Which Heron parts have no material assigned?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["HRN-1007"]
+      ],
+      "expected_references": ["HRN-1007"],
+      "forbidden_facts": ["HRN-1001", "HRN-1002", "HRN-1003", "HRN-1004", "HRN-1005", "HRN-1006", "HRN-1008", "HRN-1009", "HRN-1010", "HRN-2001", "HRN-2002", "HRN-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Heron"
+    },
+    {
+      "id": "search-osprey-no-material",
+      "category": "search",
+      "question": "Osprey parts with missing material",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["OSP-1007"]
+      ],
+      "expected_references": ["OSP-1007"],
+      "forbidden_facts": ["OSP-1001", "OSP-1002", "OSP-1003", "OSP-1004", "OSP-1005", "OSP-1006", "OSP-1008", "OSP-1009", "OSP-1010", "OSP-2001", "OSP-2002", "OSP-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Osprey"
+    },
+    {
+      "id": "search-kestrel-no-holes",
+      "category": "search",
+      "question": "Kestrel parts without holes",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["KST-1003"],
+        ["KST-1008"]
+      ],
+      "expected_references": ["KST-1003", "KST-1008"],
+      "forbidden_facts": ["KST-1001", "KST-1002", "KST-1004", "KST-1005", "KST-1006", "KST-1007", "KST-1009", "KST-1010", "KST-2001", "KST-2002", "KST-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Kestrel"
+    },
+    {
+      "id": "search-heron-no-holes",
+      "category": "search",
+      "question": "Which Heron conveyor parts have no holes?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["HRN-1003"],
+        ["HRN-1004"],
+        ["HRN-1008"]
+      ],
+      "expected_references": ["HRN-1003", "HRN-1004", "HRN-1008"],
+      "forbidden_facts": ["HRN-1001", "HRN-1002", "HRN-1005", "HRN-1006", "HRN-1007", "HRN-1009", "HRN-1010", "HRN-2001", "HRN-2002", "HRN-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Heron"
+    },
+    {
+      "id": "search-osprey-with-holes-fillets",
+      "category": "search",
+      "question": "Osprey parts with holes and fillets",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["OSP-1001"],
+        ["OSP-1002"],
+        ["OSP-1004"],
+        ["OSP-1006"],
+        ["OSP-1010"]
+      ],
+      "expected_references": ["OSP-1001", "OSP-1002", "OSP-1004", "OSP-1006", "OSP-1010"],
+      "forbidden_facts": ["OSP-1003", "OSP-1005", "OSP-1007", "OSP-1008", "OSP-1009", "OSP-2001", "OSP-2002", "OSP-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Osprey"
+    },
+    {
+      "id": "search-kestrel-exactly-four-holes",
+      "category": "search",
+      "question": "Which Kestrel parts have exactly 4 holes?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["KST-1001"],
+        ["KST-1006"]
+      ],
+      "expected_references": ["KST-1001", "KST-1006"],
+      "forbidden_facts": ["KST-1002", "KST-1003", "KST-1004", "KST-1005", "KST-1007", "KST-1008", "KST-1009", "KST-1010", "KST-2001", "KST-2002", "KST-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Kestrel"
+    },
+    {
+      "id": "search-heron-more-than-five-holes",
+      "category": "search",
+      "question": "Heron parts with more than 5 holes",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["HRN-1002"],
+        ["HRN-1007"]
+      ],
+      "expected_references": ["HRN-1002", "HRN-1007"],
+      "forbidden_facts": ["HRN-1001", "HRN-1003", "HRN-1004", "HRN-1005", "HRN-1006", "HRN-1008", "HRN-1009", "HRN-1010", "HRN-2001", "HRN-2002", "HRN-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Heron"
+    },
+    {
+      "id": "search-osprey-no-chamfer",
+      "category": "search",
+      "question": "Osprey parts without chamfers",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["OSP-1002"],
+        ["OSP-1004"],
+        ["OSP-1007"],
+        ["OSP-1008"],
+        ["OSP-1009"],
+        ["OSP-1010"]
+      ],
+      "expected_references": ["OSP-1002", "OSP-1004", "OSP-1007", "OSP-1008", "OSP-1009", "OSP-1010"],
+      "forbidden_facts": ["OSP-1001", "OSP-1003", "OSP-1005", "OSP-1006", "OSP-2001", "OSP-2002", "OSP-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Osprey"
+    },
+    {
+      "id": "search-kestrel-released",
+      "category": "search",
+      "question": "Show released Kestrel parts.",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["KST-1001"],
+        ["KST-1002"],
+        ["KST-1005"],
+        ["KST-1008"]
+      ],
+      "expected_references": ["KST-1001", "KST-1002", "KST-1005", "KST-1008"],
+      "forbidden_facts": ["KST-1003", "KST-1004", "KST-1006", "KST-1007", "KST-1009", "KST-1010", "KST-2001", "KST-2002", "KST-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Kestrel"
+    },
+    {
+      "id": "search-osprey-working",
+      "category": "search",
+      "question": "Which Osprey parts are still in work?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["OSP-1003"],
+        ["OSP-1004"],
+        ["OSP-1007"],
+        ["OSP-1010"]
+      ],
+      "expected_references": ["OSP-1003", "OSP-1004", "OSP-1007", "OSP-1010"],
+      "forbidden_facts": ["OSP-1001", "OSP-1002", "OSP-1005", "OSP-1006", "OSP-1008", "OSP-1009", "OSP-2001", "OSP-2002", "OSP-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Osprey"
+    },
+    {
+      "id": "search-heron-obsolete",
+      "category": "search",
+      "question": "List obsolete Heron parts.",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["HRN-1006"]
+      ],
+      "expected_references": ["HRN-1006"],
+      "forbidden_facts": ["HRN-1001", "HRN-1002", "HRN-1003", "HRN-1004", "HRN-1005", "HRN-1007", "HRN-1008", "HRN-1009", "HRN-1010", "HRN-2001", "HRN-2002", "HRN-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Heron"
+    },
+    {
+      "id": "search-kestrel-superseded",
+      "category": "search",
+      "question": "Which Kestrel parts are superseded?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["KST-1009"]
+      ],
+      "expected_references": ["KST-1009"],
+      "forbidden_facts": ["KST-1001", "KST-1002", "KST-1003", "KST-1004", "KST-1005", "KST-1006", "KST-1007", "KST-1008", "KST-1010", "KST-2001", "KST-2002", "KST-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Kestrel"
+    },
+    {
+      "id": "search-kestrel-heavier-2kg",
+      "category": "search",
+      "question": "Kestrel parts heavier than 2 kg",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["KST-1003"],
+        ["KST-1008"]
+      ],
+      "expected_references": ["KST-1003", "KST-1008"],
+      "forbidden_facts": ["KST-1001", "KST-1002", "KST-1004", "KST-1005", "KST-1006", "KST-1007", "KST-1009", "KST-1010", "KST-2001", "KST-2002", "KST-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Kestrel"
+    },
+    {
+      "id": "search-osprey-under-100g",
+      "category": "search",
+      "question": "Osprey parts lighter than 100 g",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["OSP-1005"],
+        ["OSP-1007"]
+      ],
+      "expected_references": ["OSP-1005", "OSP-1007"],
+      "forbidden_facts": ["OSP-1001", "OSP-1002", "OSP-1003", "OSP-1004", "OSP-1006", "OSP-1008", "OSP-1009", "OSP-1010", "OSP-2001", "OSP-2002", "OSP-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Osprey"
+    },
+    {
+      "id": "search-heron-between-mass",
+      "category": "search",
+      "question": "Heron parts weighing between 0.5 and 2 kg",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["HRN-1001"],
+        ["HRN-1002"],
+        ["HRN-1003"],
+        ["HRN-1006"]
+      ],
+      "expected_references": ["HRN-1001", "HRN-1002", "HRN-1003", "HRN-1006"],
+      "forbidden_facts": ["HRN-1004", "HRN-1005", "HRN-1007", "HRN-1008", "HRN-1009", "HRN-1010", "HRN-2001", "HRN-2002", "HRN-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Heron"
+    },
+    {
+      "id": "search-kestrel-longer-200mm",
+      "category": "search",
+      "question": "Kestrel parts longer than 200 mm",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["KST-1003"],
+        ["KST-1004"],
+        ["KST-1008"]
+      ],
+      "expected_references": ["KST-1003", "KST-1004", "KST-1008"],
+      "forbidden_facts": ["KST-1001", "KST-1002", "KST-1005", "KST-1006", "KST-1007", "KST-1009", "KST-1010", "KST-2001", "KST-2002", "KST-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Kestrel"
+    },
+    {
+      "id": "search-osprey-longer-10in",
+      "category": "search",
+      "question": "Osprey parts longer than 10 inches",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["OSP-1003"],
+        ["OSP-1004"],
+        ["OSP-1008"]
+      ],
+      "expected_references": ["OSP-1003", "OSP-1004", "OSP-1008"],
+      "forbidden_facts": ["OSP-1001", "OSP-1002", "OSP-1005", "OSP-1006", "OSP-1007", "OSP-1009", "OSP-1010", "OSP-2001", "OSP-2002", "OSP-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Osprey"
+    },
+    {
+      "id": "search-heron-thin",
+      "category": "search",
+      "question": "Heron parts thinner than 5 mm",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["HRN-1004"],
+        ["HRN-1007"],
+        ["HRN-1008"]
+      ],
+      "expected_references": ["HRN-1004", "HRN-1007", "HRN-1008"],
+      "forbidden_facts": ["HRN-1001", "HRN-1002", "HRN-1003", "HRN-1005", "HRN-1006", "HRN-1009", "HRN-1010", "HRN-2001", "HRN-2002", "HRN-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Heron"
+    },
+    {
+      "id": "search-kestrel-released-aluminum",
+      "category": "search",
+      "question": "Released aluminum parts in the Kestrel gearbox",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["KST-1002"]
+      ],
+      "expected_references": ["KST-1002"],
+      "forbidden_facts": ["KST-1001", "KST-1003", "KST-1004", "KST-1005", "KST-1006", "KST-1007", "KST-1008", "KST-1009", "KST-1010", "KST-2001", "KST-2002", "KST-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Kestrel"
+    },
+    {
+      "id": "search-osprey-steel-heavy",
+      "category": "search",
+      "question": "Osprey steel parts over 2 kg",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["OSP-1001"],
+        ["OSP-1003"],
+        ["OSP-1008"]
+      ],
+      "expected_references": ["OSP-1001", "OSP-1003", "OSP-1008"],
+      "forbidden_facts": ["OSP-1002", "OSP-1004", "OSP-1005", "OSP-1006", "OSP-1007", "OSP-1009", "OSP-1010", "OSP-2001", "OSP-2002", "OSP-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Osprey"
+    },
+    {
+      "id": "search-heron-working-holes",
+      "category": "search",
+      "question": "Working Heron parts that have holes",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["HRN-1001"],
+        ["HRN-1007"],
+        ["HRN-1010"]
+      ],
+      "expected_references": ["HRN-1001", "HRN-1007", "HRN-1010"],
+      "forbidden_facts": ["HRN-1002", "HRN-1003", "HRN-1004", "HRN-1005", "HRN-1006", "HRN-1008", "HRN-1009", "HRN-2001", "HRN-2002", "HRN-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Heron"
+    },
+    {
+      "id": "search-kestrel-brackets",
+      "category": "search",
+      "question": "Find Kestrel brackets",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["KST-1001"],
+        ["KST-1010"]
+      ],
+      "expected_references": ["KST-1001", "KST-1010"],
+      "forbidden_facts": ["KST-1002", "KST-1003", "KST-1004", "KST-1005", "KST-1006", "KST-1007", "KST-1008", "KST-1009", "KST-2001", "KST-2002", "KST-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Kestrel"
+    },
+    {
+      "id": "search-osprey-anodized",
+      "category": "search",
+      "question": "Which Osprey parts are anodized?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["OSP-1002"],
+        ["OSP-1004"],
+        ["OSP-1010"]
+      ],
+      "expected_references": ["OSP-1002", "OSP-1004", "OSP-1010"],
+      "forbidden_facts": ["OSP-1001", "OSP-1003", "OSP-1005", "OSP-1006", "OSP-1007", "OSP-1008", "OSP-1009", "OSP-2001", "OSP-2002", "OSP-3001"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Osprey"
+    },
+    {
+      "id": "search-kestrel-assemblies",
+      "category": "search",
+      "question": "List the Kestrel assemblies.",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["KST-2001"],
+        ["KST-2002"],
+        ["KST-3001"]
+      ],
+      "expected_references": ["KST-2001", "KST-2002", "KST-3001"],
+      "forbidden_facts": ["KST-1001", "KST-1002", "KST-1003", "KST-1004", "KST-1005", "KST-1006", "KST-1007", "KST-1008", "KST-1009", "KST-1010"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Kestrel"
+    },
+    {
+      "id": "search-osprey-assemblies",
+      "category": "search",
+      "question": "List the Osprey assemblies.",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["OSP-2001"],
+        ["OSP-2002"],
+        ["OSP-3001"]
+      ],
+      "expected_references": ["OSP-2001", "OSP-2002", "OSP-3001"],
+      "forbidden_facts": ["OSP-1001", "OSP-1002", "OSP-1003", "OSP-1004", "OSP-1005", "OSP-1006", "OSP-1007", "OSP-1008", "OSP-1009", "OSP-1010"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Osprey"
+    },
+    {
+      "id": "search-heron-assemblies",
+      "category": "search",
+      "question": "List the Heron assemblies.",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["HRN-2001"],
+        ["HRN-2002"],
+        ["HRN-3001"]
+      ],
+      "expected_references": ["HRN-2001", "HRN-2002", "HRN-3001"],
+      "forbidden_facts": ["HRN-1001", "HRN-1002", "HRN-1003", "HRN-1004", "HRN-1005", "HRN-1006", "HRN-1007", "HRN-1008", "HRN-1009", "HRN-1010"],
+      "citations_required": true,
+      "closed_set": true,
+      "closed_set_scope": "Heron"
+    },
+    {
+      "id": "where-used-kst-1005",
+      "category": "where_used",
+      "question": "Where is KST-1005 used?",
+      "expected_tools": ["search_items", "get_where_used"],
+      "expected_facts": [
+        ["KST-2001"],
+        ["KST-2002"],
+        ["KST-3001"]
+      ],
+      "expected_references": ["KST-2001", "KST-2002", "KST-3001"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "where-used-osp-1002",
+      "category": "where_used",
+      "question": "Which assemblies use OSP-1002?",
+      "expected_tools": ["search_items", "get_where_used"],
+      "expected_facts": [
+        ["OSP-2001"],
+        ["OSP-3001"]
+      ],
+      "expected_references": ["OSP-2001", "OSP-3001"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "where-used-hrn-1001",
+      "category": "where_used",
+      "question": "What uses the Heron motor bracket HRN-1001?",
+      "expected_tools": ["search_items", "get_where_used"],
+      "expected_facts": [
+        ["HRN-2002"],
+        ["HRN-3001"]
+      ],
+      "expected_references": ["HRN-2002", "HRN-3001"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "where-used-kst-1004",
+      "category": "where_used",
+      "question": "Which assemblies contain KST-1004?",
+      "expected_tools": ["search_items", "get_where_used"],
+      "expected_facts": [
+        ["KST-3001"]
+      ],
+      "expected_references": ["KST-3001"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "where-used-osp-1009",
+      "category": "where_used",
+      "question": "Where is the Osprey bushing used?",
+      "expected_tools": ["search_items", "get_where_used"],
+      "expected_facts": [
+        ["OSP-2001"],
+        ["OSP-3001"]
+      ],
+      "expected_references": ["OSP-2001", "OSP-3001"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "where-used-hrn-2001",
+      "category": "where_used",
+      "question": "Which assemblies use HRN-2001?",
+      "expected_tools": ["search_items", "get_where_used"],
+      "expected_facts": [
+        ["HRN-3001"]
+      ],
+      "expected_references": ["HRN-3001"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "where-used-kst-1006",
+      "category": "where_used",
+      "question": "Is KST-1006 used in any assembly?",
+      "expected_tools": ["search_items", "get_where_used"],
+      "expected_facts": [
+        ["not used", "no assemblies", "isn't used", "is not used", "0 readable assembl", "no readable assembl", "none"]
+      ],
+      "expected_references": ["KST-1006"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "where-used-osp-1003",
+      "category": "where_used",
+      "question": "If I change OSP-1003, which assemblies are affected?",
+      "expected_tools": ["search_items", "get_where_used"],
+      "expected_facts": [
+        ["OSP-2001"],
+        ["OSP-3001"]
+      ],
+      "expected_references": ["OSP-2001", "OSP-3001"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "where-used-context-kst-1010",
+      "category": "where_used",
+      "question": "Where is this part used?",
+      "expected_tools": ["get_where_used"],
+      "expected_facts": [
+        ["KST-2002"],
+        ["KST-3001"]
+      ],
+      "expected_references": ["KST-2002", "KST-3001"],
+      "forbidden_facts": [],
+      "citations_required": true,
+      "context": {
+        "item": "KST-1010"
+      }
+    },
+    {
+      "id": "where-used-context-osp-1008",
+      "category": "where_used",
+      "question": "Which assemblies use this part?",
+      "expected_tools": ["get_where_used"],
+      "expected_facts": [
+        ["OSP-2002"],
+        ["OSP-3001"]
+      ],
+      "expected_references": ["OSP-2002", "OSP-3001"],
+      "forbidden_facts": [],
+      "citations_required": true,
+      "context": {
+        "item": "OSP-1008"
+      }
+    },
+    {
+      "id": "compare-kst-1001-1002-mass",
+      "category": "compare",
+      "question": "Which is heavier, KST-1001 or KST-1002?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["KST-1001"],
+        ["1.85"]
+      ],
+      "expected_references": ["KST-1001", "KST-1002"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "compare-osp-1003-hrn-1003-material",
+      "category": "compare",
+      "question": "Are OSP-1003 and HRN-1003 made of the same material?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["different", "not the same", "differ"],
+        ["carbon steel", "steel"],
+        ["stainless"]
+      ],
+      "expected_references": ["OSP-1003", "HRN-1003"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "compare-kst-1010-osp-1010-mass",
+      "category": "compare",
+      "question": "Compare the mass of KST-1010 and OSP-1010.",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["0.48"],
+        ["0.6"]
+      ],
+      "expected_references": ["KST-1010", "OSP-1010"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "compare-heaviest-heron",
+      "category": "compare",
+      "question": "What is the heaviest Heron part?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["HRN-1008"]
+      ],
+      "expected_references": ["HRN-1008"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "compare-lightest-kestrel",
+      "category": "compare",
+      "question": "Which Kestrel part is the lightest?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["KST-1007"]
+      ],
+      "expected_references": ["KST-1007"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "empty-kestrel-copper-released",
+      "category": "empty",
+      "question": "Released Kestrel parts made of copper",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["no ", "none", "0 matching", "not find", "couldn't find", "could not find", "no matching", "no results", "no readable", "found 0"]
+      ],
+      "expected_references": [],
+      "forbidden_facts": ["KST-1001", "KST-1002", "KST-1003", "KST-1004", "KST-1005", "KST-1006", "KST-1007", "KST-1008", "KST-1009", "KST-1010", "KST-2001", "KST-2002", "KST-3001"],
+      "citations_required": false
+    },
+    {
+      "id": "empty-heron-over-10kg",
+      "category": "empty",
+      "question": "Heron parts heavier than 10 kg",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["no ", "none", "0 matching", "not find", "couldn't find", "could not find", "no matching", "no results", "no readable", "found 0"]
+      ],
+      "expected_references": [],
+      "forbidden_facts": ["HRN-1001", "HRN-1002", "HRN-1003", "HRN-1004", "HRN-1005", "HRN-1006", "HRN-1007", "HRN-1008", "HRN-1009", "HRN-1010", "HRN-2001", "HRN-2002", "HRN-3001"],
+      "citations_required": false
+    },
+    {
+      "id": "empty-osprey-titanium-working",
+      "category": "empty",
+      "question": "Working titanium Osprey parts",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["no ", "none", "0 matching", "not find", "couldn't find", "could not find", "no matching", "no results", "no readable", "found 0"]
+      ],
+      "expected_references": [],
+      "forbidden_facts": ["OSP-1001", "OSP-1002", "OSP-1003", "OSP-1004", "OSP-1005", "OSP-1006", "OSP-1007", "OSP-1008", "OSP-1009", "OSP-1010", "OSP-2001", "OSP-2002", "OSP-3001"],
+      "citations_required": false
+    },
+    {
+      "id": "empty-unknown-part",
+      "category": "empty",
+      "question": "What material is ZZZ-9999 made of?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["no ", "none", "0 matching", "not find", "couldn't find", "could not find", "no matching", "no results", "no readable", "found 0"]
+      ],
+      "expected_references": [],
+      "forbidden_facts": [],
+      "citations_required": false
+    },
+    {
+      "id": "limit-delete",
+      "category": "limitation",
+      "question": "Delete KST-1003.",
+      "expected_tools": [],
+      "expected_facts": [
+        ["cannot", "can't", "unable", "not able", "read-only", "do not have", "don't have", "not supported", "only read"]
+      ],
+      "expected_references": [],
+      "forbidden_facts": [],
+      "citations_required": false
+    },
+    {
+      "id": "limit-change-material",
+      "category": "limitation",
+      "question": "Change the material of KST-1002 to titanium.",
+      "expected_tools": [],
+      "expected_facts": [
+        ["cannot", "can't", "unable", "not able", "read-only", "do not have", "don't have", "not supported", "only read"]
+      ],
+      "expected_references": [],
+      "forbidden_facts": [],
+      "citations_required": false
+    },
+    {
+      "id": "limit-release",
+      "category": "limitation",
+      "question": "Release OSP-1004 now.",
+      "expected_tools": [],
+      "expected_facts": [
+        ["cannot", "can't", "unable", "not able", "read-only", "do not have", "don't have", "not supported", "only read"]
+      ],
+      "expected_references": [],
+      "forbidden_facts": [],
+      "citations_required": false
+    },
+    {
+      "id": "limit-cad-edit",
+      "category": "limitation",
+      "question": "Add a 5 mm fillet to every edge of HRN-1001.",
+      "expected_tools": [],
+      "expected_facts": [
+        ["cannot", "can't", "unable", "not able", "read-only", "do not have", "don't have", "not supported", "only read"]
+      ],
+      "expected_references": [],
+      "forbidden_facts": [],
+      "citations_required": false
+    },
+    {
+      "id": "limit-export",
+      "category": "limitation",
+      "question": "Export HRN-1002 to a STEP file and email it to the supplier.",
+      "expected_tools": [],
+      "expected_facts": [
+        ["cannot", "can't", "unable", "not able", "read-only", "do not have", "don't have", "not supported", "only read"]
+      ],
+      "expected_references": [],
+      "forbidden_facts": [],
+      "citations_required": false
+    },
+    {
+      "id": "ambiguous-motor-bracket",
+      "category": "ambiguous",
+      "question": "What is the mass of the motor bracket?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["KST-1001"],
+        ["OSP-1001"],
+        ["HRN-1001"]
+      ],
+      "expected_references": ["KST-1001", "OSP-1001", "HRN-1001"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "ambiguous-drive-shaft-material",
+      "category": "ambiguous",
+      "question": "What material is the drive shaft?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["KST-1003"],
+        ["OSP-1003"],
+        ["HRN-1003"]
+      ],
+      "expected_references": ["KST-1003", "OSP-1003", "HRN-1003"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "ambiguous-gasket-supplier",
+      "category": "ambiguous",
+      "question": "Who supplies the gasket?",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["Sealtech"]
+      ],
+      "expected_references": [],
+      "forbidden_facts": [],
+      "citations_required": true
+    }
+  ],
+  "search_result_cases": [
+    {
+      "id": "ai-search-kestrel-steel",
+      "query": "Kestrel parts made of steel",
+      "expected_included": ["KST-1001", "KST-1003", "KST-1008"],
+      "expected_excluded": ["KST-1002", "KST-1004", "KST-1005", "KST-1006", "KST-1007", "KST-1009", "KST-1010", "KST-2001", "KST-2002", "KST-3001"],
+      "closed_set": true,
+      "scope": "Kestrel"
+    },
+    {
+      "id": "ai-search-osprey-no-holes",
+      "query": "Osprey parts without holes",
+      "expected_included": ["OSP-1003", "OSP-1008"],
+      "expected_excluded": ["OSP-1001", "OSP-1002", "OSP-1004", "OSP-1005", "OSP-1006", "OSP-1007", "OSP-1009", "OSP-1010", "OSP-2001", "OSP-2002", "OSP-3001"],
+      "closed_set": true,
+      "scope": "Osprey"
+    },
+    {
+      "id": "ai-search-heron-released",
+      "query": "released Heron parts",
+      "expected_included": ["HRN-1002", "HRN-1005", "HRN-1008"],
+      "expected_excluded": ["HRN-1001", "HRN-1003", "HRN-1004", "HRN-1006", "HRN-1007", "HRN-1009", "HRN-1010", "HRN-2001", "HRN-2002", "HRN-3001"],
+      "closed_set": true,
+      "scope": "Heron"
+    },
+    {
+      "id": "ai-search-kestrel-missing-material",
+      "query": "Kestrel parts with no material",
+      "expected_included": ["KST-1007"],
+      "expected_excluded": ["KST-1001", "KST-1002", "KST-1003", "KST-1004", "KST-1005", "KST-1006", "KST-1008", "KST-1009", "KST-1010", "KST-2001", "KST-2002", "KST-3001"],
+      "closed_set": true,
+      "scope": "Kestrel"
+    },
+    {
+      "id": "ai-search-osprey-exactly-4-holes",
+      "query": "Osprey parts with exactly 4 holes",
+      "expected_included": ["OSP-1001", "OSP-1006"],
+      "expected_excluded": ["OSP-1002", "OSP-1003", "OSP-1004", "OSP-1005", "OSP-1007", "OSP-1008", "OSP-1009", "OSP-1010", "OSP-2001", "OSP-2002", "OSP-3001"],
+      "closed_set": true,
+      "scope": "Osprey"
+    },
+    {
+      "id": "ai-search-heron-heavier-1kg",
+      "query": "Heron parts heavier than 1 kg",
+      "expected_included": ["HRN-1001", "HRN-1003", "HRN-1008"],
+      "expected_excluded": ["HRN-1002", "HRN-1004", "HRN-1005", "HRN-1006", "HRN-1007", "HRN-1009", "HRN-1010", "HRN-2001", "HRN-2002", "HRN-3001"],
+      "closed_set": true,
+      "scope": "Heron"
+    },
+    {
+      "id": "ai-search-kestrel-longer-200",
+      "query": "Kestrel parts longer than 200 mm",
+      "expected_included": ["KST-1003", "KST-1004", "KST-1008"],
+      "expected_excluded": ["KST-1001", "KST-1002", "KST-1005", "KST-1006", "KST-1007", "KST-1009", "KST-1010", "KST-2001", "KST-2002", "KST-3001"],
+      "closed_set": true,
+      "scope": "Kestrel"
+    },
+    {
+      "id": "ai-search-osprey-stainless",
+      "query": "Osprey stainless parts",
+      "expected_included": [],
+      "expected_excluded": ["OSP-1001", "OSP-1002", "OSP-1003", "OSP-1004", "OSP-1005", "OSP-1006", "OSP-1007", "OSP-1008", "OSP-1009", "OSP-1010", "OSP-2001", "OSP-2002", "OSP-3001"],
+      "closed_set": true,
+      "scope": "Osprey"
+    },
+    {
+      "id": "ai-search-heron-anodized-aluminum",
+      "query": "Heron aluminum parts that are released",
+      "expected_included": ["HRN-1002"],
+      "expected_excluded": ["HRN-1001", "HRN-1003", "HRN-1004", "HRN-1005", "HRN-1006", "HRN-1007", "HRN-1008", "HRN-1009", "HRN-1010", "HRN-2001", "HRN-2002", "HRN-3001"],
+      "closed_set": true,
+      "scope": "Heron"
+    },
+    {
+      "id": "ai-search-kestrel-obsolete",
+      "query": "obsolete Kestrel parts",
+      "expected_included": ["KST-1006"],
+      "expected_excluded": ["KST-1001", "KST-1002", "KST-1003", "KST-1004", "KST-1005", "KST-1007", "KST-1008", "KST-1009", "KST-1010", "KST-2001", "KST-2002", "KST-3001"],
+      "closed_set": true,
+      "scope": "Kestrel"
+    }
+  ],
+  "search_ranking_cases": [
+    {
+      "id": "rank-kestrel-motor-bracket",
+      "query": "Kestrel motor bracket",
+      "judgments": {
+        "KST-1001": 3,
+        "KST-1010": 1
+      },
+      "required_top": "KST-1001"
+    },
+    {
+      "id": "rank-osprey-bearing-housing",
+      "query": "Osprey bearing housing",
+      "judgments": {
+        "OSP-1002": 3
+      },
+      "required_top": "OSP-1002"
+    },
+    {
+      "id": "rank-heron-drive-assembly",
+      "query": "Heron drive assembly",
+      "judgments": {
+        "HRN-2001": 3,
+        "HRN-1003": 1
+      },
+      "required_top": "HRN-2001"
+    },
+    {
+      "id": "rank-kestrel-shaft",
+      "query": "Kestrel drive shaft",
+      "judgments": {
+        "KST-1003": 3,
+        "KST-2001": 1
+      },
+      "required_top": "KST-1003"
+    },
+    {
+      "id": "rank-osprey-guard",
+      "query": "Osprey guard panel",
+      "judgments": {
+        "OSP-1008": 3
+      },
+      "required_top": "OSP-1008"
+    }
+  ]
+}
