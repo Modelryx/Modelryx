@@ -159,14 +159,12 @@ def create_assistant_message(
     require_where_used = intent == "WHERE_USED" and (
         payload.context.item is None or COMPOUND_WHERE_USED.search(payload.message) is not None
     )
-    # Keep specialized deterministic capabilities (BOM, viewer, validation,
-    # comparisons and feature/material answers) until matching tools are exposed.
-    if tools_enabled and (
-        require_where_used or intent in {"TOOL_ASSISTED", "ENGINEERING_SEARCH", "ITEM_SUMMARY"}
-    ):
+    executions = []
+
+    def run_tools():
         registry = EngineeringToolRegistry(db, principal)
         context = registry.validate_context(payload.context)
-        tool_result = run_tool_loop(
+        return run_tool_loop(
             gateway.chat_adapter,
             registry,
             settings,
@@ -174,11 +172,16 @@ def create_assistant_message(
             context,
             require_where_used=require_where_used,
         )
-        intent = "TOOL_ASSISTED"
-        executions = tool_result.executions
-        warnings = tool_result.warnings
-        where_used_checks = tool_result.where_used_checks
-    else:
+
+    # Deterministic handlers answer the questions they recognize in context (BOM, viewer,
+    # validation, comparisons, feature/material). The model gets searches, summaries,
+    # unrecognized questions, and any recognized question that lacks the context the
+    # deterministic handler needs (for example a material question with no item open).
+    use_tools = tools_enabled and (
+        require_where_used or intent in {"TOOL_ASSISTED", "ENGINEERING_SEARCH", "ITEM_SUMMARY"}
+    )
+    tool_result = None
+    if not use_tools:
         started = time.perf_counter()
         if intent == "GUIDANCE":
             tool_name = "suggest_questions"
@@ -200,25 +203,37 @@ def create_assistant_message(
             except HTTPException as exc:
                 # The question was understood but cannot be answered in this context
                 # (no item open, not an assembly, nothing selected, unsupported filter).
-                # Explain that as an answer instead of failing the request.
+                # Let the model resolve it with tools, or explain it as an answer instead
+                # of failing the request.
                 if exc.status_code not in GUIDANCE_STATUSES or not isinstance(exc.detail, str):
                     raise
-                intent = "GUIDANCE"
-                tool_name = "suggest_questions"
-                tool_result = guidance_result(payload.message, payload.context, exc.detail)
-        duration_ms = round((time.perf_counter() - started) * 1000, 3)
-        executions = [
-            ToolExecution(
-                tool_name, context_snapshot, "COMPLETED", duration_ms, tool_result.summary
-            )
-        ]
-        if settings.ai_tool_calling_enabled and not gateway.chat_enabled:
-            if gateway.chat_status == "blocked":
+                if tools_enabled:
+                    use_tools = True
+                else:
+                    intent = "GUIDANCE"
+                    tool_name = "suggest_questions"
+                    tool_result = guidance_result(payload.message, payload.context, exc.detail)
+        if not use_tools:
+            duration_ms = round((time.perf_counter() - started) * 1000, 3)
+            executions = [
+                ToolExecution(
+                    tool_name, context_snapshot, "COMPLETED", duration_ms, tool_result.summary
+                )
+            ]
+            if (
+                settings.ai_tool_calling_enabled
+                and not gateway.chat_enabled
+                and gateway.chat_status == "blocked"
+            ):
                 warnings.append(
                     "AI tools are blocked by policy; using the deterministic assistant."
                 )
-            else:
-                warnings.append("AI tools are not configured; using the deterministic assistant.")
+    if use_tools:
+        tool_result = run_tools()
+        intent = "TOOL_ASSISTED"
+        executions = tool_result.executions
+        warnings = tool_result.warnings
+        where_used_checks = tool_result.where_used_checks
     trace_id = request.state.request_id
     response = AssistantMessageResponse(
         conversation_id=conversation.id,

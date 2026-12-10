@@ -65,8 +65,18 @@ CATEGORIES = (
     "empty",
     "limitation",
     "ambiguous",
+    "structure",
 )
-KNOWN_TOOLS = {"search_items", "get_item_revision", "get_where_used"}
+KNOWN_TOOLS = {
+    "search_items",
+    "get_item_revision",
+    "get_where_used",
+    "get_bom",
+    "get_revision_history",
+    "get_item_properties",
+    "get_processing_status",
+    "find_similar_parts",
+}
 # Tool-loop warnings that mean the model's own answer was replaced by a server fallback.
 FALLBACK_WARNINGS = (
     "The model answer lacked valid evidence citations.",

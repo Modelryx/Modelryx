@@ -14,13 +14,15 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from modelryx.api.assemblies import WhereUsedScope, find_where_used
+from modelryx.api.assemblies import WhereUsedScope, find_where_used, read_bom
 from modelryx.api.items import readable_item_revision
+from modelryx.assistant.feature_search import SUPPORTED_FEATURES, UNSUPPORTED_FEATURES
 from modelryx.assistant.models import AssistantAction, AssistantContext, AssistantReference
+from modelryx.assistant.service import AssistantToolGateway, ToolResult
 from modelryx.core.auth import Principal
 from modelryx.engineering_search.models import SearchRequest
 from modelryx.engineering_search.service import execute_search
-from modelryx.models import Item
+from modelryx.models import Item, Revision
 from modelryx.services.ai import build_revision_documents
 from modelryx.services.ai_tool_protocol import ToolDefinition
 from modelryx.services.artifact_content import latest_content_snapshot_id
@@ -30,6 +32,18 @@ class RevisionArguments(BaseModel):
     model_config = ConfigDict(extra="forbid")
     item_id: uuid.UUID
     revision_id: uuid.UUID
+
+
+class ItemArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    item_id: uuid.UUID
+
+
+FeatureName = Literal[*SUPPORTED_FEATURES, *UNSUPPORTED_FEATURES]  # type: ignore[valid-type]
+
+
+class ItemPropertiesArguments(RevisionArguments):
+    features: list[FeatureName] = Field(default_factory=list, max_length=12)
 
 
 class WhereUsedArguments(RevisionArguments):
@@ -134,6 +148,62 @@ class EngineeringToolRegistry:
                 ),
                 WhereUsedArguments,
                 self.get_where_used,
+            ),
+            "get_bom": RegisteredTool(
+                ToolDefinition(
+                    "get_bom",
+                    "List the components (bill of materials) of an exact readable assembly "
+                    "revision: up to 25 occurrence rows with part number, revision and quantity, "
+                    "plus the total occurrence count. Use component IDs for follow-up calls.",
+                    RevisionArguments.model_json_schema(),
+                ),
+                RevisionArguments,
+                self.get_bom,
+            ),
+            "get_revision_history": RegisteredTool(
+                ToolDefinition(
+                    "get_revision_history",
+                    "List the readable revisions of an item (newest first) with lifecycle state "
+                    "and creation date. Use it for revision lists, release state over time, and "
+                    "to find the revision IDs of earlier revisions.",
+                    ItemArguments.model_json_schema(),
+                ),
+                ItemArguments,
+                self.get_revision_history,
+            ),
+            "get_item_properties": RegisteredTool(
+                ToolDefinition(
+                    "get_item_properties",
+                    "Get the recorded material of an exact readable revision and, when features "
+                    "are listed, the extracted CAD feature counts (for example holes, fillets, "
+                    "chamfers). Reports unknown when extraction is missing or incomplete; unknown "
+                    "never means zero.",
+                    ItemPropertiesArguments.model_json_schema(),
+                ),
+                ItemPropertiesArguments,
+                self.get_item_properties,
+            ),
+            "get_processing_status": RegisteredTool(
+                ToolDefinition(
+                    "get_processing_status",
+                    "Get the latest processing/validation job of an exact readable revision: "
+                    "state, stage, recorded errors, source files and the recommended fix. Use it "
+                    "for failed uploads, conversion or validation problems.",
+                    RevisionArguments.model_json_schema(),
+                ),
+                RevisionArguments,
+                self.get_processing_status,
+            ),
+            "find_similar_parts": RegisteredTool(
+                ToolDefinition(
+                    "find_similar_parts",
+                    "Find up to 10 readable parts whose indexed metadata is most similar to an "
+                    "exact readable revision, with similarity scores. Results depend on the AI "
+                    "index; an empty result does not prove there are no similar parts.",
+                    RevisionArguments.model_json_schema(),
+                ),
+                RevisionArguments,
+                self.find_similar_parts,
             ),
         }
 
@@ -367,4 +437,201 @@ class EngineeringToolRegistry:
             references=references,
             actions=actions,
             versions=versions,
+        )
+
+    # Tools that reuse the deterministic assistant's read-only handlers. Each one resolves an
+    # explicit, authorized item/revision first; model arguments never widen access.
+
+    @property
+    def _gateway(self) -> AssistantToolGateway:
+        return AssistantToolGateway(self.db, self.principal)
+
+    def _readable(self, item_id: uuid.UUID, revision_id: uuid.UUID) -> tuple[Item, Revision]:
+        revision = readable_item_revision(self.db, item_id, revision_id, self.principal)
+        item = self.db.get(Item, item_id)
+        if item is None or item.status != "ACTIVE":
+            raise HTTPException(404, "Item not found")
+        return item, revision
+
+    def _versions(self, references: list[AssistantReference]):
+        seen, versions = set(), []
+        for ref in references:
+            if ref.revision_id is None or ref.revision_id in seen:
+                continue
+            seen.add(ref.revision_id)
+            versions.append(
+                (ref.item_id, ref.revision_id, latest_content_snapshot_id(self.db, ref.revision_id))
+            )
+        return versions
+
+    def _from_result(self, result: ToolResult, data: dict) -> EvidenceResult:
+        answer = result.answer
+        return EvidenceResult(
+            data={"answer": answer[:6000], **data},
+            summary=answer if len(answer) <= 600 else answer[:597] + "...",
+            references=result.references,
+            actions=[
+                AssistantAction(
+                    type="OPEN_REVISION", item_id=ref.item_id, revision_id=ref.revision_id
+                )
+                for ref in result.references
+                if ref.revision_id is not None
+            ],
+            versions=self._versions(result.references),
+        )
+
+    def get_bom(self, arguments: RevisionArguments) -> EvidenceResult:
+        item, revision = self._readable(arguments.item_id, arguments.revision_id)
+        bom = read_bom(revision.id, self.db, self.principal, 20)
+        rows = AssistantToolGateway._bom_rows(bom.occurrences)
+        shown = rows[:25]
+        answer = (
+            f"{item.part_number} revision {revision.revision_code} contains "
+            f"{len(rows)} occurrence(s)."
+            + (
+                " " + "; ".join(
+                    f"{row.child_part.part_number} revision {row.child_revision.revision_code} "
+                    f"x{row.quantity}"
+                    for row in shown
+                )
+                if shown
+                else " The BOM is empty."
+            )
+        )
+        references = [self._reference(item, revision, "ASSEMBLY")]
+        references.extend(
+            self._reference(row.child_part, row.child_revision, "ITEM")
+            for row in {row.child_revision.id: row for row in shown}.values()
+        )
+        return self._from_result(
+            ToolResult(answer, references, [], {}),
+            {
+                "item_id": str(item.id),
+                "revision_id": str(revision.id),
+                "item_number": item.part_number,
+                "revision_code": revision.revision_code,
+                "occurrence_count": len(rows),
+                "components": [
+                    {
+                        "item_id": str(row.child_part.id),
+                        "revision_id": str(row.child_revision.id),
+                        "item_number": row.child_part.part_number,
+                        "name": row.child_part.name[:200],
+                        "revision_code": row.child_revision.revision_code,
+                        "quantity": row.quantity,
+                    }
+                    for row in shown
+                ],
+                "truncated": len(rows) > len(shown),
+            },
+        )
+
+    def get_revision_history(self, arguments: ItemArguments) -> EvidenceResult:
+        item = self.db.get(Item, arguments.item_id)
+        if item is None or item.status != "ACTIVE":
+            raise HTTPException(404, "Item not found")
+        gateway = self._gateway
+        revisions = list(reversed(gateway._visible_revisions(item)))
+        result = gateway._revision_history(item)
+        shown = revisions[:25]
+        result = ToolResult(result.answer, result.references[:25], result.actions, result.summary)
+        return self._from_result(
+            result,
+            {
+                "item_id": str(item.id),
+                "item_number": item.part_number,
+                "current_revision_id": (
+                    str(item.current_revision_id) if item.current_revision_id else None
+                ),
+                "revisions": [
+                    {
+                        "revision_id": str(row.id),
+                        "revision_code": row.revision_code,
+                        "lifecycle_state": row.lifecycle_state,
+                        "processing_state": row.state,
+                        "released_at": row.released_at.isoformat() if row.released_at else None,
+                        "created_at": row.created_at.isoformat(),
+                    }
+                    for row in shown
+                ],
+                "truncated": len(revisions) > len(shown),
+            },
+        )
+
+    def get_item_properties(self, arguments: ItemPropertiesArguments) -> EvidenceResult:
+        item, revision = self._readable(arguments.item_id, arguments.revision_id)
+        gateway = self._gateway
+        material = gateway._item_material(item, revision)
+        data = {
+            "item_id": str(item.id),
+            "revision_id": str(revision.id),
+            "item_number": item.part_number,
+            "revision_code": revision.revision_code,
+            "part_type": item.part_type,
+            "material": material.summary["material"],
+        }
+        answer = material.answer
+        if arguments.features:
+            requested = list(dict.fromkeys(arguments.features))
+            features = gateway._item_features(item, revision, requested)
+            answer = f"{answer} {features.answer}"
+            data["feature_quality"] = features.summary.get("feature_quality")
+            data["features"] = {
+                feature: {
+                    "count": features.summary.get(f"{feature}_count"),
+                    "presence": features.summary.get(f"{feature}_presence"),
+                }
+                for feature in requested
+            }
+        return self._from_result(
+            ToolResult(answer, material.references, material.actions, {}), data
+        )
+
+    def get_processing_status(self, arguments: RevisionArguments) -> EvidenceResult:
+        item, revision = self._readable(arguments.item_id, arguments.revision_id)
+        result = self._gateway._validation_diagnosis(item, revision, AssistantContext())
+        return self._from_result(result, {"item_number": item.part_number, **result.summary})
+
+    def find_similar_parts(self, arguments: RevisionArguments) -> EvidenceResult:
+        item, revision = self._readable(arguments.item_id, arguments.revision_id)
+        result = self._gateway._similar_parts(item, revision)
+        references, rows = [], []
+        for ref, row in zip(result.references, result.summary["results"], strict=True):
+            if ref.revision_id is None:
+                continue
+            try:
+                # Recheck visibility before returning domain search candidates.
+                matched, matched_revision = self._readable(ref.item_id, ref.revision_id)
+            except HTTPException:
+                continue
+            references.append(self._reference(matched, matched_revision, "SEARCH_RESULT"))
+            rows.append(
+                {
+                    "item_id": str(matched.id),
+                    "revision_id": str(matched_revision.id),
+                    "item_number": matched.part_number,
+                    "name": matched.name[:200],
+                    "revision_code": matched_revision.revision_code,
+                    "score": row["score"],
+                }
+            )
+        answer = (
+            f"Similarity search for {item.part_number} revision {revision.revision_code} "
+            f"returned {len(rows)} readable part(s)."
+            + (
+                " " + "; ".join(f"{row['item_number']} (score {row['score']:.3f})" for row in rows)
+                if rows
+                else ""
+            )
+        )
+        return self._from_result(
+            ToolResult(answer, [self._reference(item, revision)] + references, [], {}),
+            {
+                "source_item_id": str(item.id),
+                "source_revision_id": str(revision.id),
+                "results": rows,
+                "total": result.summary["total"],
+                "truncated": result.summary["total"] > len(rows),
+                "warnings": result.summary["warnings"],
+            },
         )

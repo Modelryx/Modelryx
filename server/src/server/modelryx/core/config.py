@@ -230,7 +230,12 @@ class Settings(BaseSettings):
     ai_chat_model: str = ""
     ai_chat_allowed_origins: list[str] | None = None
     ai_chat_max_output_tokens: int = Field(default=4096, ge=1, le=65536)
-    ai_tool_calling_enabled: bool = False
+    # Read-only tool calling is on by default; it only runs once a chat provider is
+    # configured and allowed. Set false to keep the deterministic assistant only.
+    ai_tool_calling_enabled: bool = True
+    # Forced tool use (tool_choice any/tool). "auto" decides from the model name: newer Claude
+    # models reject it, so they get tool_choice auto plus an instruction to call a tool.
+    ai_chat_forced_tool_choice: Literal["auto", "always", "never"] = "auto"
     ai_tool_max_calls: int = Field(default=6, ge=1, le=12)
     ai_tool_max_rounds: int = Field(default=3, ge=1, le=6)
     ai_tool_timeout_seconds: int = Field(default=30, ge=1, le=120)

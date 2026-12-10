@@ -1,6 +1,7 @@
 """Provider-specific chat protocols. Domain tools remain owned by Modelryx."""
 
 import json
+import re
 import threading
 import urllib.error
 import urllib.parse
@@ -396,8 +397,45 @@ class OpenAIChatAdapter(BaseChatAdapter):
         ]
 
 
+_CLAUDE_MODEL = re.compile(
+    r"claude-(opus|sonnet|haiku|fable|mythos)-(\d{1,2})(?:-(\d{1,2}))?(?!\d)", re.I
+)
+
+
+def claude_forced_tool_choice_supported(model: str) -> bool:
+    """Whether a Claude model accepts tool_choice ``any``/``tool``.
+
+    Claude Opus 5.5, Sonnet 5.5, Fable 5.1+ and Mythos 5.1+ reject forced tool use with a 400,
+    and later models are assumed to follow them. ``auto`` works on every model, so an unknown
+    newer model loses only the guarantee of a first tool call, never the request.
+    """
+    match = _CLAUDE_MODEL.search(model)
+    if match is None:
+        return True
+    family = match.group(1).lower()
+    version = (int(match.group(2)), int(match.group(3) or 0))
+    if family in {"fable", "mythos"}:
+        return version < (5, 1)
+    return version < (5, 5)
+
+
+# Sent on every turn when tool use cannot be forced, so the system prompt stays identical
+# across a conversation (models with preserved thinking check that history is append-only).
+REQUIRE_TOOL_INSTRUCTION = (
+    "\nCall a registered tool before stating any engineering fact. Answer without a tool "
+    "only to explain that a request is unsupported or to ask for clarification."
+)
+
+
 class AnthropicChatAdapter(BaseChatAdapter):
     default_base_url = "https://api.anthropic.com/v1"
+
+    @property
+    def forced_tool_choice(self) -> bool:
+        configured = self.settings.ai_chat_forced_tool_choice
+        if configured != "auto":
+            return configured == "always"
+        return claude_forced_tool_choice_supported(self.settings.ai_chat_model)
 
     def complete(
         self,
@@ -422,11 +460,17 @@ class AnthropicChatAdapter(BaseChatAdapter):
                     "input_schema": schema,
                 }
             ]
-            payload["tool_choice"] = {
-                "type": "tool",
-                "name": schema_name,
-                "disable_parallel_tool_use": True,
-            }
+            if self.forced_tool_choice:
+                payload["tool_choice"] = {
+                    "type": "tool",
+                    "name": schema_name,
+                    "disable_parallel_tool_use": True,
+                }
+            else:
+                payload["tool_choice"] = {"type": "auto", "disable_parallel_tool_use": True}
+                payload["system"] = (
+                    f"{system}\nReturn the result only by calling the {schema_name} tool once."
+                )
         response = self.post(
             "messages",
             payload,
@@ -460,6 +504,9 @@ class AnthropicChatAdapter(BaseChatAdapter):
         require_tool: bool,
         timeout: float,
     ) -> ToolTurn:
+        forced = require_tool and self.forced_tool_choice
+        if not self.forced_tool_choice:
+            system += REQUIRE_TOOL_INSTRUCTION
         response = self.post(
             "messages",
             {
@@ -476,7 +523,7 @@ class AnthropicChatAdapter(BaseChatAdapter):
                     for tool in tools
                 ],
                 "tool_choice": {
-                    "type": "any" if require_tool else "auto",
+                    "type": "any" if forced else "auto",
                     "disable_parallel_tool_use": True,
                 },
             },

@@ -2065,6 +2065,208 @@
       "expected_references": [],
       "forbidden_facts": [],
       "citations_required": true
+    },
+    {
+      "id": "structure-kst-2001-bom",
+      "category": "structure",
+      "question": "What components are in KST-2001?",
+      "expected_tools": [
+        "search_items",
+        "get_bom"
+      ],
+      "expected_facts": [
+        [
+          "KST-1002"
+        ],
+        [
+          "KST-1003"
+        ],
+        [
+          "KST-1005"
+        ],
+        [
+          "KST-1009"
+        ]
+      ],
+      "expected_references": [
+        "KST-2001",
+        "KST-1002",
+        "KST-1003",
+        "KST-1005",
+        "KST-1009"
+      ],
+      "forbidden_facts": [
+        "KST-1001"
+      ],
+      "citations_required": true
+    },
+    {
+      "id": "structure-osp-2001-bom-quantity",
+      "category": "structure",
+      "question": "How many OSP-1005 are used in the OSP-2001 assembly?",
+      "expected_tools": [
+        "search_items",
+        "get_bom"
+      ],
+      "expected_facts": [
+        [
+          "4",
+          "four"
+        ]
+      ],
+      "expected_references": [
+        "OSP-2001",
+        "OSP-1005"
+      ],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "structure-hrn-2001-bom",
+      "category": "structure",
+      "question": "List the parts in the HRN-2001 assembly with their quantities.",
+      "expected_tools": [
+        "search_items",
+        "get_bom"
+      ],
+      "expected_facts": [
+        [
+          "HRN-1002"
+        ],
+        [
+          "HRN-1003"
+        ],
+        [
+          "HRN-1005"
+        ],
+        [
+          "HRN-1009"
+        ]
+      ],
+      "expected_references": [
+        "HRN-2001",
+        "HRN-1002",
+        "HRN-1003",
+        "HRN-1005",
+        "HRN-1009"
+      ],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "structure-kst-1001-fillets",
+      "category": "structure",
+      "question": "How many fillets does KST-1001 have?",
+      "expected_tools": [
+        "search_items",
+        "get_item_properties"
+      ],
+      "expected_facts": [
+        [
+          "6",
+          "six"
+        ]
+      ],
+      "expected_references": [
+        "KST-1001"
+      ],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "structure-osp-1003-chamfers",
+      "category": "structure",
+      "question": "How many chamfers does OSP-1003 have?",
+      "expected_tools": [
+        "search_items",
+        "get_item_properties"
+      ],
+      "expected_facts": [
+        [
+          "4",
+          "four"
+        ]
+      ],
+      "expected_references": [
+        "OSP-1003"
+      ],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "structure-kst-1001-revisions",
+      "category": "structure",
+      "question": "What revisions does KST-1001 have and are they released?",
+      "expected_tools": [
+        "search_items",
+        "get_revision_history"
+      ],
+      "expected_facts": [
+        [
+          "revision B"
+        ],
+        [
+          "released"
+        ]
+      ],
+      "expected_references": [
+        "KST-1001"
+      ],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "structure-hrn-1004-revisions",
+      "category": "structure",
+      "question": "Show the revision history of HRN-1004.",
+      "expected_tools": [
+        "search_items",
+        "get_revision_history"
+      ],
+      "expected_facts": [
+        [
+          "revision A"
+        ]
+      ],
+      "expected_references": [
+        "HRN-1004"
+      ],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "context-kst-2002-bom",
+      "category": "context",
+      "question": "Which parts does this assembly use?",
+      "context": {
+        "item": "KST-2002"
+      },
+      "expected_tools": [
+        "get_bom"
+      ],
+      "expected_facts": [
+        [
+          "KST-1001"
+        ],
+        [
+          "KST-1008"
+        ],
+        [
+          "KST-1010"
+        ],
+        [
+          "KST-1005"
+        ]
+      ],
+      "expected_references": [
+        "KST-2002",
+        "KST-1001",
+        "KST-1008",
+        "KST-1010",
+        "KST-1005"
+      ],
+      "forbidden_facts": [],
+      "citations_required": true
     }
   ],
   "search_result_cases": [
