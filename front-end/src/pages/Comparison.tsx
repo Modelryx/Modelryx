@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useAssistantPage } from '../assistant/AssistantProvider';
 import { ResourceState, useResource } from '../components/ResourceState';
 import {
   api,
@@ -163,6 +164,26 @@ export function ComparisonPage({ embedded = false }: { embedded?: boolean } = {}
 export function SavedRevisionComparison({ id, itemId }: { id: string; itemId?: string }) {
   const resource = useResource<RevisionComparison>(
     `/revision-comparisons/${encodeURIComponent(id)}`
+  );
+  const comparison =
+    resource.data && (!itemId || resource.data.item_id === itemId) ? resource.data : undefined;
+  // Ask Modelryx answers about the newer revision of a saved comparison.
+  useAssistantPage(
+    comparison
+      ? {
+          label: `Saved comparison · Revision ${comparison.from_revision_code ?? '?'} to ${comparison.to_revision_code ?? '?'}`,
+          context: {
+            workspace: { page: 'comparison' },
+            item: { item_id: comparison.to_item_id, revision_id: comparison.to_revision_id },
+          },
+          starters: [
+            'Why was this revision changed?',
+            'What changed from the previous revision?',
+            'Summarize this item',
+            'Which current assemblies use this revision?',
+          ],
+        }
+      : null
   );
   if (!resource.data) return <ResourceState state={resource} />;
   if (itemId && resource.data.item_id !== itemId) {

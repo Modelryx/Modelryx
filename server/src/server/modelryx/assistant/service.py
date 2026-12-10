@@ -46,6 +46,7 @@ from .feature_search import (
 )
 from .models import (
     AssistantAction,
+    AssistantAssemblyImpact,
     AssistantComparisonAction,
     AssistantContext,
     AssistantReference,
@@ -86,6 +87,7 @@ class ToolResult:
     actions: list[AssistantAction | AssistantComparisonAction | AssistantViewerAction]
     summary: dict
     suggestions: list[str] = field(default_factory=list)
+    assembly_impact: AssistantAssemblyImpact | None = None
 
 
 class UnsupportedQuestion(HTTPException):
@@ -200,6 +202,10 @@ class AssistantToolGateway:
             return "search_assembly_features", result, round(
                 (time.perf_counter() - started) * 1000, 3
             )
+        if intent == "ENGINEERING_SEARCH" and context.item is None:
+            # Library-wide search from any page: no item needs to be open.
+            result = self._engineering_search(None, None, message)
+            return "search_parts", result, round((time.perf_counter() - started) * 1000, 3)
         item, revision = self.resolve_item_revision(context)
         if features and feature_intent and item.part_type == "ASSEMBLY":
             validate_feature_question(message)
@@ -363,14 +369,16 @@ class AssistantToolGateway:
             },
         )
 
-    def _engineering_search(self, item: Item, revision: Revision, message: str) -> ToolResult:
+    def _engineering_search(
+        self, item: Item | None, revision: Revision | None, message: str
+    ) -> ToolResult:
         if self.settings is None:
             raise HTTPException(status_code=503, detail="Assistant search is not configured")
         payload = AISearchRequest(
             query=message,
             context=SearchContext(
-                current_item_id=item.id,
-                current_revision_id=revision.id,
+                current_item_id=item.id if item else None,
+                current_revision_id=revision.id if revision else None,
             ),
             limit=10,
         )

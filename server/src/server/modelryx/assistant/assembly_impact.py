@@ -1,41 +1,21 @@
 """Present verified assembly usage by the exact revision that was searched."""
 
 import time
-import uuid
 
 from fastapi import HTTPException
-from pydantic import BaseModel
 from sqlalchemy.exc import SQLAlchemyError
 
 from modelryx.api.assemblies import WhereUsedScope
+from modelryx.assistant.models import (
+    AssemblyImpactCoverage,
+    AssemblyImpactMatch,
+    AssemblyImpactRevision,
+    AssemblyUsage,
+    AssemblyUsageCheck,
+)
 from modelryx.assistant.tool_loop import ToolExecution, ToolRun
 from modelryx.assistant.tools import EngineeringToolRegistry, SearchArguments, WhereUsedArguments
 from modelryx.services.ai_capacity import REQUEST_SCOPE
-
-
-class AssemblyImpactRevision(BaseModel):
-    item_id: uuid.UUID
-    revision_id: uuid.UUID
-    item_number: str
-    revision_code: str
-
-
-class AssemblyUsage(AssemblyImpactRevision):
-    direct: bool
-    total_quantity: int
-
-
-class AssemblyUsageCheck(BaseModel):
-    evidence_id: str
-    depth: int
-    partial: bool
-    assembly_revision_count: int
-    assemblies: list[AssemblyUsage]
-
-
-class AssemblyImpactMatch(AssemblyImpactRevision):
-    search_evidence_id: str
-    usage: AssemblyUsageCheck | None
 
 
 def lookup_assembly_impact_by_part_number(
@@ -192,3 +172,36 @@ def describe_assembly_impact(
             f"{match.item_number}, revision {match.revision_code}: {outcome}. [{usage.evidence_id}]"
         )
     return "\n".join(lines)
+
+
+def assembly_impact_coverage(run: ToolRun) -> AssemblyImpactCoverage:
+    searches = [result for _, result in run.evidence if result.where_used_check is None]
+    retrieved = {
+        (item_id, revision_id) for result in searches for item_id, revision_id, _ in result.versions
+    }
+    checked = {
+        (check.arguments.item_id, check.arguments.revision_id) for check in run.where_used_checks
+    }
+    status = "unverified"
+    if searches:
+        limited = any(
+            result.data.get("truncated") or result.data.get("warnings")
+            for _, result in run.evidence
+        )
+        status = "partial" if checked != retrieved or limited else "complete"
+    return AssemblyImpactCoverage(
+        retrieved_revisions=len(retrieved), checked_revisions=len(checked), status=status
+    )
+
+
+__all__ = [
+    "AssemblyImpactCoverage",
+    "AssemblyImpactMatch",
+    "AssemblyImpactRevision",
+    "AssemblyUsage",
+    "AssemblyUsageCheck",
+    "assembly_impact_coverage",
+    "describe_assembly_impact",
+    "group_assembly_impact",
+    "lookup_assembly_impact_by_part_number",
+]

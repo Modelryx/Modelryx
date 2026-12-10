@@ -138,7 +138,63 @@ export type AssistantMessageResponse = {
   warnings: string[];
   /** Supported phrasings offered when the question could not be answered as asked. */
   suggestions?: string[];
+  /** Grouped assembly usage, for usage questions asked with no part open. */
+  assembly_impact?: AssistantAssemblyImpact | null;
   trace_id: string;
+};
+export type AssemblyImpactRevision = {
+  item_id: string;
+  revision_id: string;
+  item_number: string;
+  revision_code: string;
+};
+export type AssemblyImpactMatch = AssemblyImpactRevision & {
+  search_evidence_id: string;
+  usage: {
+    evidence_id: string;
+    depth: number;
+    partial: boolean;
+    assembly_revision_count: number;
+    assemblies: (AssemblyImpactRevision & { direct: boolean; total_quantity: number })[];
+  } | null;
+};
+export type AssistantAssemblyImpact = {
+  scope: 'current' | 'released';
+  coverage: {
+    retrieved_revisions: number;
+    checked_revisions: number;
+    status: 'complete' | 'partial' | 'unverified';
+  };
+  matches: AssemblyImpactMatch[];
+};
+/** Browser context sent with each assistant message; identifiers only. */
+export type AssistantRequestContext = {
+  workspace?: { page: string };
+  item?: { item_id: string; revision_id?: string | null };
+  assembly?: { item_id: string; revision_id?: string | null; selected_occurrence_id?: string };
+  selection?: { object_ids: string[] };
+};
+export type AssistantConversationSummary = {
+  id: string;
+  title: string;
+  /** First question, or null when its sources can no longer be verified. */
+  preview: string | null;
+  created_at: string;
+  updated_at: string;
+};
+export type AssistantStoredMessage = {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  context: Record<string, unknown>;
+  response: Partial<AssistantMessageResponse>;
+  created_at: string;
+};
+export type AssistantConversation = {
+  id: string;
+  title: string;
+  messages: AssistantStoredMessage[];
+  created_at: string;
 };
 export type Upload = {
   id: string;

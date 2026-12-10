@@ -33,6 +33,7 @@ WORKSPACE_CONTEXT = AssistantContext.model_validate({"workspace": {"page": "ai"}
 def _context_for(needs: str) -> AssistantContext:
     return {
         "none": WORKSPACE_CONTEXT,
+        "any": WORKSPACE_CONTEXT,
         "item": PART_CONTEXT,
         "part": PART_CONTEXT,
         "assembly": ASSEMBLY_CONTEXT,
@@ -49,10 +50,10 @@ def test_every_suggested_phrasing_is_routed_by_the_deterministic_assistant(phras
 @pytest.mark.parametrize(
     "context, allowed",
     [
-        (WORKSPACE_CONTEXT, {"none"}),
-        (PART_CONTEXT, {"item", "part"}),
-        (ASSEMBLY_CONTEXT, {"item", "assembly"}),
-        (SELECTED_CONTEXT, {"item", "assembly", "selection"}),
+        (WORKSPACE_CONTEXT, {"none", "any"}),
+        (PART_CONTEXT, {"any", "item", "part"}),
+        (ASSEMBLY_CONTEXT, {"any", "item", "assembly"}),
+        (SELECTED_CONTEXT, {"any", "item", "assembly", "selection"}),
     ],
 )
 def test_suggestions_only_offer_phrasings_that_fit_the_context(context, allowed):
@@ -159,7 +160,7 @@ def test_unsupported_question_is_answered_with_suggestions_and_stored():
     [
         ("Highlight all bearings", True, "Current item is not an assembly."),
         ("What is selected?", True, "Current item is not an assembly."),
-        ("Which assemblies use bolts?", False, "Open the revision of the part"),
+        ("Which assemblies use bolts?", False, "Name the exact part number"),
         ("Summarize this item", False, "Open a part or assembly revision"),
     ],
 )

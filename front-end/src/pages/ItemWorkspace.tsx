@@ -30,7 +30,8 @@ import { PropertiesSection } from './revisionProperties/PropertiesSection';
 import { VersionHistory } from './VersionHistory';
 import { RevisionIndexTabs } from './RevisionIndexTabs';
 import { GeneratePreviewPage } from './GeneratePreview';
-import { RevisionAssistant } from './RevisionAssistant';
+import { useAssistantPage } from '../assistant/AssistantProvider';
+import { itemAssistantPage, revisionAssistantPage } from '../assistant/pages';
 import './revisionProperties/properties.css';
 
 const Comparison = lazy(() =>
@@ -885,6 +886,35 @@ export function ItemWorkspace({
   const actionRevision = revision.data;
   const overviewRevision =
     revisionId && !revision.loading && !revision.error ? revision.data : undefined;
+  // Ask Modelryx (one panel on every page) reads what this workspace shows.
+  const assistantItem = !item.loading && !item.error ? item.data : undefined;
+  useAssistantPage(
+    assistantItem && revisionId
+      ? !revision.error && revision.data && versionReady
+        ? revisionAssistantPage({
+            itemId,
+            revisionId,
+            revisionCode: revision.data.revision_code,
+            itemNumber: assistantItem.item_number,
+            isAssembly: assistantItem.item_type === 'ASSEMBLY',
+            selectedOccurrenceId,
+            historicalVersion: historicalSnapshotId
+              ? (selectedVersion?.sequence ?? null)
+              : undefined,
+            onViewerAction: (command) => {
+              setViewerCommandState({ revisionId, command });
+              navigate(`${basePath}?section=preview`);
+            },
+          })
+        : null
+      : assistantItem
+        ? itemAssistantPage({
+            itemId,
+            itemNumber: assistantItem.item_number,
+            isAssembly: assistantItem.item_type === 'ASSEMBLY',
+          })
+        : null
+  );
   return (
     <>
       <p className="breadcrumbs">
@@ -1191,22 +1221,6 @@ export function ItemWorkspace({
               </>
             )}
           </div>
-          {revisionId && !revision.error && revision.data && versionReady && (
-            <RevisionAssistant
-              key={`${revisionId}:${historicalSnapshotId ?? 'current'}`}
-              itemId={itemId}
-              revisionId={revisionId}
-              revisionCode={revision.data.revision_code}
-              itemNumber={item.data.item_number}
-              isAssembly={item.data.item_type === 'ASSEMBLY'}
-              selectedOccurrenceId={selectedOccurrenceId}
-              historical={!!historicalSnapshotId}
-              onViewerAction={(command) => {
-                setViewerCommandState({ revisionId, command });
-                navigate(`${basePath}?section=preview`);
-              }}
-            />
-          )}
         </>
       )}
     </>

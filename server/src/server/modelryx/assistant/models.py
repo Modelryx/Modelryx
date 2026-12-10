@@ -92,6 +92,45 @@ class AssistantViewerAction(StrictModel):
     occurrence_ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
 
 
+class AssemblyImpactRevision(BaseModel):
+    item_id: uuid.UUID
+    revision_id: uuid.UUID
+    item_number: str
+    revision_code: str
+
+
+class AssemblyUsage(AssemblyImpactRevision):
+    direct: bool
+    total_quantity: int
+
+
+class AssemblyUsageCheck(BaseModel):
+    evidence_id: str
+    depth: int
+    partial: bool
+    assembly_revision_count: int
+    assemblies: list[AssemblyUsage]
+
+
+class AssemblyImpactMatch(AssemblyImpactRevision):
+    search_evidence_id: str
+    usage: AssemblyUsageCheck | None
+
+
+class AssemblyImpactCoverage(BaseModel):
+    retrieved_revisions: int = Field(ge=0)
+    checked_revisions: int = Field(ge=0)
+    status: Literal["complete", "partial", "unverified"]
+
+
+class AssistantAssemblyImpact(StrictModel):
+    """Grouped usage per searched revision, for questions asked with no part open."""
+
+    scope: Literal["current", "released"]
+    coverage: AssemblyImpactCoverage
+    matches: list[AssemblyImpactMatch]
+
+
 class AssistantMessageResponse(StrictModel):
     conversation_id: uuid.UUID
     message_id: uuid.UUID
@@ -113,6 +152,8 @@ class AssistantMessageResponse(StrictModel):
         "VIEWER_ISOLATE",
         "VIEWER_MODIFIED_COMPONENTS",
         "SELECTED_WHERE_USED",
+        "ASSEMBLY_IMPACT",
+        "DOCUMENT_SEARCH",
     ]
     references: list[AssistantReference] = Field(default_factory=list)
     actions: list[AssistantAction | AssistantComparisonAction | AssistantViewerAction] = Field(
@@ -121,6 +162,7 @@ class AssistantMessageResponse(StrictModel):
     warnings: list[str] = Field(default_factory=list)
     # Supported phrasings offered when the question could not be answered as asked.
     suggestions: list[str] = Field(default_factory=list, max_length=8)
+    assembly_impact: AssistantAssemblyImpact | None = None
     trace_id: str
 
 

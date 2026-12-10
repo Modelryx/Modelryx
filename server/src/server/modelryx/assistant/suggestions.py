@@ -12,7 +12,7 @@ from typing import Literal
 
 from .models import AssistantContext
 
-Needs = Literal["none", "item", "part", "assembly", "selection"]
+Needs = Literal["none", "any", "item", "part", "assembly", "selection"]
 
 MAX_SUGGESTIONS = 4
 
@@ -59,7 +59,7 @@ CATALOG: tuple[Phrasing, ...] = (
     _phrasing("Find similar parts", "item", "similar alternative like same replace substitute"),
     _phrasing(
         "Find aluminum parts heavier than 2 kg",
-        "item",
+        "any",
         "find search look weight heavy mass kg aluminum",
     ),
     _phrasing(
@@ -137,6 +137,11 @@ _WRITE_START = re.compile(
 )
 
 
+def is_change_request(message: str) -> bool:
+    """True for questions that ask the read-only assistant to act on records."""
+    return bool(_WRITE_START.search(message))
+
+
 def _tokens(message: str) -> set[str]:
     words = re.findall(r"[a-z0-9]+", message.casefold())
     return {_SYNONYMS.get(word, word) for word in words} - _STOP_WORDS
@@ -154,6 +159,8 @@ def _available(phrasing: Phrasing, context: AssistantContext | None) -> bool:
     )
     if phrasing.needs == "none":
         return not has_item
+    if phrasing.needs == "any":
+        return True
     if phrasing.needs == "item":
         return has_item
     if phrasing.needs == "part":
