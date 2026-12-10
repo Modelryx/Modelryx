@@ -83,12 +83,20 @@ export function RevisionAssistant({
   const suggestions = [
     'Summarize this item',
     'What material is this?',
-    isAssembly ? 'How many holes are in this assembly?' : 'Does this part have holes?',
-    'Show revision history',
     'What changed from the previous revision?',
+    'Show revision history',
     'Which current assemblies use this revision?',
     'Which released assemblies use this revision?',
-    ...(isAssembly ? ['What components are in this assembly?', 'Highlight all bearings'] : []),
+    ...(isAssembly
+      ? [
+          'What components are in this assembly?',
+          'How many holes are in this assembly?',
+          'Highlight modified components',
+          'Highlight all bearings',
+        ]
+      : ['Does this part have holes?']),
+    'Find similar parts',
+    'Check the latest validation result',
     ...(selectedOccurrenceId
       ? ['What is this selected component?', 'Where else is this selected component used?']
       : []),
@@ -244,6 +252,24 @@ export function RevisionAssistant({
                         Open saved revision comparison<span>Open →</span>
                       </Link>
                     ))}
+                  {(exchange.response.suggestions?.length ?? 0) > 0 && (
+                    <div
+                      className="revision-assistant-suggestions is-inline"
+                      role="group"
+                      aria-label="Try asking"
+                    >
+                      {exchange.response.suggestions?.map((suggestion) => (
+                        <button
+                          type="button"
+                          key={suggestion}
+                          disabled={busy || historical}
+                          onClick={() => void send(suggestion)}
+                        >
+                          {suggestion}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   {exchange.response.warnings.map((warning, index) => (
                     <p
                       className="revision-assistant-warning"

@@ -98,6 +98,7 @@ class AssistantMessageResponse(StrictModel):
     answer: str
     intent: Literal[
         "TOOL_ASSISTED",
+        "GUIDANCE",
         "ITEM_SUMMARY",
         "ITEM_METADATA",
         "REVISION_HISTORY",
@@ -118,6 +119,8 @@ class AssistantMessageResponse(StrictModel):
         default_factory=list
     )
     warnings: list[str] = Field(default_factory=list)
+    # Supported phrasings offered when the question could not be answered as asked.
+    suggestions: list[str] = Field(default_factory=list, max_length=8)
     trace_id: str
 
 

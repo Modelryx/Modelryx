@@ -1,3 +1,4 @@
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
@@ -19,7 +20,13 @@ from modelryx.assistant.models import (
     AssistantMessageResponse,
     AssistantStoredMessage,
 )
-from modelryx.assistant.service import COMPOUND_WHERE_USED, AssistantToolGateway, classify_intent
+from modelryx.assistant.service import (
+    COMPOUND_WHERE_USED,
+    AssistantToolGateway,
+    UnsupportedQuestion,
+    classify_intent,
+)
+from modelryx.assistant.suggestions import guidance_result
 from modelryx.assistant.tool_loop import ToolExecution, run_tool_loop
 from modelryx.assistant.tools import EngineeringToolRegistry
 from modelryx.core.audit import record_audit, user_for_principal
@@ -36,6 +43,8 @@ router = APIRouter(prefix="/api/v1/ai/assistant", tags=["ai-assistant"])
 Db = Annotated[Session, Depends(get_db)]
 Actor = Annotated[Principal, Depends(current_principal)]
 Config = Annotated[Settings, Depends(get_settings)]
+# Problems with an understood question that the assistant explains instead of failing.
+GUIDANCE_STATUSES = frozenset({409, 422})
 
 
 def owned_conversation(
@@ -141,10 +150,10 @@ def create_assistant_message(
     tools_enabled = settings.ai_tool_calling_enabled and gateway.chat_enabled
     try:
         intent = classify_intent(payload.message, payload.context)
-    except HTTPException as exc:
-        if not tools_enabled or exc.status_code != 422:
-            raise
-        intent = "TOOL_ASSISTED"
+    except UnsupportedQuestion:
+        # Never reject a question: let the model try when tools are on, otherwise answer
+        # with supported phrasings close to what was asked.
+        intent = "TOOL_ASSISTED" if tools_enabled else "GUIDANCE"
     warnings = []
     where_used_checks = []
     require_where_used = intent == "WHERE_USED" and (
@@ -170,13 +179,34 @@ def create_assistant_message(
         warnings = tool_result.warnings
         where_used_checks = tool_result.where_used_checks
     else:
-        if require_where_used:
-            raise HTTPException(
-                422, "Open the revision of the part to ask where it is used, or enable AI tools."
+        started = time.perf_counter()
+        if intent == "GUIDANCE":
+            tool_name = "suggest_questions"
+            tool_result = guidance_result(payload.message, payload.context)
+        elif require_where_used:
+            intent = "GUIDANCE"
+            tool_name = "suggest_questions"
+            tool_result = guidance_result(
+                payload.message,
+                payload.context,
+                "Open the revision of the part to ask where it is used",
             )
-        tool_name, tool_result, duration_ms = AssistantToolGateway(db, principal, settings).execute(
-            intent, payload.context, payload.message
-        )
+        else:
+            try:
+                deterministic = AssistantToolGateway(db, principal, settings)
+                tool_name, tool_result, _ = deterministic.execute(
+                    intent, payload.context, payload.message
+                )
+            except HTTPException as exc:
+                # The question was understood but cannot be answered in this context
+                # (no item open, not an assembly, nothing selected, unsupported filter).
+                # Explain that as an answer instead of failing the request.
+                if exc.status_code not in GUIDANCE_STATUSES or not isinstance(exc.detail, str):
+                    raise
+                intent = "GUIDANCE"
+                tool_name = "suggest_questions"
+                tool_result = guidance_result(payload.message, payload.context, exc.detail)
+        duration_ms = round((time.perf_counter() - started) * 1000, 3)
         executions = [
             ToolExecution(
                 tool_name, context_snapshot, "COMPLETED", duration_ms, tool_result.summary
@@ -198,6 +228,7 @@ def create_assistant_message(
         references=tool_result.references,
         actions=tool_result.actions,
         warnings=warnings,
+        suggestions=getattr(tool_result, "suggestions", []),
         trace_id=trace_id,
     )
     assistant_message = AiMessage(

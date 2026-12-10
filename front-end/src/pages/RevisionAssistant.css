@@ -236,3 +236,7 @@
     bottom: 14px;
   }
 }
+.revision-assistant-suggestions.is-inline {
+  max-height: none;
+  padding: 8px 0 0;
+}
