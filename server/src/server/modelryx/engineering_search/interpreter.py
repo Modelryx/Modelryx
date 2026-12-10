@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from modelryx.engineering_search.catalog_loader import active_scenario_catalog
+from modelryx.engineering_search.interpretation_merge import merge_interpretations
 from modelryx.engineering_search.models import (
     AISearchRequest,
     DatePredicate,
@@ -777,9 +778,15 @@ class AISearchInterpreter:
                 schema=SearchRequest.model_json_schema(),
                 schema_name="modelryx_search_request",
             )
-            request = SearchRequest.model_validate(raw)
-            request.limit = payload.limit
-            return request, [], 0.95, "llm"
+            model_request = SearchRequest.model_validate(raw)
+            # AI-07: the parser's reading of this question alone keeps the critical
+            # constraints; a follow-up's earlier filters are the model's to keep or drop.
+            parser_request, parser_warnings, _ = deterministic_interpret(payload)
+            outcome = merge_interpretations(
+                model_request, parser_request, parser_warnings, query=payload.query
+            )
+            confidence = 0.95 if not outcome.conflicts else 0.75
+            return outcome.request, outcome.warnings, confidence, "llm"
         except (HTTPException, ValidationError, ValueError):
             request, warnings, confidence = deterministic_interpret(payload, previous_request)
             warnings.append("AI interpretation failed validation; deterministic parser used")
