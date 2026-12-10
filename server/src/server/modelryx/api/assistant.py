@@ -1,9 +1,14 @@
+import asyncio
+import json
+import logging
 import time
 import uuid
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -34,6 +39,7 @@ from modelryx.assistant.models import (
     AssistantMessageResponse,
     AssistantStoredMessage,
 )
+from modelryx.assistant.progress import LOOKING_UP, READING_QUESTION
 from modelryx.assistant.service import (
     COMPOUND_WHERE_USED,
     AssistantToolGateway,
@@ -51,8 +57,10 @@ from modelryx.engineering_search.feedback import expire_feedback
 from modelryx.engineering_search.models import SearchFeedbackResponse
 from modelryx.models import AiConversation, AiMessage, AiToolExecution
 from modelryx.services.ai import AiGateway
+from modelryx.services.ai_capacity import REQUEST_SCOPE
 from modelryx.services.artifact_content import latest_content_snapshot_id
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/ai/assistant", tags=["ai-assistant"])
 Db = Annotated[Session, Depends(get_db)]
 Actor = Annotated[Principal, Depends(current_principal)]
@@ -155,6 +163,25 @@ def create_assistant_message(
     principal: Actor,
     settings: Config,
 ) -> AssistantMessageResponse:
+    return answer_assistant_message(payload, request.state.request_id, db, principal, settings)
+
+
+class AnswerCancelled(Exception):
+    """The browser stopped a streamed answer; nothing from the exchange is saved."""
+
+
+def answer_assistant_message(
+    payload: AssistantMessageRequest,
+    trace_id: str,
+    db: Session,
+    principal: Principal,
+    settings: Settings,
+    progress: "EventStream | None" = None,
+) -> AssistantMessageResponse:
+    """Answer one question and save the exchange. ``progress`` receives streaming events."""
+    # Only streamed answers report progress; plain calls (and test doubles of the tool
+    # loop) keep their exact arguments.
+    reporting = {"progress": progress} if progress is not None else {}
     expire_history(db, settings)
     user = user_for_principal(db, principal)
     if payload.conversation_id is None:
@@ -255,6 +282,7 @@ def create_assistant_message(
             context,
             require_where_used=require_where_used,
             previous_turns=[turn.for_model() for turn in turns],
+            **reporting,
         )
 
     # Deterministic handlers answer the questions they recognize in context (BOM, viewer,
@@ -275,6 +303,8 @@ def create_assistant_message(
         impact_scope = AssistantToolGateway._where_used_scope(payload.context, payload.message)
         part_number = exact_part_number(db, payload.message)
         if part_number is not None:
+            if progress is not None:
+                progress.status("Checking assembly usage")
             impact_run = lookup_assembly_impact_by_part_number(
                 EngineeringToolRegistry(db, principal, settings),
                 part_number,
@@ -289,6 +319,7 @@ def create_assistant_message(
                 payload.message,
                 {},
                 assembly_scope=impact_scope,
+                **reporting,
             )
         if impact_run is not None:
             intent = "ASSEMBLY_IMPACT"
@@ -301,11 +332,12 @@ def create_assistant_message(
         and preset is None
         and tools_enabled
         and (
-            require_where_used
-            or intent in {"TOOL_ASSISTED", "ENGINEERING_SEARCH", "ITEM_SUMMARY"}
+            require_where_used or intent in {"TOOL_ASSISTED", "ENGINEERING_SEARCH", "ITEM_SUMMARY"}
         )
     )
     if impact_run is None and not use_tools:
+        if progress is not None:
+            progress.status(LOOKING_UP)
         started = time.perf_counter()
         indexed = (
             document_search_result(db, principal, settings, payload.message, payload.context)
@@ -329,8 +361,7 @@ def create_assistant_message(
             tool_result = guidance_result(
                 payload.message,
                 payload.context,
-                "Name the exact part number, or open the part's revision, to ask where it "
-                "is used",
+                "Name the exact part number, or open the part's revision, to ask where it is used",
             )
         else:
             try:
@@ -372,7 +403,6 @@ def create_assistant_message(
         executions = tool_result.executions
         warnings = tool_result.warnings
         where_used_checks = tool_result.where_used_checks
-    trace_id = request.state.request_id
     response = AssistantMessageResponse(
         conversation_id=conversation.id,
         message_id=uuid.uuid4(),
@@ -460,8 +490,118 @@ def create_assistant_message(
             "tools": [execution.name for execution in executions],
         },
     )
+    scope = REQUEST_SCOPE.get()
+    if progress is not None and scope is not None and scope.cancelled.is_set():
+        # Stopped from the browser: keep neither the question nor a partial answer.
+        db.rollback()
+        raise AnswerCancelled
     db.commit()
     return response
+
+
+class EventStream:
+    """Server-sent events for one streamed answer, fed from the worker thread."""
+
+    # Comment lines keep proxies and browsers from timing out an idle stream.
+    KEEP_ALIVE_SECONDS = 15
+
+    def __init__(self, loop: asyncio.AbstractEventLoop):
+        self.loop = loop
+        self.queue: asyncio.Queue[str | None] = asyncio.Queue()
+        self.last_status = ""
+
+    def send(self, event: str | None, data: dict | None = None) -> None:
+        frame = (
+            None
+            if event is None
+            else f"event: {event}\ndata: {json.dumps(data or {}, separators=(',', ':'))}\n\n"
+        )
+        self.loop.call_soon_threadsafe(self.queue.put_nowait, frame)
+
+    def status(self, message: str) -> None:
+        if message != self.last_status:
+            self.last_status = message
+            self.send("status", {"message": message})
+
+    def text(self, delta: str) -> None:
+        self.send("delta", {"text": delta})
+
+    def reset(self) -> None:
+        self.send("reset")
+
+    async def frames(self) -> AsyncIterator[str]:
+        while True:
+            try:
+                frame = await asyncio.wait_for(self.queue.get(), self.KEEP_ALIVE_SECONDS)
+            except TimeoutError:
+                yield ": keep-alive\n\n"
+                continue
+            if frame is None:
+                return
+            yield frame
+
+
+@router.post("/messages/stream")
+def stream_assistant_message(
+    payload: AssistantMessageRequest,
+    request: Request,
+    db: Db,
+    principal: Actor,
+    settings: Config,
+) -> StreamingResponse:
+    """S8: the same answer as POST /messages, sent as server-sent events while it is built.
+
+    Events: ``status`` (what the assistant is doing), ``delta`` (draft answer text, model
+    answers only, after tool evidence exists), ``reset`` (drop the draft), then exactly one of
+    ``answer`` (the saved, validated AssistantMessageResponse, which replaces the draft) or
+    ``error`` ({status, detail}). Closing the connection cancels the answer and saves nothing.
+    """
+    trace_id = request.state.request_id
+
+    async def events() -> AsyncIterator[str]:
+        stream = EventStream(asyncio.get_running_loop())
+
+        def work() -> None:
+            try:
+                response = answer_assistant_message(
+                    payload, trace_id, db, principal, settings, progress=stream
+                )
+                stream.send("answer", response.model_dump(mode="json"))
+            except AnswerCancelled:
+                pass
+            except HTTPException as exc:
+                db.rollback()
+                detail = exc.detail if isinstance(exc.detail, str) else "Unable to answer"
+                stream.send("error", {"status": exc.status_code, "detail": detail})
+            except Exception:
+                db.rollback()
+                logger.exception("Streamed assistant answer failed (trace %s)", trace_id)
+                stream.send(
+                    "error",
+                    {"status": 500, "detail": "Unable to answer. Retry the question."},
+                )
+            finally:
+                stream.send(None)
+
+        stream.status(READING_QUESTION)
+        # The worker thread copies this request's context, so the disconnect flag and
+        # deadline set by AIRequestContextMiddleware reach provider and tool calls.
+        worker = asyncio.ensure_future(asyncio.to_thread(work))
+        try:
+            async for frame in stream.frames():
+                yield frame
+        finally:
+            scope = REQUEST_SCOPE.get()
+            if scope is not None and not worker.done():
+                scope.cancelled.set()
+            # The database session belongs to this request; let the worker finish with it.
+            await asyncio.shield(worker)
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post(

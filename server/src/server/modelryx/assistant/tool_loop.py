@@ -12,6 +12,13 @@ from sqlalchemy.exc import SQLAlchemyError
 from modelryx.api.assemblies import WhereUsedScope
 from modelryx.assistant.citation_check import UNSUPPORTED_WARNING, check_citations
 from modelryx.assistant.models import AssistantAction, AssistantReference
+from modelryx.assistant.progress import (
+    CHECKING_SOURCES,
+    READING_QUESTION,
+    WRITING_ANSWER,
+    AnswerProgress,
+    tool_status,
+)
 from modelryx.assistant.tools import (
     EngineeringToolRegistry,
     EvidenceResult,
@@ -92,6 +99,7 @@ def run_tool_loop(
     require_where_used: bool = False,
     assembly_scope: WhereUsedScope | None = None,
     previous_turns: list[dict] | None = None,
+    progress: AnswerProgress | None = None,
 ) -> ToolRun:
     started = time.monotonic()
     deadline = started + settings.ai_tool_timeout_seconds
@@ -124,6 +132,8 @@ def run_tool_loop(
 
     def finish(answer: str | None = None, warning: str | None = None) -> ToolRun:
         model_answer = answer
+        if progress is not None and evidence:
+            progress.status(CHECKING_SOURCES)
         try:
             registry.verify(evidence, remaining=remaining())
         except (HTTPException, SQLAlchemyError):
@@ -194,6 +204,17 @@ def run_tool_loop(
 
     citations_in_order: list[str] = []
     calls_used = 0
+    drafted: list[str] = []
+
+    def streamed_text(delta: str) -> None:
+        drafted.append(delta)
+        progress.text(delta)
+
+    def discard_draft() -> None:
+        if drafted and progress is not None:
+            progress.reset()
+        drafted.clear()
+
     for _ in range(settings.ai_tool_max_rounds):
         if remaining() <= 0:
             return finish(warning="Tool deadline reached; results may be incomplete.")
@@ -202,15 +223,27 @@ def run_tool_loop(
             timeout = remaining()
             if timeout <= 0:
                 return finish(warning="Tool deadline reached; results may be incomplete.")
+            streaming = {}
+            if progress is not None:
+                progress.status(WRITING_ANSWER if evidence else READING_QUESTION)
+                # Model text is shown only once tool evidence exists; without evidence the
+                # model's own text is never shown (see NO_EVIDENCE_ANSWER).
+                if evidence:
+                    streaming["on_text"] = streamed_text
+            drafted.clear()
             turn = adapter.tool_turn(
                 system=system,
                 messages=messages,
                 tools=definitions,
                 require_tool=not evidence,
                 timeout=timeout,
+                **streaming,
             )
         except (HTTPException, SQLAlchemyError):
+            discard_draft()
             return finish(warning="AI tool provider unavailable; showing verified results only.")
+        if turn.calls:
+            discard_draft()
         if remaining() <= 0:
             return finish(warning="Tool deadline reached; results may be incomplete.")
         if not turn.calls:
@@ -237,6 +270,14 @@ def run_tool_loop(
                 return finish(warning="Tool deadline reached; results may be incomplete.")
             calls_used += 1
             call_started = time.monotonic()
+            if progress is not None:
+                label = tool_status(call.name)
+                if assembly_scope is not None and call.name == "get_where_used":
+                    label = (
+                        f"Checking assembly usage ({len(checked_revisions) + 1} of "
+                        f"{len(searched_revisions)})"
+                    )
+                progress.status(label)
             arguments = {}
             try:
                 if len(json.dumps(call.arguments, allow_nan=False)) > 16000:

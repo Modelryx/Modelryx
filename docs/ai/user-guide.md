@@ -90,6 +90,10 @@ The model reads data only through the same read-only tools, with your permission
 
 ## Reading an answer
 
+- **Progress.** While an answer is worked out, the panel says what Modelryx is doing ("Searching
+  parts", "Checking assembly usage (2 of 12)"). With an AI provider, the answer appears as it is
+  written; the checked answer replaces it when it is done. **Stop** cancels the question, saves
+  nothing, and leaves the question in the box so you can change it and ask again.
 - **Links** under the answer open the items and revisions it used. Check them before you make an
   engineering decision.
 - **Citations** such as `[T1]` point to the evidence behind a statement. If a cited statement does

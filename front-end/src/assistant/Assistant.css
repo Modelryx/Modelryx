@@ -92,6 +92,13 @@
   font-size: 13px;
   line-height: 1.5;
 }
+/* S8: the answer being written. The checked answer replaces it when it arrives. */
+.assistant-answer.is-draft {
+  border-style: dashed;
+}
+.assistant-answer.is-draft .assistant-progress {
+  margin-top: 6px;
+}
 .assistant-notice {
   padding: 12px;
   border: 1px solid var(--border);
