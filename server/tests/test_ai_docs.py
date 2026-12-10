@@ -10,9 +10,11 @@ from modelryx.core.config import Settings, get_settings
 from modelryx.engineering_search.evaluation import load_corpus
 
 REPO = Path(__file__).resolve().parents[2]
-AI_DOCS = REPO / "docs" / "ai"
+DOCS = REPO / "docs"
+AI_DOCS = DOCS / "ai"
 SEARCH_DIR = Path(__file__).parent / "search"
 DOC_FILES = sorted(AI_DOCS.glob("*.md"))
+assert DOC_FILES, f"AI docs not found at {AI_DOCS}"
 LINK = re.compile(r"\[[^\]]*\]\((?!https?://|mailto:)(?P<target>[^)\s]+)\)")
 
 
@@ -31,12 +33,14 @@ def _anchors(markdown: str) -> set[str]:
 
 
 @pytest.mark.parametrize("doc", DOC_FILES, ids=lambda path: path.name)
-def test_relative_links_resolve(doc: Path) -> None:
+def test_relative_links_within_docs_resolve(doc: Path) -> None:
     broken = []
     for match in LINK.finditer(doc.read_text(encoding="utf-8")):
         target = match.group("target")
         path_part, _, anchor = target.partition("#")
         resolved = (doc.parent / path_part).resolve() if path_part else doc
+        if not resolved.is_relative_to(DOCS):
+            continue  # links into source code; the test image holds docs only
         if not resolved.exists():
             broken.append(target)
         elif anchor and resolved.suffix == ".md":
