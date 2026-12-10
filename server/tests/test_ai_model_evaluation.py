@@ -327,6 +327,8 @@ def test_assistant_evaluation_runs_the_tool_loop_with_a_provider(monkeypatch):
     assert cases["lookup-kst-1002-mass"]["tools_called"] == ["search_items"]
     assert report["metrics"]["citation_validity_rate"] == 1.0
     assert report["metrics"]["model_answer_rate"] == 1.0
+    assert report["metrics"]["supported_claim_rate"] == 1.0
+    assert report["metrics"]["claims_checked"] >= 2
     assert report["usage"]["provider_calls"] == 6
     assert report["usage"]["estimated_cost_usd"] == pytest.approx(6 * (100 + 20 * 5) / 1e6)
     assert report["latency"]["p95_ms"] > 0
@@ -349,3 +351,50 @@ def test_deterministic_baseline_scores_search_membership_and_ranking():
     assert search["results"]["metrics"]["supported_exact_filter_precision"] == 1.0
     assert search["results"]["metrics"]["exclusion_correctness"] == 1.0
     assert search["ranking"]["metrics"]["required_top_result_accuracy"] == 1.0
+
+
+def _misstating_tool_model(request, timeout):
+    """Like the scripted model, but reports every mass 1 kg too high and cites it."""
+    reply = _scripted_tool_model(request, timeout)
+    body = json.loads(reply.getvalue())
+    for block in body["content"]:
+        if block["type"] == "text":
+            block["text"] = re.sub(
+                r"mass (\d+(?:\.\d+)?) kg",
+                lambda match: f"mass {float(match.group(1)) + 1:.2f} kg",
+                block["text"],
+            )
+    return anthropic_reply(**{k: v for k, v in body.items() if k != "usage"})
+
+
+def test_assistant_evaluation_flags_cited_claims_their_evidence_does_not_state(monkeypatch):
+    eval_set = load_eval_set(EVAL_SET)
+    monkeypatch.setattr(
+        "modelryx.services.ai_adapters._PROVIDER_OPENER.open", _misstating_tool_model
+    )
+    settings = provider_settings(
+        eval_settings(),
+        ProviderSpec("anthropic", "misstating"),
+        api_key="test-key",
+        ai_tool_calling_enabled=True,
+    )
+    subset = {
+        **eval_set,
+        "cases": [case for case in eval_set["cases"] if case["id"] == "lookup-kst-1002-mass"],
+    }
+    report = run_assistant_evaluation(
+        subset,
+        settings,
+        mode="provider",
+        label="anthropic:misstating",
+        session_factory=SessionLocal,
+        include_search=False,
+    )
+    case = report["cases"][0]
+    assert not case["passed"]
+    assert case["citation_ok"]  # [T1] is a valid evidence ID; the claim behind it is not.
+    assert case["unsupported_claims"][0]["reason"] == "unsupported"
+    assert any("not backed by their evidence" in failure for failure in case["failures"])
+    assert any("could not be matched to their evidence" in w for w in case["warnings"])
+    assert report["metrics"]["supported_claim_rate"] < 0.98
+    assert "supported_claim_rate" in report["threshold_failures"]

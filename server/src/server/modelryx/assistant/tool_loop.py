@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from modelryx.api.assemblies import WhereUsedScope
+from modelryx.assistant.citation_check import UNSUPPORTED_WARNING, check_citations
 from modelryx.assistant.models import AssistantAction, AssistantReference
 from modelryx.assistant.tools import (
     EngineeringToolRegistry,
@@ -77,6 +78,8 @@ class ToolRun:
     executions: list[ToolExecution] = field(default_factory=list)
     where_used_checks: list[WhereUsedCheck] = field(default_factory=list)
     evidence: list[tuple[str, EvidenceResult]] = field(default_factory=list)
+    # AI-11: how many cited claims in the model's own answer matched their evidence.
+    citation_check: dict | None = None
 
 
 def run_tool_loop(
@@ -120,6 +123,7 @@ def run_tool_loop(
         return min(deadline, scope.deadline if scope else deadline) - time.monotonic()
 
     def finish(answer: str | None = None, warning: str | None = None) -> ToolRun:
+        model_answer = answer
         try:
             registry.verify(evidence, remaining=remaining())
         except (HTTPException, SQLAlchemyError):
@@ -171,6 +175,12 @@ def run_tool_loop(
                 refs[(ref.item_id, ref.revision_id)] = ref
             for action in result.actions:
                 actions[(action.item_id, action.revision_id)] = action
+        citation_check = None
+        if model_answer is not None and answer == model_answer:
+            check = check_citations(answer, zip(citations_in_order, evidence, strict=True))
+            citation_check = check.stored()
+            if check.unsupported and settings.ai_citation_warnings_enabled:
+                warnings.append(UNSUPPORTED_WARNING.format(count=len(check.unsupported)))
         return ToolRun(
             answer,
             list(dict.fromkeys(warnings)),
@@ -179,6 +189,7 @@ def run_tool_loop(
             executions,
             where_used_checks,
             list(zip(citations_in_order, evidence, strict=True)),
+            citation_check,
         )
 
     citations_in_order: list[str] = []

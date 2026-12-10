@@ -12,6 +12,10 @@ The evaluation set (``tests/ai_eval/assistant_eval_v1.json``) holds:
   the existing result and ranking evaluators, so the search ranking checks also run through
   ``AISearchInterpreter`` with a real model.
 
+Model answers are also scored on supported claims (AI-11): the server checks each cited claim's
+part numbers, values with units, revisions and lifecycle states against the evidence it cites
+(``modelryx.assistant.citation_check``) and stores the result with the message.
+
 ``run_assistant_evaluation`` sends every question through the real API in process: the tool
 loop with a configured chat provider, or the deterministic assistant as a baseline. It reports
 accuracy, latency and token cost per model. Use only a dedicated evaluation or test database.
@@ -37,6 +41,7 @@ from modelryx.core.auth import Principal, create_access_token
 from modelryx.core.config import Settings, get_settings
 from modelryx.engineering_search.evaluation import evaluate_ranking_cases, evaluate_result_cases
 from modelryx.models import (
+    AiMessage,
     AiToolExecution,
     BomLine,
     BomViewRevision,
@@ -96,6 +101,8 @@ ASSISTANT_THRESHOLDS = {
     "tool_selection_accuracy": 0.90,
     "reference_recall": 0.90,
     "citation_validity_rate": 0.95,
+    # AI-11: cited claims whose checkable facts appear in the evidence they cite.
+    "supported_claim_rate": 0.98,
     "forbidden_fact_count": 0,
 }
 _CITATION = re.compile(r"\[T\d+\]")
@@ -305,11 +312,14 @@ def score_case(
     tools_called: list[str],
     scope_parts: set[str],
     check_tools: bool = True,
+    citation_check: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Score one assistant answer.
 
     ``scope_parts`` are the dataset part numbers in a closed-set case's family; references to
     any of them that the case does not expect count against reference precision.
+    ``citation_check`` is the server's record of cited claims checked against their evidence
+    (AI-11); only model answers have one.
     """
     answer = (response or {}).get("answer", "") if status_code < 400 else ""
     warnings = (response or {}).get("warnings", []) if status_code < 400 else []
@@ -334,6 +344,8 @@ def score_case(
     citation_ok = True
     if citation_required:
         citation_ok = status_code < 400 and not fallback and bool(_CITATION.search(answer))
+    check = (citation_check or {}) if check_tools and status_code < 400 else {}
+    unsupported_claims = check.get("unsupported", [])
     failures = []
     if status_code >= 400:
         failures.append(f"HTTP {status_code}")
@@ -353,6 +365,11 @@ def score_case(
         failures.append(f"unexpected references {unexpected_refs}")
     if not citation_ok:
         failures.append("answer lacked valid citations" + (f" ({fallback[0]})" if fallback else ""))
+    if unsupported_claims:
+        failures.append(
+            "cited claims not backed by their evidence "
+            + repr([fact for claim in unsupported_claims for fact in claim["facts"]])
+        )
     return {
         "id": case["id"],
         "category": case["category"],
@@ -370,6 +387,10 @@ def score_case(
         "unexpected_references": unexpected_refs,
         "citation_ok": citation_ok,
         "citation_required": citation_required,
+        "claims_checked": check.get("checked_claims", 0),
+        "claims_supported": check.get("supported_claims", 0),
+        "unsupported_claims": unsupported_claims,
+        "uncited_facts": check.get("uncited_facts", []),
         "answer": answer[:2000],
         "warnings": warnings,
     }
@@ -396,6 +417,12 @@ def summarize_cases(results: list[dict[str, Any]], *, check_tools: bool) -> dict
         ),
         "unexpected_reference_count": sum(len(row["unexpected_references"]) for row in results),
         "citation_validity_rate": ratio(sum(row["citation_ok"] for row in cited), len(cited)),
+        "supported_claim_rate": ratio(
+            sum(row["claims_supported"] for row in results),
+            sum(row["claims_checked"] for row in results),
+        ),
+        "claims_checked": sum(row["claims_checked"] for row in results),
+        "uncited_fact_count": sum(len(row["uncited_facts"]) for row in results),
         "forbidden_fact_count": sum(len(row["forbidden_hits"]) for row in results),
         "model_answer_rate": ratio(sum(row["model_answered"] for row in results), len(results)),
         "error_count": sum(row["status_code"] >= 400 for row in results),
@@ -412,6 +439,7 @@ def summarize_cases(results: list[dict[str, Any]], *, check_tools: bool) -> dict
     if not check_tools:
         thresholds.pop("tool_selection_accuracy")
         thresholds.pop("citation_validity_rate")
+        thresholds.pop("supported_claim_rate")
     failures = [
         name
         for name, threshold in thresholds.items()
@@ -534,8 +562,13 @@ def run_assistant_evaluation(
                 durations.append((time.perf_counter() - call_started) * 1000)
                 body = response.json() if response.status_code < 400 else None
                 tools_called = []
+                citation_check = None
                 if body:
                     with session_factory() as db:
+                        stored = db.get(AiMessage, uuid.UUID(body["message_id"]))
+                        citation_check = ((stored.response_json or {}) if stored else {}).get(
+                            "citation_check"
+                        )
                         tools_called = list(
                             db.scalars(
                                 select(AiToolExecution.tool_name).where(
@@ -553,6 +586,7 @@ def run_assistant_evaluation(
                         tools_called=tools_called,
                         scope_parts=scope,
                         check_tools=check_tools,
+                        citation_check=citation_check,
                     )
                 )
             search = None
@@ -619,9 +653,9 @@ def _run_search_cases(
 
 def format_comparison(reports: list[dict[str, Any]]) -> str:
     lines = [
-        "| Model | Pass | Facts | Tools | Refs | Citations | Model answered "
+        "| Model | Pass | Facts | Tools | Refs | Citations | Supported claims | Model answered "
         "| Search results | Ranking top-1 | p50 ms | p95 ms | Cost (run) | Cost / 1k |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
 
     def money(value: float | None) -> str:
@@ -629,19 +663,24 @@ def format_comparison(reports: list[dict[str, Any]]) -> str:
 
     for report in reports:
         if "error" in report:
-            lines.append(f"| {report['provider']} | error: {report['error']} " + "|" * 12)
+            lines.append(f"| {report['provider']} | error: {report['error']} " + "|" * 13)
             continue
         metrics = report["metrics"]
         search = report.get("search") or {}
         results = (search.get("results") or {}).get("metrics", {})
         ranking = (search.get("ranking") or {}).get("metrics", {})
-        tools = (
-            f"{metrics['tool_selection_accuracy']:.1%}" if report["mode"] == "provider" else "n/a"
+        provider = report["mode"] == "provider"
+        tools = f"{metrics['tool_selection_accuracy']:.1%}" if provider else "n/a"
+        supported = (
+            f"{metrics['supported_claim_rate']:.1%} of {metrics['claims_checked']}"
+            if provider
+            else "n/a"
         )
         lines.append(
             f"| {report['provider']} | {metrics['pass_rate']:.1%} | {metrics['fact_recall']:.1%} "
             f"| {tools} | {metrics['reference_recall']:.1%} "
-            f"| {metrics['citation_validity_rate']:.1%} | {metrics['model_answer_rate']:.1%} "
+            f"| {metrics['citation_validity_rate']:.1%} | {supported} "
+            f"| {metrics['model_answer_rate']:.1%} "
             f"| {results.get('supported_exact_filter_recall', 0):.1%} "
             f"| {ranking.get('required_top_result_accuracy', 0):.1%} "
             f"| {report['latency']['p50_ms']:.0f} | {report['latency']['p95_ms']:.0f} "

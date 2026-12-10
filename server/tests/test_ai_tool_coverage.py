@@ -207,6 +207,13 @@ def test_oracle_reaches_the_tool_loop_and_needed_tools_for_every_question(
         for case in report["cases"]
         if not case["model_answered"] and case["category"] != "limitation"
     ] == []
+    # AI-11: the oracle copies tool results, so every cited claim it makes is backed by the
+    # evidence it cites; a false positive in the citation check would show here.
+    assert [
+        (case["id"], case["unsupported_claims"]) for case in report["cases"]
+        if case["unsupported_claims"]
+    ] == []
+    assert report["metrics"]["claims_checked"] >= 50
     structure = [
         case for case in report["cases"] if case["category"] in {"structure", "limitation"}
     ]

@@ -15,6 +15,7 @@ only, set `MODELRYX_AI_TOOL_CALLING_ENABLED=false`.
 MODELRYX_AI_TOOL_CALLING_ENABLED=true
 MODELRYX_AI_TOOL_MAX_CALLS=6
 MODELRYX_AI_TOOL_MAX_ROUNDS=3
+MODELRYX_AI_CITATION_WARNINGS_ENABLED=true
 MODELRYX_AI_TOOL_TIMEOUT_SECONDS=30
 # Claude only: auto, always or never force the first tool call (see below)
 MODELRYX_AI_CHAT_FORCED_TOOL_CHOICE=auto
@@ -141,8 +142,19 @@ An example model call is:
    Source changes invalidate the answer and references.
 7. Return generated text only when its citation IDs refer to available evidence;
    otherwise use deterministic tool summaries. With no evidence at all (for example a
-   request to delete or release a record), the answer says the assistant is read-only. Citation checks verify membership,
-   not whether every generated claim is entailed by its source.
+   request to delete or release a record), the answer says the assistant is read-only.
+   Then check each cited claim against the evidence it cites (AI-11,
+   `modelryx.assistant.citation_check`): part numbers, values with units (converted between
+   mm/cm/m and kg/g, allowing for rounding), revision codes and lifecycle states must appear
+   in the cited results. A sentence without a citation uses the next citation on its line; a
+   list or table line uses the nearest cited line above it. When a claim fails, the answer is
+   kept but gets the warning "N cited statement(s) could not be matched to their evidence;
+   check the linked sources." The check is stored with the message as `citation_check`
+   (claims checked, claims supported, the failing claims and why: `unsupported` when no
+   evidence states the fact, `miscited` when other evidence does). Counts, comparisons,
+   materials and free text are not checked, so this is a floor on unsupported claims, not
+   proof of entailment; a model-based verifier is planned for L1.
+   `MODELRYX_AI_CITATION_WARNINGS_ENABLED=false` hides the warning but keeps the record.
 8. Persist validated arguments, status, duration and bounded reference summaries
    for each executed or rejected call, plus the existing assistant audit event.
 

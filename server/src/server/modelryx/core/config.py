@@ -239,6 +239,10 @@ class Settings(BaseSettings):
     ai_tool_max_calls: int = Field(default=6, ge=1, le=12)
     ai_tool_max_rounds: int = Field(default=3, ge=1, le=6)
     ai_tool_timeout_seconds: int = Field(default=30, ge=1, le=120)
+    # AI-11: warn when a cited statement in a model answer (part number, value with a unit,
+    # revision, lifecycle state) is not found in the evidence it cites. The check itself is
+    # always recorded with the message.
+    ai_citation_warnings_enabled: bool = True
     ai_embedding_model: str = ""
     ai_embedding_allowed_origins: list[str] | None = None
     ai_embedding_space_version: str = Field(default="1", min_length=1, max_length=100)
