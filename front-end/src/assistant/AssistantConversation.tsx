@@ -180,7 +180,7 @@ function Answer({
 
 /** The conversation itself: answers, starter questions and the question box. */
 export function AssistantConversation({ autoFocus = false }: { autoFocus?: boolean }) {
-  const { page, exchanges, busy, error, send } = useAssistant();
+  const { page, exchanges, busy, error, draft, send, stop } = useAssistant();
   const [question, setQuestion] = useState('');
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -190,7 +190,7 @@ export function AssistantConversation({ autoFocus = false }: { autoFocus?: boole
   useEffect(() => {
     const body = bodyRef.current;
     if (body) body.scrollTop = body.scrollHeight;
-  }, [exchanges, busy, error]);
+  }, [exchanges, busy, error, draft]);
   const starters = page?.starters ?? GLOBAL_STARTERS;
   const ask = (message: string) => {
     void send(message).then((sent) => {
@@ -223,10 +223,26 @@ export function AssistantConversation({ autoFocus = false }: { autoFocus?: boole
             <Answer exchange={exchange} busy={busy} onAsk={ask} />
           </div>
         ))}
-        {busy && (
-          <p role="status" className="assistant-progress">
-            Checking Modelryx data…
-          </p>
+        {draft ? (
+          <div className="assistant-exchange">
+            <div className="assistant-question">
+              <span>You</span>
+              <p>{draft.question}</p>
+            </div>
+            <article className="assistant-answer is-draft" aria-busy="true">
+              <span>Modelryx</span>
+              <p role="status" className="assistant-progress">
+                {draft.status}…
+              </p>
+              {draft.text && <p className="assistant-draft">{draft.text}</p>}
+            </article>
+          </div>
+        ) : (
+          busy && (
+            <p role="status" className="assistant-progress">
+              Checking Modelryx data…
+            </p>
+          )
         )}
         {error && (
           <p role="alert" className="assistant-error">
@@ -257,9 +273,15 @@ export function AssistantConversation({ autoFocus = false }: { autoFocus?: boole
         />
         <div>
           <small>Read-only answers · Check linked evidence before engineering decisions.</small>
-          <Button type="submit" disabled={busy || !question.trim()}>
-            {busy ? 'Working…' : 'Ask'}
-          </Button>
+          {draft ? (
+            <Button type="button" variant="secondary" onClick={stop}>
+              Stop
+            </Button>
+          ) : (
+            <Button type="submit" disabled={busy || !question.trim()}>
+              {busy ? 'Working…' : 'Ask'}
+            </Button>
+          )}
         </div>
       </form>
     </>

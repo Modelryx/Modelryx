@@ -17,6 +17,7 @@ import {
   type AssistantViewerAction,
   type AssistantViewerCommand,
 } from '../api';
+import { askAssistant } from './stream';
 
 /** What the current page tells Ask Modelryx about itself. Identifiers only. */
 export type AssistantPage = {
@@ -39,6 +40,14 @@ export type AssistantExchange = {
 
 type PublishedPage = AssistantPage & { token: symbol };
 
+/** The question being answered now, with what the assistant is doing and its draft answer. */
+export type AssistantDraft = {
+  question: string;
+  status: string;
+  /** Draft text from the model; replaced by the checked answer when it arrives. */
+  text: string;
+};
+
 /** What the panel shows: the conversation, the history list or the "What can I ask?" guide. */
 export type AssistantView = 'chat' | 'history' | 'guide';
 
@@ -50,10 +59,14 @@ type AssistantState = {
   exchanges: AssistantExchange[];
   busy: boolean;
   error: string;
+  /** Set while a question is being answered. */
+  draft: AssistantDraft | null;
   setOpen: (open: boolean) => void;
   setView: (view: AssistantView) => void;
   /** Resolves true when the answer arrived. */
   send: (message: string) => Promise<boolean>;
+  /** Stop the answer being worked out; nothing is saved for that question. */
+  stop: () => void;
   newConversation: () => void;
   openConversation: (id: string) => Promise<void>;
   deleteConversation: (id: string) => Promise<void>;
@@ -68,6 +81,9 @@ export const GLOBAL_STARTERS = [
   'Find aluminum parts heavier than 2 kg',
   'Find bearings',
 ];
+
+/** Shown after the person stops an answer. The question stays in the box to ask again. */
+export const STOPPED = 'Stopped. Nothing was saved for this question.';
 
 /** Intent given to replayed answers whose sources can no longer be verified. */
 export const WITHHELD_INTENT = 'WITHHELD';
@@ -126,7 +142,9 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const [exchanges, setExchanges] = useState<AssistantExchange[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [draft, setDraft] = useState<AssistantDraft | null>(null);
   const inFlight = useRef(false);
+  const answering = useRef<AbortController | null>(null);
   // The page and conversation read at send time, so navigation and selection changes made
   // while a question is typed take precedence over earlier context.
   const pageRef = useRef(published);
@@ -140,6 +158,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     active.current = true;
     return () => {
       active.current = false;
+      answering.current?.abort();
     };
   }, []);
 
@@ -166,14 +185,38 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       if (!trimmed) return false;
       return run(async () => {
         const page = pageRef.current;
-        const response = await api<AssistantMessageResponse>('/ai/assistant/messages', 'POST', {
-          conversation_id: conversationRef.current ?? null,
-          message: trimmed,
-          context: {
-            workspace: { page: pageName(pathRef.current) },
-            ...(page?.context ?? {}),
-          },
-        });
+        const controller = new AbortController();
+        answering.current = controller;
+        const update = (change: (current: AssistantDraft) => AssistantDraft) => {
+          if (active.current && answering.current === controller)
+            setDraft((current) => (current ? change(current) : current));
+        };
+        setDraft({ question: trimmed, status: 'Sending the question', text: '' });
+        let response: AssistantMessageResponse;
+        try {
+          response = await askAssistant(
+            {
+              conversation_id: conversationRef.current ?? null,
+              message: trimmed,
+              context: {
+                workspace: { page: pageName(pathRef.current) },
+                ...(page?.context ?? {}),
+              },
+            },
+            {
+              onStatus: (status) => update((current) => ({ ...current, status })),
+              onDelta: (text) => update((current) => ({ ...current, text: current.text + text })),
+              onReset: () => update((current) => ({ ...current, text: '' })),
+            },
+            controller.signal
+          );
+        } catch (reason) {
+          if (controller.signal.aborted) throw new Error(STOPPED);
+          throw reason;
+        } finally {
+          if (answering.current === controller) answering.current = null;
+          if (active.current) setDraft(null);
+        }
         if (!active.current) return;
         setConversationId(response.conversation_id);
         setExchanges((current) => [
@@ -192,6 +235,8 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     },
     [run]
   );
+
+  const stop = useCallback(() => answering.current?.abort(), []);
 
   const newConversation = useCallback(() => {
     if (inFlight.current) return;
@@ -239,9 +284,11 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       exchanges,
       busy,
       error,
+      draft,
       setOpen,
       setView,
       send,
+      stop,
       newConversation,
       openConversation,
       deleteConversation,
@@ -255,7 +302,9 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       exchanges,
       busy,
       error,
+      draft,
       send,
+      stop,
       newConversation,
       openConversation,
       deleteConversation,

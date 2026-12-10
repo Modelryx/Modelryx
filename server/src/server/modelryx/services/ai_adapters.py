@@ -3,10 +3,12 @@
 import json
 import re
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections.abc import Callable
 from typing import Any, Literal, Protocol
 
 from fastapi import HTTPException
@@ -167,6 +169,297 @@ def post_json(
         raise HTTPException(502, "AI provider returned invalid JSON") from None
 
 
+# Receives each piece of answer text as the provider streams it (S8).
+TextSink = Callable[[str], None]
+# Longest single server-sent event line accepted from a provider.
+_MAX_STREAM_LINE = 1024**2
+
+
+def _server_sent_events(response, limit: int, deadline: float):
+    """Yield (event, data) pairs from a provider's text/event-stream body.
+
+    Counts every byte against the reservation's response limit, and checks the request's
+    cancel flag and deadline between events, so a closed browser tab stops the provider read.
+    """
+    received = 0
+    event, data = "", []
+    while True:
+        check_request()
+        if time.monotonic() >= deadline:
+            raise TimeoutError
+        line = response.readline(_MAX_STREAM_LINE + 1)
+        if not line:
+            break
+        received += len(line)
+        if received > limit or len(line) > _MAX_STREAM_LINE:
+            raise HTTPException(502, "AI provider response exceeded the configured byte limit")
+        text = line.decode("utf-8").rstrip("\r\n")
+        if not text:
+            if data:
+                yield event, "\n".join(data)
+            event, data = "", []
+        elif text.startswith(":"):
+            continue
+        else:
+            field, _, value = text.partition(":")
+            value = value.removeprefix(" ")
+            if field == "event":
+                event = value
+            elif field == "data":
+                data.append(value)
+    if data:
+        yield event, "\n".join(data)
+
+
+def post_json_stream(
+    url: str,
+    payload: dict[str, Any],
+    headers: dict[str, str],
+    timeout: float,
+    accumulator: "StreamAccumulator",
+    *,
+    settings: Settings | None = None,
+    output_tokens: int = 0,
+    query: str = "",
+) -> dict[str, Any]:
+    """POST a streaming chat request and rebuild the provider's non-streaming response.
+
+    The same policy, admission, byte limit and usage accounting as ``post_json`` apply. The
+    rebuilt response goes through each adapter's usual validation, so a streamed turn is
+    accepted or rejected exactly like a non-streamed one.
+    """
+    settings = settings or get_settings()
+    if not settings.allows_ai_provider("chat", url):
+        raise HTTPException(503, "The configured AI provider destination is blocked by policy")
+    encoded = encode_provider_payload(payload)
+    # The policy check covers the destination; a fixed query (Gemini's alt=sse) is added after.
+    request = urllib.request.Request(
+        f"{url}?{query}" if query else url,
+        data=encoded,
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+            **headers,
+        },
+        method="POST",
+    )
+    try:
+        with provider_admission(settings, len(encoded), output_tokens, "chat") as reservation:
+            check_request()
+            scope = REQUEST_SCOPE.get()
+            deadline = time.monotonic() + timeout
+            if scope:
+                deadline = min(deadline, scope.deadline)
+                timeout = min(timeout, max(0.001, scope.deadline - time.monotonic()))
+            with _PROVIDER_OPENER.open(request, timeout=timeout) as response:
+                for event, data in _server_sent_events(
+                    response, reservation.max_response_bytes, deadline
+                ):
+                    if data == "[DONE]":
+                        break
+                    value = json.loads(data)
+                    if not isinstance(value, dict):
+                        raise ValueError("expected an object")
+                    accumulator.add(event, value)
+            check_request()
+            result = accumulator.result()
+            reservation.report(result)
+            recorder = _USAGE_RECORDER
+            if recorder is not None:
+                recorder.add("chat", result)
+            return result
+    except urllib.error.HTTPError as exc:
+        status = exc.code
+        exc.close()
+        raise HTTPException(502, f"AI provider request failed (HTTP {status})") from None
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise HTTPException(502, "AI provider is unavailable or timed out") from None
+    except (ValueError, UnicodeError):
+        raise HTTPException(502, "AI provider returned invalid JSON") from None
+
+
+class StreamAccumulator:
+    """Rebuild one provider response from its stream events, passing answer text on."""
+
+    def __init__(self, on_text: TextSink):
+        self.on_text = on_text
+
+    def add(self, event: str, data: dict[str, Any]) -> None:  # pragma: no cover - abstract
+        raise NotImplementedError
+
+    def result(self) -> dict[str, Any]:  # pragma: no cover - abstract
+        raise NotImplementedError
+
+    def text(self, value: Any) -> None:
+        if isinstance(value, str) and value:
+            self.on_text(value)
+
+
+class OpenAIStream(StreamAccumulator):
+    """Chat Completions chunks: content and tool call pieces keyed by index."""
+
+    def __init__(self, on_text: TextSink):
+        super().__init__(on_text)
+        self.content: list[str] = []
+        self.refusal: list[str] = []
+        self.calls: dict[int, dict[str, Any]] = {}
+        self.finish_reason: str | None = None
+        self.usage: dict[str, Any] | None = None
+
+    def add(self, event: str, data: dict[str, Any]) -> None:
+        if isinstance(data.get("error"), dict):
+            raise HTTPException(502, "AI provider stream reported an error")
+        if isinstance(data.get("usage"), dict):
+            self.usage = data["usage"]
+        for choice in data.get("choices") or []:
+            if choice.get("index", 0) != 0:
+                continue
+            delta = choice.get("delta") or {}
+            if isinstance(delta.get("content"), str):
+                self.content.append(delta["content"])
+                self.text(delta["content"])
+            if isinstance(delta.get("refusal"), str):
+                self.refusal.append(delta["refusal"])
+            for piece in delta.get("tool_calls") or []:
+                call = self.calls.setdefault(
+                    int(piece["index"]),
+                    {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
+                )
+                if piece.get("id"):
+                    call["id"] = piece["id"]
+                if piece.get("type"):
+                    call["type"] = piece["type"]
+                function = piece.get("function") or {}
+                call["function"]["name"] += function.get("name") or ""
+                call["function"]["arguments"] += function.get("arguments") or ""
+            if choice.get("finish_reason"):
+                self.finish_reason = choice["finish_reason"]
+
+    def result(self) -> dict[str, Any]:
+        message: dict[str, Any] = {"role": "assistant", "content": "".join(self.content) or None}
+        if self.refusal:
+            message["refusal"] = "".join(self.refusal)
+        if self.calls:
+            message["tool_calls"] = [self.calls[index] for index in sorted(self.calls)]
+        response: dict[str, Any] = {
+            "choices": [{"index": 0, "message": message, "finish_reason": self.finish_reason}]
+        }
+        if self.usage is not None:
+            response["usage"] = self.usage
+        return response
+
+
+class AnthropicStream(StreamAccumulator):
+    """Messages API events: content blocks rebuilt in order, thinking signatures kept."""
+
+    def __init__(self, on_text: TextSink):
+        super().__init__(on_text)
+        self.message: dict[str, Any] = {}
+        self.blocks: dict[int, dict[str, Any]] = {}
+        self.inputs: dict[int, list[str]] = {}
+        self.usage: dict[str, Any] = {}
+
+    def add(self, event: str, data: dict[str, Any]) -> None:
+        kind = data.get("type", event)
+        if kind == "error":
+            raise HTTPException(502, "AI provider stream reported an error")
+        if kind == "message_start":
+            self.message = dict(data["message"])
+            self.usage.update(self.message.get("usage") or {})
+        elif kind == "content_block_start":
+            block = dict(data["content_block"])
+            index = int(data["index"])
+            if block.get("type") == "tool_use":
+                self.inputs[index] = []
+            self.blocks[index] = block
+            self.text(block.get("text") if block.get("type") == "text" else None)
+        elif kind == "content_block_delta":
+            index = int(data["index"])
+            block = self.blocks[index]
+            delta = data["delta"]
+            match delta.get("type"):
+                case "text_delta":
+                    block["text"] = block.get("text", "") + delta["text"]
+                    self.text(delta["text"])
+                case "input_json_delta":
+                    self.inputs[index].append(delta["partial_json"])
+                case "thinking_delta":
+                    block["thinking"] = block.get("thinking", "") + delta["thinking"]
+                case "signature_delta":
+                    block["signature"] = block.get("signature", "") + delta["signature"]
+                case "citations_delta":
+                    block.setdefault("citations", []).append(delta["citation"])
+        elif kind == "message_delta":
+            self.message.update({key: value for key, value in (data.get("delta") or {}).items()})
+            self.usage.update(data.get("usage") or {})
+
+    def result(self) -> dict[str, Any]:
+        blocks = []
+        for index in sorted(self.blocks):
+            block = self.blocks[index]
+            if index in self.inputs:
+                raw = "".join(self.inputs[index])
+                block["input"] = json.loads(raw) if raw else {}
+            blocks.append(block)
+        return {**self.message, "content": blocks, "usage": self.usage}
+
+
+class GeminiStream(StreamAccumulator):
+    """streamGenerateContent chunks: parts appended in order, adjacent plain text merged."""
+
+    def __init__(self, on_text: TextSink):
+        super().__init__(on_text)
+        self.parts: list[dict[str, Any]] = []
+        self.role = "model"
+        self.finish_reason: str | None = None
+        self.usage: dict[str, Any] | None = None
+
+    @staticmethod
+    def plain(part: dict[str, Any]) -> bool:
+        return set(part) <= {"text", "thought"} and "text" in part
+
+    def add(self, event: str, data: dict[str, Any]) -> None:
+        if isinstance(data.get("error"), dict):
+            raise HTTPException(502, "AI provider stream reported an error")
+        if isinstance(data.get("usageMetadata"), dict):
+            self.usage = data["usageMetadata"]
+        candidates = data.get("candidates") or []
+        if not candidates:
+            return
+        candidate = candidates[0]
+        content = candidate.get("content") or {}
+        self.role = content.get("role") or self.role
+        for part in content.get("parts") or []:
+            part = dict(part)
+            if "text" in part and not part.get("thought"):
+                self.text(part["text"])
+            last = self.parts[-1] if self.parts else None
+            if (
+                last is not None
+                and self.plain(part)
+                and self.plain(last)
+                and bool(last.get("thought")) == bool(part.get("thought"))
+            ):
+                last["text"] += part["text"]
+            else:
+                self.parts.append(part)
+        if candidate.get("finishReason"):
+            self.finish_reason = candidate["finishReason"]
+
+    def result(self) -> dict[str, Any]:
+        response: dict[str, Any] = {
+            "candidates": [
+                {
+                    "finishReason": self.finish_reason,
+                    "content": {"role": self.role, "parts": self.parts},
+                }
+            ]
+        }
+        if self.usage is not None:
+            response["usageMetadata"] = self.usage
+        return response
+
+
 def invalid_response() -> HTTPException:
     return HTTPException(502, "AI provider returned an invalid or incomplete chat response")
 
@@ -203,6 +496,7 @@ class ChatAdapter(Protocol):
         tools: list[ToolDefinition],
         require_tool: bool,
         timeout: float,
+        on_text: TextSink | None = None,
     ) -> ToolTurn: ...
 
     def tool_result_messages(self, turn: ToolTurn, outputs: list[ToolOutput]) -> list[dict]: ...
@@ -258,6 +552,32 @@ class BaseChatAdapter:
             settings=self.settings,
             output_tokens=self.settings.ai_chat_max_output_tokens,
         )
+
+    def post_stream(
+        self,
+        path: str,
+        payload: dict,
+        headers: dict[str, str],
+        timeout: float,
+        accumulator: StreamAccumulator,
+        query: str = "",
+    ) -> dict[str, Any]:
+        if self.availability == "not_configured":
+            raise HTTPException(503, "AI chat provider is not configured")
+        return post_json_stream(
+            f"{self.base_url.rstrip('/')}/{path.lstrip('/')}",
+            payload,
+            headers,
+            min(timeout, self.settings.ai_request_timeout_seconds),
+            accumulator,
+            settings=self.settings,
+            output_tokens=self.settings.ai_chat_max_output_tokens,
+            query=query,
+        )
+
+    def streams(self, on_text: TextSink | None) -> bool:
+        """Stream this turn only when someone is listening and streaming is on."""
+        return on_text is not None and self.settings.ai_chat_streaming_enabled
 
     def initial_tool_messages(self, user: str) -> list[dict[str, Any]]:
         return [{"role": "user", "content": user}]
@@ -323,6 +643,7 @@ class OpenAIChatAdapter(BaseChatAdapter):
         tools: list[ToolDefinition],
         require_tool: bool,
         timeout: float,
+        on_text: TextSink | None = None,
     ) -> ToolTurn:
         payload = {
             "model": self.settings.ai_chat_model,
@@ -347,16 +668,17 @@ class OpenAIChatAdapter(BaseChatAdapter):
                 else "max_completion_tokens"
             ): self.settings.ai_chat_max_output_tokens,
         }
-        response = self.post(
-            "chat/completions",
-            payload,
-            {
-                "Authorization": f"Bearer {self.api_key}",
-            }
-            if self.api_key
-            else {},
-            timeout,
-        )
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        if self.streams(on_text):
+            payload["stream"] = True
+            if self.settings.ai_chat_provider == "openai":
+                # Compatible gateways may reject stream_options; usage is then unreported.
+                payload["stream_options"] = {"include_usage": True}
+            response = self.post_stream(
+                "chat/completions", payload, headers, timeout, OpenAIStream(on_text)
+            )
+        else:
+            response = self.post("chat/completions", payload, headers, timeout)
         try:
             choice = response["choices"][0]
             message = choice["message"]
@@ -503,33 +825,37 @@ class AnthropicChatAdapter(BaseChatAdapter):
         tools: list[ToolDefinition],
         require_tool: bool,
         timeout: float,
+        on_text: TextSink | None = None,
     ) -> ToolTurn:
         forced = require_tool and self.forced_tool_choice
         if not self.forced_tool_choice:
             system += REQUIRE_TOOL_INSTRUCTION
-        response = self.post(
-            "messages",
-            {
-                "model": self.settings.ai_chat_model,
-                "system": system,
-                "messages": messages,
-                "max_tokens": self.settings.ai_chat_max_output_tokens,
-                "tools": [
-                    {
-                        "name": tool.name,
-                        "description": tool.description,
-                        "input_schema": tool.parameters,
-                    }
-                    for tool in tools
-                ],
-                "tool_choice": {
-                    "type": "any" if forced else "auto",
-                    "disable_parallel_tool_use": True,
-                },
+        payload: dict[str, Any] = {
+            "model": self.settings.ai_chat_model,
+            "system": system,
+            "messages": messages,
+            "max_tokens": self.settings.ai_chat_max_output_tokens,
+            "tools": [
+                {
+                    "name": tool.name,
+                    "description": tool.description,
+                    "input_schema": tool.parameters,
+                }
+                for tool in tools
+            ],
+            "tool_choice": {
+                "type": "any" if forced else "auto",
+                "disable_parallel_tool_use": True,
             },
-            {"x-api-key": self.api_key or "", "anthropic-version": "2023-06-01"},
-            timeout,
-        )
+        }
+        headers = {"x-api-key": self.api_key or "", "anthropic-version": "2023-06-01"}
+        if self.streams(on_text):
+            payload["stream"] = True
+            response = self.post_stream(
+                "messages", payload, headers, timeout, AnthropicStream(on_text)
+            )
+        else:
+            response = self.post("messages", payload, headers, timeout)
         try:
             blocks = response["content"]
             calls = [
@@ -618,33 +944,39 @@ class GeminiChatAdapter(BaseChatAdapter):
         tools: list[ToolDefinition],
         require_tool: bool,
         timeout: float,
+        on_text: TextSink | None = None,
     ) -> ToolTurn:
         model = urllib.parse.quote(self.settings.ai_chat_model.removeprefix("models/"), safe="")
-        response = self.post(
-            f"models/{model}:generateContent",
-            {
-                "systemInstruction": {"parts": [{"text": system}]},
-                "contents": messages,
-                "generationConfig": {"maxOutputTokens": self.settings.ai_chat_max_output_tokens},
-                "tools": [
-                    {
-                        "functionDeclarations": [
-                            {
-                                "name": tool.name,
-                                "description": tool.description,
-                                "parametersJsonSchema": tool.parameters,
-                            }
-                            for tool in tools
-                        ]
-                    }
-                ],
-                "toolConfig": {
-                    "functionCallingConfig": {"mode": "ANY" if require_tool else "AUTO"}
-                },
-            },
-            {"x-goog-api-key": self.api_key or ""},
-            timeout,
-        )
+        payload = {
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": messages,
+            "generationConfig": {"maxOutputTokens": self.settings.ai_chat_max_output_tokens},
+            "tools": [
+                {
+                    "functionDeclarations": [
+                        {
+                            "name": tool.name,
+                            "description": tool.description,
+                            "parametersJsonSchema": tool.parameters,
+                        }
+                        for tool in tools
+                    ]
+                }
+            ],
+            "toolConfig": {"functionCallingConfig": {"mode": "ANY" if require_tool else "AUTO"}},
+        }
+        headers = {"x-goog-api-key": self.api_key or ""}
+        if self.streams(on_text):
+            response = self.post_stream(
+                f"models/{model}:streamGenerateContent",
+                payload,
+                headers,
+                timeout,
+                GeminiStream(on_text),
+                query="alt=sse",
+            )
+        else:
+            response = self.post(f"models/{model}:generateContent", payload, headers, timeout)
         try:
             candidate = response["candidates"][0]
             if candidate["finishReason"] != "STOP":

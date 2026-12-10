@@ -124,6 +124,31 @@ explanations and duplicate review. The conversational ones are now one assistant
 Library search, comparison explanations and duplicate review stay inline features of their
 pages; the panel is available next to them.
 
+## Streamed answers (S8)
+
+`POST /api/v1/ai/assistant/messages/stream` takes the same body as `POST .../messages` and
+answers with server-sent events (`text/event-stream`) while the answer is worked out:
+
+| Event | Data | Meaning |
+| --- | --- | --- |
+| `status` | `{"message": "Searching parts"}` | What the assistant is doing (reading the question, each tool, "Checking assembly usage (2 of 12)", writing, checking sources). |
+| `delta` | `{"text": "..."}` | Draft answer text from the model. Sent only after tool evidence exists, so the model's own text is never shown without evidence. |
+| `reset` | `{}` | Drop the draft: the model went on to call tools. |
+| `answer` | `AssistantMessageResponse` | The saved, validated answer. It replaces the draft (a draft that fails citation validation is replaced by the evidence summary). |
+| `error` | `{"status": 404, "detail": "..."}` | The question could not be answered; nothing was saved. |
+
+Exactly one `answer` or `error` ends the stream. Deterministic answers (no provider) arrive as
+one `answer` after a status event. Comment lines (`: keep-alive`) are sent every 15 s while
+waiting. The response sets `Cache-Control: no-cache` and `X-Accel-Buffering: no`; a reverse
+proxy in front of the API must not buffer this path.
+
+Closing the connection (the panel's **Stop** button aborts the request) cancels provider and
+tool calls through the request's cancel flag, and the exchange is rolled back: neither the
+question nor a partial answer is saved. The browser reads the stream with `fetch` (the access
+token stays in memory; `EventSource` cannot send it), so no CSP change is needed. Against an
+older server without this endpoint the panel falls back to `POST .../messages`, which is
+unchanged, as is `POST /api/v1/ai/query`.
+
 ## Follow-up questions (AI-06)
 
 A short follow-up builds on the latest answer of the same conversation, so refinements work the

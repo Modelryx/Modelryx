@@ -21,14 +21,38 @@ const answer = (overrides: Record<string, unknown> = {}) => ({
 
 type Route = { method?: string; path: RegExp; status?: number; body?: unknown };
 
-/** Answer each request from the first route whose method and path match. */
+/** A server-sent event stream with the given events. */
+function eventStream(events: [string, unknown][]) {
+  const text = events
+    .map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+    .join('');
+  return new Response(text, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+}
+
+/**
+ * Answer each request from the first route whose method and path match. A route for
+ * POST .../assistant/messages also answers the streaming endpoint, as a status event and the
+ * answer (or an error event), unless a route matches .../messages/stream itself.
+ */
 function routeFetch(routes: Route[]) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
-    const route = routes.find(
-      (entry) => (entry.method ?? 'GET') === method && entry.path.test(url)
-    );
+    const find = (target: string) =>
+      routes.find((entry) => (entry.method ?? 'GET') === method && entry.path.test(target));
+    let route = find(url);
+    if (!route && url.endsWith('/assistant/messages/stream')) {
+      route = find(url.replace(/\/stream$/, ''));
+      if (route) {
+        const status = route.status ?? 200;
+        return eventStream([
+          ['status', { message: 'Reading the question' }],
+          status < 400
+            ? ['answer', route.body]
+            : ['error', { status, detail: (route.body as { detail?: string })?.detail }],
+        ]);
+      }
+    }
     if (!route) return new Response('{}', { status: 404 });
     return new Response(route.body === undefined ? null : JSON.stringify(route.body), {
       status: route.status ?? 200,

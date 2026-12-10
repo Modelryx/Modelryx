@@ -9,6 +9,14 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- Streamed Ask Modelryx answers (S8, AI-10). The panel shows what the assistant is doing
+  ("Searching parts", "Checking assembly usage (2 of 12)") and, with a provider, the answer as
+  the model writes it; the checked answer replaces the draft when it is saved. **Stop** cancels
+  the question (provider and tool calls stop, nothing is saved). New endpoint
+  `POST /api/v1/ai/assistant/messages/stream` (server-sent events read with `fetch`);
+  `POST /api/v1/ai/assistant/messages` and `POST /api/v1/ai/query` are unchanged. OpenAI,
+  compatible gateways, Claude and Gemini tool turns stream once tool evidence exists; model text
+  is never shown before then. New setting `MODELRYX_AI_CHAT_STREAMING_ENABLED` (default true).
 - Follow-up questions in Ask Modelryx (AI-06). In one conversation, "Now only the released
   ones" refines the previous search, "What about rev A?" / "What about OSP-1001?" asks the
   previous question again for that revision or part, "Only the released ones" after a where-used

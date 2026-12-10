@@ -130,8 +130,18 @@ usage are recorded separately. Monetary spend enforcement is not implemented.
   normalized errors. Existing feature callers can use their deterministic fallbacks.
   Gateway HTTP/network errors omit raw provider bodies and credentials.
 - The timeout applies to each HTTP request. No adapter automatically retries or
-  sends data to another provider. Streaming is not supported. Optional bounded
-  tool orchestration is described in [tool support](tools.md).
+  sends data to another provider. Optional bounded tool orchestration is described
+  in [tool support](tools.md).
+- Streaming (S8): when Ask Modelryx is followed through its streaming endpoint, tool
+  turns made after tool evidence exists are requested as streams (OpenAI and compatible
+  `"stream": true`, with `stream_options.include_usage` for native OpenAI only; Claude
+  `"stream": true`; Gemini `:streamGenerateContent?alt=sse`). The adapter rebuilds the
+  provider's ordinary response from the events (text, tool calls, Claude thinking blocks and
+  signatures, Gemini thought signatures) and validates it exactly like a non-streamed one.
+  The same admission, byte limit (counted on the raw stream) and usage accounting apply,
+  and the request's cancel flag and deadline are checked between events. Set
+  `MODELRYX_AI_CHAT_STREAMING_ENABLED=false` for a gateway that cannot stream; progress
+  events and the final answer still stream to the browser.
 
 Run `GET /api/v1/ai/status` to inspect chat and embedding availability. Availability
 indicates configuration, not a successful provider connectivity check. Validate
