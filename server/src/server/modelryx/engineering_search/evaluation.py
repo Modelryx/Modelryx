@@ -1,9 +1,11 @@
 import argparse
 import json
 import math
+import sys
 import time
 from collections import defaultdict
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import product
@@ -13,8 +15,11 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from modelryx.engineering_search.catalog_loader import active_scenario_catalog
-from modelryx.engineering_search.interpreter import deterministic_interpret
-from modelryx.engineering_search.models import AISearchRequest
+from modelryx.engineering_search.interpreter import AISearchInterpreter, deterministic_interpret
+from modelryx.engineering_search.models import AISearchRequest, SearchRequest
+
+# (request, warnings, source) where source is "deterministic" or "llm".
+Interpret = Callable[[AISearchRequest], tuple[SearchRequest, list[str], str]]
 
 RELEASE_THRESHOLDS = {
     "critical_filter_exact_match": 0.98,
@@ -33,6 +38,16 @@ CORPUS_REQUIREMENTS = {
     "minimum_paraphrase_ratio": 0.30,
     "minimum_negation_ratio": 0.20,
     "minimum_ambiguous_or_unsupported_ratio": 0.15,
+}
+# Provider mode reuses the accuracy thresholds; deterministic latency does not apply to a
+# network model call, and answers that fell back to the parser do not measure the model.
+PROVIDER_THRESHOLDS = {
+    **{
+        name: value
+        for name, value in RELEASE_THRESHOLDS.items()
+        if name != "deterministic_interpretation_p95_ms"
+    },
+    "model_answer_rate": 0.95,
 }
 RESULT_THRESHOLDS = {
     "supported_exact_filter_precision": 0.99,
@@ -59,6 +74,7 @@ class CaseResult:
     normalized_request: str
     failures: tuple[str, ...]
     duration_ms: float
+    source: str = "deterministic"
 
 
 def _path_value(value: Any, path: str) -> Any:
@@ -134,9 +150,26 @@ def load_corpus(corpus_path: Path, schema_path: Path) -> dict[str, Any]:
     return corpus
 
 
-def evaluate_case(case: dict[str, Any]) -> CaseResult:
+def deterministic_interpreter(payload: AISearchRequest) -> tuple[SearchRequest, list[str], str]:
+    request, warnings, _ = deterministic_interpret(payload)
+    return request, warnings, "deterministic"
+
+
+def provider_interpreter(interpreter: AISearchInterpreter) -> Interpret:
+    """Run the production AI search interpreter, including its validation fallback."""
+
+    def interpret(payload: AISearchRequest) -> tuple[SearchRequest, list[str], str]:
+        request, warnings, _, source = interpreter.interpret(payload)
+        return request, warnings, source
+
+    return interpret
+
+
+def evaluate_case(case: dict[str, Any], interpret: Interpret | None = None) -> CaseResult:
     started = time.perf_counter()
-    request, warnings, _ = deterministic_interpret(AISearchRequest(query=case["query"]))
+    request, warnings, source = (interpret or deterministic_interpreter)(
+        AISearchRequest(query=case["query"])
+    )
     duration_ms = (time.perf_counter() - started) * 1000
     request_data = request.model_dump(mode="json")
     failures: list[str] = []
@@ -182,17 +215,31 @@ def evaluate_case(case: dict[str, Any]) -> CaseResult:
         normalized_request=_canonical_request(request_data),
         failures=tuple(failures),
         duration_ms=duration_ms,
+        source=source,
     )
 
 
-def evaluate_corpus(corpus: dict[str, Any], partition: str = "all") -> dict[str, Any]:
+def evaluate_corpus(
+    corpus: dict[str, Any],
+    partition: str = "all",
+    *,
+    interpret: Interpret | None = None,
+    max_cases: int | None = None,
+    concurrency: int = 1,
+) -> dict[str, Any]:
+    """Score the corpus with the deterministic parser, or with ``interpret`` (provider mode)."""
     catalog = active_scenario_catalog()
+    provider_mode = interpret is not None
     cases = [
         case
         for case in corpus["cases"]
         if partition == "all" or case["partition"] == partition
-    ]
-    results = [evaluate_case(case) for case in cases]
+    ][:max_cases]
+    if concurrency > 1:
+        with ThreadPoolExecutor(max_workers=concurrency) as pool:
+            results = list(pool.map(lambda case: evaluate_case(case, interpret), cases))
+    else:
+        results = [evaluate_case(case, interpret) for case in cases]
     critical = [result for result in results if result.critical]
     warning_cases = [result for result in results if result.warning_required]
     groups: dict[str, list[CaseResult]] = defaultdict(list)
@@ -223,11 +270,23 @@ def evaluate_corpus(corpus: dict[str, Any], partition: str = "all") -> dict[str,
             sorted_durations[p95_index] if sorted_durations else 0.0
         ),
     }
-
+    thresholds = RELEASE_THRESHOLDS
+    if provider_mode:
+        metrics["interpretation_p95_ms"] = metrics.pop("deterministic_interpretation_p95_ms")
+        metrics["interpretation_p50_ms"] = (
+            sorted_durations[max(0, math.ceil(len(sorted_durations) * 0.5) - 1)]
+            if sorted_durations
+            else 0.0
+        )
+        metrics["model_answer_rate"] = ratio(
+            sum(result.source == "llm" for result in results), len(results)
+        )
+        metrics["fallback_count"] = sum(result.source != "llm" for result in results)
+        thresholds = PROVIDER_THRESHOLDS
 
     threshold_failures = [
         name
-        for name, threshold in RELEASE_THRESHOLDS.items()
+        for name, threshold in thresholds.items()
         if (
             metrics[name] > threshold
             if name in UPPER_BOUND_METRICS
@@ -281,19 +340,144 @@ def evaluate_corpus(corpus: dict[str, Any], partition: str = "all") -> dict[str,
         "catalog_digest": catalog.digest,
         "generated_at": datetime.now().astimezone().isoformat(),
         "partition": partition,
+        "mode": "provider" if provider_mode else "deterministic",
         "case_count": len(results),
         "metrics": metrics,
-        "thresholds": RELEASE_THRESHOLDS,
+        "thresholds": thresholds,
         "threshold_failures": threshold_failures,
         "corpus_composition": composition,
         "corpus_requirements": CORPUS_REQUIREMENTS,
         "qualification_failures": qualification_failures,
         "release_ready": not threshold_failures and not qualification_failures,
         "cases": [
-            {"id": result.case_id, "passed": result.passed, "failures": result.failures}
+            {
+                "id": result.case_id,
+                "passed": result.passed,
+                "failures": result.failures,
+                **(
+                    {"source": result.source, "duration_ms": round(result.duration_ms, 3)}
+                    if provider_mode
+                    else {}
+                ),
+            }
             for result in results
         ],
     }
+
+
+def evaluate_corpus_with_providers(
+    corpus: dict[str, Any],
+    specs: list[Any],
+    *,
+    base_settings: Any,
+    pricing: dict[str, Any] | None = None,
+    partition: str = "all",
+    max_cases: int | None = None,
+    concurrency: int = 4,
+    gateway_factory: Callable[[Any], Any] | None = None,
+) -> dict[str, Any]:
+    """Run the corpus through ``AISearchInterpreter`` once per provider model.
+
+    Returns one report per model plus a comparison table of accuracy, latency and cost.
+    """
+    from modelryx.services.ai import AiGateway
+    from modelryx.services.ai_adapters import record_provider_usage
+    from modelryx.services.ai_evaluation import provider_settings, usage_summary
+
+    gateway_factory = gateway_factory or AiGateway
+    pricing = pricing or {}
+    reports = []
+    for spec in specs:
+        settings = provider_settings(base_settings, spec)
+        gateway = gateway_factory(settings)
+        if not gateway.chat_enabled:
+            reports.append(
+                {
+                    "provider": spec.label,
+                    "error": (
+                        f"chat provider is {gateway.chat_status}: set an API key "
+                        f"(MODELRYX_EVAL_{spec.provider.upper()}_API_KEY) and check "
+                        "MODELRYX_AI_CHAT_ALLOWED_ORIGINS"
+                    ),
+                }
+            )
+            continue
+        interpret = provider_interpreter(AISearchInterpreter(gateway))
+        with record_provider_usage() as recorder:
+            started = time.perf_counter()
+            report = evaluate_corpus(
+                corpus,
+                partition,
+                interpret=interpret,
+                max_cases=max_cases,
+                concurrency=concurrency,
+            )
+            wall_seconds = time.perf_counter() - started
+            calls = recorder.drain()
+        report["provider"] = spec.label
+        report["wall_seconds"] = round(wall_seconds, 3)
+        report["usage"] = usage_summary(calls, pricing.get(spec.label), report["case_count"])
+        reports.append(report)
+    comparison = [
+        {
+            "provider": report["provider"],
+            **(
+                {"error": report["error"]}
+                if "error" in report
+                else {
+                    "case_contract_exact_match": report["metrics"]["case_contract_exact_match"],
+                    "critical_filter_exact_match": report["metrics"][
+                        "critical_filter_exact_match"
+                    ],
+                    "paraphrase_consistency": report["metrics"]["paraphrase_consistency"],
+                    "required_warning_recall": report["metrics"]["required_warning_recall"],
+                    "model_answer_rate": report["metrics"]["model_answer_rate"],
+                    "p50_ms": round(report["metrics"]["interpretation_p50_ms"], 1),
+                    "p95_ms": round(report["metrics"]["interpretation_p95_ms"], 1),
+                    "estimated_cost_usd": report["usage"]["estimated_cost_usd"],
+                    "estimated_cost_per_1000_cases_usd": report["usage"][
+                        "estimated_cost_per_1000_cases_usd"
+                    ],
+                    "threshold_failures": report["threshold_failures"],
+                }
+            ),
+        }
+        for report in reports
+    ]
+    return {
+        "corpus_version": corpus["version"],
+        "generated_at": datetime.now().astimezone().isoformat(),
+        "partition": partition,
+        "mode": "provider",
+        "comparison": comparison,
+        "reports": reports,
+    }
+
+
+def format_comparison(comparison: list[dict[str, Any]]) -> str:
+    """Render the comparison rows as a Markdown table for release notes."""
+    lines = [
+        "| Model | Exact match | Critical | Paraphrase | Warnings | Model answered "
+        "| p50 ms | p95 ms | Cost (run) | Cost / 1k |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for row in comparison:
+        if "error" in row:
+            lines.append(f"| {row['provider']} | error: {row['error']} |||||||||")
+            continue
+
+        def money(value: float | None) -> str:
+            return "n/a" if value is None else f"${value:.4f}"
+
+        lines.append(
+            f"| {row['provider']} | {row['case_contract_exact_match']:.1%} "
+            f"| {row['critical_filter_exact_match']:.1%} | {row['paraphrase_consistency']:.1%} "
+            f"| {row['required_warning_recall']:.1%} | {row['model_answer_rate']:.1%} "
+            f"| {row['p50_ms']:.0f} | {row['p95_ms']:.0f} "
+            f"| {money(row['estimated_cost_usd'])} "
+            f"| {money(row['estimated_cost_per_1000_cases_usd'])} |"
+        )
+    return "\n".join(lines)
 
 
 def evaluate_result_cases(
@@ -435,7 +619,12 @@ def evaluate_ranking_cases(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Evaluate deterministic engineering search")
+    parser = argparse.ArgumentParser(
+        description=(
+            "Evaluate engineering search interpretation with the deterministic parser, or with "
+            "real chat models (--provider) to compare accuracy, latency and cost."
+        )
+    )
     parser.add_argument("--corpus", type=Path, required=True)
     parser.add_argument("--schema", type=Path, required=True)
     parser.add_argument("--partition", choices=("all", "development", "locked"), default="all")
@@ -448,8 +637,49 @@ def main() -> int:
             "requirements"
         ),
     )
+    parser.add_argument(
+        "--provider",
+        action="append",
+        default=[],
+        metavar="PROVIDER:MODEL",
+        help=(
+            "run through AISearchInterpreter with this chat model, e.g. "
+            "anthropic:claude-sonnet-5-5, openai:<model>, gemini:<model>; repeat to compare. "
+            "Keys come from MODELRYX_EVAL_<PROVIDER>_API_KEY or ANTHROPIC_API_KEY / "
+            "OPENAI_API_KEY / GEMINI_API_KEY."
+        ),
+    )
+    parser.add_argument("--base-url", help="chat base URL (openai_compatible gateways)")
+    parser.add_argument(
+        "--pricing", type=Path, help="JSON prices per million tokens keyed by provider:model"
+    )
+    parser.add_argument("--max-cases", type=int, help="evaluate only the first N cases")
+    parser.add_argument("--concurrency", type=int, default=4, help="parallel provider requests")
     args = parser.parse_args()
-    report = evaluate_corpus(load_corpus(args.corpus, args.schema), args.partition)
+    corpus = load_corpus(args.corpus, args.schema)
+    if args.provider:
+        from modelryx.core.config import get_settings
+        from modelryx.services.ai_evaluation import load_pricing, parse_provider_spec
+
+        report = evaluate_corpus_with_providers(
+            corpus,
+            [parse_provider_spec(value, args.base_url) for value in args.provider],
+            base_settings=get_settings(),
+            pricing=load_pricing(args.pricing),
+            partition=args.partition,
+            max_cases=args.max_cases,
+            concurrency=max(1, args.concurrency),
+        )
+        rendered = json.dumps(report, indent=2)
+        if args.output:
+            args.output.write_text(rendered + "\n", encoding="utf-8")
+        print(rendered)
+        print(format_comparison(report["comparison"]), file=sys.stderr)
+        failed = any(
+            "error" in row or row["threshold_failures"] for row in report["comparison"]
+        )
+        return 1 if failed else 0
+    report = evaluate_corpus(corpus, args.partition, max_cases=args.max_cases)
     rendered = json.dumps(report, indent=2)
     if args.output:
         args.output.write_text(rendered + "\n", encoding="utf-8")

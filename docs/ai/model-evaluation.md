@@ -1,0 +1,109 @@
+# Measuring AI model quality
+
+Ask Modelryx has two model-dependent paths: AI search interpretation (`AISearchInterpreter`) and
+the tool-calling assistant (`run_tool_loop`). The deterministic corpus in
+[engineering search](engineering-search.md) only measures the parser. The tools below measure the
+same paths with a real chat model, so you can compare models on accuracy, latency and cost before
+turning a provider on.
+
+Both tools call providers directly with the key you supply. They bypass the provider capacity
+ledger (it is an operator batch job, not user traffic) but still respect
+`MODELRYX_AI_CHAT_ALLOWED_ORIGINS`. Every run spends real tokens: start with `--max-cases`.
+
+## Keys and prices
+
+Set one key per provider you evaluate. `MODELRYX_EVAL_<PROVIDER>_API_KEY` wins over the
+provider's usual variable:
+
+| Provider | `--provider` value | Key variables |
+|---|---|---|
+| Anthropic | `anthropic:<model>` (for example `anthropic:claude-sonnet-5-5`) | `MODELRYX_EVAL_ANTHROPIC_API_KEY`, `ANTHROPIC_API_KEY` |
+| OpenAI | `openai:<model>` | `MODELRYX_EVAL_OPENAI_API_KEY`, `OPENAI_API_KEY` |
+| Google Gemini | `gemini:<model>` | `MODELRYX_EVAL_GEMINI_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY` |
+| OpenAI-compatible gateway | `openai_compatible:<model>` plus `--base-url` | `MODELRYX_EVAL_OPENAI_COMPATIBLE_API_KEY`, `MODELRYX_AI_CHAT_API_KEY` |
+
+Costs are estimated from the token usage each provider reports and a pricing file of US dollars
+per million tokens. Copy `server/tests/ai_eval/provider_pricing.example.json`, check the prices
+against each provider's pricing page, and add the models you test. Cached input is priced as
+normal input, so estimates are an upper bound. Without a price, cost shows as `n/a`.
+
+## 1. Search interpretation corpus in provider mode
+
+Runs the version-controlled interpretation corpus through `AISearchInterpreter` once per model.
+No database is needed. From `server/`:
+
+```powershell
+$env:PYTHONPATH = "src/server"
+python -m modelryx.engineering_search.evaluation `
+  --corpus tests/search/search_reliability_v1.json `
+  --schema tests/search/search_reliability.schema.json `
+  --provider anthropic:claude-sonnet-5-5 `
+  --provider openai:<model> `
+  --pricing my-pricing.json `
+  --max-cases 40 `
+  --output provider-search-report.json
+```
+
+The JSON report holds one full report per model plus a comparison. A Markdown comparison table is
+printed to stderr. Provider mode reports the same exact-match, critical-filter, paraphrase and
+warning metrics as the deterministic gate, plus:
+
+- `model_answer_rate` and `fallback_count`: answers that failed validation fall back to the
+  parser and do not measure the model. Release threshold 95%.
+- `interpretation_p50_ms` / `interpretation_p95_ms`: end-to-end model latency (not gated).
+- `usage`: provider calls, input and output tokens, estimated run cost and cost per 1,000 queries.
+
+Use `--concurrency` (default 4) to stay inside provider rate limits.
+
+## 2. Assistant evaluation set on a synthetic dataset
+
+`server/tests/ai_eval/assistant_eval_v1.json` holds:
+
+- a synthetic dataset of 39 items in three product lines (Kestrel gearbox `KST-`, Osprey pump
+  `OSP-`, Heron conveyor `HRN-`) with materials, masses, dimensions, feature counts, lifecycle
+  states, finishes, suppliers and BOMs;
+- 78 assistant questions across lookups, current-item context, filtered searches, where-used,
+  comparisons, empty results, unsupported write requests and ambiguous questions. Each case lists
+  the tools the answer needs, the facts it must state, the part numbers it must reference, facts
+  it must not state, and whether evidence citations are required;
+- 10 `/ai/search` result-membership cases and 5 ranking cases on the same data.
+
+The runner seeds the dataset (idempotently, by part number) and sends every question through the
+real API in process. Use a dedicated evaluation database, never a live one; it refuses
+`MODELRYX_ENVIRONMENT=production`.
+
+```powershell
+$env:PYTHONPATH = "src/server"
+python -m modelryx.assistant.evaluation `
+  --eval-set tests/ai_eval/assistant_eval_v1.json `
+  --provider anthropic:claude-sonnet-5-5 `
+  --pricing my-pricing.json `
+  --output assistant-report.json
+```
+
+Without `--provider`, only the deterministic assistant runs; it is included as a baseline unless
+you pass `--no-deterministic`. `--category search --max-cases 10` runs a cheap slice, and
+`--seed-only` just seeds the data so you can try questions in the UI.
+
+Per model the report gives pass rate, fact recall, tool-selection accuracy, reference recall,
+citation validity, forbidden facts stated, model answer rate (answers not replaced by a server
+fallback), pass rate per category, latency, cost, and the `/ai/search` result and ranking metrics.
+Release thresholds: pass rate 85%, fact recall 90%, tool selection 90%, reference recall 90%,
+citation validity 95%, no forbidden facts.
+
+## What the first runs showed (mocked providers, 2026-12-10)
+
+- The deterministic assistant answers 5 of 78 questions; the other 73 return HTTP 422. This is the
+  baseline for AI-02.
+- Even with tools on, questions the intent classifier maps to deterministic intents without an
+  open item (for example "What material is KST-1001 made of?") still return 422.
+- A model that returns exactly the deterministic parse still scores 0% required-warning recall,
+  because the model path never surfaces interpretation warnings, and `AISearchInterpreter`
+  replaces a limit the user asked for ("newest 10") with the request limit.
+- The Anthropic adapter forces a tool choice (`tool_choice` `tool` for structured output, `any`
+  on the first tool turn). Anthropic documents that Claude Opus 5.5 and Claude Sonnet 5.5 reject
+  forced tool choice with HTTP 400, so with those models every call would fall back. Expect a
+  near-zero model answer rate for them until the adapter is changed; older Claude models and
+  other providers are unaffected.
+- Deterministic `/ai/search` misses "exactly N holes", mass comparisons ("heavier than 1 kg") and
+  length comparisons ("longer than 200 mm") on the synthetic data (57.9% result recall).

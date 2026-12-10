@@ -44,6 +44,9 @@ python -m modelryx.engineering_search.evaluation `
   --release
 ```
 
+To run the same corpus through a real chat model and compare models on accuracy, latency and cost,
+see [Measuring AI model quality](model-evaluation.md).
+
 Release mode enforces correctness thresholds plus corpus size, development/locked partition
 presence, and required case-mix ratios. It exits unsuccessfully if any enforced gate fails.
 

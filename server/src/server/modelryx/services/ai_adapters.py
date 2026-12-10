@@ -1,6 +1,7 @@
 """Provider-specific chat protocols. Domain tools remain owned by Modelryx."""
 
 import json
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -13,6 +14,55 @@ from pydantic import ValidationError
 from modelryx.core.config import ProviderAvailability, Settings, get_settings
 from modelryx.services.ai_capacity import REQUEST_SCOPE, check_request, provider_admission
 from modelryx.services.ai_tool_protocol import ToolCall, ToolDefinition, ToolOutput, ToolTurn
+
+
+class ProviderUsageRecorder:
+    """Collect token usage from provider responses for offline model evaluation.
+
+    Evaluation runs install one with ``record_provider_usage``. Production requests never
+    install a recorder, so this is a no-op outside evaluation tools.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.calls: list[dict[str, Any]] = []
+
+    def add(self, kind: str, response: dict[str, Any]) -> None:
+        usage: dict[str, int] = {}
+        for group in (response.get("usage"), response.get("usageMetadata")):
+            if isinstance(group, dict):
+                usage.update(
+                    {
+                        key: value
+                        for key, value in group.items()
+                        if type(value) is int and 0 <= value < 2**63
+                    }
+                )
+        with self._lock:
+            self.calls.append({"kind": kind, "usage": usage})
+
+    def drain(self) -> list[dict[str, Any]]:
+        with self._lock:
+            calls, self.calls = self.calls, []
+        return calls
+
+
+_USAGE_RECORDER: ProviderUsageRecorder | None = None
+
+
+class record_provider_usage:  # noqa: N801 - used as a context manager
+    """Install a process-wide usage recorder (evaluation tools only)."""
+
+    def __enter__(self) -> ProviderUsageRecorder:
+        global _USAGE_RECORDER
+        if _USAGE_RECORDER is not None:
+            raise RuntimeError("a provider usage recorder is already installed")
+        _USAGE_RECORDER = ProviderUsageRecorder()
+        return _USAGE_RECORDER
+
+    def __exit__(self, *_: object) -> None:
+        global _USAGE_RECORDER
+        _USAGE_RECORDER = None
 
 
 class _RejectProviderRedirect(urllib.request.HTTPRedirectHandler):
@@ -101,6 +151,9 @@ def post_json(
             if not isinstance(result, dict):
                 raise ValueError("expected an object")
             reservation.report(result)
+            recorder = _USAGE_RECORDER
+            if recorder is not None:
+                recorder.add(kind, result)
             return result
     except urllib.error.HTTPError as exc:
         # Provider bodies and URLs may contain credentials or engineering inputs.

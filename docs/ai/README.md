@@ -14,6 +14,7 @@ Modelryx's AI subsystem is a set of bounded consumers of authoritative engineeri
 - **[overview.md](./overview.md)** — Architecture, capability map, trust boundaries, and configuration
 - **[assistant.md](./assistant.md)** — Context-aware assistant implementation, intents, and tool lifecycle
 - **[engineering-search.md](./engineering-search.md)** — Deterministic search behavior, validation gates, and evaluation framework
+- **[model-evaluation.md](./model-evaluation.md)** — Provider-mode search evaluation and the assistant evaluation set (accuracy, latency, cost per model)
 - **[Pilot qualification](../development/testing.md#ask-modelryx-pilot)** — Repeatable checks and timed review tasks
 
 ## Quick Reference

@@ -29,6 +29,7 @@ AI-assisted capabilities, from deterministic search to optional model-enhanced f
 - **[overview.md](./ai/overview.md)** - AI subsystem architecture and capability map
 - **[assistant.md](./ai/assistant.md)** - Context-aware assistant, intents, and tool boundaries
 - **[engineering-search.md](./ai/engineering-search.md)** - Deterministic engineering search, natural-language interpretation, and evaluation harness
+- **[model-evaluation.md](./ai/model-evaluation.md)** - Measure AI search and assistant quality, latency, and cost per chat model
 
 ### [Workers](./workers/)
 CAD worker APIs and integration guidance for the open-source platform.
