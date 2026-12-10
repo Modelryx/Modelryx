@@ -1,8 +1,11 @@
 # AI subsystem overview
 
 Modelryx's AI subsystem is a set of bounded consumers of authoritative engineering data. Most
-capabilities work deterministically without a model provider. An optional OpenAI-compatible gateway
-adds embeddings, natural-language interpretation, explanations, and answers where configured.
+capabilities work deterministically without a model provider. An optional chat provider (OpenAI,
+Claude, Gemini or an OpenAI-compatible gateway) adds natural-language interpretation, read-only
+tool calling in the assistant, explanations and answers; an OpenAI-compatible embedding gateway
+adds vector retrieval. Users meet all of this as **Ask Modelryx**; see the
+[user guide](user-guide.md).
 
 ## Architecture
 
@@ -20,8 +23,8 @@ Items · Revisions · Artifacts · metadata · BOM · validation · approvals
               +---------------+----------------+
                               v
                  optional model-assisted layer
-                 interpretation · explanation
-                    retrieval-grounded answers
+            interpretation · read-only tool calling
+          explanation · cited, claim-checked answers
                               |
                               v
                   typed response or proposal
@@ -33,7 +36,7 @@ Items · Revisions · Artifacts · metadata · BOM · validation · approvals
 | Capability | Deterministic foundation | Optional model assistance |
 | --- | --- | --- |
 | Engineering search | Validated structured request, SQLAlchemy query construction, stable ranking and pagination | Natural-language interpretation and embeddings |
-| Assistant | Allowlisted intents and tools, authorized server context | Intent interpretation and bounded response generation |
+| Assistant | Allowlisted intents and tools, authorized server context, guidance with suggested questions, follow-ups | Read-only tool calling (on by default once a provider is configured), cited answers checked against evidence |
 | Engineering knowledge | Authorized source graph, lexical retrieval, evidence bundles | Embeddings and grounded synthesis |
 | Revision comparison | Versioned deterministic diff engine | Evidence-cited explanation |
 | Validation | Versioned rules and immutable findings | Finding explanation only |
@@ -74,6 +77,10 @@ using confidential project information.
   Document text is derived from revision metadata and authorized knowledge sources.
 - Generated retrieval answers include the question plus retrieved source titles
   and document contents.
+- Assistant tool calling sends the question, the open item and revision identifiers, tool
+  results (item metadata, BOM rows, where-used paths, revision history, processing errors,
+  matching indexed text) and, for follow-ups, earlier turns as validated requests and evidence
+  identifiers. Earlier question and answer text is not sent.
 - Structured chat features can include search text, engineering filters, compact
   source/candidate metadata and similarity scores, validation findings, or
   deterministic revision differences and supporting evidence, depending on the
@@ -132,5 +139,6 @@ query text, credentials, and user-identifying labels.
 
 ## Documentation map
 
-See the [AI documentation index](README.md) for capability contracts and the
-For the engineering agent architecture, see [AI subsystem overview](../ai/overview.md).
+See the [AI documentation index](README.md) for capability contracts, the
+[user guide](user-guide.md) for what users can ask, and the [design specification](design-spec.md)
+for the target architecture and release gates.

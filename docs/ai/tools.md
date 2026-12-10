@@ -74,7 +74,8 @@ The response reports `assembly_impact_coverage` with unique retrieved and checke
 revision counts. `complete` means all retrieved matches were checked and the
 tools reported no coverage limits. `partial` signals unchecked matches or a
 reported limit. `unverified` means no search evidence passed verification.
-Queries are stateless unless the user opts in to private feedback retention.
+Assistant questions are kept as the user's conversation history. Legacy
+`POST /api/v1/ai/query` calls are stateless unless they set `retain_for_feedback`.
 Searching by description requires a chat provider and limits that allow at least
 two calls and two model turns.
 
@@ -180,7 +181,7 @@ conversation text, as model input. It supports dependent calls within that reque
 Since AI-06 the prompt also carries `previous_turns`: the conversation's recent turn
 states as validated requests, tool arguments and evidence IDs (no question or answer
 text), so the model can resolve follow-ups such as "those" or "it"; facts must be read
-again through tools (see docs/ai/assistant.md). Results and questions
+again through tools (see [follow-up questions](assistant.md#follow-up-questions-ai-06)). Results and questions
 sent to providers remain subject to the deployment's engineering-data policy.
 
 ## Extending the catalog
@@ -190,7 +191,8 @@ Add a strict argument model, description, and handler to
 server-issued references and snapshot identities, enforce existing visibility,
 and avoid commits, mutations, generated SQL, arbitrary URLs and native commands.
 Add authorization, error, bounded-result and provider round-trip tests before
-advertising the tool. Revision comparison (which stores a comparison record),
-documents and confirmed writes are not registered. The BOM, history, properties,
+advertising the tool, and add the tool to the table above (`server/tests/test_ai_docs.py`
+checks that the table matches the registry). Revision comparison (which stores a comparison
+record), validation-rule results and confirmed writes are not registered. The BOM, history, properties,
 processing-status and similar-parts tools reuse the deterministic assistant's handlers,
 so both paths give the same facts.

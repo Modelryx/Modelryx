@@ -730,6 +730,27 @@ def refine_displayed_search(
     return result, [], confidence, "deterministic"
 
 
+# One fixed system prompt for every interpretation call. The question, context and any
+# previous request travel in the user payload, so the prompt never changes between calls
+# (providers that preserve thinking require an append-only history; prompt caching too).
+SEARCH_INTERPRETER_SYSTEM = (
+    "Translate engineering search language into the supplied Modelryx SearchRequest JSON "
+    "schema. Never emit SQL. Use only capabilities supplied in the payload. Preserve all "
+    "quantities in canonical units: length mm and mass kg. Do not guess numeric meanings "
+    "for subjective words. BOM relationships require a target item from the supplied "
+    "context. Use material_presence='missing' for Items without a recorded material and "
+    "material_presence='specified' when a recorded material is required. "
+    "Use filters.feature_filters with a supported feature and presence='present' or "
+    "'absent' for queries about successfully extracted CAD feature counts. "
+    "Use filters.feature_count_filters with an exact or comparative count when the user "
+    "specifies how many features a part must have; 'only one hole' means count.eq=1. "
+    "Similarity requires method='metadata_embedding' with the context's current_revision_id "
+    "as source_item_revision_id; without a current revision, omit similarity. When a "
+    "previous request is supplied, return the complete updated request after applying "
+    "the follow-up."
+)
+
+
 class AISearchInterpreter:
     def __init__(self, gateway: AiGateway):
         self.gateway = gateway
@@ -748,24 +769,9 @@ class AISearchInterpreter:
                     "AI gateway is not configured; deterministic engineering parser used"
                 )
             return request, warnings, confidence, "deterministic"
-        system = (
-            "Translate engineering search language into the supplied Modelryx SearchRequest JSON "
-            "schema. Never emit SQL. Use only capabilities supplied in the payload. Preserve all "
-            "quantities in canonical units: length mm and mass kg. Do not guess numeric meanings "
-            "for subjective words. BOM relationships require a target item from the supplied "
-            "context. Use material_presence='missing' for Items without a recorded material and "
-            "material_presence='specified' when a recorded material is required. "
-            "Use filters.feature_filters with a supported feature and presence='present' or "
-            "'absent' for queries about successfully extracted CAD feature counts. "
-            "Use filters.feature_count_filters with an exact or comparative count when the user "
-            "specifies how many features a part must have; 'only one hole' means count.eq=1. "
-            "context. Similarity requires metadata_embedding and a source revision. When a "
-            "previous request is supplied, return the complete updated request after applying "
-            "the follow-up."
-        )
         try:
             raw: dict[str, Any] = self.gateway.structured_chat(
-                system=system,
+                system=SEARCH_INTERPRETER_SYSTEM,
                 payload={
                     "query": payload.query,
                     "context": payload.context.model_dump(mode="json"),

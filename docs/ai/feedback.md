@@ -92,10 +92,11 @@ withholds changed source metadata, in addition to snapshot/access checks.
 
 `POST /api/v1/ai/query` remains stateless by default. To retain a successful
 exchange for feedback, explicitly send the boolean `retain_for_feedback: true`.
-String/numeric substitutes are rejected. The global AI page offers this option
-before asking and shows the server's assistant-history and feedback retention
-periods from `/ai/status`. The checkbox defaults to off. Retention does not share
-the exchange with administrators; feedback has its own sharing control.
+String/numeric substitutes are rejected. Since AI-05 the Ask Modelryx page has no
+separate query form, so this option is for API clients; questions asked in the
+assistant are kept as assistant history and use the assistant's feedback form.
+Retention does not share the exchange with administrators; feedback has its own
+sharing control.
 
 ```json
 {

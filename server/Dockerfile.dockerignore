@@ -13,5 +13,11 @@
 !worker-sdk/LICENSE
 !worker-sdk/src/
 !worker-sdk/src/**
+!docs/
+!docs/**
+!front-end/
+!front-end/src/
+!front-end/src/assistant/
+!front-end/src/assistant/guide.ts
 **/__pycache__/
 **/.pytest_cache/

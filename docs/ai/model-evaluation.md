@@ -107,10 +107,14 @@ guards against false positives in the check.
 
 ## What the first runs showed (mocked providers, 2026-12-10)
 
+This is the baseline log from the first runs, when the set had 78 questions. Fixes since then
+are noted on each finding.
+
 - The deterministic assistant answers 5 of 78 questions; the other 73 return HTTP 422. This is the
-  baseline for AI-02.
+  baseline for AI-02. (Fixed by AI-02: unanswered questions now get a guidance answer.)
 - Even with tools on, questions the intent classifier maps to deterministic intents without an
-  open item (for example "What material is KST-1001 made of?") still return 422.
+  open item (for example "What material is KST-1001 made of?") still return 422. (Fixed by
+  AI-03: they go to the tool loop.)
 - A model that returns exactly the deterministic parse still scores 0% required-warning recall,
   because the model path never surfaces interpretation warnings, and `AISearchInterpreter`
   replaces a limit the user asked for ("newest 10") with the request limit. (Fixed by AI-07.)
@@ -118,7 +122,7 @@ guards against false positives in the check.
   on the first tool turn). Anthropic documents that Claude Opus 5.5 and Claude Sonnet 5.5 reject
   forced tool choice with HTTP 400, so with those models every call would fall back. Expect a
   near-zero model answer rate for them until the adapter is changed; older Claude models and
-  other providers are unaffected.
+  other providers are unaffected. (Fixed by AI-03: the adapter sends `auto` for those models.)
 - Deterministic `/ai/search` misses "exactly N holes", mass comparisons ("heavier than 1 kg") and
   length comparisons ("longer than 200 mm") on the synthetic data (57.9% result recall).
 

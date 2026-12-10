@@ -368,3 +368,14 @@
   padding: 6px 0;
   border-top: 1px solid var(--border);
 }
+
+.assistant-guide h3 {
+  margin: 14px 0 6px;
+  font-size: 0.85rem;
+}
+
+.assistant-guide-example {
+  margin: 4px 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}

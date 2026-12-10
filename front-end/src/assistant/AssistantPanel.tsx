@@ -1,22 +1,45 @@
 import { useRef } from 'react';
 import { AssistantConversation } from './AssistantConversation';
+import { AssistantGuide } from './AssistantGuide';
 import { AssistantHistory } from './AssistantHistory';
-import { useAssistant } from './AssistantProvider';
+import { useAssistant, type AssistantView } from './AssistantProvider';
 import './Assistant.css';
 
-/** Title bar actions shared by the drawer and the full page: history and new conversation. */
+/** The body for the current view: conversation, history or the "What can I ask?" guide. */
+export function AssistantBody({ view }: { view: AssistantView }) {
+  if (view === 'history') return <AssistantHistory />;
+  if (view === 'guide') return <AssistantGuide />;
+  return <AssistantConversation autoFocus />;
+}
+
+/** Title bar actions shared by the drawer and the full page: guide, history, new conversation. */
 export function AssistantToolbar({ onClose }: { onClose?: () => void }) {
   const { view, setView, newConversation, busy, exchanges } = useAssistant();
   return (
     <div className="assistant-header-actions">
-      <button
-        type="button"
-        className="assistant-text-button"
-        aria-pressed={view === 'history'}
-        onClick={() => setView(view === 'history' ? 'chat' : 'history')}
-      >
-        {view === 'history' ? 'Back' : 'History'}
-      </button>
+      {view === 'chat' ? (
+        <>
+          <button
+            type="button"
+            className="assistant-text-button"
+            title="What can I ask?"
+            onClick={() => setView('guide')}
+          >
+            Guide
+          </button>
+          <button
+            type="button"
+            className="assistant-text-button"
+            onClick={() => setView('history')}
+          >
+            History
+          </button>
+        </>
+      ) : (
+        <button type="button" className="assistant-text-button" onClick={() => setView('chat')}>
+          Back
+        </button>
+      )}
       <button
         type="button"
         className="assistant-text-button"
@@ -75,7 +98,7 @@ export function AssistantPanel({ hidden = false }: { hidden?: boolean }) {
             </div>
             <AssistantToolbar onClose={close} />
           </header>
-          {view === 'history' ? <AssistantHistory /> : <AssistantConversation autoFocus />}
+          <AssistantBody view={view} />
         </aside>
       )}
     </>
