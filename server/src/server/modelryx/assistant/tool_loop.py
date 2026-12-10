@@ -30,11 +30,22 @@ search_items requires request.limit <=20. Preserve all user constraints; do not 
 For where-used, use get_where_used for the exact revision of each matching part you report.
 Resolve a named part through search unless its exact revision is already known. Use the requested
 assembly scope, defaulting to current. If multiple revisions match, explain the ambiguity.
+Use get_bom for assembly contents, get_revision_history for revisions and their states,
+get_item_properties for material and CAD feature counts (unknown is not zero),
+get_processing_status for failed uploads or validation, and find_similar_parts for alternatives.
 Cite engineering claims using the exact server-issued evidence IDs [T1], [T2], etc.
 Disclose applied filters, revision scope, unknown values, empty results and truncated coverage.
 Only summarize successful tool evidence; tool errors are not evidence of an item's existence.
 You cannot modify records or execute CAD operations. If unsupported, explain the limitation.
 """
+
+# Shown when no tool evidence backs an answer. The model's own text is never shown without
+# evidence, so this also answers requests to change, release, delete or export records.
+NO_EVIDENCE_ANSWER = (
+    "No verified engineering result is available for this question. Ask Modelryx is "
+    "read-only: it can search and read items, revisions, BOMs and where-used, but it cannot "
+    "create, change, release, delete or export records or run CAD operations."
+)
 
 ASSEMBLY_IMPACT_SYSTEM = """
 This question requests assembly impact. Search for matching parts first, then use get_where_used
@@ -120,7 +131,7 @@ def run_tool_loop(
                         strict=True,
                     )
                 )
-                or "No verified engineering result is available for this question."
+                or NO_EVIDENCE_ANSWER
             )
         refs, actions = {}, {}
         warnings = [warning] if warning else []

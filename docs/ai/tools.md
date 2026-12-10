@@ -6,16 +6,22 @@ models never receive database or worker access.
 
 ## Enable and use
 
-Configure a [chat provider](providers.md), then enable tools and restart the backend:
+Tools are on by default: configure a [chat provider](providers.md) and restart the
+backend, and the assistant starts using them. Without a provider (or when policy blocks
+it) the deterministic assistant answers as before. To keep the deterministic assistant
+only, set `MODELRYX_AI_TOOL_CALLING_ENABLED=false`.
 
 ```dotenv
 MODELRYX_AI_TOOL_CALLING_ENABLED=true
 MODELRYX_AI_TOOL_MAX_CALLS=6
 MODELRYX_AI_TOOL_MAX_ROUNDS=3
 MODELRYX_AI_TOOL_TIMEOUT_SECONDS=30
+# Claude only: auto, always or never force the first tool call (see below)
+MODELRYX_AI_CHAT_FORCED_TOOL_CHOICE=auto
 ```
 
-The feature is disabled by default. The existing workspace assistant uses the same
+Until December 2026 the feature was disabled by default; existing `.env` files that set
+`MODELRYX_AI_TOOL_CALLING_ENABLED=false` keep it off. The existing workspace assistant uses the same
 `POST /api/v1/ai/assistant/messages` endpoint and message/context body. Eligible
 requests return the existing response fields with `intent: "TOOL_ASSISTED"`.
 References and navigation actions come from server tool results, never model prose.
@@ -30,9 +36,12 @@ Example body (replace the UUIDs with readable records, or omit item context for 
 }
 ```
 
-Searches, item summaries, and otherwise unclassified questions can use the tool loop.
-Existing deterministic BOM, where-used, viewer, comparison, feature/material, and
-validation questions retain their current handlers in the revision workspace.
+Searches, item summaries, and otherwise unclassified questions use the tool loop.
+Deterministic BOM, where-used, viewer, comparison, feature/material, and validation
+handlers still answer the questions they recognize when the context they need is open
+in the revision workspace. When that context is missing (for example “What material is
+KST-1001 made of?” or “How many fillets does KST-1001 have?” with no item open), the
+question goes to the tool loop instead of a “open a revision” suggestion.
 With tools enabled, a question such as “Find aluminum parts heavier than 2 kg and
 list the released assemblies that use them” can combine search and where-used in
 one workspace assistant request. Where-used questions without item context can
@@ -74,6 +83,11 @@ a warning; it does not execute another provider or mutate engineering records.
 | `search_items` | `request`: existing search contract with limit 1–20, offset 0–1000, no similarity or facets | Readable revisions, recorded material/mass/dimensions, applied request, total, warnings, coverage and truncation |
 | `get_item_revision` | Explicit `item_id` and `revision_id` UUIDs | Recorded revision metadata excerpt, content snapshot identity and truncation |
 | `get_where_used` | Explicit `item_id`, `revision_id`, `scope` (`current` or `released`), and optional `depth` (1–5, default 5) | Up to 12 readable assembly revisions, direct or indirect usage, grouped quantities, traversal warnings and truncation |
+| `get_bom` | Explicit `item_id` and `revision_id` of an assembly | Total occurrence count and up to 25 component rows (IDs, part number, name, revision, quantity), truncation |
+| `get_revision_history` | Explicit `item_id` | Up to 25 readable revisions, newest first, with lifecycle state, processing state, release and creation dates |
+| `get_item_properties` | Explicit `item_id`, `revision_id`, optional `features` (hole, fillet, chamfer, extrusion, revolution, pocket, pattern, thread, slot, boss, rib; up to 12) | Recorded material and, per requested feature, count and presence (`present`, `absent` or `unknown`; unknown never means zero) |
+| `get_processing_status` | Explicit `item_id` and `revision_id` | Latest processing/validation job: type, state, stage, recorded errors, native source files, recommended action |
+| `find_similar_parts` | Explicit `item_id` and `revision_id` | Up to 10 readable revisions ranked by stored metadata-embedding similarity (no model call); empty when the AI index has no vectors |
 
 The search request defaults to 20 records. Unknown properties, actor/tenant
 arguments, invalid IDs, unsupported options and excessive values are rejected.
@@ -106,6 +120,11 @@ An example model call is:
 1. Authenticate and check conversation ownership through the existing endpoint.
 2. Resolve and authorize item/assembly context before sending IDs to the provider.
 3. Advertise only registered tools; require a tool on the initial model turn.
+   Claude Opus 5.5, Sonnet 5.5, Fable 5.1+ and Mythos 5.1+ reject forced tool use
+   (`tool_choice` `any`/`tool`) with HTTP 400, so for those models (and later ones) the
+   adapter sends `auto` and a fixed system instruction to call a tool first. The server
+   still shows no model text without valid evidence citations.
+   `MODELRYX_AI_CHAT_FORCED_TOOL_CHOICE=always|never` overrides the choice by model name.
 4. Validate the call envelope and arguments. Execute allowed handlers serially
    with the server's principal; invalid calls receive a bounded generic error.
 5. Issue evidence IDs (`T1`, `T2`, …) for successful results and return native
@@ -115,7 +134,8 @@ An example model call is:
    the result, including when reopening retained evidence or reviewing its feedback.
    Source changes invalidate the answer and references.
 7. Return generated text only when its citation IDs refer to available evidence;
-   otherwise use deterministic tool summaries. Citation checks verify membership,
+   otherwise use deterministic tool summaries. With no evidence at all (for example a
+   request to delete or release a record), the answer says the assistant is read-only. Citation checks verify membership,
    not whether every generated claim is entailed by its source.
 8. Persist validated arguments, status, duration and bounded reference summaries
    for each executed or rejected call, plus the existing assistant audit event.
@@ -149,5 +169,7 @@ Add a strict argument model, description, and handler to
 server-issued references and snapshot identities, enforce existing visibility,
 and avoid commits, mutations, generated SQL, arbitrary URLs and native commands.
 Add authorization, error, bounded-result and provider round-trip tests before
-advertising the tool. BOM, comparison, document, validation, and confirmed writes
-are not registered by this initial increment.
+advertising the tool. Revision comparison (which stores a comparison record),
+documents and confirmed writes are not registered. The BOM, history, properties,
+processing-status and similar-parts tools reuse the deterministic assistant's handlers,
+so both paths give the same facts.

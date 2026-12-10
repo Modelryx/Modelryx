@@ -931,7 +931,8 @@ class AssistantToolGateway:
         if not revisions:
             raise HTTPException(status_code=404, detail="No readable revisions found")
         lines = [
-            f"- Revision {row.revision_code}: {row.state}, created {row.created_at.date()}"
+            f"- Revision {row.revision_code}: lifecycle {row.lifecycle_state}, processing "
+            f"{row.state}, created {row.created_at.date()}"
             for row in reversed(revisions)
         ]
         answer = f"{item.part_number} has {len(revisions)} readable revision(s):\n" + "\n".join(

@@ -62,8 +62,10 @@ Use `--concurrency` (default 4) to stay inside provider rate limits.
 - a synthetic dataset of 39 items in three product lines (Kestrel gearbox `KST-`, Osprey pump
   `OSP-`, Heron conveyor `HRN-`) with materials, masses, dimensions, feature counts, lifecycle
   states, finishes, suppliers and BOMs;
-- 78 assistant questions across lookups, current-item context, filtered searches, where-used,
-  comparisons, empty results, unsupported write requests and ambiguous questions. Each case lists
+- 86 assistant questions across lookups, current-item context, filtered searches, where-used,
+  comparisons, empty results, unsupported write requests, ambiguous questions and assembly
+  structure (BOM contents and quantities, CAD feature counts, revision history; added with the
+  AI-04 tools). Each case lists
   the tools the answer needs, the facts it must state, the part numbers it must reference, facts
   it must not state, and whether evidence citations are required;
 - 10 `/ai/search` result-membership cases and 5 ranking cases on the same data.
@@ -107,3 +109,26 @@ citation validity 95%, no forbidden facts.
   other providers are unaffected.
 - Deterministic `/ai/search` misses "exactly N holes", mass comparisons ("heavier than 1 kg") and
   length comparisons ("longer than 200 mm") on the synthetic data (57.9% result recall).
+
+## Tools on by default and more tools (AI-03 / AI-04, 2026-12-10)
+
+`server/tests/test_ai_tool_coverage.py` runs the whole set through a scripted "oracle" model
+that follows each case's `expected_tools` plan and copies tool results into a cited answer. It
+does not measure model quality (it searches only by part number, so the 31 filtered-search
+questions fail for it); it shows which questions reach the tool loop and whether the tools they
+need exist. Same harness, same 86 questions, before (main at c088a1c) and after:
+
+| Oracle model | Pass | Tool selection | Model answered | Structure (7) | Lookup (12) | Limitation (5) |
+|---|---|---|---|---|---|---|
+| Accepts forced tool use, before | 18.6% | 64.0% | 95.3% | 0/7 | 2/12 | 1/5 |
+| Accepts forced tool use, after | 38.4% | 98.8% | 94.2% | 7/7 | 5/12 | 5/5 |
+| `claude-opus-5-5` (400 on forced tool use), before | 1.2% | 8.1% | 37.2% | 0/7 | 0/12 | 1/5 |
+| `claude-opus-5-5`, after | 38.4% | 98.8% | 94.2% | 7/7 | 5/12 | 5/5 |
+
+- Material, hole and feature questions with no item open now reach the tools instead of ending as
+  a suggestion. The one question that still skips the model ("Does this part have a material
+  assigned?" with the part open) is answered correctly by the deterministic handler.
+- Claude Opus 5.5 / Sonnet 5.5 now work with tools: the adapter no longer forces `tool_choice`.
+- Answers to write requests ("Delete KST-1003") now say the assistant is read-only.
+- A real model still has to be run with an API key for quality numbers (pass rate, fact recall).
+
