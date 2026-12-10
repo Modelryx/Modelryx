@@ -18,6 +18,7 @@ Modelryx's AI subsystem is a set of bounded consumers of authoritative engineeri
 - **[engineering-search.md](./engineering-search.md)** — Deterministic search behavior, validation gates, and evaluation framework
 - **[model-evaluation.md](./model-evaluation.md)** — Provider-mode search evaluation and the assistant evaluation set (accuracy, latency, cost per model)
 - **[Pilot qualification](../development/testing.md#ask-modelryx-pilot)** — Repeatable checks and timed review tasks
+- **[pilot-release.md](./pilot-release.md)** — Pilot release gates, evidence commands, the gate check and the Preview label
 
 ## Quick Reference
 

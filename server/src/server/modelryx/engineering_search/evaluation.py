@@ -228,13 +228,16 @@ def evaluate_corpus(
     concurrency: int = 1,
 ) -> dict[str, Any]:
     """Score the corpus with the deterministic parser, or with ``interpret`` (provider mode)."""
+    from modelryx.services.ai_evaluation import source_commit
+
     catalog = active_scenario_catalog()
     provider_mode = interpret is not None
-    cases = [
+    partition_cases = [
         case
         for case in corpus["cases"]
         if partition == "all" or case["partition"] == partition
-    ][:max_cases]
+    ]
+    cases = partition_cases[:max_cases]
     if concurrency > 1:
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
             results = list(pool.map(lambda case: evaluate_case(case, interpret), cases))
@@ -342,6 +345,9 @@ def evaluate_corpus(
         "partition": partition,
         "mode": "provider" if provider_mode else "deterministic",
         "case_count": len(results),
+        # S10: a pilot gate only counts a run of the whole partition.
+        "cases_available": len(partition_cases),
+        "commit": source_commit(),
         "metrics": metrics,
         "thresholds": thresholds,
         "threshold_failures": threshold_failures,

@@ -164,6 +164,14 @@ time under 5 seconds. Comparison explanation timings include cache hits. The
 report counts responses that reuse an explanation observed earlier in the run,
 including during warmup. Record the cache conditions when comparing runs.
 
+Each iteration also asks the case's query through the streamed assistant endpoint.
+The report's `assistant_stream` row has the p95 time to the finished answer and
+`first_text_p95_ms`, the p95 time until the first draft text (or the finished answer
+when no draft was streamed). The `assistant_first_text` target is under 2 seconds.
+An answer counts only when it finishes without an error and cites the case's current
+revision. The [pilot release gates](../ai/pilot-release.md) use the provider-mode
+result.
+
 To include assembly impact, generate the provider profile below. The benchmark
 uses description mode so it measures provider tool calls. Use a part-number
 question such as “Find part ABC-100” per case and record the expected assembly

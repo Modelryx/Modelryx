@@ -104,6 +104,8 @@ The model reads data only through the same read-only tools, with your permission
   work where you are.
 - **Report or correct this answer** sends a private correction. You choose whether
   administrators can see it.
+- **Preview** next to the Ask Modelryx title means it is still in its pilot: its accuracy has not
+  yet been signed off for your deployment. Check important answers against their cited sources.
 
 ## What it can't do
 

@@ -1,5 +1,6 @@
 import { AssistantBody, AssistantToolbar } from '../assistant/AssistantPanel';
 import { useAssistant } from '../assistant/AssistantProvider';
+import { PreviewBadge } from '../assistant/PreviewBadge';
 import { useResource } from '../components/ResourceState';
 import '../assistant/Assistant.css';
 import './AiAssistant.css';
@@ -23,7 +24,9 @@ export function AiAssistant() {
   const { view } = useAssistant();
   return (
     <section className="ai-assistant">
-      <h1>Ask Modelryx</h1>
+      <h1>
+        Ask Modelryx <PreviewBadge />
+      </h1>
       <p className="ai-intro">
         Search parts, check which assemblies use a part number, and ask about indexed revisions. The
         same assistant is on every page through the Ask Modelryx button, where it also knows the

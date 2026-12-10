@@ -155,6 +155,8 @@ def test_corpus_provider_mode_scores_model_answers_latency_and_cost(monkeypatch)
     assert missing_key["error"].startswith("chat provider is not_configured")
     assert oracle["mode"] == "provider"
     assert oracle["case_count"] == 40
+    # S10: a partial run never counts for the pilot gate.
+    assert oracle["cases_available"] == len(corpus["cases"]) > 40
     assert oracle["metrics"]["model_answer_rate"] == 1.0
     assert oracle["metrics"]["fallback_count"] == 0
     assert "deterministic_interpretation_p95_ms" not in oracle["metrics"]
@@ -319,6 +321,8 @@ def test_assistant_evaluation_runs_the_tool_loop_with_a_provider(monkeypatch):
         pricing={"anthropic:scripted": Price(1.0, 5.0)},
     )
     assert report["case_count"] == 3
+    assert report["cases_available"] == 3
+    assert "commit" in report
     cases = {case["id"]: case for case in report["cases"]}
     assert all(case["passed"] for case in cases.values()), [
         (case["id"], case["failures"]) for case in cases.values()
@@ -398,3 +402,14 @@ def test_assistant_evaluation_flags_cited_claims_their_evidence_does_not_state(m
     assert any("could not be matched to their evidence" in w for w in case["warnings"])
     assert report["metrics"]["supported_claim_rate"] < 0.98
     assert "supported_claim_rate" in report["threshold_failures"]
+
+
+def test_reports_name_the_commit_they_ran_on(monkeypatch):
+    from modelryx.services.ai_evaluation import source_commit
+
+    assert source_commit({"MODELRYX_COMMIT": " abc1234 "}) == "abc1234"
+    monkeypatch.setattr(
+        "modelryx.services.ai_evaluation.subprocess.run",
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError("no git")),
+    )
+    assert source_commit({}) is None

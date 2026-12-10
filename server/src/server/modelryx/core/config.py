@@ -246,6 +246,9 @@ class Settings(BaseSettings):
     # S8: stream answer text from the chat provider to Ask Modelryx as it is written. Set
     # false for a gateway that cannot stream; progress and the final answer still stream.
     ai_chat_streaming_enabled: bool = True
+    # S10 / M9: Ask Modelryx shows a Preview label until every pilot release gate passes
+    # (scripts/check_ai_pilot_gates.py reports the stage to use). Set general only then.
+    ai_release_stage: Literal["preview", "general"] = "preview"
     ai_embedding_model: str = ""
     ai_embedding_allowed_origins: list[str] | None = None
     ai_embedding_space_version: str = Field(default="1", min_length=1, max_length=100)

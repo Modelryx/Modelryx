@@ -21,9 +21,11 @@ OPERATIONS = (
     "saved_comparison",
     "comparison_explanation",
     "change_review",
+    "assistant_stream",
 )
 CASE_IDS = ("current_revision_id", "released_revision_id", "comparison_id", "change_id")
 ASSEMBLY_IMPACT_SCOPES = ("current", "released")
+STREAM_PATH = "/ai/assistant/messages/stream"
 
 
 class ProbeError(Exception):
@@ -85,6 +87,50 @@ class Client:
         if not isinstance(result, dict):
             raise ProbeError("invalid_response")
         return result, elapsed_ms
+
+    def stream(self, path, payload):
+        """POST and read server-sent events, timing each event from the request start.
+
+        Returns ``[(event, data, elapsed_ms), ...]`` in arrival order.
+        """
+        request = urllib.request.Request(
+            f"{self.base}/api/v1{path}",
+            data=json.dumps(payload).encode(),
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "Content-Type": "application/json",
+                "Accept": "text/event-stream",
+            },
+        )
+        started = time.perf_counter()
+        events = []
+        try:
+            with self.opener.open(request, timeout=120) as response:
+                if response.status != 200:
+                    raise ProbeError(f"http_{response.status}")
+                event, data = None, []
+                for raw in response:
+                    line = raw.decode("utf-8").rstrip("\r\n")
+                    if line.startswith(":"):
+                        continue
+                    if line.startswith("event:"):
+                        event = line[6:].strip()
+                    elif line.startswith("data:"):
+                        data.append(line[5:].strip())
+                    elif not line and event is not None:
+                        elapsed_ms = (time.perf_counter() - started) * 1000
+                        try:
+                            body = json.loads("\n".join(data) or "{}")
+                        except ValueError:
+                            raise ProbeError("invalid_json") from None
+                        events.append((event, body, elapsed_ms))
+                        event, data = None, []
+        except urllib.error.HTTPError as error:
+            error.close()
+            raise ProbeError(f"http_{error.code}") from None
+        except (OSError, UnicodeError, ValueError):
+            raise ProbeError("transport_error") from None
+        return events
 
 
 def _template(*, assembly_impact=False):
@@ -308,9 +354,44 @@ def _check_assembly_impact(response, case, scope):
         raise ProbeError("assembly_impact_evidence_mismatch")
 
 
+def _check_stream(events, case):
+    """Return (first visible text ms, total ms, streamed) for one streamed answer.
+
+    First visible text is the first ``delta`` (draft model text) or, when the answer arrives
+    without a draft, the ``answer`` event itself: what the user waits for before reading.
+    """
+    names = [name for name, _, _ in events]
+    if "error" in names:
+        status = next(body for name, body, _ in events if name == "error").get("status")
+        raise ProbeError(f"stream_error_{status}")
+    if names.count("answer") != 1 or names[-1] != "answer":
+        raise ProbeError("stream_incomplete")
+    answer, total_ms = events[-1][1], events[-1][2]
+    if (
+        not isinstance(answer.get("answer"), str)
+        or not answer["answer"].strip()
+        or answer.get("intent") == "GUIDANCE"
+        or not any(
+            row.get("revision_id") == case["current_revision_id"]
+            for row in answer.get("references") or []
+        )
+    ):
+        raise ProbeError("stream_evidence_mismatch")
+    first = next(
+        elapsed for name, _, elapsed in events if name in {"delta", "answer"}
+    )
+    return first, total_ms, "delta" in names
+
+
 def _new_samples(operations):
     return {
-        name: {"wall_ms": [], "execution_ms": [], "failures": Counter()}
+        name: {
+            "wall_ms": [],
+            "execution_ms": [],
+            "first_text_ms": [],
+            "streamed": 0,
+            "failures": Counter(),
+        }
         for name in operations
     }
 
@@ -391,6 +472,21 @@ def _iterate(client, case, chat_mode, samples):
         f"/engineering-changes/{case['change_id']}",
         lambda body: _check_change(body, case),
     )
+    try:
+        first, total, streamed = _check_stream(
+            client.stream(
+                STREAM_PATH, {"message": case["query"], "context": {}}
+            ),
+            case,
+        )
+        sample = samples["assistant_stream"]
+        sample["wall_ms"].append(total)
+        sample["first_text_ms"].append(first)
+        sample["streamed"] += streamed
+    except ProbeError as error:
+        samples["assistant_stream"]["failures"][str(error)] += 1
+    except (AttributeError, KeyError, TypeError, ValueError, StopIteration):
+        samples["assistant_stream"]["failures"]["invalid_response"] += 1
     for scope in case.get("assembly_impact", {}):
         measure(
             f"assembly_impact_{scope}",
@@ -458,6 +554,9 @@ def benchmark(client, profile, iterations, warmups):
         }
         if name == "structured_search":
             results[name]["execution_p95_ms"] = _p95(sample["execution_ms"])
+        if name == "assistant_stream":
+            results[name]["first_text_p95_ms"] = _p95(sample["first_text_ms"])
+            results[name]["streamed_samples"] = sample["streamed"]
     results["comparison_explanation"]["reused_within_run"] = reused
     warmup_errors = {
         name: dict(sample["failures"])
@@ -470,6 +569,8 @@ def benchmark(client, profile, iterations, warmups):
     gate_values = {
         "structured_search_execution": ("structured_search", "execution_p95_ms", 500),
         "assisted_search_request": ("assisted_search", "request_p95_ms", 5000),
+        # S8/S10: a streamed answer shows its first text within 2 s.
+        "assistant_first_text": ("assistant_stream", "first_text_p95_ms", 2000),
     }
     targets = {}
     for name, (operation, metric, limit) in gate_values.items():

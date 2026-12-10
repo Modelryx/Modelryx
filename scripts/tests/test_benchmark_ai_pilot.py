@@ -27,6 +27,23 @@ class FixtureClient:
         self.provider = provider
         self.calls = []
         self.execution_ms = 100
+        self.stream_events = None
+
+    def stream(self, path, payload):
+        self.calls.append((path, payload, 200))
+        assert path == pilot.STREAM_PATH
+        assert payload == {"message": self.case["query"], "context": {}}
+        if self.stream_events is not None:
+            return self.stream_events
+        answer = {
+            "answer": "ABC-100 rev B matches. [T1]",
+            "intent": "TOOL_ASSISTED" if self.provider else "ENGINEERING_SEARCH",
+            "references": [{"revision_id": self.case["current_revision_id"]}],
+        }
+        events = [("status", {"message": "Reading the question"}, 5)]
+        if self.provider:
+            events.append(("delta", {"text": "ABC-100"}, 900))
+        return [*events, ("answer", answer, 1500 if self.provider else 40)]
 
     def request(self, path, payload, *, status):
         self.calls.append((path, payload, status))
@@ -165,6 +182,10 @@ def test_benchmark_times_each_workflow_and_excludes_warmups(profile, provider):
     assert report["operations"]["structured_search"]["request_p95_ms"] == 300
     assert report["operations"]["comparison_explanation"]["request_p95_ms"] == 350
     assert report["operations"]["comparison_explanation"]["reused_within_run"] == 20
+    stream = report["operations"]["assistant_stream"]
+    assert stream["first_text_p95_ms"] == (900 if provider else 40)
+    assert stream["request_p95_ms"] == (1500 if provider else 40)
+    assert stream["streamed_samples"] == (20 if provider else 0)
     assert all(row["status"] == "pass" for row in report["targets"].values())
     assert all(
         value not in json.dumps(report) for value in profile["cases"][0].values()
@@ -357,3 +378,72 @@ def test_transport_uses_the_configured_api_prefix_and_bearer_header(monkeypatch)
     monkeypatch.setattr(client.opener, "open", response)
     body, elapsed = client.request("/ai/search", {"query": "Find bracket"})
     assert body == {"interpretation": {}} and elapsed >= 0
+
+
+@pytest.mark.parametrize(
+    "events, expected_error",
+    [
+        ([("error", {"status": 503, "detail": "x"}, 10)], "stream_error_503"),
+        ([("status", {"message": "Reading"}, 5)], "stream_incomplete"),
+        (
+            [("answer", {"answer": "Try asking", "intent": "GUIDANCE"}, 10)],
+            "stream_evidence_mismatch",
+        ),
+        (
+            [("answer", {"answer": "No match.", "intent": "ENGINEERING_SEARCH"}, 10)],
+            "stream_evidence_mismatch",
+        ),
+    ],
+)
+def test_streamed_answer_must_finish_with_cited_evidence(
+    profile, events, expected_error
+):
+    client = FixtureClient(profile["cases"][0])
+    client.stream_events = events
+    report = pilot.benchmark(client, profile, iterations=1, warmups=0)
+    assert report["complete"] is False
+    assert report["operations"]["assistant_stream"]["errors"] == {expected_error: 1}
+    assert report["targets"]["assistant_first_text"]["status"] == "pending"
+    assert report["targets"]["assisted_search_request"]["status"] == "pass"
+
+
+def test_slow_first_text_fails_the_streaming_target(profile):
+    client = FixtureClient(profile["cases"][0], provider=True)
+    profile["chat_mode"] = "provider"
+    client.stream_events = [
+        ("delta", {"text": "Slow"}, 2500),
+        (
+            "answer",
+            {
+                "answer": "Slow [T1]",
+                "intent": "TOOL_ASSISTED",
+                "references": [{"revision_id": profile["cases"][0]["current_revision_id"]}],
+            },
+            4000,
+        ),
+    ]
+    report = pilot.benchmark(client, profile, iterations=1, warmups=0)
+    assert report["complete"] is True
+    assert report["targets"]["assistant_first_text"]["status"] == "fail"
+
+
+def test_stream_transport_times_each_server_event(monkeypatch):
+    client = pilot.Client("https://pilot.invalid/", "fixture-token")
+    body = (
+        b": keep-alive\n\n"
+        b"event: status\ndata: {\"message\":\"Reading\"}\n\n"
+        b"event: delta\ndata: {\"text\":\"AB\"}\n\n"
+        b"event: answer\ndata: {\"answer\":\"AB [T1]\"}\n\n"
+    )
+
+    def response(request, *, timeout):
+        assert request.full_url == "https://pilot.invalid/api/v1" + pilot.STREAM_PATH
+        assert request.get_header("Accept") == "text/event-stream"
+        assert timeout == 120
+        return addinfourl(io.BytesIO(body), Message(), request.full_url, 200)
+
+    monkeypatch.setattr(client.opener, "open", response)
+    events = client.stream(pilot.STREAM_PATH, {"message": "AB", "context": {}})
+    assert [name for name, _, _ in events] == ["status", "delta", "answer"]
+    assert events[2][1] == {"answer": "AB [T1]"}
+    assert events[0][2] <= events[1][2] <= events[2][2]

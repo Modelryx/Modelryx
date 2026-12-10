@@ -38,6 +38,15 @@ function controlledStream(signal?: AbortSignal | null) {
   };
 }
 
+/** Serve the panel's release status (Preview label) apart from the fetch under test. */
+function stubFetch(handler: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>) {
+  vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).endsWith('/ai/status')
+      ? Promise.resolve(new Response('{"release_stage":"preview"}', { status: 200 }))
+      : handler(input, init)
+  );
+}
+
 function renderPanel() {
   render(
     <MemoryRouter initialEntries={['/library']}>
@@ -81,7 +90,7 @@ describe('streamed answers (S8)', () => {
       stream = controlledStream(init?.signal);
       return stream.response;
     });
-    vi.stubGlobal('fetch', fetchMock);
+    stubFetch(fetchMock);
     renderPanel();
     ask('Find parts with holes');
 
@@ -114,8 +123,7 @@ describe('streamed answers (S8)', () => {
 
   it('stops an answer and keeps the question to ask again', async () => {
     let signal: AbortSignal | null | undefined;
-    vi.stubGlobal(
-      'fetch',
+    stubFetch(
       vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
         signal = init?.signal;
         const stream = controlledStream(init?.signal);
@@ -141,8 +149,7 @@ describe('streamed answers (S8)', () => {
         frame('error', { status: 404, detail: 'Assistant conversation not found' }),
       frame('status', { message: 'Reading the question' }),
     ];
-    vi.stubGlobal(
-      'fetch',
+    stubFetch(
       vi.fn(
         async () =>
           new Response(bodies.shift(), { headers: { 'Content-Type': 'text/event-stream' } })
@@ -164,7 +171,7 @@ describe('streamed answers (S8)', () => {
             headers: { 'Content-Type': 'application/json' },
           })
     );
-    vi.stubGlobal('fetch', fetchMock);
+    stubFetch(fetchMock);
     renderPanel();
     ask('Find parts with holes');
 

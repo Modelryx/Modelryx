@@ -58,6 +58,7 @@ from modelryx.services.ai_evaluation import (
     load_pricing,
     parse_provider_spec,
     provider_settings,
+    source_commit,
     usage_summary,
 )
 
@@ -601,8 +602,11 @@ def run_assistant_evaluation(
         "provider": label,
         "mode": mode,
         "eval_set_version": eval_set["version"],
+        "commit": source_commit(),
         "generated_at": datetime.now().astimezone().isoformat(),
         "case_count": len(results),
+        # S10: a pilot gate only counts a run of the whole question set.
+        "cases_available": len(eval_set["cases"]),
         **summary,
         "latency": latency_summary(durations),
         "wall_seconds": round(wall_seconds, 3),
