@@ -1,6 +1,6 @@
 {
   "version": "1",
-  "description": "Ask Modelryx assistant evaluation set on a seeded synthetic dataset (AI-01 / S2). Part numbers are resolved to IDs at run time. Follow-up cases (AI-06) ask setup questions in the same conversation first.",
+  "description": "Ask Modelryx assistant evaluation set on a seeded synthetic dataset (AI-01 / S2). Part numbers are resolved to IDs at run time. Follow-up cases (AI-06) ask setup questions in the same conversation first. Knowledge cases (L1) ask about the procedures, standards, known issues, best practices and change notices in dataset.knowledge; expected_sources names the knowledge titles the answer must cite.",
   "dataset": {
     "name": "modelryx-eval-synthetic-v1",
     "items": [
@@ -1075,6 +1075,88 @@
         "parent": "WRN-2001",
         "child": "WRN-1003",
         "quantity": 1
+      }
+    ],
+    "knowledge": [
+      {
+        "key": "eval-torque-procedure",
+        "source_type": "PROCEDURE",
+        "title": "Fastener torque procedure for Kestrel gearbox brackets",
+        "lifecycle_state": "RELEASED",
+        "authority_rank": 80,
+        "chunks": [
+          {
+            "section": "Torque values",
+            "content": "Torque the M6 stainless fasteners on Kestrel gearbox brackets to 9.5 Nm in a cross pattern. Re-check the torque after 24 hours of running."
+          }
+        ]
+      },
+      {
+        "key": "eval-osprey-porosity",
+        "source_type": "KNOWN_ISSUE",
+        "title": "Porosity in Osprey pump bearing housings",
+        "lifecycle_state": "RELEASED",
+        "authority_rank": 70,
+        "part_number": "OSP-1002",
+        "chunks": [
+          {
+            "section": "Symptom and action",
+            "content": "Osprey pump bearing housings cast in lot 2026-07 show porosity near the mounting bosses. Inspect every housing from that lot with dye penetrant before machining."
+          }
+        ]
+      },
+      {
+        "key": "eval-heron-change-notice",
+        "source_type": "CHANGE_NOTICE",
+        "title": "CN-0417 Heron conveyor support bracket material change",
+        "lifecycle_state": "RELEASED",
+        "authority_rank": 85,
+        "part_number": "HRN-1010",
+        "chunks": [
+          {
+            "section": "Reason for change",
+            "content": "The Heron conveyor support bracket HRN-1010 changed from aluminum 5052 to aluminum 6061-T6 to raise fatigue life after field cracks at the bend."
+          }
+        ]
+      },
+      {
+        "key": "eval-wren-seal-storage",
+        "source_type": "BEST_PRACTICE",
+        "title": "Storing Wren valve seals and O-rings",
+        "lifecycle_state": "RELEASED",
+        "authority_rank": 60,
+        "chunks": [
+          {
+            "section": "Storage",
+            "content": "Store Wren valve O-rings and seals below 25 C, away from ozone sources and direct sunlight. Their shelf life is 5 years from the cure date."
+          }
+        ]
+      },
+      {
+        "key": "eval-surface-finish-standard",
+        "source_type": "STANDARD",
+        "title": "SF-12 machined surface finish standard",
+        "lifecycle_state": "RELEASED",
+        "authority_rank": 90,
+        "chunks": [
+          {
+            "section": "Sealing faces",
+            "content": "Machined sealing faces require a surface finish of Ra 0.8 um or better. General machined faces require Ra 3.2 um."
+          }
+        ]
+      },
+      {
+        "key": "eval-deburring-draft",
+        "source_type": "PROCEDURE",
+        "title": "Deburring Kestrel gearbox cover plates",
+        "lifecycle_state": "DRAFT",
+        "authority_rank": 40,
+        "chunks": [
+          {
+            "section": "Edges",
+            "content": "Deburr all edges of Kestrel gearbox cover plates with a 0.2 mm chamfer at 45 degrees before anodizing."
+          }
+        ]
       }
     ]
   },
@@ -2533,6 +2615,87 @@
       "expected_references": ["WRN-1003"],
       "forbidden_facts": ["brass"],
       "citations_required": false
+    },
+    {
+      "id": "knowledge-torque-kestrel",
+      "category": "knowledge",
+      "question": "What torque should the Kestrel gearbox bracket fasteners get?",
+      "expected_tools": ["search_knowledge"],
+      "expected_facts": [
+        ["9.5"]
+      ],
+      "expected_references": [],
+      "expected_sources": ["Fastener torque procedure for Kestrel gearbox brackets"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "knowledge-osprey-porosity",
+      "category": "knowledge",
+      "question": "Is there a known issue with Osprey pump bearing housings?",
+      "expected_tools": ["search_knowledge"],
+      "expected_facts": [
+        ["porosity"],
+        ["dye penetrant"]
+      ],
+      "expected_references": [],
+      "expected_sources": ["Porosity in Osprey pump bearing housings"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "knowledge-heron-change-reason",
+      "category": "knowledge",
+      "question": "Why did the Heron conveyor support bracket material change?",
+      "expected_tools": ["search_knowledge"],
+      "expected_facts": [
+        ["fatigue"]
+      ],
+      "expected_references": [],
+      "expected_sources": ["CN-0417 Heron conveyor support bracket material change"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "knowledge-wren-seal-storage",
+      "category": "knowledge",
+      "question": "How should Wren valve O-rings be stored?",
+      "expected_tools": ["search_knowledge"],
+      "expected_facts": [
+        ["25"],
+        ["ozone"]
+      ],
+      "expected_references": [],
+      "expected_sources": ["Storing Wren valve seals and O-rings"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "knowledge-sealing-face-finish",
+      "category": "knowledge",
+      "question": "What surface finish do machined sealing faces need?",
+      "expected_tools": ["search_knowledge"],
+      "expected_facts": [
+        ["0.8"]
+      ],
+      "expected_references": [],
+      "expected_sources": ["SF-12 machined surface finish standard"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "knowledge-deburring-draft",
+      "category": "knowledge",
+      "question": "How should Kestrel gearbox cover plates be deburred?",
+      "expected_tools": ["search_knowledge"],
+      "expected_facts": [
+        ["0.2 mm"],
+        ["draft"]
+      ],
+      "expected_references": [],
+      "expected_sources": ["Deburring Kestrel gearbox cover plates"],
+      "forbidden_facts": [],
+      "citations_required": true
     }
   ],
   "search_result_cases": [

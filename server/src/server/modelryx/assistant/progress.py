@@ -18,6 +18,7 @@ TOOL_STATUS = {
     "get_processing_status": "Checking processing status",
     "find_similar_parts": "Looking for similar parts",
     "search_documents": "Searching indexed documents",
+    "search_knowledge": "Searching engineering knowledge",
     "suggest_questions": "Finding questions that fit",
 }
 READING_QUESTION = "Reading the question"

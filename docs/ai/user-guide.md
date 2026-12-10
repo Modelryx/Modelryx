@@ -85,6 +85,9 @@ combine steps or are worded freely, for example:
 - "Find aluminum parts heavier than 2 kg and list the released assemblies that use them"
 - "Which of those is the lightest?" (after a search)
 - "Which assemblies use aluminum housings?" (by description instead of part number)
+- "What torque do we use for the gearbox bracket fasteners?" or "Is there a known issue with
+  these housings?" (answered from published procedures, standards, known issues and change
+  notices)
 
 The model reads data only through the same read-only tools, with your permissions.
 
@@ -97,7 +100,11 @@ The model reads data only through the same read-only tools, with your permission
 - **Links** under the answer open the items and revisions it used. Check them before you make an
   engineering decision.
 - **Citations** such as `[T1]` point to the evidence behind a statement. If a cited statement does
-  not match its evidence, the answer says so in a warning.
+  not match its evidence, the answer says so in a warning. With an AI provider, statements such
+  as counts and comparisons are also checked by the model against their evidence.
+- **Knowledge sources** under the answer list the procedures, standards, known issues and change
+  notices it cites, with their section. A draft source is labelled "(draft)": it is not yet
+  approved.
 - **Warnings** tell you when results are partial, truncated, unknown or could not be checked.
   "Unknown" never means zero.
 - **Try asking** buttons appear when a question could not be answered; they offer phrasings that

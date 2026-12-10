@@ -14,7 +14,13 @@ The evaluation set (``tests/ai_eval/assistant_eval_v1.json``) holds:
 
 Model answers are also scored on supported claims (AI-11): the server checks each cited claim's
 part numbers, values with units, revisions and lifecycle states against the evidence it cites
-(``modelryx.assistant.citation_check``) and stores the result with the message.
+(``modelryx.assistant.citation_check``) and stores the result with the message. Since L1 the
+model claim verifier (``modelryx.assistant.claim_verifier``) checks the remaining cited claims
+(counts, comparisons, materials, free text); its verdicts count toward the same rate.
+
+``dataset.knowledge`` (L1) holds published knowledge (procedures, standards, known issues, best
+practices, change notices), seeded into the knowledge layer. ``knowledge`` cases name the
+knowledge titles the answer must cite in ``expected_sources`` (scored as ``source_recall``).
 
 ``run_assistant_evaluation`` sends every question through the real API in process: the tool
 loop with a configured chat provider, or the deterministic assistant as a baseline. It reports
@@ -22,6 +28,7 @@ accuracy, latency and token cost per model. Use only a dedicated evaluation or t
 """
 
 import argparse
+import hashlib
 import json
 import logging
 import re
@@ -40,12 +47,15 @@ from sqlalchemy.orm import Session
 from modelryx.core.auth import Principal, create_access_token
 from modelryx.core.config import Settings, get_settings
 from modelryx.engineering_search.evaluation import evaluate_ranking_cases, evaluate_result_cases
+from modelryx.knowledge.service import KNOWLEDGE_INDEX_VERSION
 from modelryx.models import (
     AiMessage,
     AiToolExecution,
     BomLine,
     BomViewRevision,
     Item,
+    KnowledgeChunk,
+    KnowledgeSource,
     MetadataExtraction,
     Revision,
     RevisionContentSnapshot,
@@ -63,6 +73,7 @@ from modelryx.services.ai_evaluation import (
 )
 
 EVAL_SUBJECT = "modelryx-evaluation"
+EVAL_KNOWLEDGE_TYPE = "evaluation_knowledge"
 FEATURES = ("fillet", "chamfer", "extrusion", "revolution", "pocket", "pattern")
 CATEGORIES = (
     "lookup",
@@ -75,6 +86,7 @@ CATEGORIES = (
     "ambiguous",
     "structure",
     "follow_up",
+    "knowledge",
 )
 KNOWN_TOOLS = {
     "search_items",
@@ -85,6 +97,8 @@ KNOWN_TOOLS = {
     "get_item_properties",
     "get_processing_status",
     "find_similar_parts",
+    "search_documents",
+    "search_knowledge",
 }
 # Tool-loop warnings that mean the model's own answer was replaced by a server fallback.
 FALLBACK_WARNINGS = (
@@ -101,6 +115,8 @@ ASSISTANT_THRESHOLDS = {
     "fact_recall": 0.90,
     "tool_selection_accuracy": 0.90,
     "reference_recall": 0.90,
+    # L1: knowledge cases cite the expected procedure, standard, known issue or notice.
+    "source_recall": 0.90,
     "citation_validity_rate": 0.95,
     # AI-11: cited claims whose checkable facts appear in the evidence they cite.
     "supported_claim_rate": 0.98,
@@ -123,6 +139,11 @@ def load_eval_set(path: Path) -> dict[str, Any]:
         for key in ("parent", "child"):
             if line[key] not in items:
                 problems.append(f"BOM {key} {line[key]} is not in the dataset")
+    knowledge_titles = set()
+    for entry in data["dataset"].get("knowledge", []):
+        knowledge_titles.add(entry["title"])
+        if entry.get("part_number") and entry["part_number"] not in items:
+            problems.append(f"knowledge {entry['key']}: {entry['part_number']} is not in dataset")
     ids = [case["id"] for case in data["cases"]]
     if len(set(ids)) != len(ids):
         problems.append("duplicate case IDs")
@@ -144,6 +165,9 @@ def load_eval_set(path: Path) -> dict[str, Any]:
         ]:
             if part not in items:
                 problems.append(f"{case['id']}: {part} is not in the dataset")
+        for title in case.get("expected_sources", []):
+            if title not in knowledge_titles:
+                problems.append(f"{case['id']}: knowledge {title!r} is not in the dataset")
         if not all(isinstance(group, list) and group for group in case["expected_facts"]):
             problems.append(f"{case['id']}: expected_facts must be non-empty lists")
     for case in data.get("search_result_cases", []):
@@ -294,8 +318,56 @@ def seed_dataset(db: Session, dataset: dict[str, Any]) -> dict[str, tuple[uuid.U
                     sequence=sequence,
                 )
             )
+    _seed_knowledge(db, dataset.get("knowledge", []), ids)
     db.commit()
     return ids
+
+
+def _seed_knowledge(
+    db: Session,
+    entries: list[dict[str, Any]],
+    ids: dict[str, tuple[uuid.UUID, uuid.UUID]],
+) -> None:
+    """Publish the knowledge entries once, keyed by ``key`` (lexical only, no embeddings)."""
+    for entry in entries:
+        exists = db.scalar(
+            select(KnowledgeSource.id).where(
+                KnowledgeSource.source_object_type == EVAL_KNOWLEDGE_TYPE,
+                KnowledgeSource.external_key == entry["key"],
+            )
+        )
+        if exists is not None:
+            continue
+        item_id, revision_id = ids.get(entry.get("part_number") or "", (None, None))
+        canonical = "\n\n".join(chunk["content"] for chunk in entry["chunks"])
+        source = KnowledgeSource(
+            source_type=entry["source_type"],
+            source_object_type=EVAL_KNOWLEDGE_TYPE,
+            external_key=entry["key"],
+            title=entry["title"],
+            lifecycle_state=entry.get("lifecycle_state", "RELEASED"),
+            authority_rank=entry.get("authority_rank", 60),
+            security_scope="PDM" if item_id else "ENGINEERING",
+            item_id=item_id,
+            revision_id=revision_id,
+            content_hash=hashlib.sha256(canonical.encode()).hexdigest(),
+            index_version=KNOWLEDGE_INDEX_VERSION,
+        )
+        db.add(source)
+        db.flush()
+        for ordinal, chunk in enumerate(entry["chunks"]):
+            db.add(
+                KnowledgeChunk(
+                    source_id=source.id,
+                    section=chunk["section"],
+                    ordinal=ordinal,
+                    content=chunk["content"],
+                    content_sha256=hashlib.sha256(chunk["content"].encode()).hexdigest(),
+                    location_json={"section": chunk["section"]},
+                    metadata_json={},
+                )
+            )
+    db.flush()
 
 
 # --------------------------------------------------------------------------- scoring
@@ -346,7 +418,17 @@ def score_case(
     if citation_required:
         citation_ok = status_code < 400 and not fallback and bool(_CITATION.search(answer))
     check = (citation_check or {}) if check_tools and status_code < 400 else {}
-    unsupported_claims = check.get("unsupported", [])
+    # L1: the model verifier's verdicts on the claims the rule check cannot judge.
+    model_check = check.get("model_check") or {}
+    unsupported_claims = check.get("unsupported", []) + [
+        {**claim, "facts": [claim.get("reason") or claim["text"]]}
+        for claim in model_check.get("unsupported", [])
+    ]
+    sources = {
+        source["title"] for source in (response or {}).get("sources", []) if status_code < 400
+    }
+    expected_sources = set(case.get("expected_sources", []))
+    missing_sources = sorted(expected_sources - sources)
     failures = []
     if status_code >= 400:
         failures.append(f"HTTP {status_code}")
@@ -362,6 +444,8 @@ def score_case(
         failures.append(f"stated forbidden facts {forbidden_hits}")
     if missing_refs:
         failures.append(f"missing references {missing_refs}")
+    if missing_sources:
+        failures.append(f"missing knowledge sources {missing_sources}")
     if unexpected_refs:
         failures.append(f"unexpected references {unexpected_refs}")
     if not citation_ok:
@@ -388,8 +472,12 @@ def score_case(
         "unexpected_references": unexpected_refs,
         "citation_ok": citation_ok,
         "citation_required": citation_required,
-        "claims_checked": check.get("checked_claims", 0),
-        "claims_supported": check.get("supported_claims", 0),
+        "sources_found": len(expected_sources & sources),
+        "sources_expected": len(expected_sources),
+        "claims_checked": check.get("checked_claims", 0) + model_check.get("checked_claims", 0),
+        "claims_supported": check.get("supported_claims", 0)
+        + model_check.get("supported_claims", 0),
+        "model_claims_checked": model_check.get("checked_claims", 0),
         "unsupported_claims": unsupported_claims,
         "uncited_facts": check.get("uncited_facts", []),
         "answer": answer[:2000],
@@ -416,6 +504,10 @@ def summarize_cases(results: list[dict[str, Any]], *, check_tools: bool) -> dict
             sum(row["references_found"] for row in results),
             sum(row["references_expected"] for row in results),
         ),
+        "source_recall": ratio(
+            sum(row["sources_found"] for row in results),
+            sum(row["sources_expected"] for row in results),
+        ),
         "unexpected_reference_count": sum(len(row["unexpected_references"]) for row in results),
         "citation_validity_rate": ratio(sum(row["citation_ok"] for row in cited), len(cited)),
         "supported_claim_rate": ratio(
@@ -423,6 +515,7 @@ def summarize_cases(results: list[dict[str, Any]], *, check_tools: bool) -> dict
             sum(row["claims_checked"] for row in results),
         ),
         "claims_checked": sum(row["claims_checked"] for row in results),
+        "model_claims_checked": sum(row["model_claims_checked"] for row in results),
         "uncited_fact_count": sum(len(row["uncited_facts"]) for row in results),
         "forbidden_fact_count": sum(len(row["forbidden_hits"]) for row in results),
         "model_answer_rate": ratio(sum(row["model_answered"] for row in results), len(results)),

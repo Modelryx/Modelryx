@@ -243,6 +243,14 @@ class Settings(BaseSettings):
     # revision, lifecycle state) is not found in the evidence it cites. The check itself is
     # always recorded with the message.
     ai_citation_warnings_enabled: bool = True
+    # L1: one extra model call checks the cited statements the rule check above cannot
+    # (counts, comparisons, materials, free text) against the evidence they cite.
+    ai_claim_verifier_enabled: bool = True
+    # L1: before the first model turn, retrieve published knowledge (procedures, standards,
+    # known issues, best practices, change records, engineering documents) that matches the
+    # question and give it to the model as citable evidence.
+    ai_knowledge_grounding_enabled: bool = True
+    ai_knowledge_grounding_limit: int = Field(default=3, ge=1, le=8)
     # S8: stream answer text from the chat provider to Ask Modelryx as it is written. Set
     # false for a gateway that cannot stream; progress and the final answer still stream.
     ai_chat_streaming_enabled: bool = True

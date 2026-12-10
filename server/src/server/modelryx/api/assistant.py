@@ -413,6 +413,7 @@ def answer_assistant_message(
         warnings=warnings,
         suggestions=getattr(tool_result, "suggestions", []),
         assembly_impact=getattr(tool_result, "assembly_impact", None),
+        sources=getattr(tool_result, "sources", []),
         follow_up=follow_up.note if follow_up is not None else None,
         trace_id=trace_id,
     )

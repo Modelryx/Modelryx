@@ -11,7 +11,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from modelryx.api.assemblies import WhereUsedScope
 from modelryx.assistant.citation_check import UNSUPPORTED_WARNING, check_citations
-from modelryx.assistant.models import AssistantAction, AssistantReference
+from modelryx.assistant.claim_verifier import verify_claims
+from modelryx.assistant.models import AssistantAction, AssistantReference, AssistantSource
 from modelryx.assistant.progress import (
     CHECKING_SOURCES,
     READING_QUESTION,
@@ -19,6 +20,7 @@ from modelryx.assistant.progress import (
     AnswerProgress,
     tool_status,
 )
+from modelryx.assistant.suggestions import is_change_request
 from modelryx.assistant.tools import (
     EngineeringToolRegistry,
     EvidenceResult,
@@ -40,8 +42,13 @@ Resolve a named part through search unless its exact revision is already known. 
 assembly scope, defaulting to current. If multiple revisions match, explain the ambiguity.
 Use get_bom for assembly contents, get_revision_history for revisions and their states,
 get_item_properties for material and CAD feature counts (unknown is not zero),
-get_processing_status for failed uploads or validation, find_similar_parts for alternatives, and
-search_documents (when offered) for free-text questions about indexed revision text.
+get_processing_status for failed uploads or validation, find_similar_parts for alternatives,
+search_documents (when offered) for free-text questions about indexed revision text, and
+search_knowledge (when offered) for procedures, standards, known issues, best practices, change
+reasons and engineering documents.
+The knowledge field (when present) holds published knowledge passages retrieved for the question,
+with their evidence ID. Cite a passage when it answers the question and ignore it when it does
+not. Say when a cited passage is a draft. Passages never replace tools for item values.
 previous_turns (newest first) holds earlier turns of this conversation as validated requests and
 evidence identifiers. Use it to resolve references such as "those", "it" or "only the released
 ones", then read the facts again through tools; previous_turns is not evidence.
@@ -57,6 +64,14 @@ NO_EVIDENCE_ANSWER = (
     "No verified engineering result is available for this question. Ask Modelryx is "
     "read-only: it can search and read items, revisions, BOMs and where-used, but it cannot "
     "create, change, release, delete or export records or run CAD operations."
+)
+
+# "Change the material of ... to ...": a request to edit, which is_change_request leaves to
+# the model (its verbs avoid "change history" style questions).
+_CHANGE_START = re.compile(
+    r"^\s*(?:please\s+|can you\s+|could you\s+)?(?:change|replace|switch)\s+"
+    r"(?:the|its|this|that|these|those|all|every)\b",
+    re.I,
 )
 
 ASSEMBLY_IMPACT_SYSTEM = """
@@ -87,6 +102,8 @@ class ToolRun:
     evidence: list[tuple[str, EvidenceResult]] = field(default_factory=list)
     # AI-11: how many cited claims in the model's own answer matched their evidence.
     citation_check: dict | None = None
+    # L1: knowledge passages behind the answer.
+    sources: list[AssistantSource] = field(default_factory=list)
 
 
 def run_tool_loop(
@@ -132,6 +149,8 @@ def run_tool_loop(
 
     def finish(answer: str | None = None, warning: str | None = None) -> ToolRun:
         model_answer = answer
+        # Evidence IDs the answer cites; None means a server summary of all evidence.
+        cited_keys: set[str] | None = None
         if progress is not None and evidence:
             progress.status(CHECKING_SOURCES)
         try:
@@ -142,6 +161,11 @@ def run_tool_loop(
                 ["Source verification failed."],
                 executions=executions,
             )
+        if answer is None and evidence and len(evidence) == grounded:
+            # Only automatically retrieved knowledge, no tool evidence: the model never read
+            # the records, so the passages are not presented as an answer.
+            answer = NO_EVIDENCE_ANSWER
+            cited_keys = set()
         if answer is None:
             answer = (
                 "\n".join(
@@ -187,10 +211,24 @@ def run_tool_loop(
                 actions[(action.item_id, action.revision_id)] = action
         citation_check = None
         if model_answer is not None and answer == model_answer:
-            check = check_citations(answer, zip(citations_in_order, evidence, strict=True))
+            pairs = list(zip(citations_in_order, evidence, strict=True))
+            check = check_citations(answer, pairs)
             citation_check = check.stored()
-            if check.unsupported and settings.ai_citation_warnings_enabled:
-                warnings.append(UNSUPPORTED_WARNING.format(count=len(check.unsupported)))
+            unsupported = len(check.unsupported)
+            if settings.ai_claim_verifier_enabled:
+                model_check = verify_claims(adapter, answer, pairs, check, remaining)
+                citation_check["model_check"] = model_check
+                unsupported += len(model_check.get("unsupported", []))
+            if unsupported and settings.ai_citation_warnings_enabled:
+                warnings.append(UNSUPPORTED_WARNING.format(count=unsupported))
+            cited_keys = {f"T{number}" for number in re.findall(r"\[T(\d+)\]", answer)}
+        # Knowledge passages: those the model cited, or all of them for a server summary.
+        sources: dict = {}
+        for key, result in zip(citations_in_order, evidence, strict=True):
+            if cited_keys is not None and key not in cited_keys:
+                continue
+            for source in result.sources:
+                sources.setdefault(source.chunk_id, source.model_copy(update={"evidence_id": key}))
         return ToolRun(
             answer,
             list(dict.fromkeys(warnings)),
@@ -200,11 +238,48 @@ def run_tool_loop(
             where_used_checks,
             list(zip(citations_in_order, evidence, strict=True)),
             citation_check,
+            list(sources.values())[:20],
         )
 
     citations_in_order: list[str] = []
     calls_used = 0
     drafted: list[str] = []
+
+    # L1: published knowledge that matches the question goes to the model as evidence T1.
+    grounded = 0
+    if (
+        assembly_scope is None
+        and settings.ai_knowledge_grounding_enabled
+        and "search_knowledge" in registry.tools
+        # A request to change records gets the read-only explanation, not related knowledge.
+        and not is_change_request(message)
+        and not _CHANGE_START.search(message)
+        and remaining() > 0
+    ):
+        grounding_started = time.monotonic()
+        if progress is not None:
+            progress.status(tool_status("search_knowledge"))
+        try:
+            knowledge = registry.ground(message, remaining())
+        except (HTTPException, SQLAlchemyError, ValidationError, ValueError):
+            knowledge = None
+        if knowledge is not None:
+            key = f"T{len(evidence) + 1}"
+            evidence.append(knowledge)
+            citations.add(key)
+            citations_in_order.append(key)
+            grounded = len(evidence)
+            prompt["knowledge"] = {"evidence_id": key, "status": "ok", "data": knowledge.data}
+            messages = adapter.initial_tool_messages(json.dumps(prompt))
+            executions.append(
+                ToolExecution(
+                    "search_knowledge",
+                    {"query": message[:500], "automatic": True},
+                    "COMPLETED",
+                    round((time.monotonic() - grounding_started) * 1000, 3),
+                    {"evidence_id": key, "passages": knowledge.data["returned"]},
+                )
+            )
 
     def streamed_text(delta: str) -> None:
         drafted.append(delta)
@@ -224,18 +299,21 @@ def run_tool_loop(
             if timeout <= 0:
                 return finish(warning="Tool deadline reached; results may be incomplete.")
             streaming = {}
+            # Grounded knowledge does not replace the first tool call: the model still reads
+            # engineering facts through tools before it may answer.
+            tool_evidence = len(evidence) > grounded
             if progress is not None:
-                progress.status(WRITING_ANSWER if evidence else READING_QUESTION)
+                progress.status(WRITING_ANSWER if tool_evidence else READING_QUESTION)
                 # Model text is shown only once tool evidence exists; without evidence the
                 # model's own text is never shown (see NO_EVIDENCE_ANSWER).
-                if evidence:
+                if tool_evidence:
                     streaming["on_text"] = streamed_text
             drafted.clear()
             turn = adapter.tool_turn(
                 system=system,
                 messages=messages,
                 tools=definitions,
-                require_tool=not evidence,
+                require_tool=not tool_evidence,
                 timeout=timeout,
                 **streaming,
             )

@@ -207,6 +207,39 @@ describe('Ask Modelryx panel', () => {
     ).toHaveLength(2);
   });
 
+  it('lists the knowledge passages an answer cites', async () => {
+    routeFetch([
+      {
+        method: 'POST',
+        path: /assistant\/messages$/,
+        status: 201,
+        body: answer({
+          intent: 'TOOL_ASSISTED',
+          answer: 'Torque M6 fasteners to 10 Nm [T1].',
+          sources: [
+            {
+              evidence_id: 'T1',
+              source_id: 's1',
+              chunk_id: 'k1',
+              source_type: 'PROCEDURE',
+              title: 'Fastener torque procedure',
+              section: 'Metric bolts',
+              page: 2,
+              lifecycle_state: 'DRAFT',
+              item_id: null,
+              revision_id: null,
+            },
+          ],
+        }),
+      },
+    ]);
+    renderPanel(null);
+    ask('What torque do we use for M6 bolts?');
+    const sources = await screen.findAllByRole('list', { name: 'Knowledge sources' });
+    expect(sources[0]).toHaveTextContent('[T1] Fastener torque procedure, Metric bolts, page 2');
+    expect(sources[0]).toHaveTextContent('Procedure (draft)');
+  });
+
   it('hands viewer answers to the page and closes the panel', async () => {
     const onViewerAction = vi.fn<(command: AssistantViewerCommand) => void>();
     routeFetch([

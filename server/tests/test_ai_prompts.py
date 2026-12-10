@@ -5,6 +5,7 @@ import uuid
 from unittest.mock import Mock
 
 import pytest
+from modelryx.assistant.claim_verifier import VERIFIER_SYSTEM
 from modelryx.assistant.tool_loop import ASSEMBLY_IMPACT_SYSTEM, SYSTEM
 from modelryx.duplicate_detection.reasoner import SYSTEM_PROMPT as DUPLICATE_SYSTEM
 from modelryx.engineering_search.interpreter import (
@@ -22,6 +23,7 @@ PROMPTS = {
     "assembly impact": ASSEMBLY_IMPACT_SYSTEM,
     "duplicate reasoner": DUPLICATE_SYSTEM,
     "required tool instruction": REQUIRE_TOOL_INSTRUCTION,
+    "claim verifier": VERIFIER_SYSTEM,
 }
 
 # A sentence may start with a capital letter or with a schema/tool identifier such as

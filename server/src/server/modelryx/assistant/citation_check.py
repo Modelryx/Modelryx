@@ -15,8 +15,9 @@ Checked facts:
 
 A claim is a sentence. A sentence without a citation takes the citations of the next cited
 sentence on the same line; a list or table line without one takes the citations of the nearest
-cited line above it. Everything else (counts, comparisons, materials, free text) is not checked:
-the result is a lower bound on unsupported claims, not proof of entailment.
+cited line above it. Everything else (counts, comparisons, materials, free text) is not checked
+here: the result is a lower bound on unsupported claims, not proof of entailment. The model claim
+verifier (``modelryx.assistant.claim_verifier``, L1) checks those claims afterwards.
 """
 
 import json
@@ -154,7 +155,7 @@ def _facts(sentence: str) -> list[_Fact]:
     return facts
 
 
-def _claims(answer: str) -> list[tuple[str, set[str]]]:
+def claims(answer: str) -> list[tuple[str, set[str]]]:
     """Split ``answer`` into sentences, each with the evidence keys it relies on."""
     claims: list[tuple[str, set[str]]] = []
     inherited: set[str] = set()
@@ -186,7 +187,7 @@ def check_citations(answer: str, evidence: Iterable[tuple[str, Any]]) -> Citatio
         for key, result in evidence
     }
     check = CitationCheck()
-    for sentence, cited in _claims(answer):
+    for sentence, cited in claims(answer):
         facts = _facts(sentence)
         if not facts:
             continue

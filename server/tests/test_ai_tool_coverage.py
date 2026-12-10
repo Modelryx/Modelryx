@@ -83,6 +83,16 @@ def oracle_for(cases):
             raise urllib.error.HTTPError(request.full_url, 400, "Bad Request", {}, io.BytesIO())
         messages = payload["messages"]
         prompt = json.loads(messages[0]["content"])
+        if "claims" in prompt:
+            # L1 claim verifier: the oracle copies evidence, so every claim it makes is
+            # supported.
+            verdicts = [
+                {"claim": claim["id"], "verdict": "supported", "reason": ""}
+                for claim in prompt["claims"]
+            ]
+            name = payload["tools"][0]["name"]
+            call = {"type": "tool_use", "id": "v", "name": name, "input": {"verdicts": verdicts}}
+            return reply(stop_reason="tool_use", content=[call])
         question, workspace = prompt["question"], prompt["workspace"]
         plan = plans.get(question, [])
         results = [
@@ -100,6 +110,8 @@ def oracle_for(cases):
                 if not numbers and question in setup and FAMILY.search(question):
                     terms = [FAMILY.search(question).group(1).casefold()]
                     arguments = {"request": {"text": {"terms": terms}, "limit": 20}}
+            elif name == "search_knowledge":
+                arguments = {"query": question}
             elif name == "get_revision_history":
                 found = target(question, workspace, results)
                 arguments = {"item_id": found["item_id"]} if found else None
@@ -138,6 +150,13 @@ def oracle_for(cases):
                     f"{row['item_number']} {row['name']}: material {row['material']}, "
                     f"mass {row['mass_kg']} kg"
                     for row in data["results"]
+                )
+            elif "passages" in data:
+                text = "; ".join(
+                    f"{row['title']}"
+                    + (" (draft)" if row["lifecycle_state"] == "DRAFT" else "")
+                    + f": {row['excerpt']}"
+                    for row in data["passages"]
                 )
             elif "assemblies" in data:
                 text = "Used in " + ", ".join(row["item_number"] for row in data["assemblies"])
@@ -218,6 +237,14 @@ def test_oracle_reaches_the_tool_loop_and_needed_tools_for_every_question(
         case for case in report["cases"] if case["category"] in {"structure", "limitation"}
     ]
     structure.append(by_id["context-kst-2002-bom"])
+    # L1: knowledge questions are grounded before the first turn and cite the knowledge.
+    knowledge = [case for case in report["cases"] if case["category"] == "knowledge"]
+    assert knowledge and all(
+        case["tools_called"][0] == "search_knowledge" for case in knowledge
+    ), knowledge
+    structure.extend(knowledge)
+    assert report["metrics"]["source_recall"] == 1.0
+    assert report["metrics"]["model_claims_checked"] > 0
     assert all(case["passed"] for case in structure), [
         (case["id"], case["failures"]) for case in structure if not case["passed"]
     ]

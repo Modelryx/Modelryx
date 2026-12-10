@@ -234,6 +234,20 @@ def test_model_gets_previous_turns_as_validated_requests_only(monkeypatch, ids):
     def model(request, timeout):
         payload = json.loads(request.data)
         prompt = json.loads(payload["messages"][0]["content"])
+        if "claims" in prompt:
+            # The claim verifier (L1) checks the answer; it gets no previous turns.
+            assert "previous_turns" not in prompt
+            verdicts = [
+                {"claim": c["id"], "verdict": "supported", "reason": ""} for c in prompt["claims"]
+            ]
+            call = {
+                "type": "tool_use",
+                "id": "v",
+                "name": payload["tools"][0]["name"],
+                "input": {"verdicts": verdicts},
+            }
+            body = {"stop_reason": "tool_use", "content": [call]}
+            return io.BytesIO(json.dumps({"usage": USAGE, **body}).encode())
         prompts.append(prompt)
         if len(payload["messages"]) == 1:
             call = {

@@ -19,6 +19,7 @@ from modelryx.assistant.assembly_impact import (
     describe_assembly_impact,
     group_assembly_impact,
 )
+from modelryx.assistant.knowledge import knowledge_evidence
 from modelryx.assistant.models import (
     AssistantAction,
     AssistantAssemblyImpact,
@@ -125,11 +126,24 @@ def document_search_result(
         except HTTPException:
             continue
         readable.append(source)
-    if not readable:
+    # L1: published knowledge (procedures, standards, known issues...) sharing the question's
+    # terms is listed beside the indexed revisions.
+    try:
+        knowledge = knowledge_evidence(
+            db,
+            principal,
+            settings,
+            message,
+            limit=settings.ai_knowledge_grounding_limit,
+            grounding=True,
+        )
+    except HTTPException:
+        knowledge = None
+    if not readable and knowledge is None:
         return None
     gateway = AiGateway(settings)
     answer = None
-    if gateway.chat_enabled:
+    if readable and gateway.chat_enabled:
         try:
             answer = gateway.answer(message, readable)
         except HTTPException as exc:
@@ -153,8 +167,27 @@ def document_search_result(
                 label=f"{source.item_number} revision {source.revision_code}",
             )
             lines.append(f"- {source.item_number}, revision {source.revision_code} [S{index}]")
-    if answer is None:
+    if answer is None and lines:
         answer = "Matching indexed items:\n" + "\n".join(lines)
+    sources = []
+    if knowledge is not None:
+        knowledge_lines = []
+        passages = knowledge.data["passages"]
+        for offset, (source, passage) in enumerate(
+            zip(knowledge.sources, passages, strict=True), len(readable) + 1
+        ):
+            label = f"S{offset}"
+            sources.append(source.model_copy(update={"evidence_id": label}))
+            where = f", {source.section}" if source.section else ""
+            draft = " (draft)" if (source.lifecycle_state or "").upper() == "DRAFT" else ""
+            excerpt = " ".join(passage["excerpt"].split())
+            if len(excerpt) > 300:
+                excerpt = excerpt[:297].rstrip() + "..."
+            # The recorded text itself, quoted; no model wrote it.
+            knowledge_lines.append(f"- {source.title}{where}{draft} [{label}]: \"{excerpt}\"")
+        listing = "Matching engineering knowledge:\n" + "\n".join(knowledge_lines)
+        answer = f"{answer}\n\n{listing}" if answer else listing
+        warnings.extend(knowledge.data["warnings"])
     result = ToolResult(
         answer,
         list(references.values()),
@@ -175,5 +208,6 @@ def document_search_result(
         },
         # Indexed matches are broad; also offer the closest supported phrasings.
         suggest_phrasings(message, context),
+        sources=sources,
     )
     return result, warnings

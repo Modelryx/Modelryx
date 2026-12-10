@@ -50,6 +50,7 @@ from .models import (
     AssistantComparisonAction,
     AssistantContext,
     AssistantReference,
+    AssistantSource,
     AssistantViewerAction,
 )
 
@@ -88,6 +89,7 @@ class ToolResult:
     summary: dict
     suggestions: list[str] = field(default_factory=list)
     assembly_impact: AssistantAssemblyImpact | None = None
+    sources: list[AssistantSource] = field(default_factory=list)
 
 
 class UnsupportedQuestion(HTTPException):

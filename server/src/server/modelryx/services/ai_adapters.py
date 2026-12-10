@@ -484,6 +484,7 @@ class ChatAdapter(Protocol):
         user: str,
         schema: dict[str, Any] | None = None,
         schema_name: str = "modelryx_structured_output",
+        timeout: float | None = None,
     ) -> str | dict[str, Any]: ...
 
     def initial_tool_messages(self, user: str) -> list[dict[str, Any]]: ...
@@ -600,6 +601,7 @@ class OpenAIChatAdapter(BaseChatAdapter):
         user: str,
         schema: dict[str, Any] | None = None,
         schema_name: str = "modelryx_structured_output",
+        timeout: float | None = None,
     ) -> str:
         payload: dict[str, Any] = {
             "model": self.settings.ai_chat_model,
@@ -624,7 +626,7 @@ class OpenAIChatAdapter(BaseChatAdapter):
                 },
             }
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
-        response = self.post("chat/completions", payload, headers)
+        response = self.post("chat/completions", payload, headers, timeout)
         try:
             choice = response["choices"][0]
             if choice.get("finish_reason") not in (None, "stop"):
@@ -766,6 +768,7 @@ class AnthropicChatAdapter(BaseChatAdapter):
         user: str,
         schema: dict[str, Any] | None = None,
         schema_name: str = "modelryx_structured_output",
+        timeout: float | None = None,
     ) -> str | dict[str, Any]:
         payload: dict[str, Any] = {
             "model": self.settings.ai_chat_model,
@@ -800,6 +803,7 @@ class AnthropicChatAdapter(BaseChatAdapter):
                 "x-api-key": self.api_key or "",
                 "anthropic-version": "2023-06-01",
             },
+            timeout,
         )
         try:
             if response.get("stop_reason") != ("tool_use" if schema is not None else "end_turn"):
@@ -900,6 +904,7 @@ class GeminiChatAdapter(BaseChatAdapter):
         user: str,
         schema: dict[str, Any] | None = None,
         schema_name: str = "modelryx_structured_output",
+        timeout: float | None = None,
     ) -> str:
         generation: dict[str, Any] = {
             "maxOutputTokens": self.settings.ai_chat_max_output_tokens,
@@ -918,6 +923,7 @@ class GeminiChatAdapter(BaseChatAdapter):
             {
                 "x-goog-api-key": self.api_key or "",
             },
+            timeout,
         )
         try:
             candidate = response["candidates"][0]

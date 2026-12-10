@@ -6,6 +6,7 @@ import type {
   AssistantAssemblyImpact,
   AssistantMessageResponse,
   AssistantReference,
+  AssistantSource,
 } from '../api';
 import { Button } from '../components/Button';
 import { AssistantFeedbackForm } from '../components/SearchFeedbackForm';
@@ -106,6 +107,47 @@ export function AssemblyImpactResults({ impact }: { impact: AssistantAssemblyImp
   );
 }
 
+const SOURCE_TYPE_LABELS: Record<string, string> = {
+  PROCEDURE: 'Procedure',
+  STANDARD: 'Standard',
+  KNOWN_ISSUE: 'Known issue',
+  BEST_PRACTICE: 'Best practice',
+  CHANGE_REQUEST: 'Change request',
+  CHANGE_NOTICE: 'Change notice',
+  ENGINEERING_DOCUMENT: 'Engineering document',
+  SPECIFICATION: 'Specification',
+  ITEM_REVISION: 'Revision record',
+  ASSEMBLY: 'Assembly record',
+};
+
+export function sourceTypeLabel(type: string): string {
+  return (
+    SOURCE_TYPE_LABELS[type] ?? type.charAt(0) + type.slice(1).toLowerCase().replaceAll('_', ' ')
+  );
+}
+
+/** Knowledge passages behind an answer, with the evidence ID the answer cites them by. */
+function KnowledgeSources({ sources }: { sources: AssistantSource[] }) {
+  return (
+    <ul className="assistant-sources" aria-label="Knowledge sources">
+      {sources.map((source) => (
+        <li key={source.chunk_id} className="assistant-reference is-static">
+          <div>
+            {source.evidence_id ? `[${source.evidence_id}] ` : ''}
+            {source.title}
+            {source.section ? `, ${source.section}` : ''}
+            {source.page ? `, page ${source.page}` : ''}
+          </div>
+          <span>
+            {sourceTypeLabel(source.source_type)}
+            {source.lifecycle_state?.toUpperCase() === 'DRAFT' ? ' (draft)' : ''}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function Answer({
   exchange,
   busy,
@@ -138,6 +180,7 @@ function Answer({
             </div>
           );
         })}
+      {(response.sources?.length ?? 0) > 0 && <KnowledgeSources sources={response.sources ?? []} />}
       {response.actions
         .filter(
           (action): action is Extract<AssistantAction, { type: 'OPEN_COMPARISON' }> =>
