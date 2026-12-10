@@ -399,6 +399,12 @@ def create_assistant_message(
                 if where_used_checks
                 else {}
             ),
+            # AI-11: cited claims checked against their evidence (model answers only).
+            **(
+                {"citation_check": tool_result.citation_check}
+                if getattr(tool_result, "citation_check", None)
+                else {}
+            ),
             "source_versions": [
                 {
                     "item_id": str(ref.item_id),

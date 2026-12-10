@@ -1,0 +1,214 @@
+"""Check that cited claims in a model answer are backed by the evidence they cite (AI-11).
+
+The tool loop already rejects answers whose ``[Tn]`` IDs do not refer to issued evidence
+(membership). This module goes one step further, without a second model call: it splits the
+answer into claims, pulls out the engineering facts it can check mechanically, and looks for
+each one in the evidence the claim cites.
+
+Checked facts:
+
+* identifiers such as part numbers (``KST-1001``);
+* measured values with a unit (``1.85 kg``, ``1850 g``, ``120 mm``), matched against any number
+  in the cited evidence after unit conversion and allowing for the claim's rounding;
+* revision codes (``revision B``);
+* lifecycle states (``released``, ``working``, ``superseded``, ``obsolete``), unless negated.
+
+A claim is a sentence. A sentence without a citation takes the citations of the next cited
+sentence on the same line; a list or table line without one takes the citations of the nearest
+cited line above it. Everything else (counts, comparisons, materials, free text) is not checked:
+the result is a lower bound on unsupported claims, not proof of entailment.
+"""
+
+import json
+import re
+from collections.abc import Iterable
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+UNSUPPORTED_WARNING = (
+    "{count} cited statement(s) could not be matched to their evidence; check the linked sources."
+)
+
+_CITATION = re.compile(r"\[T(\d+)\]")
+_IDENTIFIER = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b")
+_MEASURE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s?(mm|cm|m|kg|g)\b")
+_REVISION = re.compile(r"\b[Rr]ev(?:ision)?\.?\s+([A-Z]{1,3})\b")
+_LIFECYCLE = re.compile(r"\b(released|working|superseded|obsolete)\b", re.I)
+_NEGATIONS = {
+    "not",
+    "no",
+    "never",
+    "isn't",
+    "aren't",
+    "wasn't",
+    "weren't",
+    "nor",
+    "without",
+    "none",
+    "neither",
+}
+_NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
+_SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z*])")
+_LIST_LINE = re.compile(r"^\s*(?:[-*+•]|\d+[.)]|\|)")
+_THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}\b)")
+# Base unit and factor for each supported unit.
+_UNITS = {
+    "mm": ("mm", 1.0),
+    "cm": ("mm", 10.0),
+    "m": ("mm", 1000.0),
+    "kg": ("kg", 1.0),
+    "g": ("kg", 0.001),
+}
+
+
+@dataclass
+class UnsupportedClaim:
+    text: str
+    cited: list[str]
+    facts: list[str]
+    # "unsupported": no evidence states the fact; "miscited": other evidence does.
+    reason: str
+
+
+@dataclass
+class CitationCheck:
+    checked_claims: int = 0
+    supported_claims: int = 0
+    checked_facts: int = 0
+    unsupported: list[UnsupportedClaim] = field(default_factory=list)
+    # Checkable facts in sentences with no citation of their own or inherited.
+    uncited_facts: list[str] = field(default_factory=list)
+
+    @property
+    def supported_claim_rate(self) -> float:
+        return self.supported_claims / self.checked_claims if self.checked_claims else 1.0
+
+    def stored(self) -> dict[str, Any]:
+        return {
+            "checked_claims": self.checked_claims,
+            "supported_claims": self.supported_claims,
+            "checked_facts": self.checked_facts,
+            "unsupported": [asdict(claim) for claim in self.unsupported[:20]],
+            "uncited_facts": self.uncited_facts[:20],
+        }
+
+
+@dataclass(frozen=True)
+class _Fact:
+    kind: str
+    text: str
+    value: Any = None
+
+
+class _Evidence:
+    def __init__(self, data: Any, summary: str, labels: Iterable[str]):
+        raw = json.dumps(data, default=str, ensure_ascii=False) + "\n" + summary + "\n"
+        raw += "\n".join(labels)
+        self.text = raw.casefold()
+        self.numbers = [float(value) for value in _NUMBER.findall(_THOUSANDS.sub("", raw))]
+
+    def states(self, fact: _Fact) -> bool:
+        if fact.kind == "identifier":
+            return re.search(rf"(?<![\w-]){re.escape(fact.value)}(?![\w-])", self.text) is not None
+        if fact.kind == "lifecycle":
+            return re.search(rf"\b{fact.value}\b", self.text) is not None
+        if fact.kind == "revision":
+            return (
+                re.search(rf"revision(?:_code)?\W{{0,4}}{re.escape(fact.value)}\b", self.text)
+                is not None
+            )
+        value, unit, tolerance = fact.value
+        base, factor = _UNITS[unit]
+        # The evidence may state the value in any unit of the same dimension.
+        candidates = [
+            (value * factor / other_factor, tolerance * factor / other_factor)
+            for other_base, other_factor in _UNITS.values()
+            if other_base == base
+        ]
+        return any(
+            abs(number - candidate) <= limit + 1e-9 * max(1.0, abs(candidate))
+            for number in self.numbers
+            for candidate, limit in candidates
+        )
+
+
+def _facts(sentence: str) -> list[_Fact]:
+    text = _CITATION.sub(" ", sentence)
+    facts: list[_Fact] = []
+    for match in _IDENTIFIER.finditer(text):
+        if any(character.isdigit() for character in match.group()):
+            facts.append(_Fact("identifier", match.group(), match.group().casefold()))
+    for match in _MEASURE.finditer(_THOUSANDS.sub("", text)):
+        number, unit = match.groups()
+        decimals = len(number.split(".")[1]) if "." in number else 0
+        tolerance = 0.5 * 10**-decimals
+        facts.append(_Fact("measure", match.group(), (float(number), unit, tolerance)))
+    for match in _REVISION.finditer(text):
+        facts.append(_Fact("revision", match.group(), match.group(1).casefold()))
+    for match in _LIFECYCLE.finditer(text):
+        # "not released", "no working revisions": a negated state is not checked.
+        before = {word.strip(",;:()").casefold() for word in text[: match.start()].split()[-3:]}
+        if before & _NEGATIONS:
+            continue
+        facts.append(_Fact("lifecycle", match.group(), match.group().casefold()))
+    return facts
+
+
+def _claims(answer: str) -> list[tuple[str, set[str]]]:
+    """Split ``answer`` into sentences, each with the evidence keys it relies on."""
+    claims: list[tuple[str, set[str]]] = []
+    inherited: set[str] = set()
+    for line in answer.splitlines():
+        if not line.strip():
+            continue
+        sentences = [part for part in _SENTENCE.split(line.strip()) if part.strip()]
+        keys = [{f"T{number}" for number in _CITATION.findall(part)} for part in sentences]
+        line_keys = set().union(*keys) if keys else set()
+        for index, sentence in enumerate(sentences):
+            cited = keys[index] or next((later for later in keys[index + 1 :] if later), set())
+            if not cited and _LIST_LINE.match(line):
+                cited = inherited
+            claims.append((sentence, cited))
+        if line_keys:
+            inherited = line_keys
+    return claims
+
+
+def check_citations(answer: str, evidence: Iterable[tuple[str, Any]]) -> CitationCheck:
+    """Check ``answer`` against ``(key, EvidenceResult)`` pairs issued by the tool loop."""
+    sources = {
+        key: _Evidence(
+            result.data,
+            result.summary,
+            [ref.label for ref in result.references]
+            + [ref.item_number for ref in result.references if ref.item_number],
+        )
+        for key, result in evidence
+    }
+    check = CitationCheck()
+    for sentence, cited in _claims(answer):
+        facts = _facts(sentence)
+        if not facts:
+            continue
+        if not cited:
+            check.uncited_facts.extend(fact.text for fact in facts)
+            continue
+        check.checked_claims += 1
+        check.checked_facts += len(facts)
+        cited_sources = [sources[key] for key in sorted(cited) if key in sources]
+        missing = [
+            fact for fact in facts if not any(source.states(fact) for source in cited_sources)
+        ]
+        if not missing:
+            check.supported_claims += 1
+            continue
+        elsewhere = all(any(source.states(fact) for source in sources.values()) for fact in missing)
+        check.unsupported.append(
+            UnsupportedClaim(
+                text=sentence[:300],
+                cited=sorted(cited),
+                facts=[fact.text for fact in missing],
+                reason="miscited" if elsewhere else "unsupported",
+            )
+        )
+    return check

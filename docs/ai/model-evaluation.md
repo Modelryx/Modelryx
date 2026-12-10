@@ -90,10 +90,20 @@ you pass `--no-deterministic`. `--category search --max-cases 10` runs a cheap s
 `--seed-only` just seeds the data so you can try questions in the UI.
 
 Per model the report gives pass rate, fact recall, tool-selection accuracy, reference recall,
-citation validity, forbidden facts stated, model answer rate (answers not replaced by a server
-fallback), pass rate per category, latency, cost, and the `/ai/search` result and ranking metrics.
-Release thresholds: pass rate 85%, fact recall 90%, tool selection 90%, reference recall 90%,
-citation validity 95%, no forbidden facts.
+citation validity, supported-claim rate, forbidden facts stated, model answer rate (answers not
+replaced by a server fallback), pass rate per category, latency, cost, and the `/ai/search` result
+and ranking metrics. Release thresholds: pass rate 85%, fact recall 90%, tool selection 90%,
+reference recall 90%, citation validity 95%, supported claims 98%, no forbidden facts.
+
+Citation validity only says that an answer's `[Tn]` IDs exist. The supported-claim rate (AI-11)
+says whether the cited evidence actually states what the answer claims: the server checks every
+cited sentence's part numbers, values with units, revision codes and lifecycle states against
+the evidence it cites and stores the result with the message; the runner reads it back. A case
+with an unsupported or miscited claim fails ("cited claims not backed by their evidence"), and
+each case row lists `unsupported_claims` and `uncited_facts` (checkable facts with no citation).
+The deterministic baseline has no citations, so both citation metrics apply to models only. The
+scripted oracle in `test_ai_tool_coverage.py`, which copies tool results, must score 100%; that
+guards against false positives in the check.
 
 ## What the first runs showed (mocked providers, 2026-12-10)
 
