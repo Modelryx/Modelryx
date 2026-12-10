@@ -21,7 +21,7 @@ MODELRYX_AI_REQUEST_TIMEOUT_SECONDS=60
 | Provider setting | Service | Default base URL | Required model capability |
 | --- | --- | --- | --- |
 | `openai` | OpenAI | `https://api.openai.com/v1` | Chat Completions with JSON-schema output |
-| `anthropic` | Claude | `https://api.anthropic.com/v1` | Messages with forced tool use |
+| `anthropic` | Claude | `https://api.anthropic.com/v1` | Messages with tool use (forced where the model allows it) |
 | `gemini` | Gemini Developer API | `https://generativelanguage.googleapis.com/v1beta` | generateContent with JSON-schema output |
 | `openai_compatible` | Existing/local gateway | No default; configure explicitly | Compatible chat/completions and structured output |
 
@@ -117,7 +117,10 @@ usage are recorded separately. Monetary spend enforcement is not implemented.
 - Native OpenAI requests use non-strict JSON-schema guidance because domain
   schemas include optional fields and open metadata objects. Legacy compatible
   requests retain their strict-schema setting. Both are validated locally.
-- Claude structured requests force one synthetic result tool. Its returned input
+- Claude structured requests use one synthetic result tool. Models that accept forced
+  tool choice are forced to call it; Claude Opus 5.5, Sonnet 5.5, Fable 5.1+ and Mythos
+  5.1+ reject forced tool choice, so the adapter sends `auto` and an instruction to call
+  the tool (`MODELRYX_AI_CHAT_FORCED_TOOL_CHOICE=auto|always|never`). Its returned input
   is data only; the adapter never executes model-selected operations.
 - Gemini uses system instructions and `responseJsonSchema`, authenticates with
   the API-key header, and excludes thought parts from returned answers.

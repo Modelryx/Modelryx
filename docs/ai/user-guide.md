@@ -1,0 +1,112 @@
+# Ask Modelryx user guide
+
+Ask Modelryx answers questions about the engineering data you can read in Modelryx: parts,
+assemblies, revisions, BOMs, where-used, CAD features and processing results. It is read-only.
+It never changes, releases, deletes or exports records, and it never runs CAD operations.
+
+## Where to ask
+
+- **Any page:** select **Ask Modelryx** at the bottom right. The panel knows what the page shows:
+  the open item and revision, whether it is an assembly, and the component selected in the 3D
+  viewer. With nothing open it answers library-wide questions.
+- **Full size:** the **Ask Modelryx** page (`/ai`) shows the same conversation.
+- **What can I ask?** The panel's **Guide** button lists the questions below; select one to ask it.
+- **History** reopens or deletes your earlier conversations. **New** starts a fresh one.
+  Conversations are private to you and expire after a period without new questions.
+
+Moving to another page keeps the conversation; each question uses the page it was asked on.
+
+## Questions you can ask
+
+Every question in these tables works without an AI provider. Replace `PF-100` with a real part
+number. A test runs each one against the assistant, so the list stays accurate.
+
+### Anywhere
+
+| Ask | What you get |
+| --- | --- |
+| "Find aluminum parts heavier than 2 kg" | Matching parts, with the filters that were applied |
+| "Find parts with holes" | Parts with recorded holes, plus the assemblies that use them |
+| "Which parts are made of stainless steel?" | A library search on material |
+| "Find parts without material" | Parts that have no recorded material |
+| "Which released assemblies use PF-100?" | Released parent assemblies and quantities for each revision of PF-100 |
+| "What material is PF-100 made of?" | Opens PF-100's current revision and answers about it |
+| "Which gearbox covers have a gasket groove?" | Revisions whose indexed text (names, descriptions, notes, metadata) matches; if nothing matches, suggested questions |
+
+### With a part or assembly open
+
+| Ask | What you get |
+| --- | --- |
+| "Summarize this item" | Part number, name, revision, state and key metadata |
+| "What material is this?" | The recorded material, or a note that none is recorded |
+| "Show revision history" | Every revision you can read, newest first |
+| "What changed from the previous revision?" | Metadata and file differences, and the recorded reason if there is one |
+| "Which current assemblies use this revision?" | Parent assemblies, direct and indirect |
+| "Which released assemblies use this revision?" | The same, limited to released assemblies |
+| "Does this part have holes?" | Recorded hole count and diameters, or "unknown" when the CAD data has no feature record |
+| "How many fillets and chamfers are there?" | Each feature counted on its own |
+| "Find similar parts" | Parts with similar recorded metadata (needs the AI index) |
+| "Why did validation fail?" | The failed stage, recorded errors, source files and what to fix |
+
+### With an assembly open
+
+| Ask | What you get |
+| --- | --- |
+| "What components are in this assembly?" | The BOM with quantities and component revisions |
+| "How many holes are in this assembly?" | Holes in all components, multiplied by quantity |
+| "Highlight all bearings" | Highlights matching components in the 3D viewer |
+| "Isolate all bearings" | Shows only matching components |
+| "Highlight modified components" | Highlights components changed since the previous revision |
+
+### With a component selected in the 3D viewer
+
+| Ask | What you get |
+| --- | --- |
+| "What is this selected component?" | Its part number, revision, quantity and reference designator |
+| "Where else is this selected component used?" | Other assemblies that use it |
+
+### Follow-up questions
+
+Short follow-ups build on the previous answer in the same conversation:
+
+- "Now only the released ones" or "only the steel ones" after a search
+- "What about rev A?" after a question about one item
+- "What about PF-200?" to ask the same question about another part
+- "Where is it used?" after a question about one part
+
+The answer starts with a line that says how the follow-up was read, for example
+*Follow-up: refined your previous search with "only the steel ones".*
+
+## With an AI provider configured
+
+When your administrator connects a chat model, the assistant can also answer questions that
+combine steps or are worded freely, for example:
+
+- "Find aluminum parts heavier than 2 kg and list the released assemblies that use them"
+- "Which of those is the lightest?" (after a search)
+- "Which assemblies use aluminum housings?" (by description instead of part number)
+
+The model reads data only through the same read-only tools, with your permissions.
+
+## Reading an answer
+
+- **Links** under the answer open the items and revisions it used. Check them before you make an
+  engineering decision.
+- **Citations** such as `[T1]` point to the evidence behind a statement. If a cited statement does
+  not match its evidence, the answer says so in a warning.
+- **Warnings** tell you when results are partial, truncated, unknown or could not be checked.
+  "Unknown" never means zero.
+- **Try asking** buttons appear when a question could not be answered; they offer phrasings that
+  work where you are.
+- **Report or correct this answer** sends a private correction. You choose whether
+  administrators can see it.
+
+## What it can't do
+
+- Change anything: no edits, releases, approvals, deletes, exports or CAD operations.
+- Guess: missing material, missing feature data and unrecorded change reasons are reported as
+  missing.
+- Show records you cannot open elsewhere in Modelryx.
+
+For administrators: [providers](providers.md) and [tools](tools.md) explain how to connect a
+model; [assistant](assistant.md) describes the full behavior.

@@ -50,8 +50,9 @@ see [Measuring AI model quality](model-evaluation.md).
 Release mode enforces correctness thresholds plus corpus size, development/locked partition
 presence, and required case-mix ratios. It exits unsuccessfully if any enforced gate fails.
 
-The interpretation corpus currently expands to 237 version-controlled cases and satisfies the
-documented size and case-mix requirements. Passing it does not by itself satisfy the result,
+The interpretation corpus currently expands to 252 version-controlled cases (243 locked, 9
+development) and satisfies the documented size and case-mix requirements.
+`server/tests/test_ai_docs.py` fails when these counts drift from the corpus. Passing it does not by itself satisfy the result,
 ranking, AI-enabled, operational, or representative-user release gates.
 
 Run the complete repository gate (clean migrated PostgreSQL, strict corpus evaluation, result and
@@ -62,7 +63,8 @@ docker compose --profile test build test
 docker compose --profile test run --rm test
 ```
 
-Then run `npm ci`, `npm run typecheck`, and `npm run build` from sibling folder `../front`. CI repeats the backend
+Then run `npm ci`, `npm run typecheck`, `npm test`, and `npm run build` from the repository's
+`front-end` folder (`../front-end` from `server`). CI repeats the backend
 gate and runs the mocked AI-valid, malformed-output, and timeout contracts separately.
 
 ## Purpose
@@ -484,18 +486,18 @@ regexes, or fixing the single reported phrase does not by itself complete the ph
 
 ## Release evidence
 
-Repository evidence as of 2026-09-08:
+Repository evidence as of 2026-12-10 (commit b80a6e8):
 
 | Gate | Evidence | Status |
 | --- | --- | --- |
-| Locked interpretation corpus | 228 locked cases; all thresholds and qualification checks pass | Pass |
+| Locked interpretation corpus | 243 locked cases; all thresholds and qualification checks pass | Pass |
 | Result correctness | Seeded precision/recall/exclusion/false-zero cases for every advertised filter | Pass |
 | Ranking | Top-5 recall, required-top accuracy, and nDCG@10 regression checks | Pass |
 | AI failure safety | Valid, malformed, and gateway-timeout contracts prove deterministic fallback/parity | Pass |
 | Authorization and pagination | Four-role visibility matrix and adjacent-page stability tests | Pass |
 | UX correction | Applied-filter removal, warning/empty recovery, and incorrect-interpretation feedback | Pass |
 | Privacy and operations | Raw query off by default, configurable retention, aggregate metrics, alerts | Pass |
-| Automated repository checks | Backend suite, frontend type-check, and production build | Pass |
+| Automated repository checks | Backend suite, frontend type-check, unit tests, and production build | Pass |
 | Production-like p95 search and AI latency | Run against agreed dataset/hardware; attach report | Pending external |
 | Five-user fixed-task study | Record per-task completion; overall >=90%, every critical task >=80% | Pending external |
 | Product, engineering, domain sign-off | Record names, date, corpus version, commit, and decision | Pending external |

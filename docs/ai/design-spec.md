@@ -1,11 +1,27 @@
 # Modelryx AI design specification
 
-Status: Proposed implementation specification, version 1.0  
-Date: 2026-11-20  
-Source reviewed: [`tmp/modeltyx-ai-architecture.md`](../../tmp/modeltyx-ai-architecture.md); an identical copy exists in `tmp1`.  
+Status: Target specification, version 1.0, partly implemented (see **Implementation status**)  
+Date: 2026-11-20; implementation status updated 2026-12-10  
+Source reviewed: an AI architecture proposal (`modeltyx-ai-architecture.md`) that was kept outside the repository.  
 Scope: Engineering search, grounded answers, bounded orchestration, and controlled action integration.
 
 This specification uses the repository product name, **Modelryx**. Requirements below describe the target design unless explicitly identified as existing repository foundations. They are not claims that the implementation or production deployment passes them today.
+
+## Implementation status (December 2026)
+
+The sections below are the target design and were written before most of it was built. This
+table records what exists now; the linked documents describe current behavior in detail.
+
+| Area | Implemented | Not yet |
+| --- | --- | --- |
+| Provider contract (section 9) | Native OpenAI, Claude and Gemini chat adapters plus the OpenAI-compatible gateway ([providers](providers.md)); shared capacity admission ([capacity](capacity.md)); destination allow-lists | Native embedding adapters; monetary spend limits; streaming |
+| Tools and orchestration (section 5) | Read-only registry with `search_items`, `get_item_revision`, `get_where_used`, `get_bom`, `get_revision_history`, `get_item_properties`, `get_processing_status`, `find_similar_parts`, `search_documents`; six calls, three rounds, 30-second deadline; on by default with a provider ([tools](tools.md)) | `compare_revisions` and validation-rule findings as model tools; geometry similarity |
+| Evidence (section 7) | Server-issued evidence IDs, citation membership, a deterministic check of cited part numbers, values, revision codes and lifecycle states (AI-11) | Model-based entailment check; versioned response extension |
+| Context and follow-ups (section 4) | Identifier-only context, one panel on every page, follow-ups from stored turn states (AI-05, AI-06) ([assistant](assistant.md)) | Answers pinned to a historical content snapshot (historical versions are answered from current content with a notice) |
+| Interpretation (sections 3, 12) | Deterministic parser plus model interpretation, with the parser's critical constraints kept (AI-07); provider-mode evaluation and a 94-question assistant set ([model evaluation](model-evaluation.md)) | Measured results with a real provider key |
+| Index lifecycle (section 8) | Durable refresh jobs and retained index generations ([knowledge refresh](knowledge-refresh.md), [index generations](index-generations.md)) | |
+| Controlled actions (section 10) | Not enabled in the assistant | All |
+| Release gates (section 12) | Repository gates in [engineering search](engineering-search.md#release-evidence) | Production-like latency, user study, sign-off |
 
 ## 1. Architecture review
 
@@ -31,7 +47,7 @@ Evidence comes from the repository documents and selected source files, not a ru
 | Assistant | `assistant/models.py`, `assistant/service.py`, `api/assistant.py`; identifier-only context, typed references/actions, read-only intents | Preserve the current request and response contracts; add versioned extensions for evidence and multi-tool plans. |
 | Engineering search | `engineering_search/` and [search reliability specification](engineering-search.md) | Reuse its capability registry, validated request, interpreter, executor, ranking, and evaluation corpus. |
 | Knowledge retrieval | `knowledge/`, `models/knowledge.py`, `api/knowledge.py` | Use the knowledge layer for richer evidence; keep legacy revision RAG compatible while migration is planned. |
-| Provider | `services/ai.py` implements an OpenAI-compatible gateway | Wrap this integration behind a provider contract. Other native provider adapters remain proposed. |
+| Provider | `services/ai.py` implemented an OpenAI-compatible gateway (at review time) | Wrap this integration behind a provider contract. Done: native OpenAI, Claude and Gemini adapters now sit behind it (`services/ai_adapters.py`). |
 | Controlled actions | `actions/`, `api/actions.py`, `models/actions.py`; assistant documentation defers direct action execution | Reuse the action engine after verifying its guarantees; do not enable assistant execution merely because an action API exists. |
 | Indexing | [Overview](overview.md) describes independent refresh after CAD commit and explicit reindexing | Add durable recovery and generation freshness contracts; do not assume current refresh is transactional delivery. |
 | Geometry | Architecture proposes CAD descriptors; assistant already offers similarity workflows | Verify descriptor coverage and scoring independently. Existing similarity must not be relabeled geometric equivalence. |
@@ -83,7 +99,7 @@ Request sequence:
 - Context contains identifiers and supported selections, not client-supplied engineering facts or provider instructions.
 - Explicit revision selection wins. A revision workspace pins its current revision. Cross-item search uses a disclosed policy such as `latest_readable`, `latest_released`, or `all_readable`.
 - `latest_released` means the latest revision satisfying both release and visibility rules; a newer hidden revision must not be disclosed.
-- Working content must include a content-version identity or verified source hash. Until snapshot-aware context is implemented, retain the existing restriction on historical-content assistant queries.
+- Working content must include a content-version identity or verified source hash. Until snapshot-aware context is implemented, answer historical-content questions from the revision's current content and say so (implemented in AI-05; the earlier restriction disabled the assistant instead).
 - Follow-ups modify a previous validated request only after context and permissions are rechecked. A changed workspace invalidates incompatible inherited identifiers.
 - BOM tools traverse the authoritative version-resolved graph, preserve occurrence paths and quantities, detect cycles, and disclose truncation. Direct where-used and recursive where-used are separate modes; neither silently substitutes for the other.
 - Missing, unsupported, failed extraction, and confirmed absence are distinct states. A part matches “no holes” only when supported extraction successfully confirms zero holes.

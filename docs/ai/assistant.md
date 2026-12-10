@@ -2,12 +2,24 @@
 
 This document describes the implemented, context-aware assistant and its read-only command boundary.
 The phase labels below identify delivery increments; they are not separate runtime architectures.
+For what users can ask, see the [Ask Modelryx user guide](user-guide.md).
 
 ## Status
 
-Optional provider-driven read-only tools now share this endpoint. See
-[tool support](tools.md) for enablement, the tool catalog, and limits.
-The deterministic capabilities below remain the default.
+How a question is answered today (December 2026):
+
+- **No chat provider configured** (or policy blocks it): deterministic intents and handlers
+  answer every question they recognize. Anything else gets a `GUIDANCE` answer with suggested
+  phrasings, never an error status (see [below](#questions-outside-the-supported-intents)).
+- **Chat provider configured:** read-only tool calling is on by default
+  (`MODELRYX_AI_TOOL_CALLING_ENABLED=true`). Searches, item summaries, unrecognized questions and
+  questions whose context is missing go to the [tool loop](tools.md); deterministic handlers
+  still answer the questions they recognize when the context they need is open.
+- Model answers must cite server-issued evidence IDs, and each cited claim is checked against its
+  evidence (AI-11, see [tools](tools.md#execution-and-evidence)).
+- Follow-up questions build on the previous answer of the same conversation (AI-06).
+- One **Ask Modelryx** panel serves every page; `/ai` shows the same conversation full size
+  (AI-05). The panel's **Guide** view lists example questions from the user guide.
 
 | Sub-phase | Status |
 | --- | --- |
@@ -49,13 +61,13 @@ identifier. `GET /api/v1/ai/assistant/conversations/{conversation_id}` returns c
 only to its owner.
 
 The foundation does not depend on a configured LLM. Authoritative Modelryx data produces useful
-answers deterministically. A provider can later improve phrasing and intent interpretation without
-becoming the source of engineering truth.
+answers deterministically. A configured provider adds the read-only [tool loop](tools.md) without
+becoming the source of engineering truth: facts still come only from tool results.
 
 ## Current limitation
 
-The assistant does not directly execute controlled actions. Action proposals and confirmation are
-and is reserved for future phases.
+The assistant does not execute controlled actions. Action proposals and confirmation are reserved
+for a future phase (3.7, controlled actions); requests to change records get a read-only answer.
 
 ## Questions outside the supported intents
 
@@ -150,18 +162,20 @@ deterministic handler, so later follow-ups have a subject.
 
 ## Phase 3.1B implementation
 
-Phase 3.1B embeds a reusable, collapsible assistant panel directly in the item-revision workspace.
-It replaces the need to restate the current item and revision while retaining the existing standalone
-AI retrieval page for broad indexed-data questions.
+Phase 3.1B embedded a collapsible assistant panel in the item-revision workspace, so users no
+longer restate the current item and revision. Since AI-05 the same panel is on every page and
+the standalone `/ai` page shows the same conversation (see above).
 
-The React `WorkspaceContextProvider` owns a small identifier-only context. The item-revision page
-publishes its page, item UUID, and revision UUID and clears them when the workspace unmounts. The 3D
-viewer also publishes selected occurrence identifiers. The assistant reads a fresh snapshot for every
-message, so navigation and selection changes take precedence over earlier conversation context.
+`AssistantProvider` (`front-end/src/assistant/`) owns a small identifier-only context. Pages publish
+what they show through `useAssistantPage`: the item-revision page publishes its page, item UUID,
+revision UUID and the selected occurrence from the 3D viewer, and clears them when it unmounts. The
+assistant reads a fresh snapshot for every message, so navigation and selection changes take
+precedence over earlier conversation context.
 
 The panel provides:
 
-- context-sensitive starter questions for the Phase 3.1A intent allowlist;
+- context-sensitive starter questions (`front-end/src/assistant/pages.ts`) and a **Guide** view
+  with the user guide's example questions (`front-end/src/assistant/guide.ts`);
 - basic in-workspace conversation history and busy/error states;
 - structured Modelryx reference cards;
 - navigation using allowlisted `OPEN_ITEM` and `OPEN_REVISION` actions;
@@ -372,7 +386,8 @@ Examples: global "Find parts with holes" discovers parent assemblies too; revisi
 "How many holes and fillets are in this assembly?" returns independent component totals.
 Multiple features use AND by default; an explicit OR requests any matching feature globally.
 Global absence searches and additional numeric, material, or text filters are not supported
-by this graph path yet and are rejected explicitly instead of silently discarded. The service
+by this graph path yet; the assistant says so and suggests supported questions (a `GUIDANCE`
+answer) instead of silently discarding them. The service
 works without embeddings or a chat provider and requires no reindexing. Matching components
 can be opened through cited revision links; precise feature/face highlighting is not implemented.
 
@@ -388,8 +403,10 @@ complete candidate for offline evaluation, but approval does not activate learni
 or modify engineering facts. See [feedback candidates](feedback.md) for endpoints,
 qualification bounds, source checks, retention and deletion behavior.
 
-The global AI query page can opt in to keeping each successful exchange privately
-for this same feedback workflow. Its default remains stateless. Retained answers
+API clients of `POST /api/v1/ai/query` can opt in (`retain_for_feedback: true`) to keeping
+each successful exchange privately for this same feedback workflow. The default remains
+stateless; the Ask Modelryx page no longer has a separate query form (AI-05), and its
+conversations are kept as assistant history instead. Retained answers
 bind indexed-document hashes or the assembly inputs actually read, and reuse
 owner history/deletion and independent review controls. See the global-query
 section of [feedback candidates](feedback.md#global-query-answers).

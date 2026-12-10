@@ -1,6 +1,4 @@
-import { AssistantConversation } from '../assistant/AssistantConversation';
-import { AssistantHistory } from '../assistant/AssistantHistory';
-import { AssistantToolbar } from '../assistant/AssistantPanel';
+import { AssistantBody, AssistantToolbar } from '../assistant/AssistantPanel';
 import { useAssistant } from '../assistant/AssistantProvider';
 import { useResource } from '../components/ResourceState';
 import '../assistant/Assistant.css';
@@ -59,7 +57,7 @@ export function AiAssistant() {
           </div>
           <AssistantToolbar />
         </header>
-        {view === 'history' ? <AssistantHistory /> : <AssistantConversation autoFocus />}
+        <AssistantBody view={view} />
       </div>
     </section>
   );

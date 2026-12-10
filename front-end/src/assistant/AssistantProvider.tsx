@@ -39,16 +39,19 @@ export type AssistantExchange = {
 
 type PublishedPage = AssistantPage & { token: symbol };
 
+/** What the panel shows: the conversation, the history list or the "What can I ask?" guide. */
+export type AssistantView = 'chat' | 'history' | 'guide';
+
 type AssistantState = {
   page: AssistantPage | null;
   open: boolean;
-  view: 'chat' | 'history';
+  view: AssistantView;
   conversationId?: string;
   exchanges: AssistantExchange[];
   busy: boolean;
   error: string;
   setOpen: (open: boolean) => void;
-  setView: (view: 'chat' | 'history') => void;
+  setView: (view: AssistantView) => void;
   /** Resolves true when the answer arrived. */
   send: (message: string) => Promise<boolean>;
   newConversation: () => void;
@@ -118,7 +121,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const location = useLocation();
   const [published, setPublished] = useState<PublishedPage | null>(null);
   const [open, setOpen] = useState(false);
-  const [view, setView] = useState<'chat' | 'history'>('chat');
+  const [view, setView] = useState<AssistantView>('chat');
   const [conversationId, setConversationId] = useState<string>();
   const [exchanges, setExchanges] = useState<AssistantExchange[]>([]);
   const [busy, setBusy] = useState(false);

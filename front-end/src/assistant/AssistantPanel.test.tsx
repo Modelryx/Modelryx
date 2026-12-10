@@ -352,4 +352,32 @@ describe('Ask Modelryx panel', () => {
     expect(await screen.findByText('Engineering search complete.')).toBeInTheDocument();
     expect(await screen.findByText(/3 indexed revisions/)).toBeInTheDocument();
   });
+
+  it('lists what you can ask and asks a selected guide question', async () => {
+    const fetchMock = routeFetch([
+      {
+        method: 'POST',
+        path: /assistant\/messages$/,
+        status: 201,
+        body: answer({ intent: 'ENGINEERING_SEARCH', answer: 'Two parts have holes.' }),
+      },
+    ]);
+    renderPanel(null);
+    fireEvent.click(screen.getByRole('button', { name: 'Guide' }));
+    const guide = screen.getByLabelText('What can I ask?');
+    expect(
+      within(guide).getByRole('heading', { name: 'With an assembly open' })
+    ).toBeInTheDocument();
+    // Questions that need a real part number are examples, not buttons.
+    expect(within(guide).getByText(/Which released assemblies use PF-100\?/)).toBeInTheDocument();
+    expect(
+      within(guide).queryByRole('button', { name: 'Which released assemblies use PF-100?' })
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(within(guide).getByRole('button', { name: 'Find parts with holes' }));
+
+    expect(await screen.findByText('Two parts have holes.')).toBeInTheDocument();
+    expect(sentBodies(fetchMock)[0].message).toBe('Find parts with holes');
+    expect(screen.getByRole('button', { name: 'Guide' })).toBeInTheDocument();
+  });
 });
