@@ -7,6 +7,7 @@ assistant evaluation (``modelryx.assistant.evaluation``). Nothing here runs in t
 import json
 import math
 import os
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, get_args
@@ -177,3 +178,27 @@ def latency_summary(durations_ms: list[float]) -> dict[str, float]:
         "max_ms": round(max(durations_ms), 3) if durations_ms else 0.0,
         "mean_ms": round(sum(durations_ms) / len(durations_ms), 3) if durations_ms else 0.0,
     }
+
+
+def source_commit(environ: dict[str, str] | None = None) -> str | None:
+    """The commit a report was produced from, so the S10 pilot gates can match it.
+
+    ``MODELRYX_COMMIT`` wins (images have no .git); otherwise ``git rev-parse`` from this
+    checkout. ``None`` when neither is available.
+    """
+    environ = os.environ if environ is None else environ
+    if value := environ.get("MODELRYX_COMMIT", "").strip():
+        return value
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=Path(__file__).resolve().parent,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    commit = result.stdout.strip()
+    return commit if result.returncode == 0 and commit else None

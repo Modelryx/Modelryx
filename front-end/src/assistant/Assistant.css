@@ -386,3 +386,19 @@
   color: var(--muted);
   font-size: 0.85rem;
 }
+/* S10: shown until every pilot release gate passes (MODELRYX_AI_RELEASE_STAGE=general). */
+.assistant-preview-badge,
+.assistant-header .assistant-preview-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--tint);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  vertical-align: middle;
+  cursor: help;
+}

@@ -503,5 +503,18 @@ Repository evidence as of 2026-12-10 (commit b80a6e8):
 | Product, engineering, domain sign-off | Record names, date, corpus version, commit, and decision | Pending external |
 | Severity-1/2 defect review | Confirm tracker has no open search-correctness issues at release time | Pending external |
 
+Pilot gates added for S10 (2026-12-10). They need the release chat model, so they wait on
+a provider key; see [pilot release gates](pilot-release.md) for the commands and
+`scripts/check_ai_pilot_gates.py`, which checks every gate from its evidence file:
+
+| Gate | Evidence | Status |
+| --- | --- | --- |
+| Search interpretation with the release chat model | Locked partition in provider mode; critical filters >=98%, model answers >=95% | Pending external |
+| Assistant question set with the release chat model | All assistant thresholds, including supported claims >=98% | Pending external |
+| Streamed first text, provider mode | Pilot benchmark `assistant_first_text` p95 under 2 s | Pending external |
+
+Ask Modelryx stays labelled Preview (`MODELRYX_AI_RELEASE_STAGE=preview`) until every
+gate in both tables passes.
+
 Do not change a pending external gate to pass without attaching its dated evidence. The phase can be
 released only when every row passes against the exact commit and corpus version being deployed.

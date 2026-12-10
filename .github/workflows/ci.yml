@@ -195,6 +195,7 @@ jobs:
           scripts/tests/test_production_settings.py scripts/tests/test_s3_storage.py
           scripts/tests/test_license_notices.py scripts/tests/test_ci_changes.py
           scripts/tests/test_score_ai_pilot.py scripts/tests/test_benchmark_ai_pilot.py
+          scripts/tests/test_check_ai_pilot_gates.py
           scripts/tests/test_modelryx_backup.py
   repository-safety:
     # Always scan documentation too: secrets can be accidentally committed there.

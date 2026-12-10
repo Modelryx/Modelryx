@@ -3,6 +3,7 @@ import { AssistantConversation } from './AssistantConversation';
 import { AssistantGuide } from './AssistantGuide';
 import { AssistantHistory } from './AssistantHistory';
 import { useAssistant, type AssistantView } from './AssistantProvider';
+import { PreviewBadge } from './PreviewBadge';
 import './Assistant.css';
 
 /** The body for the current view: conversation, history or the "What can I ask?" guide. */
@@ -93,7 +94,9 @@ export function AssistantPanel({ hidden = false }: { hidden?: boolean }) {
         >
           <header className="assistant-header">
             <div>
-              <strong>Ask Modelryx</strong>
+              <strong>
+                Ask Modelryx <PreviewBadge />
+              </strong>
               <span>{page?.label ?? 'All authorized Modelryx data'}</span>
             </div>
             <AssistantToolbar onClose={close} />

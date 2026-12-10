@@ -124,6 +124,8 @@ class AiStatusResponse(BaseModel):
     failed_refresh_jobs: int
     assistant_retention_days: int
     feedback_retention_days: int
+    # S10: "preview" until every pilot release gate passes.
+    release_stage: Literal["preview", "general"] = "preview"
 
 
 @router.get("/status", response_model=AiStatusResponse)
@@ -176,6 +178,7 @@ def ai_status(db: Db, _: Actor, settings: Config) -> AiStatusResponse:
         or 0,
         assistant_retention_days=settings.ai_assistant_retention_days,
         feedback_retention_days=settings.ai_feedback_retention_days,
+        release_stage=settings.ai_release_stage,
     )
 
 

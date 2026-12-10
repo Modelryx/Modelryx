@@ -277,6 +277,8 @@ def test_retention_policy_is_exposed_before_user_opts_in(query_context):
     assert response.status_code == 200
     assert response.json()["assistant_retention_days"] == get_settings().ai_assistant_retention_days
     assert response.json()["feedback_retention_days"] == get_settings().ai_feedback_retention_days
+    # S10: Ask Modelryx is labelled Preview until the pilot gates pass.
+    assert response.json()["release_stage"] == "preview"
 
 
 def test_global_query_uses_existing_private_feedback_and_independent_review(query_context):
