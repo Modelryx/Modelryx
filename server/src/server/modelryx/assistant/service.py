@@ -1,7 +1,7 @@
 import re
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from fastapi import HTTPException
@@ -85,6 +85,21 @@ class ToolResult:
     references: list[AssistantReference]
     actions: list[AssistantAction | AssistantComparisonAction | AssistantViewerAction]
     summary: dict
+    suggestions: list[str] = field(default_factory=list)
+
+
+class UnsupportedQuestion(HTTPException):
+    """No deterministic intent matched. Callers answer with guidance instead of an error."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=422,
+            detail=(
+                "The assistant supports item summaries, material and CAD feature questions, "
+                "revision history, revision comparisons, BOM questions, where-used, selected "
+                "components, searches, and validation diagnosis."
+            ),
+        )
 
 
 def classify_intent(message: str, context: AssistantContext | None = None) -> AssistantIntent:
@@ -147,15 +162,7 @@ def classify_intent(message: str, context: AssistantContext | None = None) -> As
         return "ITEM_METADATA"
     if re.search(r"\b(summarize|summary|describe|what is this|tell me about)\b", normalized):
         return "ITEM_SUMMARY"
-    raise HTTPException(
-        status_code=422,
-        detail=(
-            "The assistant supports item summaries, material and CAD feature questions, "
-            "revision history, "
-            "revision comparisons, BOM questions, where-used, selected components, searches, "
-            "and validation diagnosis."
-        ),
-    )
+    raise UnsupportedQuestion()
 
 
 class AssistantToolGateway:
@@ -169,7 +176,9 @@ class AssistantToolGateway:
     def resolve_item_revision(self, context: AssistantContext) -> tuple[Item, Revision]:
         pointer = context.item
         if pointer is None:
-            raise HTTPException(status_code=422, detail="Current item context is required")
+            raise HTTPException(
+                status_code=422, detail="Open a part or assembly revision to ask about it"
+            )
         item = self.db.get(Item, pointer.item_id)
         if item is None or item.status != "ACTIVE":
             raise HTTPException(status_code=404, detail="Item not found")
@@ -685,7 +694,10 @@ class AssistantToolGateway:
             raise HTTPException(status_code=409, detail="Current item is not an assembly")
         terms = self._viewer_search_terms(message)
         if not terms:
-            raise HTTPException(status_code=422, detail="Name the components to show")
+            raise HTTPException(
+                status_code=422,
+                detail="Name the components to show, for example bearings or bolts",
+            )
         rows = self._bom_rows(read_bom(revision.id, self.db, self.principal, 20).occurrences)
         matched = [
             row for row in rows if all(term in self._occurrence_text(row) for term in terms)

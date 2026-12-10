@@ -136,6 +136,8 @@ export type AssistantMessageResponse = {
   references: AssistantReference[];
   actions: AssistantAction[];
   warnings: string[];
+  /** Supported phrasings offered when the question could not be answered as asked. */
+  suggestions?: string[];
   trace_id: string;
 };
 export type Upload = {

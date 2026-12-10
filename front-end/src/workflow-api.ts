@@ -489,6 +489,7 @@ export type AssistantMessageResponse = {
   answer: string;
   intent:
     | 'TOOL_ASSISTED'
+    | 'GUIDANCE'
     | 'ITEM_SUMMARY'
     | 'ITEM_METADATA'
     | 'REVISION_HISTORY'
@@ -506,6 +507,8 @@ export type AssistantMessageResponse = {
   references: AssistantReference[];
   actions: AssistantAction[];
   warnings: string[];
+  /** Supported phrasings offered when the question could not be answered as asked. */
+  suggestions?: string[];
   trace_id: string;
 };
 

@@ -343,7 +343,7 @@ def test_assistant_material_follow_up_uses_current_context() -> None:
     assert "Aluminum 6061-T6" in response.json()["answer"]
 
 
-def test_assistant_rejects_arbitrary_context_and_unsupported_intent() -> None:
+def test_assistant_rejects_arbitrary_context_and_guides_unsupported_intent() -> None:
     item_id, _ = _assistant_item()
     invalid = client.post(
         "/api/v1/ai/assistant/messages",
@@ -355,6 +355,7 @@ def test_assistant_rejects_arbitrary_context_and_unsupported_intent() -> None:
     )
     assert invalid.status_code == 422
 
+    # Unsupported questions are answered with guidance instead of an error (AI-02).
     unsupported = client.post(
         "/api/v1/ai/assistant/messages",
         headers=AUTH,
@@ -363,7 +364,12 @@ def test_assistant_rejects_arbitrary_context_and_unsupported_intent() -> None:
             "context": {"item": {"item_id": item_id}},
         },
     )
-    assert unsupported.status_code == 422
+    assert unsupported.status_code == 201, unsupported.text
+    body = unsupported.json()
+    assert body["intent"] == "GUIDANCE"
+    assert body["answer"].startswith("I can't make changes.")
+    assert body["references"] == [] and body["actions"] == []
+    assert 1 <= len(body["suggestions"]) <= 4
 
 
 def test_assistant_requires_authentication() -> None:

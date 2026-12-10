@@ -57,6 +57,25 @@ becoming the source of engineering truth.
 The assistant does not directly execute controlled actions. Action proposals and confirmation are
 and is reserved for future phases.
 
+## Questions outside the supported intents
+
+The assistant never rejects a question with an error status. When no deterministic intent matches:
+
+- If AI tools are enabled and a chat provider is configured, the question goes to the
+  [tool loop](tools.md), as before.
+- Otherwise the response has intent `GUIDANCE`: a short answer that says why the question could not
+  be answered and up to four `suggestions`, which are supported phrasings ranked by word overlap
+  with the question and filtered to the current context (no item open, part, assembly, selected
+  component). The UI shows them as buttons that ask the suggested question. Requests to change
+  records ("Delete this part") are answered with a read-only note.
+
+Understood questions that do not fit the context (no revision open, viewer commands on a part,
+nothing selected, unsupported feature-search filters) are answered the same way instead of with
+422 or 409. The execution is stored as `suggest_questions` with the offered suggestions. Request
+validation errors (unknown context fields, empty message) and not-found or access errors keep
+their status codes. Every phrasing in `assistant/suggestions.py` is tested to route to a
+deterministic intent.
+
 ## Phase 3.1B implementation
 
 Phase 3.1B embeds a reusable, collapsible assistant panel directly in the item-revision workspace.

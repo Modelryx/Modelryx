@@ -58,8 +58,11 @@ type AiStatus = {
 
 const suggestedQuestions = [
   'Find parts with holes',
-  'Find parts with pockets',
   'Find parts with threads',
+  'Find parts with pockets',
+  'Which parts are made of stainless steel?',
+  'Find aluminum housings',
+  'Find bearings',
 ];
 const assemblyQuestions = ['Find aluminum parts heavier than 2 kg', 'Find stainless steel parts'];
 

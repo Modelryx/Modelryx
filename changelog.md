@@ -63,6 +63,12 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Changed
 
+- The revision assistant no longer rejects questions it cannot route. Without AI tools it answers
+  with up to four clickable phrasings close to the question (intent `GUIDANCE`, new `suggestions`
+  response field), and questions that do not fit the open item (no revision open, viewer command on
+  a part, nothing selected) get the same guidance instead of a 422 or 409 error. Starter prompts in
+  the assistant drawer and on the Ask Modelryx page now cover similar parts, validation results,
+  modified components, materials and more.
 - Worker credentials are now per worker and per direction (H5). The server uses
   `MODELRYX_STEP_WORKER_KEY` for the STEP worker and `MODELRYX_CAD_WORKER_KEYS` (by worker origin)
   for other workers, and accepts heartbeats only with that worker type's key
