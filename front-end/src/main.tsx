@@ -32,6 +32,7 @@ import type {
 import { AssistantLauncher, AssistantPanel } from './assistant/AssistantPanel';
 import { AssistantProvider } from './assistant/AssistantProvider';
 import { Button } from './components/Button';
+import { PageHeader } from './components/PageHeader';
 import { useCadSystemCatalog } from './cad-systems';
 import { ItemWorkspace } from './pages/ItemWorkspace';
 import { AdminConsole } from './pages/admin/AdminConsole';
@@ -242,16 +243,15 @@ function Home({ session }: { session: Session }) {
     ) ?? [];
   return (
     <>
-      <div className="page-header">
-        <div>
-          <div className="eyebrow">YOUR WORKSPACE</div>
-          <h1>Welcome back, {session.display_name}</h1>
-          <p className="intro">Find your product data and pick up where you left off.</p>
-        </div>
-        <Link className="button button--primary button-link" to="/library">
-          Explore library
-        </Link>
-      </div>
+      <PageHeader
+        title={`Welcome back, ${session.display_name}`}
+        description="Find your product data and pick up where you left off."
+        actions={
+          <Link className="button button--primary button-link" to="/library">
+            Explore library
+          </Link>
+        }
+      />
       <State {...state} />
       <section className="home-work" aria-label="Work requiring attention">
         <div className="section-heading">
@@ -691,18 +691,17 @@ function Library({
     (items ?? []).map((value) => value || BLANK_FILTER_VALUE);
   return (
     <>
-      <div className="eyebrow">PRODUCT DATA</div>
-      <div className="page-header">
-        <h1>Library</h1>
-        <div className="library-header-actions">
-          {canCreate && (
+      <PageHeader
+        title="Library"
+        description="Find parts and assemblies across your product data."
+        actions={
+          canCreate && (
             <Link className="button button--primary button-link" to="/checkin">
               New Item
             </Link>
-          )}
-        </div>
-      </div>
-      <p className="intro">Find parts and assemblies across your product data.</p>
+          )
+        }
+      />
       <form className="filters" onSubmit={submit}>
         <label>
           Item number pattern
@@ -916,13 +915,14 @@ function PersonalItems({ kind }: { kind: 'recent' | 'favorites' }) {
   ];
   return (
     <>
-      <div className="eyebrow">PRODUCT DATA</div>
-      <h1>{kind === 'recent' ? 'Recent activity' : 'Favorites'}</h1>
-      <p className="intro">
-        {kind === 'recent'
-          ? 'Your latest activity, up to 100 entries.'
-          : 'Items you have saved for quick access.'}
-      </p>
+      <PageHeader
+        title={kind === 'recent' ? 'Recent activity' : 'Favorites'}
+        description={
+          kind === 'recent'
+            ? 'Your latest activity, up to 100 entries.'
+            : 'Items you have saved for quick access.'
+        }
+      />
       <State {...state} />
       {state.data &&
         !state.error &&
@@ -1033,9 +1033,7 @@ function Workspace() {
   ];
   return (
     <>
-      <div className="eyebrow">MY WORK</div>
-      <h1>Workspace</h1>
-      <p className="intro">Your checked-out items and upload tasks.</p>
+      <PageHeader title="Workspace" description="Your checked-out items and upload tasks." />
       <div className="workspace-search">
         <label>
           Search workspace{' '}

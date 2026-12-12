@@ -1,4 +1,5 @@
 import { AssistantBody, AssistantToolbar } from '../assistant/AssistantPanel';
+import { PageHeader } from '../components/PageHeader';
 import { useAssistant } from '../assistant/AssistantProvider';
 import { PreviewBadge } from '../assistant/PreviewBadge';
 import { useResource } from '../components/ResourceState';
@@ -24,13 +25,11 @@ export function AiAssistant() {
   const { view } = useAssistant();
   return (
     <section className="ai-assistant">
-      <h1>
-        Ask Modelryx <PreviewBadge />
-      </h1>
-      <p className="ai-intro">
-        The same conversation is in the Ask Modelryx pane on every page, where it also knows what
-        you have open.
-      </p>
+      <PageHeader
+        title="Ask Modelryx"
+        badge={<PreviewBadge />}
+        description="The same conversation is in the Ask Modelryx pane on every page, where it also knows what you have open."
+      />
       {status.data && (
         <p className="ai-index-status" role="status">
           {status.data.indexed_revisions} indexed revisions ·{' '}

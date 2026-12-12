@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState, type FormEvent } from 'react';
+import { PageHeader } from '../components/PageHeader';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Button } from '../components/Button';
 import { ResourceState, useResource } from '../components/ResourceState';
@@ -1125,12 +1126,15 @@ function ChangeList() {
   );
   return (
     <>
-      <header className="change-order-heading">
-        <h1>Engineering changes</h1>
-        <Link to={endpoint + '/new'} className="button primary-button">
-          New change
-        </Link>
-      </header>
+      <PageHeader
+        title="Engineering changes"
+        description="Change orders that group revisions for review and release."
+        actions={
+          <Link to={endpoint + '/new'} className="button button--primary button-link">
+            New change
+          </Link>
+        }
+      />
       <label className="change-order-filter">
         Status
         <select
@@ -1163,15 +1167,20 @@ function ChangeList() {
         ))}
       </ul>
       <div className="change-order-actions">
-        <button disabled={offset === 0 || resource.loading} onClick={() => setOffset(offset - 50)}>
+        <Button
+          variant="secondary"
+          disabled={offset === 0 || resource.loading}
+          onClick={() => setOffset(offset - 50)}
+        >
           Previous page
-        </button>
-        <button
+        </Button>
+        <Button
+          variant="secondary"
           disabled={(resource.data?.length ?? 0) < 50 || resource.loading}
           onClick={() => setOffset(offset + 50)}
         >
           Next page
-        </button>
+        </Button>
       </div>
     </>
   );

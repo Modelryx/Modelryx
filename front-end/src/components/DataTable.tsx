@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   flexRender,
   getCoreRowModel,
@@ -115,6 +115,40 @@ export function DataTable<T>({
       document.removeEventListener('keydown', closeOnEscape);
     };
   }, []);
+  // Columns nobody has sized share the width of the table area, so a table fits its page
+  // (and the docked assistant pane beside it) before it needs to scroll sideways.
+  const [areaWidth, setAreaWidth] = useState(0);
+  const areaObserver = useRef<ResizeObserver | null>(null);
+  const scrollRef = useCallback((area: HTMLDivElement | null) => {
+    areaObserver.current?.disconnect();
+    areaObserver.current = null;
+    if (!area || typeof ResizeObserver === 'undefined') return;
+    areaObserver.current = new ResizeObserver(([entry]) =>
+      setAreaWidth(Math.floor(entry.contentRect.width))
+    );
+    areaObserver.current.observe(area);
+  }, []);
+  const shownVisibility = layout?.visibility ?? visibility;
+  const shownColumns = columns.filter((column) => {
+    const id = column.id ?? (column as { accessorKey?: string }).accessorKey;
+    return !id || shownVisibility[id] !== false;
+  });
+  const flexibleCount = shownColumns.filter((column) => column.size === undefined).length;
+  const fixedWidth = shownColumns.reduce((sum, column) => sum + (column.size ?? 0), 0);
+  const actionsWidth = rowActions && showActions ? 80 : 0;
+  const defaultSize =
+    areaWidth && flexibleCount
+      ? Math.max(
+          110,
+          Math.min(320, Math.floor((areaWidth - actionsWidth - fixedWidth - 2) / flexibleCount))
+        )
+      : 180;
+  const autoSizing: ColumnSizingState = {};
+  if (areaWidth)
+    for (const column of shownColumns) {
+      const id = column.id ?? (column as { accessorKey?: string }).accessorKey;
+      if (id && column.size === undefined) autoSizing[id] = defaultSize;
+    }
   const table = useReactTable({
     data,
     columns,
@@ -123,7 +157,7 @@ export function DataTable<T>({
       sorting: server?.sorting ?? sorting,
       columnFilters: server?.filters ?? columnFilters,
       columnVisibility: layout?.visibility ?? visibility,
-      columnSizing: layout?.sizing ?? columnSizing,
+      columnSizing: { ...autoSizing, ...(layout?.sizing ?? columnSizing) },
       ...(server ? { pagination: server.pagination } : {}),
     },
     manualPagination: !!server,
@@ -307,7 +341,13 @@ export function DataTable<T>({
           </div>
         </details>
       </div>
-      <div className="table-scroll" role="region" aria-label="Table contents" tabIndex={0}>
+      <div
+        ref={scrollRef}
+        className="table-scroll"
+        role="region"
+        aria-label="Table contents"
+        tabIndex={0}
+      >
         <table
           className="resizable-table"
           style={{

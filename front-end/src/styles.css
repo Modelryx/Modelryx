@@ -26,6 +26,21 @@ button:disabled {
   outline-offset: 2px;
 }
 .app {
+  /* Layout tokens: shared spacing, radius and type sizes for the page template. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --title-page: 26px;
+  --title-section: 18px;
   --canvas: #f5f7fb;
   --surface: #fff;
   --soft: #f7f9fd;
@@ -558,14 +573,15 @@ button:disabled {
   max-width: 1600px;
 }
 .content h1 {
-  font-size: clamp(30px, 3vw, 42px);
-  margin: 17px 0 8px;
-  letter-spacing: -0.04em;
+  font-size: var(--title-page);
+  line-height: 1.2;
+  margin: 0 0 var(--space-2);
+  letter-spacing: -0.02em;
 }
 .intro {
   color: var(--muted);
-  font-size: 16px;
-  margin-bottom: 42px;
+  font-size: var(--text-md);
+  margin: 0 0 var(--space-5);
 }
 .welcome {
   display: flex;
@@ -2234,4 +2250,36 @@ tbody tr:hover {
   .brand-name {
     display: none;
   }
+}
+
+/* Page template: one header row with title, description and actions. */
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-5);
+  margin: 0 0 var(--space-5);
+}
+.page-head-text {
+  min-width: 0;
+}
+.content .page-head h1 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+}
+.page-head-description {
+  max-width: 72ch;
+  margin: var(--space-1) 0 0;
+  color: var(--muted);
+  font-size: var(--text-md);
+}
+.page-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
 }
