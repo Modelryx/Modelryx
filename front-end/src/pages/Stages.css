@@ -1,5 +1,5 @@
 :where(.stages-page) {
-  padding: 1rem;
+  padding: 0;
 }
 :where(.stages-page) .stages-panel {
   display: grid;
@@ -8,9 +8,10 @@
 }
 :where(.stages-page) .stages-heading {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  align-items: end;
-  gap: 1rem;
+  align-items: center;
+  gap: 0.75rem;
 }
 :where(.stages-page) .stages-heading h2,
 :where(.stages-page) .stages-heading p {
@@ -22,24 +23,34 @@
 }
 :where(.stages-page) .stage-filters {
   display: flex;
-  gap: 0.65rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
-:where(.stages-page) .stages-heading label {
-  display: grid;
-  gap: 0.25rem;
+:where(.stages-page) .stage-filters label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 650;
 }
-:where(.stages-page) .stages-heading select {
-  padding: 0.5rem;
+:where(.stages-page) .stage-filters select {
+  min-height: 36px;
+  padding: 7px 9px;
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+:where(.stages-page) .stages-heading > p {
+  font-size: 13px;
 }
 :where(.stages-page) .stages-split {
   display: grid;
   grid-template-columns: minmax(260px, 34%) minmax(0, 1fr);
-  min-height: 520px;
+  min-height: 420px;
   border: 1px solid var(--border);
   border-radius: 9px;
   overflow: hidden;
@@ -98,7 +109,8 @@
   color: var(--text-muted);
 }
 :where(.stages-page) .stage-detail {
-  padding: 1rem;
+  padding: 16px 20px;
+  font-size: 14px;
   overflow: auto;
   background: var(--surface);
 }
@@ -114,6 +126,25 @@
 :where(.stages-page) .stage-detail-title h3,
 :where(.stages-page) .stage-detail-title p {
   margin: 0;
+}
+:where(.stages-page) .stage-detail-title h3 {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+:where(.stages-page) .stage-detail-title p {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+:where(.stages-page) .stage-detail h4 {
+  margin: 18px 0 8px;
+  font-size: 13px;
+}
+:where(.stages-page) .stages-list {
+  font-size: 13px;
+}
+:where(.stages-page) .stages-list > p {
+  margin: 0;
+  padding: 0.85rem;
 }
 :where(.stages-page) .stage-detail-refreshing {
   color: var(--text-muted);
@@ -140,6 +171,10 @@
 }
 :where(.stages-page) .stage-summary dd {
   margin: 0.2rem 0 0;
+  font-size: 13px;
+}
+:where(.stages-page) .stage-summary dt {
+  font-size: 12px;
 }
 :where(.stages-page) .stage-files {
   display: grid;

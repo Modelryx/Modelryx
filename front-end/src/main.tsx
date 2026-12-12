@@ -437,6 +437,31 @@ function loadLibraryViews(key: string): LibraryView[] {
     return [];
   }
 }
+/** Close a <details> popover when the pointer goes down outside it or Escape is pressed. */
+function useDismissableDetails() {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const close = (event: Event) => {
+      const details = ref.current;
+      if (!details?.open) return;
+      if (event instanceof KeyboardEvent) {
+        if (event.key !== 'Escape') return;
+        details.open = false;
+        details.querySelector('summary')?.focus();
+        return;
+      }
+      if (!details.contains(event.target as Node)) details.open = false;
+    };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('pointerdown', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, []);
+  return ref;
+}
+
 function Library({
   canCreate,
   username,
@@ -454,6 +479,7 @@ function Library({
   const [viewBusy, setViewBusy] = useState(false);
   const [viewError, setViewError] = useState('');
   const cadCatalog = useCadSystemCatalog();
+  const viewManager = useDismissableDetails();
   const columns = useMemo(
     () =>
       searchColumns.map<ColumnDef<SearchRow>>((column) =>
@@ -702,116 +728,124 @@ function Library({
           )
         }
       />
-      <form className="filters" onSubmit={submit}>
-        <label>
-          Item number pattern
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search item number"
-          />
-        </label>
-        <label>
-          Name pattern
-          <input
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            placeholder="Search name"
-          />
-        </label>
-        <Button type="submit">Search</Button>
-        <Button
-          variant="secondary"
-          onClick={() => {
-            setQuery('');
-            setName('');
-            setSelectedView('');
-            setFilters([]);
-            setPagination((current) => ({ ...current, pageIndex: 0 }));
-            setParams({});
-          }}
-        >
-          Clear
-        </Button>
-      </form>
-      <div className="library-views" aria-label="Library views">
-        <label>
-          Saved view{' '}
-          <select value={selectedView} onChange={(event) => applyView(event.target.value)}>
-            <option value="">Current settings</option>
-            {views.map((view) => (
-              <option value={view.id ?? `local:${view.name}`} key={view.id ?? `local:${view.name}`}>
-                {view.name}
-                {view.scope === 'SHARED' ? ' · Shared' : !view.id ? ' · This browser' : ''}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          View name{' '}
-          <input
-            value={viewName}
-            maxLength={50}
-            onChange={(event) => setViewName(event.target.value)}
-            placeholder="e.g. Active CAD parts"
-          />
-        </label>
-        {isAdmin && (
+      <div className="library-toolbar">
+        <form className="filters" onSubmit={submit} role="search" aria-label="Library search">
           <label>
-            Visibility{' '}
+            <span className="sr-only">Item number pattern</span>
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Item number"
+            />
+          </label>
+          <label>
+            <span className="sr-only">Name pattern</span>
+            <input
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="Name"
+            />
+          </label>
+          <Button type="submit">Search</Button>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              setQuery('');
+              setName('');
+              setSelectedView('');
+              setFilters([]);
+              setPagination((current) => ({ ...current, pageIndex: 0 }));
+              setParams({});
+            }}
+          >
+            Clear
+          </Button>
+        </form>
+        <div className="library-views" aria-label="Library views" role="group">
+          <label>
+            <span className="sr-only">Saved view</span>
+            <select value={selectedView} onChange={(event) => applyView(event.target.value)}>
+              <option value="">View: current settings</option>
+              {views.map((view) => (
+                <option
+                  value={view.id ?? `local:${view.name}`}
+                  key={view.id ?? `local:${view.name}`}
+                >
+                  {view.name}
+                  {view.scope === 'SHARED' ? ' · Shared' : !view.id ? ' · This browser' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span className="sr-only">Row density</span>
             <select
-              value={viewScope}
+              value={density}
               onChange={(event) => {
-                setViewScope(event.target.value === 'SHARED' ? 'SHARED' : 'PERSONAL');
+                setDensity(event.target.value === 'compact' ? 'compact' : 'comfortable');
                 setSelectedView('');
               }}
             >
-              <option value="PERSONAL">Only me</option>
-              <option value="SHARED">All users</option>
+              <option value="comfortable">Comfortable rows</option>
+              <option value="compact">Compact rows</option>
             </select>
           </label>
-        )}
-        <Button
-          variant="secondary"
-          disabled={!viewName.trim() || viewBusy}
-          onClick={() => void saveView()}
-        >
-          {viewBusy ? 'Saving…' : 'Save current view'}
-        </Button>
-        <Button
-          variant="ghost"
-          disabled={
-            !selectedView ||
-            views.find((entry) => (entry.id ?? `local:${entry.name}`) === selectedView)
-              ?.can_edit === false ||
-            viewBusy
-          }
-          onClick={() => void deleteView()}
-        >
-          Delete view
-        </Button>
-        <label>
-          Row density{' '}
-          <select
-            value={density}
-            onChange={(event) => {
-              setDensity(event.target.value === 'compact' ? 'compact' : 'comfortable');
-              setSelectedView('');
-            }}
-          >
-            <option value="comfortable">Comfortable</option>
-            <option value="compact">Compact</option>
-          </select>
-        </label>
-        <small>
-          Personal views follow your account. Administrators can publish a view to all users.
-        </small>
-        {viewError && (
-          <p className="error" role="alert">
-            Saved views: {viewError}
-          </p>
-        )}
+          <details className="library-view-manage" ref={viewManager}>
+            <summary className="button button--secondary">Save view…</summary>
+            <div className="library-view-panel">
+              <label>
+                View name
+                <input
+                  value={viewName}
+                  maxLength={50}
+                  onChange={(event) => setViewName(event.target.value)}
+                  placeholder="e.g. Active CAD parts"
+                />
+              </label>
+              {isAdmin && (
+                <label>
+                  Visibility
+                  <select
+                    value={viewScope}
+                    onChange={(event) => {
+                      setViewScope(event.target.value === 'SHARED' ? 'SHARED' : 'PERSONAL');
+                      setSelectedView('');
+                    }}
+                  >
+                    <option value="PERSONAL">Only me</option>
+                    <option value="SHARED">All users</option>
+                  </select>
+                </label>
+              )}
+              <div className="library-view-panel-actions">
+                <Button
+                  variant="ghost"
+                  disabled={
+                    !selectedView ||
+                    views.find((entry) => (entry.id ?? `local:${entry.name}`) === selectedView)
+                      ?.can_edit === false ||
+                    viewBusy
+                  }
+                  onClick={() => void deleteView()}
+                >
+                  Delete view
+                </Button>
+                <Button disabled={!viewName.trim() || viewBusy} onClick={() => void saveView()}>
+                  {viewBusy ? 'Saving…' : 'Save current view'}
+                </Button>
+              </div>
+              <small>
+                Personal views follow your account. Administrators can publish a view to all users.
+              </small>
+            </div>
+          </details>
+        </div>
       </div>
+      {viewError && (
+        <p className="error" role="alert">
+          Saved views: {viewError}
+        </p>
+      )}
       <State {...state} />
       {!state.error && state.data && (
         <>

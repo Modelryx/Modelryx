@@ -329,37 +329,6 @@ button:disabled {
 .revision-thumbnail a {
   color: var(--accent);
 }
-.library-views {
-  display: flex;
-  align-items: end;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin: 12px 0 20px;
-}
-.library-views label {
-  display: grid;
-  gap: 5px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 650;
-}
-.library-views input,
-.library-views select {
-  min-height: 36px;
-  padding: 7px 9px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  color: var(--text);
-  background: var(--surface);
-}
-.library-views small {
-  flex-basis: 100%;
-  color: var(--muted);
-}
-.library-views .error {
-  flex-basis: 100%;
-  margin: 0;
-}
 .data-table[data-density='compact'] th,
 .data-table[data-density='compact'] td {
   padding-top: 7px;
@@ -752,13 +721,6 @@ tbody tr:hover {
 .sidebar a:not(.active) {
   color: var(--muted);
 }
-.filters {
-  display: flex;
-  align-items: end;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 22px;
-}
 .filters label,
 .signin label {
   display: grid;
@@ -775,9 +737,6 @@ tbody tr:hover {
   border-radius: 8px;
   background: var(--surface);
   color: var(--text);
-}
-.filters input {
-  min-width: 260px;
 }
 .result-meta {
   font-size: 13px;
@@ -877,10 +836,9 @@ tbody tr:hover {
     flex-direction: column;
   }
   .filters label {
-    width: 100%;
+    flex: 1 1 140px;
   }
   .filters input {
-    min-width: 0;
     width: 100%;
   }
 }
@@ -2438,4 +2396,164 @@ tbody tr:hover {
 }
 .revision-pickers .revision-selector {
   min-width: 140px;
+}
+
+/* Library toolbar: search on the left, saved views and density on the right, one row. */
+.library-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px) var(--space-4, 16px);
+  margin: 0 0 var(--space-3, 12px);
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  margin: 0;
+}
+.filters input {
+  width: 220px;
+  min-height: 36px;
+  padding: 7px 10px;
+}
+.library-views {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2, 8px);
+}
+.library-views select,
+.library-view-panel input,
+.library-view-panel select {
+  min-height: 36px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--surface);
+}
+.library-view-manage {
+  position: relative;
+}
+.library-view-manage summary {
+  list-style: none;
+  cursor: pointer;
+}
+.library-view-manage summary::-webkit-details-marker {
+  display: none;
+}
+.library-view-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+  display: grid;
+  gap: 10px;
+  width: 300px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 12px 32px #10182833;
+}
+.library-view-panel label {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+.library-view-panel-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.library-view-panel small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.result-meta {
+  margin: 0 0 6px;
+}
+.library-views select {
+  font-size: 13px;
+}
+/* Side panel: longer revision tasks slide in from the right over the page. */
+.side-panel {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(760px, 100vw);
+  max-width: 100vw;
+  height: 100vh;
+  max-height: 100vh;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--border);
+  background: var(--canvas, var(--surface));
+  color: var(--text);
+  box-shadow: -16px 0 48px #10182840;
+}
+.side-panel--wide {
+  width: min(1180px, 100vw);
+}
+.side-panel::backdrop {
+  background: #10182866;
+}
+.side-panel[open] {
+  animation: side-panel-in 160ms ease-out;
+}
+@keyframes side-panel-in {
+  from {
+    transform: translateX(32px);
+    opacity: 0.6;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .side-panel[open] {
+    animation: none;
+  }
+}
+.side-panel-body {
+  position: relative;
+  height: 100%;
+  overflow: auto;
+  padding: 24px 28px 48px;
+}
+.side-panel-close {
+  position: sticky;
+  top: 0;
+  float: right;
+  z-index: 2;
+  min-width: 36px;
+  font-size: 22px;
+  line-height: 1;
+}
+/* Older screens use bare <button>s and legacy class names; give them the shared button look.
+   :where() keeps specificity at zero so component styles still win. */
+:where(.content, .side-panel, .action-dialog) :where(button:not([class])),
+:where(.primary-button, .secondary-button, .button-primary, .button-secondary) {
+  min-height: 36px;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+}
+:where(.primary-button, .button-primary) {
+  border-color: transparent;
+  background: #315efb;
+  color: #fff;
+}
+:where(.content, .side-panel, .action-dialog) :where(button:not([class])):not(:disabled):hover,
+:where(.secondary-button, .button-secondary):not(:disabled):hover {
+  background: var(--soft);
+}
+:where(.primary-button, .button-primary):not(:disabled):hover {
+  background: #244bd1;
 }
