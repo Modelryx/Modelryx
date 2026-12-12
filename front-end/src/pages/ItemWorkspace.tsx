@@ -14,6 +14,7 @@ import {
 } from '../api';
 import { ActionDialog } from '../components/ActionDialog';
 import { Button } from '../components/Button';
+import { SidePanel } from '../components/SidePanel';
 import { DataTable } from '../components/DataTable';
 import { ResourceState, useResource } from '../components/ResourceState';
 import { StructureSection, RelationshipsSection, PreviewSection } from './RevisionViews';
@@ -31,6 +32,7 @@ import { PropertiesSection } from './revisionProperties/PropertiesSection';
 import { VersionHistory } from './VersionHistory';
 import {
   REVISION_TASKS,
+  revisionViewPath,
   RevisionStatusAndActions,
   RevisionTabs,
   revisionTabs,
@@ -790,6 +792,14 @@ export function ItemWorkspace({
     setSelectedOccurrence(undefined);
     setViewerCommandState(undefined);
   }, [revisionId, historicalSnapshotId]);
+  // Longer tasks open in a side panel over the Overview instead of replacing the page.
+  const panelTask =
+    revisionId && (['edit', 'generate', 'compare'] as string[]).includes(activeSection)
+      ? activeSection
+      : undefined;
+  const pageSection = panelTask ? 'overview' : activeSection;
+  const closePanel = () =>
+    navigate(revisionViewPath(basePath, 'overview', requestedVersionId ?? undefined));
   useEffect(() => {
     if (activeSection !== 'preview') setSelectedOccurrence(undefined);
   }, [activeSection]);
@@ -950,7 +960,7 @@ export function ItemWorkspace({
               </ActionDialog>
             )}
           {revisionId ? (
-            REVISION_TASKS[activeSection] ? (
+            REVISION_TASKS[pageSection] ? (
               <div className="revision-task-bar">
                 <Link to={basePath}>
                   <span aria-hidden="true">←</span> Back to revision{' '}
@@ -960,7 +970,7 @@ export function ItemWorkspace({
             ) : (
               <RevisionTabs
                 tabs={revisionTabs(item.data.item_type === 'ASSEMBLY')}
-                activeSection={activeSection}
+                activeSection={pageSection}
                 basePath={basePath}
                 versionId={requestedVersionId ?? undefined}
               />
@@ -980,6 +990,55 @@ export function ItemWorkspace({
               </div>
             </nav>
           )}
+          {panelTask && revisionId && revision.data && !revision.error && (
+            <SidePanel
+              title={REVISION_TASKS[panelTask]}
+              wide={panelTask === 'compare'}
+              onClose={closePanel}
+            >
+              {activeSection === 'generate' &&
+                (actionAvailability.data?.worker_configured &&
+                actionAvailability.data?.can_generate ? (
+                  <GeneratePreviewPage key={revisionId} embedded />
+                ) : (
+                  !actionAvailability.loading && (
+                    <p className="empty-panel">
+                      Generating is unavailable for this revision or no matching CAD worker is
+                      configured.
+                    </p>
+                  )
+                ))}
+              {activeSection === 'compare' && (
+                <Suspense fallback={<p role="status">Loading comparison…</p>}>
+                  <Comparison key={revisionId} embedded />
+                </Suspense>
+              )}
+              {activeSection === 'edit' &&
+                (actionAvailability.data?.is_creator &&
+                canEdit &&
+                revision.data.lifecycle_state === 'WORKING' &&
+                revision.data.checkout_status !== 'CHECKED_OUT_BY_OTHER' ? (
+                  <Suspense fallback={<p role="status">Loading revision editor…</p>}>
+                    <CheckinWorkflow
+                      key={revisionId}
+                      embedded
+                      editContext={{
+                        itemId,
+                        itemNumber: item.data.item_number,
+                        itemName: item.data.name,
+                        itemType: item.data.item_type,
+                        revisionId,
+                        revisionCode: revision.data.revision_code,
+                      }}
+                    />
+                  </Suspense>
+                ) : (
+                  <p className="empty-panel">
+                    Editing is unavailable for this revision or your role.
+                  </p>
+                ))}
+            </SidePanel>
+          )}
           {revisionId && <ResourceState state={revision} />}
           {requestedVersionId && <ResourceState state={versionList} />}
           {requestedVersionId && !versionList.loading && !versionList.error && !selectedVersion && (
@@ -995,11 +1054,11 @@ export function ItemWorkspace({
               actions apply to the current revision. <Link to={basePath}>Return to current</Link>
             </p>
           )}
-          <div key={`${basePath}:${activeSection}:${historicalSnapshotId ?? 'current'}`}>
-            {activeSection === 'history' && (
+          <div key={`${basePath}:${pageSection}:${historicalSnapshotId ?? 'current'}`}>
+            {pageSection === 'history' && (
               <HistorySection key={basePath} path={`${basePath}/history`} />
             )}
-            {activeSection === 'overview' && versionReady && (
+            {pageSection === 'overview' && versionReady && (
               <section>
                 {!revisionId && (
                   <SectionTitle
@@ -1031,7 +1090,7 @@ export function ItemWorkspace({
                 )}
               </section>
             )}
-            {activeSection === 'revisions' && (
+            {pageSection === 'revisions' && (
               <section>
                 <SectionTitle
                   title="Revisions"
@@ -1043,7 +1102,7 @@ export function ItemWorkspace({
                 )}
               </section>
             )}
-            {!revisionId && activeSection === 'item-attachments' && (
+            {!revisionId && pageSection === 'item-attachments' && (
               <Attachments
                 key={itemPath}
                 path={`${itemPath}/attachments`}
@@ -1053,7 +1112,7 @@ export function ItemWorkspace({
             )}
             {revisionId && !revision.error && revision.data && (
               <>
-                {activeSection === 'versions' && versionReady && (
+                {pageSection === 'versions' && versionReady && (
                   <VersionHistory
                     key={revisionId}
                     revisionId={revisionId}
@@ -1066,7 +1125,7 @@ export function ItemWorkspace({
                     }
                   />
                 )}
-                {activeSection === 'structure' && versionReady && (
+                {pageSection === 'structure' && versionReady && (
                   <StructureSection
                     key={`${revisionId}:${historicalSnapshotId ?? 'current'}`}
                     item={item.data}
@@ -1074,10 +1133,10 @@ export function ItemWorkspace({
                     snapshotId={historicalSnapshotId}
                   />
                 )}
-                {activeSection === 'relationships' && (
+                {pageSection === 'relationships' && (
                   <RelationshipsSection key={revisionId} itemId={itemId} revisionId={revisionId} />
                 )}
-                {activeSection === 'preview' && versionReady && (
+                {pageSection === 'preview' && versionReady && (
                   <PreviewSection
                     key={`${revisionId}:${historicalSnapshotId ?? 'current'}`}
                     revisionId={revisionId}
@@ -1088,7 +1147,7 @@ export function ItemWorkspace({
                     viewerCommand={viewerCommand}
                   />
                 )}
-                {activeSection === 'revision-files' && versionReady && (
+                {pageSection === 'revision-files' && versionReady && (
                   <ArtifactSection
                     key={`${revisionId}:${historicalSnapshotId ?? 'current'}`}
                     path={`/item-revisions/${encodeURIComponent(revisionId)}/artifacts${historicalSnapshotId ? `?snapshot_id=${encodeURIComponent(historicalSnapshotId)}` : ''}`}
@@ -1099,7 +1158,7 @@ export function ItemWorkspace({
                     snapshotId={historicalSnapshotId}
                   />
                 )}
-                {activeSection === 'revision-attachments' && (
+                {pageSection === 'revision-attachments' && (
                   <Attachments
                     key={revisionId}
                     path={`${revisionPath}/attachments`}
@@ -1107,13 +1166,13 @@ export function ItemWorkspace({
                     editUrl={canEdit ? `${revisionPath}/attachments/edit` : undefined}
                   />
                 )}
-                {activeSection === 'stages' && (
+                {pageSection === 'stages' && (
                   <RevisionStages key={revisionId} revisionId={revisionId} isAdmin={isAdmin} />
                 )}
-                {activeSection === 'intelligence' && (
+                {pageSection === 'intelligence' && (
                   <BOMIntelligenceSection key={revisionId} revisionId={revisionId} />
                 )}
-                {activeSection === 'properties' && (
+                {pageSection === 'properties' && (
                   <MetadataSection
                     key={revisionId}
                     path={`/revisions/${encodeURIComponent(revisionId)}/metadata`}
@@ -1121,41 +1180,7 @@ export function ItemWorkspace({
                     declared={revision.data.metadata_json}
                   />
                 )}
-                {activeSection === 'generate' &&
-                  actionAvailability.data?.worker_configured &&
-                  actionAvailability.data?.can_generate && (
-                    <GeneratePreviewPage key={revisionId} embedded />
-                  )}
-                {activeSection === 'compare' && (
-                  <Suspense fallback={<p role="status">Loading comparison…</p>}>
-                    <Comparison key={revisionId} embedded />
-                  </Suspense>
-                )}
-                {activeSection === 'edit' &&
-                  (actionAvailability.data?.is_creator &&
-                  canEdit &&
-                  revision.data.lifecycle_state === 'WORKING' &&
-                  revision.data.checkout_status !== 'CHECKED_OUT_BY_OTHER' ? (
-                    <Suspense fallback={<p role="status">Loading revision editor…</p>}>
-                      <CheckinWorkflow
-                        key={revisionId}
-                        embedded
-                        editContext={{
-                          itemId,
-                          itemNumber: item.data.item_number,
-                          itemName: item.data.name,
-                          itemType: item.data.item_type,
-                          revisionId,
-                          revisionCode: revision.data.revision_code,
-                        }}
-                      />
-                    </Suspense>
-                  ) : (
-                    <p className="empty-panel">
-                      Editing is unavailable for this revision or your role.
-                    </p>
-                  ))}
-                {activeSection === 'review' && actionAvailability.data?.can_review && (
+                {pageSection === 'review' && actionAvailability.data?.can_review && (
                   <Suspense fallback={<p role="status">Loading reviews…</p>}>
                     <ReviewInbox
                       key={revisionId}
@@ -1167,13 +1192,13 @@ export function ItemWorkspace({
                   </Suspense>
                 )}
                 {(['approval', 'release', 'withdraw'] as const).includes(
-                  activeSection as Exclude<RevisionLifecycleAction, 'emergency'>
+                  pageSection as Exclude<RevisionLifecycleAction, 'emergency'>
                 ) && (
                   <RevisionLifecyclePanel
-                    key={`${revisionId}:${activeSection}`}
+                    key={`${revisionId}:${pageSection}`}
                     itemId={itemId}
                     revision={revision.data}
-                    action={activeSection as RevisionLifecycleAction}
+                    action={pageSection as RevisionLifecycleAction}
                     canEdit={canEdit}
                     isAdmin={isAdmin}
                     canRelease={!!actionAvailability.data?.can_release}

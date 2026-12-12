@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
+import { PageHeader } from '../components/PageHeader';
 import './Stages.css';
 
 type StageSummary = {
@@ -287,50 +288,63 @@ export function StagesPanel({
     const staging = !['COMPLETED', 'CANCELLED', 'PROMOTED'].includes(stage.status);
     return scope === 'ongoing' ? staging || processing : !staging && !processing;
   });
+  // On a revision, processing jobs are listed beside the upload stages so they can be picked.
+  const revisionJobs = revisionId
+    ? processingJobs.filter(
+        (job) =>
+          scope === 'all' || (scope === 'ongoing') === ['PENDING', 'RUNNING'].includes(job.state)
+      )
+    : [];
   const selectedJob = availableProcessingJobs.find((job) => job.id === selectedJobId) ?? null;
   const selectedStageJobs = selected ? jobsForStage(selected) : [];
 
+  const controls = (
+    <div className="stage-filters">
+      <button
+        className="button button--secondary"
+        type="button"
+        disabled={loading || detailRefreshing}
+        onClick={() => void refresh()}
+      >
+        {loading || detailRefreshing ? 'Refreshing…' : 'Refresh'}
+      </button>
+      {isAdmin && !revisionId && (
+        <label>
+          User{' '}
+          <select value={ownerId} onChange={(event) => setOwnerId(event.target.value)}>
+            <option value="">All users</option>
+            {owners.map((owner) => (
+              <option key={owner.id} value={owner.id}>
+                {owner.display_name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <label>
+        Status{' '}
+        <select value={scope} onChange={(event) => setScope(event.target.value as typeof scope)}>
+          <option value="ongoing">Ongoing</option>
+          <option value="finished">Finished</option>
+          <option value="all">All</option>
+        </select>
+      </label>
+    </div>
+  );
   return (
     <section className="stages-panel">
-      <header className="stages-heading">
-        <div>
-          <h2>{revisionId ? 'Revision Stages' : isAdmin ? 'All Stages' : 'My Stages'}</h2>
-          <p>Review upload, commit, conversion, metadata, and preview work in one place.</p>
+      {revisionId ? (
+        <div className="stages-heading">
+          <p>Upload, commit, conversion, metadata and preview work for this revision.</p>
+          {controls}
         </div>
-        <div className="stage-filters">
-          <button
-            type="button"
-            disabled={loading || detailRefreshing}
-            onClick={() => void refresh()}
-          >
-            {loading || detailRefreshing ? 'Refreshing…' : 'Refresh'}
-          </button>
-          {isAdmin && !revisionId && (
-            <label>
-              User{' '}
-              <select value={ownerId} onChange={(event) => setOwnerId(event.target.value)}>
-                <option value="">All users</option>
-                {owners.map((owner) => (
-                  <option key={owner.id} value={owner.id}>
-                    {owner.display_name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <label>
-            Status{' '}
-            <select
-              value={scope}
-              onChange={(event) => setScope(event.target.value as typeof scope)}
-            >
-              <option value="ongoing">Ongoing</option>
-              <option value="finished">Finished</option>
-              <option value="all">All</option>
-            </select>
-          </label>
-        </div>
-      </header>
+      ) : (
+        <PageHeader
+          title={isAdmin ? 'All stages' : 'My stages'}
+          description="Upload, commit, conversion, metadata and preview work in one place."
+          actions={controls}
+        />
+      )}
       {error && (
         <p className="error" role="alert">
           {error}
@@ -339,7 +353,31 @@ export function StagesPanel({
       <div className="stages-split">
         <aside className="stages-list" aria-label="Stages">
           {loading && <p className="muted">Loading…</p>}
-          {!loading && !visibleStages.length && <p className="muted">No matching stages.</p>}
+          {!loading && !visibleStages.length && !revisionJobs.length && (
+            <p className="muted">No matching stages.</p>
+          )}
+          {revisionJobs.length > 0 && <h3>Processing</h3>}
+          {revisionJobs.map((job) => (
+            <div className="stage-list-row" key={job.id}>
+              <button
+                type="button"
+                className={!selected && selectedJobId === job.id ? 'active' : ''}
+                onClick={() => {
+                  setSelected(null);
+                  selectProcessing(job);
+                }}
+              >
+                <span>
+                  <strong>{job.type.replaceAll('_', ' ')}</strong>
+                  <em>{job.stage.replaceAll('_', ' ')}</em>
+                </span>
+                <small>
+                  {job.state.replaceAll('_', ' ')} · {job.progress_percent}%
+                </small>
+                <time>{when(job.finished_at ?? job.started_at ?? job.available_at)}</time>
+              </button>
+            </div>
+          ))}
           {visibleStages.length > 0 && <h3>Upload and commit</h3>}
           {visibleStages.map((stage) => (
             <div className="stage-list-row" key={stage.id}>
@@ -385,6 +423,7 @@ export function StagesPanel({
                   <div>
                     {selectedJob.state === 'FAILED' && selectedJob.stage !== 'CANCELLED' && (
                       <button
+                        className="button button--secondary"
                         type="button"
                         disabled={busyJobId === selectedJob.id}
                         onClick={() => void runProcessingAction(selectedJob, 'retry')}
@@ -394,6 +433,7 @@ export function StagesPanel({
                     )}
                     {selectedJob.can_cancel && (
                       <button
+                        className="button button--secondary"
                         type="button"
                         disabled={
                           busyJobId === selectedJob.id || selectedJob.stage === 'CANCELLING'
@@ -488,12 +528,17 @@ export function StagesPanel({
                 </div>
                 <div>
                   {selected.can_cancel && (
-                    <button type="button" onClick={() => void cancel()}>
+                    <button
+                      className="button button--secondary"
+                      type="button"
+                      onClick={() => void cancel()}
+                    >
                       Cancel stage
                     </button>
                   )}
                   {selected.workflow_state === 'QUEUED' && (
                     <button
+                      className="button button--secondary"
                       type="button"
                       disabled={busyStageId === selected.id}
                       onClick={() => void runStageAction('pause')}
@@ -503,6 +548,7 @@ export function StagesPanel({
                   )}
                   {['FAILED', 'PAUSED'].includes(selected.workflow_state ?? '') && (
                     <button
+                      className="button button--secondary"
                       type="button"
                       disabled={busyStageId === selected.id}
                       onClick={() => void runStageAction('retry')}
@@ -518,7 +564,7 @@ export function StagesPanel({
                     selected.files.some((file) => file.state !== 'VERIFIED') &&
                     !['QUEUED', 'RUNNING', 'PAUSED'].includes(selected.workflow_state ?? '') && (
                       <Link
-                        className="secondary-button"
+                        className="button button--secondary button-link"
                         to={`/checkin?resumeStageId=${encodeURIComponent(selected.id)}`}
                       >
                         Resume upload
@@ -526,7 +572,7 @@ export function StagesPanel({
                     )}
                   {selected.item_id && selected.revision_id && (
                     <Link
-                      className="secondary-button"
+                      className="button button--secondary button-link"
                       to={`/items/${selected.item_id}/revisions/${selected.revision_id}`}
                     >
                       Open Revision
@@ -602,6 +648,7 @@ export function StagesPanel({
                       <div>
                         {selectedJob.state === 'FAILED' && selectedJob.stage !== 'CANCELLED' && (
                           <button
+                            className="button button--secondary"
                             type="button"
                             disabled={busyJobId === selectedJob.id}
                             onClick={() => void runProcessingAction(selectedJob, 'retry')}
@@ -611,6 +658,7 @@ export function StagesPanel({
                         )}
                         {selectedJob.can_cancel && (
                           <button
+                            className="button button--secondary"
                             type="button"
                             disabled={
                               busyJobId === selectedJob.id || selectedJob.stage === 'CANCELLING'
