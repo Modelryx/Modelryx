@@ -1418,6 +1418,11 @@ zero denominator are `null`. Material search currently trims and case-folds the
 normalized name or source name; it does not resolve alloy synonyms. Assembly
 `fill_ratio` may exceed 1 when instances overlap.
 
+`geometry_classification` and `principal_dimensions_mm` are derived only
+when geometry is complete and at least two bounding-box axes have positive
+extent. This keeps placeholder measurements out of those fields and allows
+genuinely planar geometry to be classified.
+
 ---
 
 ## 28. Validation Requirements

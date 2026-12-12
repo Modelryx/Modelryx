@@ -67,25 +67,23 @@ def build_derived_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
         "aspect_yz": dimensions[1] / dimensions[2] if dimensions[2] > 0 else None,
         "aspect_xz": dimensions[0] / dimensions[2] if dimensions[2] > 0 else None,
     }
-    ratios = [
-        sorted_dimensions[0] / sorted_dimensions[2] if sorted_dimensions[2] else 0,
-        sorted_dimensions[1] / sorted_dimensions[2] if sorted_dimensions[2] else 0,
-    ]
-    if ratios[0] <= 0.1:
-        geometry_class = "sheet_like"
-    elif ratios[1] <= 0.25:
-        geometry_class = "slender"
-    elif derived["fill_ratio"] is not None and derived["fill_ratio"] >= 0.75:
-        geometry_class = "prismatic"
-    else:
-        geometry_class = "complex"
-    derived["geometry_classification"] = {
-        "value": geometry_class,
-        "method": "bounding_box_and_fill_ratio",
-        "confidence": 0.65,
-        "inferred": True,
-    }
-    derived["principal_dimensions_mm"] = sorted_dimensions
+    if metadata.get("quality", {}).get("geometry") == "complete" and sorted_dimensions[1] > 0:
+        shortest, middle, longest = sorted_dimensions
+        if shortest / longest <= 0.1:
+            geometry_class = "sheet_like"
+        elif middle / longest <= 0.25:
+            geometry_class = "slender"
+        elif derived["fill_ratio"] is not None and derived["fill_ratio"] >= 0.75:
+            geometry_class = "prismatic"
+        else:
+            geometry_class = "complex"
+        derived["geometry_classification"] = {
+            "value": geometry_class,
+            "method": "bounding_box_and_fill_ratio",
+            "confidence": 0.65,
+            "inferred": True,
+        }
+        derived["principal_dimensions_mm"] = sorted_dimensions
     material = metadata.get("physical", {}).get("material", {})
     material_name = material.get("normalized_name") or material.get("name")
     if material_name:
