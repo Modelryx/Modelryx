@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { Revision } from '../api';
-import { useRevisionLifecycle, type RevisionReleaseBlocker } from './RevisionLifecycle';
+import {
+  useRevisionLifecycle,
+  type RevisionLifecycleAction,
+  type RevisionReleaseBlocker,
+} from './RevisionLifecycle';
 
 /** A tab is a place: one or more views that belong together. A tab never runs a command. */
 export type RevisionTab = { label: string; views: { id: string; label: string }[] };
@@ -141,7 +145,7 @@ type Availability = {
   worker_configured: boolean;
 };
 
-type MenuEntry = { label: string; to?: string; disabledReason?: string };
+type MenuEntry = { label: string; to?: string; onSelect?: () => void; disabledReason?: string };
 
 /**
  * The revision's commands: one primary button that follows the lifecycle (review, release,
@@ -155,6 +159,7 @@ export function RevisionStatusAndActions({
   canEdit,
   canReview,
   activeSection,
+  onLifecycleAction,
 }: {
   itemId: string;
   revision: Revision;
@@ -163,6 +168,8 @@ export function RevisionStatusAndActions({
   canEdit: boolean;
   canReview: boolean;
   activeSection: string;
+  /** Opens request approval, release or withdraw in a dialog over the page. */
+  onLifecycleAction?: (action: RevisionLifecycleAction) => void;
 }) {
   const lifecycle = useRevisionLifecycle({
     itemId,
@@ -175,10 +182,14 @@ export function RevisionStatusAndActions({
   const task = (id: string) => `${basePath}?section=${id}`;
   const enabled = lifecycle.choices.filter((choice) => choice.enabled);
   const reviewable = canReview && !!availability?.can_review;
+  const lifecycleEntry = (action: RevisionLifecycleAction, label: string): MenuEntry =>
+    onLifecycleAction
+      ? { label, onSelect: () => onLifecycleAction(action) }
+      : { label, to: task(action) };
   const primary: MenuEntry | undefined = reviewable
     ? { label: 'Review', to: task('review') }
     : enabled[0]
-      ? { label: enabled[0].label, to: task(enabled[0].action) }
+      ? lifecycleEntry(enabled[0].action, enabled[0].label)
       : undefined;
   const more: MenuEntry[] = [];
   if (
@@ -198,10 +209,10 @@ export function RevisionStatusAndActions({
           }
     );
   for (const choice of lifecycle.choices) {
-    if (primary?.to === task(choice.action)) continue;
+    if (!reviewable && choice === enabled[0]) continue;
     more.push(
       choice.enabled
-        ? { label: choice.label, to: task(choice.action) }
+        ? lifecycleEntry(choice.action, choice.label)
         : { label: choice.label, disabledReason: 'Not available for this revision right now' }
     );
   }
@@ -238,6 +249,11 @@ export function RevisionStatusAndActions({
           <Link className="button button--primary button-link" to={primary.to}>
             {primary.label}
           </Link>
+        )}
+        {primary?.onSelect && (
+          <button type="button" className="button button--primary" onClick={primary.onSelect}>
+            {primary.label}
+          </button>
         )}
       </div>
     </div>
@@ -287,6 +303,18 @@ function MoreMenu({ entries }: { entries: MenuEntry[] }) {
               <Link key={entry.label} role="menuitem" to={entry.to} onClick={() => setOpen(false)}>
                 {entry.label}
               </Link>
+            ) : entry.onSelect ? (
+              <button
+                key={entry.label}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  entry.onSelect?.();
+                }}
+              >
+                {entry.label}
+              </button>
             ) : (
               <button
                 key={entry.label}

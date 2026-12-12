@@ -18,7 +18,7 @@ type Snapshot = { id: string; sequence: number };
 export type RevisionReleaseBlocker = { message: string; change_id: string | null };
 export type RevisionLifecycleAction = 'approval' | 'emergency' | 'release' | 'withdraw';
 
-const actionLabel: Record<RevisionLifecycleAction, string> = {
+export const actionLabel: Record<RevisionLifecycleAction, string> = {
   approval: 'Request approval',
   emergency: 'Emergency Review',
   release: 'Release revision',
@@ -103,7 +103,13 @@ export function RevisionLifecyclePanel({
   isCreator,
   action,
   onChanged,
-}: LifecycleProps & { action: RevisionLifecycleAction; onChanged: () => void }) {
+  onClose,
+}: LifecycleProps & {
+  action: RevisionLifecycleAction;
+  onChanged: () => void;
+  /** Set when the panel is shown in a dialog: Cancel and Done close it instead of navigating. */
+  onClose?: () => void;
+}) {
   const path = revisionPath(itemId, revision.id);
   const approvals = useResource<Approval[]>(`${path}/approval-requests`);
   const groups = useResource<Group[]>(action === 'approval' ? '/approval-groups' : null);
@@ -205,7 +211,13 @@ export function RevisionLifecyclePanel({
                 : 'Review request submitted.'}
           </strong>
           <p>The revision status and review history have been refreshed.</p>
-          <Link to={path}>Return to overview</Link>
+          {onClose ? (
+            <Button variant="secondary" onClick={onClose}>
+              Done
+            </Button>
+          ) : (
+            <Link to={path}>Return to overview</Link>
+          )}
         </div>
       ) : (
         <form className="lifecycle-action-form" onSubmit={(event) => void submit(event)}>
@@ -307,9 +319,15 @@ export function RevisionLifecyclePanel({
             </p>
           )}
           <div className="dialog-actions">
-            <Link className="button button--secondary button-link" to={path}>
-              Cancel
-            </Link>
+            {onClose ? (
+              <Button variant="secondary" onClick={onClose}>
+                Cancel
+              </Button>
+            ) : (
+              <Link className="button button--secondary button-link" to={path}>
+                Cancel
+              </Link>
+            )}
             <Button
               type="submit"
               disabled={

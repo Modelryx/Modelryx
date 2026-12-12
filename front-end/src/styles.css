@@ -246,12 +246,6 @@ button:disabled {
 .version-link[aria-current] {
   font-weight: 750;
 }
-.revision-overview-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(260px, 40%);
-  align-items: start;
-  gap: 18px;
-}
 .overview-properties-scroll {
   min-width: 0;
   max-width: 100%;
@@ -334,11 +328,6 @@ button:disabled {
 }
 .revision-thumbnail a {
   color: var(--accent);
-}
-@media (max-width: 900px) {
-  .revision-overview-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 .library-views {
   display: flex;
@@ -2343,4 +2332,110 @@ tbody tr:hover {
 .revision-task-bar strong {
   color: var(--muted);
   font-size: var(--text-sm);
+}
+.action-dialog--wide {
+  width: min(720px, calc(100vw - 32px));
+  max-height: min(88vh, 860px);
+}
+.action-dialog--wide .lifecycle-action-page > header h2 {
+  font-size: 22px;
+}
+.revision-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr);
+  align-items: start;
+  gap: var(--space-4, 16px);
+}
+.revision-overview-model .revision-thumbnail img {
+  aspect-ratio: 16 / 10;
+}
+.revision-overview-model .revision-thumbnail-placeholder {
+  min-height: 360px;
+}
+.revision-overview-side {
+  display: grid;
+  gap: var(--space-3, 12px);
+  min-width: 0;
+}
+.overview-card {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.overview-card header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.overview-card h3 {
+  margin: 0 0 10px;
+  font-size: 14px;
+}
+.overview-card header a {
+  font-size: 12px;
+}
+.overview-facts {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+.overview-facts > div {
+  display: grid;
+  grid-template-columns: minmax(96px, 40%) minmax(0, 1fr);
+  gap: 10px;
+  font-size: 13px;
+}
+.overview-facts dt {
+  color: var(--muted);
+  font-weight: 600;
+}
+.overview-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.overview-description {
+  margin: 10px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.overview-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.overview-activity {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.overview-activity li {
+  display: grid;
+  gap: 2px;
+}
+.overview-activity span::first-letter {
+  text-transform: uppercase;
+}
+.overview-activity small {
+  color: var(--muted);
+  font-size: 12px;
+}
+@media (max-width: 900px) {
+  .revision-overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.revision-pickers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3, 12px);
+}
+.revision-pickers .revision-selector {
+  min-width: 140px;
 }

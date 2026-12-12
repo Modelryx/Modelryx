@@ -1,0 +1,128 @@
+import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import type { Item, Revision } from '../api';
+import { useResource } from '../components/ResourceState';
+
+type ActivityEntry = {
+  id: string;
+  action: string;
+  changed_by: string;
+  occurred_at: string;
+};
+
+const KEY_PROPERTY_LIMIT = 6;
+const ACTIVITY_LIMIT = 5;
+
+function sectionLink(basePath: string, section: string, versionId?: string) {
+  const params = new URLSearchParams({ section, ...(versionId ? { version: versionId } : {}) });
+  return `${basePath}?${params}`;
+}
+
+function scalarEntries(values?: Record<string, unknown> | null) {
+  return Object.entries(values ?? {}).filter(
+    ([, value]) =>
+      value !== null &&
+      value !== undefined &&
+      value !== '' &&
+      (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
+  );
+}
+
+function humanize(text: string) {
+  return text.replaceAll('_', ' ').replaceAll('.', ' ');
+}
+
+/**
+ * Model-first revision overview: the model image leads, with the identity, a few key
+ * properties and recent activity beside it. Lifecycle, processing and checkout state are
+ * shown by the status chips in the page header, so they are not repeated here.
+ */
+export function RevisionOverview({
+  item,
+  revision,
+  basePath,
+  versionId,
+  thumbnail,
+}: {
+  item: Item;
+  revision: Revision;
+  basePath: string;
+  versionId?: string;
+  thumbnail: ReactNode;
+}) {
+  const activity = useResource<ActivityEntry[]>(`${basePath}/history`);
+  const properties = scalarEntries(revision.metadata_json);
+  const recent = [...(activity.data ?? [])]
+    .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
+    .slice(0, ACTIVITY_LIMIT);
+  const details: [string, ReactNode][] = [
+    ['Item number', item.item_number],
+    ['Type', humanize(item.item_type)],
+    ['CAD system', revision.cad_system || '—'],
+    ['Native format', revision.native_format || '—'],
+    ['Created', new Date(revision.created_at).toLocaleDateString()],
+  ];
+  return (
+    <div className="revision-overview">
+      <div className="revision-overview-model">{thumbnail}</div>
+      <div className="revision-overview-side">
+        <section className="overview-card" aria-labelledby="overview-details-title">
+          <h3 id="overview-details-title">Details</h3>
+          <dl className="overview-facts">
+            {details.map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+          {item.description && <p className="overview-description">{item.description}</p>}
+        </section>
+        <section className="overview-card" aria-labelledby="overview-properties-title">
+          <header>
+            <h3 id="overview-properties-title">Key properties</h3>
+            <Link to={sectionLink(basePath, 'properties', versionId)}>All properties</Link>
+          </header>
+          {properties.length ? (
+            <dl className="overview-facts">
+              {properties.slice(0, KEY_PROPERTY_LIMIT).map(([label, value]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>{String(value)}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <p className="overview-empty">No declared properties on this revision.</p>
+          )}
+        </section>
+        <section className="overview-card" aria-labelledby="overview-activity-title">
+          <header>
+            <h3 id="overview-activity-title">Recent activity</h3>
+            <Link to={sectionLink(basePath, 'history')}>Full history</Link>
+          </header>
+          {activity.loading ? (
+            <p className="overview-empty" role="status">
+              Loading activity…
+            </p>
+          ) : activity.error ? (
+            <p className="overview-empty">Activity is unavailable.</p>
+          ) : recent.length ? (
+            <ol className="overview-activity">
+              {recent.map((entry) => (
+                <li key={entry.id}>
+                  <span>{humanize(entry.action)}</span>
+                  <small>
+                    {entry.changed_by} · {new Date(entry.occurred_at).toLocaleString()}
+                  </small>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="overview-empty">No activity yet.</p>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

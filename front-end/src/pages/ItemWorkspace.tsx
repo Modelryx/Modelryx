@@ -12,12 +12,14 @@ import {
   type RevisionArtifact,
   type RevisionMetadata,
 } from '../api';
+import { ActionDialog } from '../components/ActionDialog';
 import { Button } from '../components/Button';
 import { DataTable } from '../components/DataTable';
 import { ResourceState, useResource } from '../components/ResourceState';
 import { StructureSection, RelationshipsSection, PreviewSection } from './RevisionViews';
 import { ItemActions } from './ItemActions';
 import {
+  actionLabel,
   RevisionLifecyclePanel,
   type RevisionLifecycleAction,
   type RevisionReleaseBlocker,
@@ -34,6 +36,7 @@ import {
   revisionTabs,
 } from './RevisionNavigation';
 import { GeneratePreviewPage } from './GeneratePreview';
+import { RevisionOverview } from './RevisionOverview';
 import { useAssistantPage } from '../assistant/AssistantProvider';
 import { itemAssistantPage, revisionAssistantPage } from '../assistant/pages';
 import './revisionProperties/properties.css';
@@ -58,23 +61,13 @@ function SectionTitle({ title, description }: { title: string; description: stri
     </div>
   );
 }
-function OverviewProperties({ item, revision }: { item: Item; revision?: Revision }) {
+function OverviewProperties({ item }: { item: Item }) {
   const rows = [
     ['Item number', item.item_number],
     ['Name', item.name],
     ['Type', item.item_type],
     ['Item status', item.status],
     ['Description', item.description || 'Not provided'],
-    ...(revision
-      ? [
-          ['Revision', revision.revision_code],
-          ['Lifecycle', revision.lifecycle_state],
-          ['Processing', revision.state],
-          ['Checkout', revision.checkout_status],
-          ['CAD system', revision.cad_system || '—'],
-          ['Native format', revision.native_format || '—'],
-        ]
-      : []),
   ];
   return (
     <div className="overview-properties-scroll">
@@ -701,6 +694,11 @@ export function ItemWorkspace({
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const [lifecycleRefreshToken, setLifecycleRefreshToken] = useState(0);
+  // Tagged with the page it was opened on, so following a link inside it closes it.
+  const [lifecycleDialog, setLifecycleDialog] = useState<{
+    page: string;
+    action: RevisionLifecycleAction;
+  }>();
   const [selectedOccurrence, setSelectedOccurrence] = useState<{
     revisionId: string;
     id?: string;
@@ -728,11 +726,15 @@ export function ItemWorkspace({
   const item = useResource<Item>(itemPath);
   const revisions = useResource<Revision[]>(`${itemPath}/revisions`);
   const revision = useResource<Revision>(revisionPath || null);
+  const dialogPage = `${basePath}?${params.toString()}`;
+  const refreshLifecycle = () => {
+    revision.retry();
+    actionAvailability.retry();
+    setLifecycleRefreshToken((value) => value + 1);
+  };
   const requestedVersionId = revisionId ? params.get('version') : null;
   const versionList = useResource<ContentSnapshot[]>(
-    requestedVersionId && revisionId
-      ? `/item-revisions/${encodeURIComponent(revisionId)}/content-snapshots`
-      : null
+    revisionId ? `/item-revisions/${encodeURIComponent(revisionId)}/content-snapshots` : null
   );
   const selectedVersion = versionList.data?.find((row) => row.id === requestedVersionId);
   const currentVersion = versionList.data?.reduce<ContentSnapshot | undefined>(
@@ -842,34 +844,63 @@ export function ItemWorkspace({
                 {revisionId ? `Revision ${revision.data?.revision_code ?? ''}` : 'Item overview'}
               </p>
             </div>
-            <label className="revision-selector">
-              {revisionId ? 'Revision' : 'Open revision'}
-              <select
-                value={revisionId ?? ''}
-                disabled={
-                  revisions.loading ||
-                  !!revisions.error ||
-                  (!revisionId && revisions.data?.length === 0)
-                }
-                onChange={(event) =>
-                  navigate(`${itemPath}/revisions/${encodeURIComponent(event.target.value)}`)
-                }
-              >
-                <option value="" disabled>
-                  {revisions.data?.length === 0 ? 'No revisions available' : 'Select revision'}
-                </option>
-                {revisions.data?.map((entry) => (
-                  <option value={entry.id} key={entry.id}>
-                    {entry.revision_code}
+            <div className="revision-pickers">
+              <label className="revision-selector">
+                {revisionId ? 'Revision' : 'Open revision'}
+                <select
+                  value={revisionId ?? ''}
+                  disabled={
+                    revisions.loading ||
+                    !!revisions.error ||
+                    (!revisionId && revisions.data?.length === 0)
+                  }
+                  onChange={(event) =>
+                    navigate(`${itemPath}/revisions/${encodeURIComponent(event.target.value)}`)
+                  }
+                >
+                  <option value="" disabled>
+                    {revisions.data?.length === 0 ? 'No revisions available' : 'Select revision'}
                   </option>
-                ))}
-                {revisionId && !revisions.data?.some((entry) => entry.id === revisionId) && (
-                  <option value={revisionId}>
-                    {revision.data?.revision_code ?? 'Current revision'}
-                  </option>
-                )}
-              </select>
-            </label>
+                  {revisions.data?.map((entry) => (
+                    <option value={entry.id} key={entry.id}>
+                      {entry.revision_code}
+                    </option>
+                  ))}
+                  {revisionId && !revisions.data?.some((entry) => entry.id === revisionId) && (
+                    <option value={revisionId}>
+                      {revision.data?.revision_code ?? 'Current revision'}
+                    </option>
+                  )}
+                </select>
+              </label>
+              {revisionId && (versionList.data?.length ?? 0) > 0 && (
+                <label className="revision-selector">
+                  Version
+                  <select
+                    value={selectedVersion && historicalSnapshotId ? selectedVersion.id : ''}
+                    onChange={(event) => {
+                      const next = new URLSearchParams(params);
+                      if (event.target.value) next.set('version', event.target.value);
+                      else next.delete('version');
+                      const query = next.toString();
+                      navigate(query ? `${basePath}?${query}` : basePath);
+                    }}
+                  >
+                    <option value="">
+                      {currentVersion ? `Current (v${currentVersion.sequence})` : 'Current'}
+                    </option>
+                    {[...(versionList.data ?? [])]
+                      .filter((row) => row.id !== currentVersion?.id)
+                      .sort((a, b) => b.sequence - a.sequence)
+                      .map((row) => (
+                        <option value={row.id} key={row.id}>
+                          Version {row.sequence} · {new Date(row.created_at).toLocaleDateString()}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              )}
+            </div>
           </div>
           {!revisionId && canEdit && (
             <ItemActions
@@ -891,8 +922,33 @@ export function ItemWorkspace({
               canEdit={canEdit}
               canReview={canReview}
               activeSection={activeSection}
+              onLifecycleAction={(action) => setLifecycleDialog({ page: dialogPage, action })}
             />
           )}
+          {revisionId &&
+            revision.data &&
+            !revision.error &&
+            lifecycleDialog?.page === dialogPage && (
+              <ActionDialog
+                title={actionLabel[lifecycleDialog.action]}
+                className="action-dialog--wide"
+                showTitle={false}
+                onClose={() => setLifecycleDialog(undefined)}
+              >
+                <RevisionLifecyclePanel
+                  itemId={itemId}
+                  revision={revision.data}
+                  action={lifecycleDialog.action}
+                  canEdit={canEdit}
+                  isAdmin={isAdmin}
+                  canRelease={!!actionAvailability.data?.can_release}
+                  releaseBlocker={actionAvailability.data?.release_blocker}
+                  isCreator={!!actionAvailability.data?.is_creator}
+                  onClose={() => setLifecycleDialog(undefined)}
+                  onChanged={refreshLifecycle}
+                />
+              </ActionDialog>
+            )}
           {revisionId ? (
             REVISION_TASKS[activeSection] ? (
               <div className="revision-task-bar">
@@ -945,29 +1001,34 @@ export function ItemWorkspace({
             )}
             {activeSection === 'overview' && versionReady && (
               <section>
-                <SectionTitle
-                  title="Overview"
-                  description={
-                    revisionId
-                      ? 'Revision identity and selected model image.'
-                      : 'Stable Item identity and description.'
-                  }
-                />
-                <div className={revisionId ? 'revision-overview-layout' : ''}>
-                  {(!revisionId || overviewRevision) && (
-                    <OverviewProperties item={item.data} revision={overviewRevision} />
-                  )}
-                  {revisionId && overviewRevision && (
-                    <RevisionThumbnail
-                      key={`${revisionId}:${historicalSnapshotId ?? 'current'}`}
-                      revisionId={revisionId}
-                      itemNumber={item.data.item_number}
-                      revisionCode={overviewRevision.revision_code}
-                      snapshotId={historicalSnapshotId}
-                      previewPath={`${basePath}?${new URLSearchParams({ section: 'preview', ...(requestedVersionId ? { version: requestedVersionId } : {}) })}`}
+                {!revisionId && (
+                  <SectionTitle
+                    title="Overview"
+                    description="Stable Item identity and description."
+                  />
+                )}
+                {revisionId ? (
+                  overviewRevision && (
+                    <RevisionOverview
+                      item={item.data}
+                      revision={overviewRevision}
+                      basePath={basePath}
+                      versionId={requestedVersionId ?? undefined}
+                      thumbnail={
+                        <RevisionThumbnail
+                          key={`${revisionId}:${historicalSnapshotId ?? 'current'}`}
+                          revisionId={revisionId}
+                          itemNumber={item.data.item_number}
+                          revisionCode={overviewRevision.revision_code}
+                          snapshotId={historicalSnapshotId}
+                          previewPath={`${basePath}?${new URLSearchParams({ section: 'preview', ...(requestedVersionId ? { version: requestedVersionId } : {}) })}`}
+                        />
+                      }
                     />
-                  )}
-                </div>
+                  )
+                ) : (
+                  <OverviewProperties item={item.data} />
+                )}
               </section>
             )}
             {activeSection === 'revisions' && (
@@ -1101,11 +1162,7 @@ export function ItemWorkspace({
                       canReview={canReview}
                       embedded
                       selectedRevisionId={revisionId}
-                      onChanged={() => {
-                        revision.retry();
-                        actionAvailability.retry();
-                        setLifecycleRefreshToken((value) => value + 1);
-                      }}
+                      onChanged={refreshLifecycle}
                     />
                   </Suspense>
                 )}
@@ -1122,11 +1179,7 @@ export function ItemWorkspace({
                     canRelease={!!actionAvailability.data?.can_release}
                     releaseBlocker={actionAvailability.data?.release_blocker}
                     isCreator={!!actionAvailability.data?.is_creator}
-                    onChanged={() => {
-                      revision.retry();
-                      actionAvailability.retry();
-                      setLifecycleRefreshToken((value) => value + 1);
-                    }}
+                    onChanged={refreshLifecycle}
                   />
                 )}
               </>
