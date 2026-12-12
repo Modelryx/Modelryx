@@ -6,9 +6,11 @@ It never changes, releases, deletes or exports records, and it never runs CAD op
 
 ## Where to ask
 
-- **Any page:** select **Ask Modelryx** at the bottom right. The panel knows what the page shows:
-  the open item and revision, whether it is an assembly, and the component selected in the 3D
-  viewer. With nothing open it answers library-wide questions.
+- **Any page:** select the **Ask Modelryx** box in the top bar, or press Ctrl+K (Cmd+K on a
+  Mac). On a wide screen the pane docks beside the page and stays open as you move between
+  pages; on a narrower one it opens over the page. The pane knows what the page shows: the open
+  item and revision, whether it is an assembly, and the component selected in the 3D viewer.
+  With nothing open it answers library-wide questions.
 - **Full size:** the **Ask Modelryx** page (`/ai`) shows the same conversation.
 - **What can I ask?** The panel's **Guide** button lists the questions below; select one to ask it.
 - **History** reopens or deletes your earlier conversations. **New** starts a fresh one.

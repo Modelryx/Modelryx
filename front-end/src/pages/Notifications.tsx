@@ -1,4 +1,6 @@
+import { Button } from '../components/Button';
 import { useEffect, useState } from 'react';
+import { PageHeader } from '../components/PageHeader';
 import { Link } from 'react-router-dom';
 import { api, type UserNotification } from '../workflow-api';
 
@@ -44,15 +46,18 @@ export function Notifications() {
 
   return (
     <section className="page notifications-page">
-      <div className="notifications-heading">
-        <div>
-          <p className="eyebrow">PERSONAL</p>
-          <h1>Notifications</h1>
-        </div>
-        <button onClick={() => void markAllRead()} disabled={!rows?.some((row) => !row.read_at)}>
-          Mark all read
-        </button>
-      </div>
+      <PageHeader
+        title="Notifications"
+        actions={
+          <Button
+            variant="secondary"
+            onClick={() => void markAllRead()}
+            disabled={!rows?.some((row) => !row.read_at)}
+          >
+            Mark all read
+          </Button>
+        }
+      />
       {error && <p className="error">{error}</p>}
       {!rows && !error && <p>Loading…</p>}
       {rows?.length === 0 && (

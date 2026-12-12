@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useCallback, useEffect } from 'react';
 import { AssistantConversation } from './AssistantConversation';
 import { AssistantGuide } from './AssistantGuide';
 import { AssistantHistory } from './AssistantHistory';
@@ -58,52 +58,86 @@ export function AssistantToolbar({ onClose }: { onClose?: () => void }) {
   );
 }
 
+function focusQuestion() {
+  window.requestAnimationFrame(() => document.getElementById('assistant-question')?.focus());
+}
+
 /**
- * The one Ask Modelryx entry point: a button on every page that opens the same conversation in
- * a drawer. Pages add what they show through useAssistantPage. The /ai page shows the same
- * conversation full size, so the drawer is hidden there.
+ * The one Ask Modelryx entry point: an ask box in the top bar of every page, also reached with
+ * Ctrl+K (Cmd+K on a Mac). It opens the assistant pane, or moves focus to its question box when
+ * the pane, or the full-size /ai page, is already showing.
+ */
+export function AssistantLauncher({ fullPage = false }: { fullPage?: boolean }) {
+  const { open, setOpen, setView } = useAssistant();
+  const showing = fullPage || open;
+  const launch = useCallback(() => {
+    if (!showing) setOpen(true);
+    setView('chat');
+    focusQuestion();
+  }, [showing, setOpen, setView]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        launch();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [launch]);
+  return (
+    <button
+      id="assistant-launcher"
+      className="assistant-launcher"
+      type="button"
+      aria-expanded={fullPage ? undefined : open}
+      aria-controls={fullPage || !open ? undefined : 'assistant-panel'}
+      aria-keyshortcuts="Control+K Meta+K"
+      onClick={launch}
+    >
+      <span className="assistant-launcher-mark" aria-hidden="true">
+        ✦
+      </span>
+      <span className="assistant-launcher-label">Ask Modelryx</span>
+      <span className="assistant-launcher-hint" aria-hidden="true">
+        about parts, changes and documents
+      </span>
+      <kbd aria-hidden="true">Ctrl K</kbd>
+    </button>
+  );
+}
+
+/**
+ * The Ask Modelryx pane. Pages add what they show through useAssistantPage. On wide screens it is
+ * docked beside the page, which narrows to fit; on narrower screens it opens over the page. The
+ * /ai page shows the same conversation full size, so the pane is hidden there.
  */
 export function AssistantPanel({ hidden = false }: { hidden?: boolean }) {
   const { page, open, setOpen, view } = useAssistant();
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  if (hidden) return null;
+  if (hidden || !open) return null;
   const close = () => {
     setOpen(false);
-    window.requestAnimationFrame(() => triggerRef.current?.focus());
+    window.requestAnimationFrame(() => document.getElementById('assistant-launcher')?.focus());
   };
   return (
-    <>
-      <button
-        ref={triggerRef}
-        className="assistant-trigger"
-        type="button"
-        aria-expanded={open}
-        aria-controls="assistant-panel"
-        onClick={() => setOpen(!open)}
-      >
-        <span aria-hidden="true">✦</span> Ask Modelryx
-      </button>
-      {open && (
-        <aside
-          id="assistant-panel"
-          className="assistant-panel"
-          aria-label="Ask Modelryx"
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') close();
-          }}
-        >
-          <header className="assistant-header">
-            <div>
-              <strong>
-                Ask Modelryx <PreviewBadge />
-              </strong>
-              <span>{page?.label ?? 'All authorized Modelryx data'}</span>
-            </div>
-            <AssistantToolbar onClose={close} />
-          </header>
-          <AssistantBody view={view} />
-        </aside>
-      )}
-    </>
+    <aside
+      id="assistant-panel"
+      className="assistant-panel"
+      aria-label="Ask Modelryx"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') close();
+      }}
+    >
+      <header className="assistant-header">
+        <div>
+          <strong>
+            Ask Modelryx <PreviewBadge />
+          </strong>
+          <span>{page?.label ?? 'All authorized Modelryx data'}</span>
+        </div>
+        <AssistantToolbar onClose={close} />
+      </header>
+      <AssistantBody view={view} />
+    </aside>
   );
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { PageHeader } from '../../components/PageHeader';
 import { api, type Item } from '../../api';
 import type { ColumnDef, ColumnFiltersState, Updater } from '@tanstack/react-table';
 import { BLANK_FILTER_VALUE } from '../../components/DataTable';
@@ -903,11 +904,7 @@ export function AdminConsole({
 
   return (
     <section className="page admin-page">
-      <div className="admin-heading">
-        <div>
-          <h1>Administration</h1>
-        </div>
-      </div>
+      <PageHeader title="Administration" />
       {error && (
         <div className="error" role="alert">
           {error}{' '}

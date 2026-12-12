@@ -1,4 +1,5 @@
 import { type ColumnDef } from '@tanstack/react-table';
+import { PageHeader } from '../components/PageHeader';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
@@ -545,15 +546,10 @@ export function AdvancedSearch() {
 
   return (
     <section className="page engineering-search-page">
-      <div className="engineering-search-heading">
-        <div>
-          <h1>Engineering search</h1>
-          <p className="intro">Search the Library by engineering criteria.</p>
-        </div>
-        <Link className="button" to="/checkin">
-          New Item
-        </Link>
-      </div>
+      <PageHeader
+        title="Engineering search"
+        description="Search the Library by engineering criteria, or ask in plain words."
+      />
       <form
         className="engineering-search-box"
         onSubmit={(event) => {
