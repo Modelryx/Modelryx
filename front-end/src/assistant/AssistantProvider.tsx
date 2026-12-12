@@ -133,10 +133,33 @@ function pageName(pathname: string): string {
   return first ? first.slice(0, 100) : 'home';
 }
 
+const OPEN_KEY = 'modelryx-assistant-open';
+const DOCKED_QUERY = '(min-width: 1100px)';
+
+function readOpen(): boolean {
+  try {
+    return localStorage.getItem(OPEN_KEY) === 'true' && isDocked();
+  } catch {
+    return false;
+  }
+}
+
+function isDocked(): boolean {
+  return typeof window.matchMedia === 'function' && window.matchMedia(DOCKED_QUERY).matches;
+}
+
 export function AssistantProvider({ children }: { children: ReactNode }) {
   const location = useLocation();
   const [published, setPublished] = useState<PublishedPage | null>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpenState] = useState(() => readOpen());
+  const setOpen = useCallback((next: boolean) => {
+    setOpenState(next);
+    try {
+      localStorage.setItem(OPEN_KEY, next ? 'true' : 'false');
+    } catch {
+      // Storage can be unavailable (private mode); the pane still opens for this visit.
+    }
+  }, []);
   const [view, setView] = useState<AssistantView>('chat');
   const [conversationId, setConversationId] = useState<string>();
   const [exchanges, setExchanges] = useState<AssistantExchange[]>([]);
@@ -229,11 +252,12 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
         );
         if (viewerAction && page?.onViewerAction) {
           page.onViewerAction({ ...viewerAction, id: response.message_id });
-          setOpen(false);
+          // A docked pane sits beside the viewer; one that covers the page gets out of the way.
+          if (!isDocked()) setOpen(false);
         }
       }, 'Unable to ask Modelryx');
     },
-    [run]
+    [run, setOpen]
   );
 
   const stop = useCallback(() => answering.current?.abort(), []);
@@ -303,6 +327,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       busy,
       error,
       draft,
+      setOpen,
       send,
       stop,
       newConversation,

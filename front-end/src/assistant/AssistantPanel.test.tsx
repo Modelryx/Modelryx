@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import type { AssistantViewerCommand } from '../api';
 import { AiAssistant } from '../pages/AiAssistant';
-import { AssistantPanel } from './AssistantPanel';
+import { AssistantLauncher, AssistantPanel } from './AssistantPanel';
 import { AssistantProvider, useAssistantPage, type AssistantPage } from './AssistantProvider';
 import { revisionAssistantPage } from './pages';
 
@@ -79,6 +79,7 @@ function renderPanel(page: AssistantPage | null, path = '/library') {
     <MemoryRouter initialEntries={[path]}>
       <AssistantProvider>
         <Page page={page} />
+        <AssistantLauncher />
         <AssistantPanel />
       </AssistantProvider>
     </MemoryRouter>

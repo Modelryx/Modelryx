@@ -1,4 +1,13 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   BrowserRouter,
@@ -20,7 +29,7 @@ import type {
   Updater,
   VisibilityState,
 } from '@tanstack/react-table';
-import { AssistantPanel } from './assistant/AssistantPanel';
+import { AssistantLauncher, AssistantPanel } from './assistant/AssistantPanel';
 import { AssistantProvider } from './assistant/AssistantProvider';
 import { Button } from './components/Button';
 import { useCadSystemCatalog } from './cad-systems';
@@ -686,9 +695,6 @@ function Library({
       <div className="page-header">
         <h1>Library</h1>
         <div className="library-header-actions">
-          <Link className="button button--secondary button-link" to="/engineering-search">
-            Ask Modelryx
-          </Link>
           {canCreate && (
             <Link className="button button--primary button-link" to="/checkin">
               New Item
@@ -1190,6 +1196,89 @@ function Workspace() {
     </>
   );
 }
+const iconProps = {
+  width: 18,
+  height: 18,
+  viewBox: '0 0 24 24',
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 2,
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
+  'aria-hidden': true,
+};
+function BellIcon() {
+  return (
+    <svg {...iconProps}>
+      <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+      <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+    </svg>
+  );
+}
+function MoonIcon() {
+  return (
+    <svg {...iconProps}>
+      <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+    </svg>
+  );
+}
+function SunIcon() {
+  return (
+    <svg {...iconProps}>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+    </svg>
+  );
+}
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  return (
+    (parts[0]?.[0] ?? '?') + (parts.length > 1 ? (parts[parts.length - 1][0] ?? '') : '')
+  ).toUpperCase();
+}
+/** The signed-in person: name, open-source licenses and sign out, behind their initials. */
+function UserMenu({ name, signOut }: { name: string; signOut: () => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      if (!ref.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [open]);
+  return (
+    <div className="user-menu" ref={ref}>
+      <button
+        type="button"
+        className="user-menu-button"
+        aria-haspopup="true"
+        aria-expanded={open}
+        aria-label={`Account: ${name}`}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span aria-hidden="true">{initials(name)}</span>
+      </button>
+      {open && (
+        <div className="user-menu-popover">
+          <strong>{name}</strong>
+          <a href={`${import.meta.env.BASE_URL}third-party-licenses.txt`}>Open-source licenses</a>
+          <Button variant="secondary" onClick={signOut}>
+            Sign out
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
 function Shell({ session, signOut }: { session: Session; signOut: () => void }) {
   const [unread, setUnread] = useState(0);
   useEffect(() => {
@@ -1220,13 +1309,28 @@ function Shell({ session, signOut }: { session: Session; signOut: () => void }) 
         </a>
         <header className="topbar">
           <Link className="brand" to="/">
-            <span className="brand-mark">P</span> Modelryx <span className="tag">NEW UI</span>
+            <span className="brand-mark">P</span> <span className="brand-name">Modelryx</span>
           </Link>
+          <AssistantLauncher fullPage={location.pathname === '/ai'} />
           <div className="top-actions">
-            <a href={`${import.meta.env.BASE_URL}third-party-licenses.txt`}>Open-source licenses</a>
-            <span>{session.display_name}</span>
-            <Button
-              variant="secondary"
+            <NavLink
+              className="top-icon-button notification-link"
+              to="/notifications"
+              aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
+              title="Notifications"
+            >
+              <BellIcon />
+              {unread > 0 && (
+                <span className="notification-badge" aria-hidden="true">
+                  {unread > 99 ? '99+' : unread}
+                </span>
+              )}
+            </NavLink>
+            <button
+              type="button"
+              className="top-icon-button"
+              aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
+              title={dark ? 'Light mode' : 'Dark mode'}
               onClick={() =>
                 setDark((current) => {
                   localStorage.setItem('modelryx-new-theme', current ? 'light' : 'dark');
@@ -1234,11 +1338,9 @@ function Shell({ session, signOut }: { session: Session; signOut: () => void }) 
                 })
               }
             >
-              {dark ? 'Light mode' : 'Dark mode'}
-            </Button>
-            <Button variant="ghost" onClick={signOut}>
-              Sign out
-            </Button>
+              {dark ? <SunIcon /> : <MoonIcon />}
+            </button>
+            <UserMenu name={session.display_name} signOut={signOut} />
           </div>
         </header>
         <div className="shell">
@@ -1246,12 +1348,12 @@ function Shell({ session, signOut }: { session: Session; signOut: () => void }) 
             <NavLink to="/" end>
               Home
             </NavLink>
-            <div className="sidebar-label">PRODUCT DATA</div>
+            <div className="sidebar-label">Product data</div>
             <NavLink to="/library">Library</NavLink>
             <NavLink to="/engineering-search">Engineering search</NavLink>
             <NavLink to="/favorites">Favorites</NavLink>
             <NavLink to="/recent">Recent</NavLink>
-            <div className="sidebar-label">MY WORK</div>
+            <div className="sidebar-label">My work</div>
             <NavLink to="/workspace">Workspace</NavLink>
             {session.roles.some((role) =>
               ['designer', 'engineer', 'reviewer', 'administrator'].includes(role)
@@ -1260,14 +1362,14 @@ function Shell({ session, signOut }: { session: Session; signOut: () => void }) 
               <NavLink to="/engineering-changes">Engineering changes</NavLink>
             )}
             <NavLink to="/stages">Stages</NavLink>
-            <NavLink to="/notifications">Notifications{unread > 0 && ` (${unread})`}</NavLink>
             {session.roles.some((role) => ['reviewer', 'administrator'].includes(role)) && (
               <NavLink to="/reviews">Reviews</NavLink>
             )}
+            <div className="sidebar-label">AI</div>
             <NavLink to="/ai">Ask Modelryx</NavLink>
             {session.roles.includes('administrator') && (
               <>
-                <div className="sidebar-label">SYSTEM</div>
+                <div className="sidebar-label">System</div>
                 <NavLink to="/admin">Administration</NavLink>
               </>
             )}
@@ -1454,8 +1556,8 @@ function Shell({ session, signOut }: { session: Session; signOut: () => void }) 
               />
             </Routes>
           </main>
+          <AssistantPanel hidden={location.pathname === '/ai'} />
         </div>
-        <AssistantPanel hidden={location.pathname === '/ai'} />
       </div>
     </AssistantProvider>
   );

@@ -28,9 +28,8 @@ export function AiAssistant() {
         Ask Modelryx <PreviewBadge />
       </h1>
       <p className="ai-intro">
-        Search parts, check which assemblies use a part number, and ask about indexed revisions. The
-        same assistant is on every page through the Ask Modelryx button, where it also knows the
-        item you have open.
+        The same conversation is in the Ask Modelryx pane on every page, where it also knows what
+        you have open.
       </p>
       {status.data && (
         <p className="ai-index-status" role="status">

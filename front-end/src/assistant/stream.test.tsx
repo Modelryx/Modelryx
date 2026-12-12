@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import { AssistantPanel } from './AssistantPanel';
+import { AssistantLauncher, AssistantPanel } from './AssistantPanel';
 import { AssistantProvider, STOPPED } from './AssistantProvider';
 import { INTERRUPTED, readServerEvents } from './stream';
 
@@ -51,6 +51,7 @@ function renderPanel() {
   render(
     <MemoryRouter initialEntries={['/library']}>
       <AssistantProvider>
+        <AssistantLauncher />
         <AssistantPanel />
       </AssistantProvider>
     </MemoryRouter>
