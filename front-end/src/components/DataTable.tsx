@@ -490,7 +490,7 @@ export function DataTable<T>({
           <p className="table-state">No results match the selected filters.</p>
         ) : null}
       </div>
-      {!hidePagination && (
+      {!hidePagination && (pageCount > 0 || loading) && (
         <div className="table-footer">
           <label>
             Rows per page{' '}

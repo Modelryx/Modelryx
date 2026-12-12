@@ -30,6 +30,14 @@ describe('DataTable', () => {
     expect(screen.getByText('3 of 3 loaded')).toBeInTheDocument();
   });
 
+  it('hides the pager when there are no rows', () => {
+    const { rerender } = renderTable({ data: [], emptyMessage: 'Nothing here.' });
+    expect(screen.getByText('Nothing here.')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Page number')).not.toBeInTheDocument();
+    rerender(<DataTable data={parts} columns={columns} getRowId={(row) => row.id} />);
+    expect(screen.getByLabelText('Page number')).toHaveValue('1');
+  });
+
   it('sorts when a header is clicked', async () => {
     const user = userEvent.setup();
     renderTable();

@@ -48,15 +48,21 @@
   border-bottom: 1px solid var(--border);
   background: var(--soft);
 }
-.assistant-header div {
+.assistant-header > div:not(.assistant-header-actions) {
   display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
   gap: 3px;
   min-width: 0;
 }
 .assistant-header strong {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
   font-size: 15px;
 }
-.assistant-header span {
+.assistant-header > div > span {
   overflow: hidden;
   color: var(--muted);
   font-size: 12px;
@@ -260,12 +266,13 @@
 }
 .assistant-header-actions {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
 }
 .assistant-header .assistant-header-actions button.assistant-text-button {
   width: auto;
-  padding: 0 9px;
+  padding: 0 7px;
   font-size: 12px;
   font-weight: 700;
 }
