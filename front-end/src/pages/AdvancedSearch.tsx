@@ -547,7 +547,7 @@ export function AdvancedSearch() {
     <section className="page engineering-search-page">
       <div className="engineering-search-heading">
         <div>
-          <h1>Ask Modelryx</h1>
+          <h1>Engineering search</h1>
           <p className="intro">Search the Library by engineering criteria.</p>
         </div>
         <Link className="button" to="/checkin">
@@ -768,7 +768,7 @@ export function AdvancedSearch() {
                 : '0 results'}
         </span>
         {response && (
-          <span>
+          <span className="search-summary-trace">
             {response.trace.parser} interpretation · {response.trace.duration_ms.toFixed(0)} ms
           </span>
         )}

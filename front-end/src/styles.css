@@ -544,8 +544,9 @@ button:disabled {
 }
 .content {
   flex: 1;
-  padding: 64px clamp(28px, 6vw, 96px);
-  max-width: 1500px;
+  min-width: 0;
+  padding: 32px clamp(20px, 3vw, 40px) 96px;
+  max-width: 1600px;
 }
 .content h1 {
   font-size: clamp(30px, 3vw, 42px);
@@ -2076,4 +2077,16 @@ tbody tr:hover {
   border-radius: 7px;
   background: var(--surface);
   color: var(--text);
+}
+
+.search-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 16px;
+  margin: 16px 0 8px;
+}
+.search-summary-trace {
+  color: var(--muted);
+  font-size: 13px;
 }
