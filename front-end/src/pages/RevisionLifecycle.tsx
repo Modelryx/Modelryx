@@ -37,16 +37,21 @@ type LifecycleProps = {
 const revisionPath = (itemId: string, revisionId: string) =>
   `/items/${encodeURIComponent(itemId)}/revisions/${encodeURIComponent(revisionId)}`;
 
-export function RevisionLifecycle({
+export type LifecycleChoice = { action: RevisionLifecycleAction; label: string; enabled: boolean };
+
+/**
+ * What the lifecycle allows on a revision right now: request approval, release or withdraw, each
+ * enabled or not, plus a one-line review status. The revision header turns these into its
+ * primary button and its More menu.
+ */
+export function useRevisionLifecycle({
   itemId,
   revision,
   canEdit,
   canRelease,
   releaseBlocker,
   isCreator,
-  closeMenu,
-  activeSection,
-}: LifecycleProps & { closeMenu: () => void; activeSection: string }) {
+}: Omit<LifecycleProps, 'isAdmin'>) {
   const path = revisionPath(itemId, revision.id);
   const approvals = useResource<Approval[]>(`${path}/approval-requests`);
   const groups = useResource<Group[]>('/approval-groups');
@@ -60,85 +65,32 @@ export function RevisionLifecycle({
   const unavailable =
     approvals.loading || !!approvals.error || versions.loading || !!versions.error || !eligible;
   const approved = revision.approval_status === 'APPROVED';
-  const choice = (action: RevisionLifecycleAction, enabled: boolean) =>
-    enabled ? (
-      <Link
-        role="menuitem"
-        aria-current={activeSection === action ? 'page' : undefined}
-        to={`${path}?section=${action}`}
-        onClick={closeMenu}
-      >
-        {actionLabel[action]}
-      </Link>
-    ) : (
-      <button type="button" role="menuitem" disabled>
-        {actionLabel[action]}
-      </button>
+  const choices: LifecycleChoice[] = [];
+  const add = (action: RevisionLifecycleAction, enabled: boolean) =>
+    choices.push({ action, label: actionLabel[action], enabled });
+  if (isCreator)
+    add(
+      'approval',
+      canEdit && !unavailable && !pending && !approved && !groups.loading && !groups.error
     );
-  return (
-    <>
-      {isCreator &&
-        choice(
-          'approval',
-          canEdit && !unavailable && !pending && !approved && !groups.loading && !groups.error
-        )}
-      {canRelease && choice('release', !unavailable && !releaseBlocker)}
-      {releaseBlocker && (
-        <div className="revision-action-status">
-          {releaseBlocker.change_id ? (
-            <Link
-              role="menuitem"
-              to={`/engineering-changes/${encodeURIComponent(releaseBlocker.change_id)}`}
-              onClick={closeMenu}
-            >
-              Open change order to release
-            </Link>
-          ) : (
-            <span>{releaseBlocker.message}</span>
-          )}
-        </div>
-      )}
-      {pending?.can_withdraw && choice('withdraw', true)}
-      <div className="revision-action-status">
-        {approvals.loading ? (
-          <span role="status">Loading review status…</span>
-        ) : approvals.error ? (
-          <span role="alert">
-            Review status unavailable.{' '}
-            <button type="button" role="menuitem" onClick={approvals.retry}>
-              Retry
-            </button>
-          </span>
-        ) : (
-          approvals.data && (
-            <span>
-              {pending
-                ? `Review pending for version ${versions.data?.find((row) => row.id === pending.snapshot_id)?.sequence ?? pending.snapshot_id}`
-                : approvals.data.length
-                  ? `Latest review: ${approvals.data[0].status}`
-                  : 'No review requests.'}
-            </span>
-          )
-        )}
-        {versions.error && (
-          <span role="alert">
-            Content versions unavailable.{' '}
-            <button type="button" role="menuitem" onClick={versions.retry}>
-              Retry
-            </button>
-          </span>
-        )}
-        {groups.error && (
-          <span role="alert">
-            Reviewer groups unavailable.{' '}
-            <button type="button" role="menuitem" onClick={groups.retry}>
-              Retry
-            </button>
-          </span>
-        )}
-      </div>
-    </>
-  );
+  if (canRelease) add('release', !unavailable && !releaseBlocker);
+  if (pending?.can_withdraw) add('withdraw', true);
+  const status = approvals.loading
+    ? 'Loading review status…'
+    : approvals.error
+      ? 'Review status unavailable'
+      : pending
+        ? `Review pending for version ${versions.data?.find((row) => row.id === pending.snapshot_id)?.sequence ?? pending.snapshot_id}`
+        : approvals.data?.length
+          ? `Latest review: ${approvals.data[0].status.toLowerCase()}`
+          : 'No review requested';
+  const retry = () => {
+    if (approvals.error) approvals.retry();
+    if (versions.error) versions.retry();
+    if (groups.error) groups.retry();
+  };
+  const failed = !!(approvals.error || versions.error || groups.error);
+  return { choices, status, failed, retry, releaseBlocker };
 }
 
 export function RevisionLifecyclePanel({

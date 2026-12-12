@@ -18,7 +18,6 @@ import { ResourceState, useResource } from '../components/ResourceState';
 import { StructureSection, RelationshipsSection, PreviewSection } from './RevisionViews';
 import { ItemActions } from './ItemActions';
 import {
-  RevisionLifecycle,
   RevisionLifecyclePanel,
   type RevisionLifecycleAction,
   type RevisionReleaseBlocker,
@@ -28,7 +27,12 @@ import { StagesPanel } from './Stages';
 import { BOMIntelligenceSection } from './revisionProperties/BOMIntelligenceSection';
 import { PropertiesSection } from './revisionProperties/PropertiesSection';
 import { VersionHistory } from './VersionHistory';
-import { RevisionIndexTabs } from './RevisionIndexTabs';
+import {
+  REVISION_TASKS,
+  RevisionStatusAndActions,
+  RevisionTabs,
+  revisionTabs,
+} from './RevisionNavigation';
 import { GeneratePreviewPage } from './GeneratePreview';
 import { useAssistantPage } from '../assistant/AssistantProvider';
 import { itemAssistantPage, revisionAssistantPage } from '../assistant/pages';
@@ -674,100 +678,6 @@ function MetadataSection({
     </section>
   );
 }
-function RevisionActionChoices({
-  itemId,
-  revisionId,
-  revision,
-  canEdit,
-  canReview,
-  isAdmin,
-  closeMenu,
-  refreshToken,
-  activeSection,
-  availability,
-}: {
-  itemId: string;
-  revisionId: string;
-  revision: Revision;
-  canEdit: boolean;
-  canReview: boolean;
-  isAdmin: boolean;
-  canRelease: boolean;
-  closeMenu: () => void;
-  refreshToken: number;
-  activeSection: string;
-  availability: RevisionActionAvailability | undefined;
-}) {
-  const itemPath = `/items/${encodeURIComponent(itemId)}`;
-  const revisionPath = `${itemPath}/revisions/${encodeURIComponent(revisionId)}`;
-  return (
-    <>
-      <Link
-        role="menuitem"
-        aria-current={activeSection === 'compare' ? 'page' : undefined}
-        to={`${revisionPath}?section=compare&to=${encodeURIComponent(revisionId)}`}
-        onClick={closeMenu}
-      >
-        Compare revisions
-      </Link>
-      {availability?.is_creator &&
-      canEdit &&
-      revision.lifecycle_state === 'WORKING' &&
-      revision.checkout_status !== 'CHECKED_OUT_BY_OTHER' ? (
-        <Link
-          role="menuitem"
-          aria-current={activeSection === 'edit' ? 'page' : undefined}
-          to={`${revisionPath}?section=edit`}
-          onClick={closeMenu}
-        >
-          Edit revision
-        </Link>
-      ) : null}
-      {availability?.can_generate &&
-        (availability.worker_configured ? (
-          <Link
-            role="menuitem"
-            aria-current={activeSection === 'generate' ? 'page' : undefined}
-            to={`${revisionPath}?section=generate`}
-            onClick={closeMenu}
-          >
-            Generate metadata &amp; preview
-          </Link>
-        ) : (
-          <button
-            type="button"
-            role="menuitem"
-            disabled
-            title="No matching CAD worker is configured"
-          >
-            Generate metadata &amp; preview
-          </button>
-        ))}
-      {canReview && availability?.can_review ? (
-        <Link
-          role="menuitem"
-          aria-current={activeSection === 'review' ? 'page' : undefined}
-          to={`${revisionPath}?section=review`}
-          onClick={closeMenu}
-        >
-          Review
-        </Link>
-      ) : null}
-      <RevisionLifecycle
-        key={`${revisionId}:${refreshToken}`}
-        itemId={itemId}
-        revision={revision}
-        canEdit={canEdit}
-        isAdmin={isAdmin}
-        canRelease={!!availability?.can_release}
-        releaseBlocker={availability?.release_blocker}
-        isCreator={!!availability?.is_creator}
-        closeMenu={closeMenu}
-        activeSection={activeSection}
-      />
-    </>
-  );
-}
 type RevisionActionAvailability = {
   is_creator: boolean;
   is_assigned_reviewer: boolean;
@@ -781,7 +691,6 @@ export function ItemWorkspace({
   canEdit,
   canReview,
   isAdmin,
-  canRelease,
 }: {
   canEdit: boolean;
   canReview: boolean;
@@ -972,32 +881,34 @@ export function ItemWorkspace({
               }}
             />
           )}
-          {revisionId ? (
-            <RevisionIndexTabs
-              sections={sections}
-              activeSection={activeSection}
+          {revisionId && actionItem && actionRevision && !revision.error && (
+            <RevisionStatusAndActions
+              key={`${revisionId}:${lifecycleRefreshToken}`}
+              itemId={itemId}
+              revision={actionRevision}
               basePath={basePath}
-              versionId={requestedVersionId ?? undefined}
-              actions={
-                actionItem && actionRevision && !revision.error
-                  ? (closeMenu) => (
-                      <RevisionActionChoices
-                        itemId={itemId}
-                        revisionId={revisionId}
-                        revision={actionRevision}
-                        canEdit={canEdit}
-                        canReview={canReview}
-                        isAdmin={isAdmin}
-                        canRelease={canRelease}
-                        closeMenu={closeMenu}
-                        refreshToken={lifecycleRefreshToken}
-                        activeSection={activeSection}
-                        availability={actionAvailability.data}
-                      />
-                    )
-                  : undefined
-              }
+              availability={actionAvailability.data}
+              canEdit={canEdit}
+              canReview={canReview}
+              activeSection={activeSection}
             />
+          )}
+          {revisionId ? (
+            REVISION_TASKS[activeSection] ? (
+              <div className="revision-task-bar">
+                <Link to={basePath}>
+                  <span aria-hidden="true">←</span> Back to revision{' '}
+                  {revision.data?.revision_code ?? ''}
+                </Link>
+              </div>
+            ) : (
+              <RevisionTabs
+                tabs={revisionTabs(item.data.item_type === 'ASSEMBLY')}
+                activeSection={activeSection}
+                basePath={basePath}
+                versionId={requestedVersionId ?? undefined}
+              />
+            )
           ) : (
             <nav className="section-navigation" aria-label="Item sections">
               <div className="section-nav">
