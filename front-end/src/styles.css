@@ -957,6 +957,10 @@ tbody tr:hover {
   width: 1px;
   background: var(--border);
 }
+.resizable-table th:nth-last-child(2) .column-resizer {
+  /* Keep the last resize handle from creating overflow on an otherwise fitting table. */
+  right: 0;
+}
 .column-resizer:hover::after,
 .column-resizer.is-resizing::after,
 .column-resizer:focus-visible::after {
@@ -2399,6 +2403,9 @@ tbody tr:hover {
 }
 
 /* Library toolbar: search on the left, saved views and density on the right, one row. */
+:root:has(.library-toolbar) {
+  scrollbar-gutter: stable;
+}
 .library-toolbar {
   display: flex;
   flex-wrap: wrap;

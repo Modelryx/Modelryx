@@ -1,7 +1,6 @@
 from copy import deepcopy
 
 import pytest
-
 from modelryx.metadata import build_derived_metadata
 from test_metadata_schema import valid_metadata
 

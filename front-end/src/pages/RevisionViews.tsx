@@ -726,6 +726,7 @@ function AssemblyModelPreview({
         revisionId={revisionId}
         revisionCode={revisionCode}
         filename={representation.filename}
+        modelName={item.name}
         modelUrl={representation.preview_url!}
         snapshotId={snapshotId}
         onSelectionChange={setSelectedPreviewIds}
@@ -845,6 +846,7 @@ export function PreviewSection({
                       revisionId={revisionId}
                       revisionCode={revisionCode}
                       filename={current.filename}
+                      modelName={item.name}
                       modelUrl={current.preview_url}
                       snapshotId={snapshotId}
                     />

@@ -628,28 +628,63 @@ class StepToGlbConverter:
                 logger.info("Volume %.2f", mesh.volume)
                 logger.info("Surface area %.2f", mesh.area)
 
-    def read_styled_step_mesh(self, step_file_path):
-        """Preserve STEP surface styles per face, with solid and document color fallback."""
-        from OCC.Core.Quantity import Quantity_Color
+    def read_step_document(self, step_file_path):
         from OCC.Core.STEPCAFControl import STEPCAFControl_Reader
-        from OCC.Core.TDF import TDF_LabelSequence
         from OCC.Core.TDocStd import TDocStd_Document
-        from OCC.Core.TopAbs import TopAbs_SOLID
-        from OCC.Core.XCAFDoc import XCAFDoc_ColorGen, XCAFDoc_ColorSurf, XCAFDoc_DocumentTool
 
         document = TDocStd_Document("Modelryx STEP colors")
-        shape_tool = XCAFDoc_DocumentTool.ShapeTool(document.Main())
-        color_tool = XCAFDoc_DocumentTool.ColorTool(document.Main())
         reader = STEPCAFControl_Reader()
         reader.SetColorMode(True)
         if reader.ReadFile(str(step_file_path)) != IFSelect_RetDone or not reader.Transfer(document):
             raise ValueError("Unable to read STEP surface colors")
+        return document
+
+    def read_styled_step_mesh(self, step_file_path):
+        from OCC.Core.TDF import TDF_LabelSequence
+        from OCC.Core.XCAFDoc import XCAFDoc_DocumentTool
+
+        document = self.read_step_document(step_file_path)
+        shape_tool = XCAFDoc_DocumentTool.ShapeTool(document.Main())
+        color_tool = XCAFDoc_DocumentTool.ColorTool(document.Main())
+        labels = TDF_LabelSequence()
+        shape_tool.GetFreeShapes(labels)
+        if labels.Length() != 1:
+            return None
+        root = shape_tool.GetShape(labels.Value(1))
+        mesh = self.styled_mesh(root, color_tool)
+        return (mesh, root) if mesh is not None else None
+
+    def save_step_colors_as_glb(self, step_file_path, output_path):
+        from OCC.Core.TDF import TDF_LabelSequence
+        from OCC.Core.XCAFDoc import XCAFDoc_DocumentTool
+
+        document = self.read_step_document(step_file_path)
+        shape_tool = XCAFDoc_DocumentTool.ShapeTool(document.Main())
+        color_tool = XCAFDoc_DocumentTool.ColorTool(document.Main())
         labels = TDF_LabelSequence()
         shape_tool.GetFreeShapes(labels)
         if labels.Length() != 1:
             logger.info("STEP color import requires one root; using ordinary geometry conversion")
             return None
-        root = shape_tool.GetShape(labels.Value(1))
+        root_label = labels.Value(1)
+        if shape_tool.IsAssembly(root_label):
+            return self.save_step_assembly(shape_tool, color_tool, root_label, output_path)
+        root = shape_tool.GetShape(root_label)
+        mesh = self.styled_mesh(root, color_tool)
+        if mesh is None:
+            return False
+        metadata = self.preview_metadata(root, {"partId": "step-model"})
+        mesh.metadata["extras"] = {"modelryx": metadata}
+        scene = trimesh.Scene()
+        scene.add_geometry(mesh, node_name="mesh", metadata={"modelryx": metadata})
+        export_double_sided_glb(scene, output_path)
+        return True
+
+    def styled_mesh(self, root, color_tool, *, allow_unstyled=False):
+        """Preserve STEP surface styles per face, with solid and document color fallback."""
+        from OCC.Core.Quantity import Quantity_Color
+        from OCC.Core.TopAbs import TopAbs_SOLID
+        from OCC.Core.XCAFDoc import XCAFDoc_ColorGen, XCAFDoc_ColorSurf
 
         def color_of(shape):
             color = Quantity_Color()
@@ -682,7 +717,7 @@ class StepToGlbConverter:
                 color = root_color
             styled_faces.append((face, color))
             face_explorer.Next()
-        if not any(color is not None for _, color in styled_faces):
+        if not styled_faces or not (allow_unstyled or any(color is not None for _, color in styled_faces)):
             return None
 
         vertex_parts, triangle_parts, color_parts = [], [], []
@@ -698,20 +733,71 @@ class StepToGlbConverter:
         if mesh.is_empty:
             return None
         mesh.visual.vertex_colors = np.concatenate(color_parts)
-        return mesh, root
+        return mesh
 
-    def save_step_colors_as_glb(self, step_file_path, output_path):
-        styled = self.read_styled_step_mesh(step_file_path)
-        if styled is None:
-            return False
-        mesh, root = styled
-        metadata = {"partId": "step-model"}
+    def preview_metadata(self, shape, metadata):
         if self.export_edges:
-            edge_vertices, edge_indices = self.extract_edges(root)
+            edge_vertices, edge_indices = self.extract_edges(shape)
             metadata["edgeSegments"] = self.edge_segments(edge_vertices, edge_indices)
-        mesh.metadata["extras"] = {"modelryx": metadata}
+        return metadata
+
+    def save_step_assembly(self, shape_tool, color_tool, root_label, output_path):
+        """Export XCAF component placements and stable occurrence paths into the GLB scene."""
+        from OCC.Core.TDF import TDF_Label, TDF_LabelSequence
+
         scene = trimesh.Scene()
-        scene.add_geometry(mesh, node_name="mesh", metadata={"modelryx": metadata})
+
+        def components_of(label):
+            components = TDF_LabelSequence()
+            shape_tool.GetComponents(label, components)
+            for index in range(1, components.Length() + 1):
+                component = components.Value(index)
+                definition = TDF_Label()
+                if shape_tool.GetReferredShape(component, definition):
+                    yield index, component, definition
+
+        def add_occurrence(label, occurrence_id, parent_id, matrix, instance_name=""):
+            components = list(components_of(label)) if shape_tool.IsAssembly(label) else []
+            # XCAF can wrap a single STEP product's solids and shells in an
+            # assembly label. Those generated references belong to one occurrence.
+            body_group = parent_id is not None and all(
+                component.GetLabelName().startswith("=>[")
+                and definition.GetLabelName() in {"SOLID", "SHELL"}
+                and not shape_tool.IsAssembly(definition)
+                for _, component, definition in components
+            )
+            assembly = bool(components) and not body_group
+            label_name = instance_name or label.GetLabelName() or occurrence_id
+            metadata = {
+                "partId": label_name,
+                "occurrenceId": occurrence_id,
+                "nodeType": "assembly" if assembly else "part",
+            }
+            if parent_id is not None:
+                metadata["parentOccurrenceId"] = parent_id
+            if assembly:
+                scene.graph.update(frame_from=parent_id or scene.graph.base_frame, frame_to=occurrence_id,
+                                   matrix=matrix, metadata={"modelryx": metadata})
+                for index, component, definition in components:
+                    transform = shape_tool.GetLocation(component).Transformation()
+                    placement = np.eye(4)
+                    for row in range(3):
+                        for column in range(4):
+                            placement[row, column] = transform.Value(row + 1, column + 1)
+                    component_name = component.GetLabelName()
+                    add_occurrence(definition, f"{occurrence_id}/{index}", occurrence_id, placement,
+                                   "" if component_name.startswith("=>[") else component_name)
+                return
+            shape = shape_tool.GetShape(label)
+            mesh = self.styled_mesh(shape, color_tool, allow_unstyled=True)
+            if mesh is None:
+                return
+            scene.add_geometry(mesh, node_name=occurrence_id, parent_node_name=parent_id,
+                               transform=matrix, metadata={"modelryx": self.preview_metadata(shape, metadata)})
+
+        add_occurrence(root_label, "step-root", None, np.eye(4))
+        if not scene.geometry:
+            return False
         export_double_sided_glb(scene, output_path)
         return True
     

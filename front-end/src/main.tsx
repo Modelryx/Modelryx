@@ -846,7 +846,7 @@ function Library({
           Saved views: {viewError}
         </p>
       )}
-      <State {...state} />
+      {(!state.data || state.error) && <State {...state} />}
       {!state.error && state.data && (
         <>
           <p className="result-meta">
@@ -865,6 +865,7 @@ function Library({
             filterColumnIds={['item_type', 'cad', 'status']}
             getRowId={(row) => `${row.item_id}:${row.revision_id ?? ''}`}
             loading={state.loading}
+            keepRowsWhileLoading
             layout={{
               visibility,
               sizing,

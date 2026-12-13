@@ -200,7 +200,10 @@ export class ModelryxViewer {
       this.applyRenderMode();
       this.emit('loaded', { partCount: this.partIndex.size });
       if (pfg) this.setBom(this.parseBom(pfg.bom));
-      else await this.loadMatchingBom(source);
+      else {
+        await this.loadMatchingBom(source);
+        if (!this.bom) this.loadEmbeddedHierarchy(gltf.scene);
+      }
       this.resize();
       this.renderNow();
       this.renderAfterLayoutSettles();
@@ -715,6 +718,20 @@ export class ModelryxViewer {
     this.applyBomDisplay(navigationBom);
     this.emit('bomLoaded', { itemCount: navigationBom.items.length });
     return navigationBom;
+  }
+
+  private loadEmbeddedHierarchy(scene: THREE.Object3D): void {
+    const items = new Map<string, ModelryxBomItem>();
+    scene.traverse((object) => {
+      const metadata = this.getMetadata(object);
+      const occurrenceId = metadata?.occurrenceId;
+      if (metadata && occurrenceId && !items.has(occurrenceId)) {
+        const { partId, parentOccurrenceId, nodeType } = metadata;
+        items.set(occurrenceId, { occurrenceId, partId, parentOccurrenceId, nodeType, name: partId });
+      }
+    });
+    const root = [...items.values()].find((item) => !item.parentOccurrenceId);
+    if (root) this.setBom({ schemaVersion: 1, rootOccurrenceId: root.occurrenceId, items: [...items.values()] });
   }
 
   private isNavigationItem(item: ModelryxBomItem): boolean {

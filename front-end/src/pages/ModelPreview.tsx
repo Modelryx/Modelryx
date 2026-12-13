@@ -27,6 +27,7 @@ export function ModelPreview({
   revisionId,
   revisionCode,
   filename,
+  modelName,
   modelUrl,
   snapshotId,
   onBomChange,
@@ -37,6 +38,7 @@ export function ModelPreview({
   revisionId: string;
   revisionCode: string;
   filename: string;
+  modelName: string;
   modelUrl: string;
   snapshotId?: string;
   onBomChange?: (bom: ModelryxBom | undefined) => void;
@@ -447,17 +449,25 @@ export function ModelPreview({
             <strong>Model</strong>
             <span>Preview hierarchy</span>
           </div>
-          {loading ? (
-            <p>Loading model hierarchy…</p>
-          ) : error ? (
-            <p>Model hierarchy is unavailable.</p>
-          ) : bom?.items.length ? (
-            <div data-visibility-version={visibilityVersion} className="preview-tree-scroll">
-              {renderTree('__root__', new Set())}
-            </div>
-          ) : (
-            <p>No model hierarchy is available for this preview.</p>
-          )}
+          <div data-visibility-version={visibilityVersion} className="preview-tree-scroll">
+            {byParent.has('__root__') ? (
+              renderTree('__root__', new Set())
+            ) : (
+              <ul className="preview-tree-list">
+                <li className="preview-tree-row">
+                  <button
+                    className="preview-tree-item"
+                    type="button"
+                    disabled={loading || Boolean(error)}
+                    title="Fit the entire model"
+                    onClick={() => viewerRef.current?.fitAll()}
+                  >
+                    {modelName || filename}
+                  </button>
+                </li>
+              </ul>
+            )}
+          </div>
         </aside>
         <div
           className="model-preview"

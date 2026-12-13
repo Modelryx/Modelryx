@@ -41,6 +41,7 @@ export type DataTableProps<T> = {
   filterColumnIds?: string[];
   server?: ServerTableState;
   loading?: boolean;
+  keepRowsWhileLoading?: boolean;
   error?: string;
   emptyMessage?: string;
   pageSizeOptions?: number[];
@@ -64,6 +65,7 @@ export function DataTable<T>({
   filterColumnIds = [],
   server,
   loading = false,
+  keepRowsWhileLoading = false,
   error,
   emptyMessage = 'No results found.',
   pageSizeOptions = [10, 25, 50],
@@ -115,11 +117,10 @@ export function DataTable<T>({
       document.removeEventListener('keydown', closeOnEscape);
     };
   }, []);
-  // Columns nobody has sized share the width of the table area, so a table fits its page
-  // (and the docked assistant pane beside it) before it needs to scroll sideways.
+  // Measure the outer panel so scrollbars inside the table cannot feed back into column sizing.
   const [areaWidth, setAreaWidth] = useState(0);
   const areaObserver = useRef<ResizeObserver | null>(null);
-  const scrollRef = useCallback((area: HTMLDivElement | null) => {
+  const tableRef = useCallback((area: HTMLElement | null) => {
     areaObserver.current?.disconnect();
     areaObserver.current = null;
     if (!area || typeof ResizeObserver === 'undefined') return;
@@ -189,6 +190,8 @@ export function DataTable<T>({
     getPaginationRowModel: getPaginationRowModel(),
   });
   const pageCount = table.getPageCount();
+  const rows = table.getRowModel().rows;
+  const showRows = !error && (!loading || (keepRowsWhileLoading && rows.length > 0));
   const currentPage = pageCount ? table.getState().pagination.pageIndex + 1 : 0;
   const commitPage = (input: HTMLInputElement) => {
     const value = input.value.trim();
@@ -301,7 +304,7 @@ export function DataTable<T>({
     if (rowActions?.(row).length) setMenu({ row, x, y, trigger });
   };
   return (
-    <section className="data-table" data-density={density} aria-busy={loading}>
+    <section ref={tableRef} className="data-table" data-density={density} aria-busy={loading}>
       <div className="table-toolbar">
         <div>
           <strong>Results</strong>
@@ -342,7 +345,6 @@ export function DataTable<T>({
         </details>
       </div>
       <div
-        ref={scrollRef}
         className="table-scroll"
         role="region"
         aria-label="Table contents"
@@ -471,9 +473,8 @@ export function DataTable<T>({
             ))}
           </thead>
           <tbody>
-            {!loading &&
-              !error &&
-              table.getRowModel().rows.map((row) => (
+            {showRows &&
+              rows.map((row) => (
                 <tr
                   key={row.id}
                   onContextMenu={(event) => {
@@ -517,7 +518,7 @@ export function DataTable<T>({
           </tbody>
         </table>
         {loading ? (
-          <p className="table-state" role="status">
+          <p className={showRows ? 'sr-only' : 'table-state'} role="status">
             Loading…
           </p>
         ) : error ? (

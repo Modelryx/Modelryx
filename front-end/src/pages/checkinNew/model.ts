@@ -328,7 +328,7 @@ export type CadDependencyReport = {
     occurrence_id?: string;
     occurrence_path?: string;
     occurrence_key?: string;
-    transform?: number[];
+    transform?: number[] | null;
     is_visible?: boolean;
     is_suppressed?: boolean;
     source_reference?: string;

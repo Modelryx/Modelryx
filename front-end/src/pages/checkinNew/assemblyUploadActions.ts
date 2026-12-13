@@ -322,7 +322,7 @@ export function createAssemblyUploadActions(context: Context) {
                   quantity: 1,
                   source_reference: reference.source_reference || reference.child_logical_path,
                   reference_designator: reference.reference_designator || reference.instance_name,
-                  transform: reference.transform,
+                  transform: reference.transform ?? undefined,
                   is_suppressed: reference.is_suppressed ?? false,
                   is_visible: reference.is_visible ?? true,
                   properties: reference.properties || {},

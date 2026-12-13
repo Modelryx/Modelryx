@@ -62,6 +62,29 @@ describe('DataTable', () => {
     expect(screen.getByText('No parts')).toBeInTheDocument();
   });
 
+  it('keeps the current rows mounted while refreshing results when requested', () => {
+    const { rerender } = renderTable({ keepRowsWhileLoading: true });
+    const originalRow = screen.getByText('PRT-200').closest('tr');
+    const refresh = (data: Part[], loading: boolean) => (
+      <DataTable
+        data={data}
+        columns={columns}
+        getRowId={(row) => row.id}
+        loading={loading}
+        keepRowsWhileLoading
+      />
+    );
+    rerender(refresh(parts, true));
+    expect(screen.getByText('PRT-200').closest('tr')).toBe(originalRow);
+    expect(screen.getByRole('status')).toHaveClass('sr-only');
+    expect(
+      screen.getByRole('region', { name: 'Table contents' }).closest('section')
+    ).toHaveAttribute('aria-busy', 'true');
+    rerender(refresh([parts[1]], false));
+    expect(firstColumn()).toEqual(['PRT-100']);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
   it('pages through client-side rows', async () => {
     const user = userEvent.setup();
     renderTable({ initialPageSize: 2, pageSizeOptions: [2, 10] });
