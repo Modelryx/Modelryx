@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Configuration · Modelryx</title>
+  <meta name="description" content="Modelryx environment settings, worker credentials, networking, AI providers and production deployment.">
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="index.html"><img src="assets/mark.svg" alt="" width="28" height="28">Modelryx</a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
+      <nav class="nav" id="site-nav" aria-label="Main">
+        <a href="index.html">Home</a>
+        <a href="getting-started.html">Getting started</a>
+        <a href="configuration.html" aria-current="page">Configuration</a>
+        <a href="architecture.html">Architecture</a>
+        <a href="cad-worker-guide.html">CAD worker guide</a>
+        <a href="worker-setup.html">Worker setup</a>
+        <a href="downloads.html">Downloads</a>
+        <a href="faq.html">FAQ</a>
+        <a href="changelog.html">Changelog</a>
+      </nav>
+    </div>
+  </header>
+  <div class="page">
+    <aside class="toc" aria-label="On this page"><h2>On this page</h2><ol></ol></aside>
+    <main id="main">
+<h1>Configuration</h1>
+<p class="lead">Modelryx is configured through environment variables in the root <code>.env</code> file, which Docker Compose passes to every service. This page covers the settings you are most likely to change. The complete, commented list is in <a href="https://github.com/Modelryx/Modelryx/blob/main/.env.example"><code>.env.example</code></a>.</p>
+
+<div class="callout warn"><strong>Keep secrets private</strong><p>Never commit <code>.env</code>, <code>server/.env</code> or <code>.worker-keys/</code>. After editing <code>.env</code> on a running install, run <code>docker compose up -d</code>: a plain restart does not apply changed Compose variables.</p></div>
+
+<h2 id="files">Configuration files</h2>
+<div class="table-wrap"><table>
+  <tr><th>File</th><th>Used by</th></tr>
+  <tr><td><code>.env</code></td><td>Docker Compose and every backend service: database, secrets, worker keys, AI, networking.</td></tr>
+  <tr><td><code>server/.env</code></td><td>A host Python API (development only). Uses a <code>localhost</code> database URL.</td></tr>
+  <tr><td><code>.modelryx.local.props</code></td><td>Local FreeCAD executable path for MSBuild tooling.</td></tr>
+  <tr><td><code>.worker-keys/&lt;worker&gt;.env</code></td><td>Key lines generated for each Windows CAD worker, to copy into that worker's own <code>.env</code>.</td></tr>
+  <tr><td><code>workers/freecad/.env</code></td><td>The standalone FreeCAD worker.</td></tr>
+</table></div>
+
+<h2 id="required">Required settings</h2>
+<div class="table-wrap"><table>
+  <tr><th>Setting</th><th>What to set</th></tr>
+  <tr><td><code>POSTGRES_PASSWORD</code></td><td>Database password. Changing it later does not change an existing database's password.</td></tr>
+  <tr><td><code>MODELRYX_JWT_SECRET</code></td><td>Signs authentication tokens. At least 32 characters in production.</td></tr>
+  <tr><td><code>MODELRYX_STEP_WORKER_KEY</code></td><td>Key the server presents to the STEP worker.</td></tr>
+  <tr><td><code>MODELRYX_STEP_HEARTBEAT_KEY</code></td><td>Key the STEP worker presents on heartbeats.</td></tr>
+  <tr><td><code>MODELRYX_BOOTSTRAP_ADMIN_USERNAME</code><br><code>MODELRYX_BOOTSTRAP_ADMIN_PASSWORD</code></td><td>Initial administrator. The password must be at least 16 characters in production.</td></tr>
+  <tr><td><code>MODELRYX_ENVIRONMENT</code></td><td><code>development</code>, <code>test</code> or <code>production</code>. Production enables strict secret validation.</td></tr>
+</table></div>
+<p>Generate each secret separately:</p>
+<pre><code>python3 -c "import secrets; print(secrets.token_urlsafe(32))"</code></pre>
+
+<h2 id="server">Server and networking</h2>
+<div class="table-wrap"><table>
+  <tr><th>Setting</th><th>Default</th><th>Purpose</th></tr>
+  <tr><td><code>MODELRYX_SERVER_URL</code></td><td><code>http://localhost:8000</code></td><td>Server address that clients can reach.</td></tr>
+  <tr><td><code>MODELRYX_CORS_ORIGINS</code></td><td><code>["http://localhost:5173"]</code></td><td>JSON list of exact frontend origins allowed to call the API.</td></tr>
+  <tr><td><code>MODELRYX_API_BIND_ADDRESS</code>, <code>MODELRYX_API_PORT</code></td><td><code>127.0.0.1:8000</code></td><td>Host address the API is published on.</td></tr>
+  <tr><td><code>MODELRYX_STEP_WORKER_BIND_ADDRESS</code>, <code>MODELRYX_STEP_WORKER_PORT</code></td><td><code>127.0.0.1:8080</code></td><td>Host address the STEP worker is published on. CAD worker hosts that convert previews through STEP need it on a private address.</td></tr>
+  <tr><td><code>MODELRYX_POSTGRES_PORT</code></td><td><code>5432</code></td><td>Host PostgreSQL port (loopback only).</td></tr>
+  <tr><td><code>MODELRYX_TRUSTED_PROXIES</code></td><td><code>[]</code></td><td>Reverse proxies whose <code>X-Forwarded-For</code> is trusted, so sign-in throttling counts each client separately.</td></tr>
+  <tr><td><code>COMPOSE_PROJECT_NAME</code></td><td><code>modelryx-platform</code></td><td>Give each clone a unique name to keep its data separate.</td></tr>
+</table></div>
+<p>Compose publishes the API, STEP worker and PostgreSQL on <code>127.0.0.1</code> only. To reach them from other machines, put a TLS reverse proxy in front, or set the bind address to a private interface deliberately, never <code>0.0.0.0</code> on a public interface.</p>
+
+<h2 id="worker-keys">CAD worker credentials</h2>
+<p>Every worker and every direction has its own key, sent in the <code>X-Modelryx-Worker-Key</code> header. A compromised worker host only holds the keys it needs.</p>
+<div class="table-wrap"><table>
+  <tr><th>Direction</th><th>Server setting (<code>.env</code>)</th><th>Worker setting</th></tr>
+  <tr><td>Server → STEP worker</td><td><code>MODELRYX_STEP_WORKER_KEY</code></td><td>Wired by Compose</td></tr>
+  <tr><td>CAD worker host → STEP worker (preview conversion)</td><td><code>MODELRYX_STEP_WORKER_CLIENT_KEYS</code> (comma-separated)</td><td><code>StepWorker__ApiKey</code></td></tr>
+  <tr><td>Server → external CAD worker</td><td><code>MODELRYX_CAD_WORKER_KEYS</code> (JSON keyed by worker origin)</td><td><code>Worker__ApiKey</code> (AutoCAD, Inventor and other Windows workers); <code>MODELRYX_WORKER_API_KEYS</code> (FreeCAD, Python SDK workers)</td></tr>
+  <tr><td>STEP heartbeats → server</td><td><code>MODELRYX_STEP_HEARTBEAT_KEY</code></td><td>Wired by Compose</td></tr>
+  <tr><td>Other heartbeats → server</td><td><code>MODELRYX_WORKER_HEARTBEAT_KEYS</code> (JSON keyed by worker type)</td><td><code>MODELRYX_WORKER_HEARTBEAT_KEY</code> (Inventor)</td></tr>
+</table></div>
+<pre><code>MODELRYX_STEP_WORKER_CLIENT_KEYS=&lt;Inventor StepWorker__ApiKey&gt;,&lt;AutoCAD StepWorker__ApiKey&gt;
+MODELRYX_CAD_WORKER_KEYS={"http://host.docker.internal:5091":"&lt;Inventor Worker__ApiKey&gt;","http://host.docker.internal:5080":"&lt;AutoCAD Worker__ApiKey&gt;"}
+MODELRYX_WORKER_HEARTBEAT_KEYS={"INVENTOR":"&lt;Inventor heartbeat key&gt;"}</code></pre>
+<p>The server only sends a key to the exact origin (<code>scheme://host:port</code>) it is configured for. If you register a worker at a new URL, add a key for that origin. Production requires every key to be at least 32 characters and all dedicated keys to differ. <code>scripts/configure-project.ps1 -CadWorkers</code> fills these for you; see <a href="worker-setup.html#keys">worker setup</a>.</p>
+<div class="callout"><strong>Legacy shared key</strong><p><code>MODELRYX_INTERNAL_WORKER_KEY</code> is the earlier single key. While set, it is accepted everywhere and used for any worker without a dedicated key. Move to per-worker keys, confirm every worker is online, then remove it from the server, the STEP worker and every worker host.</p></div>
+
+<h2 id="cad-routing">CAD routing settings</h2>
+<div class="table-wrap"><table>
+  <tr><th>Setting</th><th>Purpose</th></tr>
+  <tr><td><code>MODELRYX_STEP_WORKER_URL</code></td><td>STEP service URL. Default <code>http://step-worker:8080</code>.</td></tr>
+  <tr><td><code>MODELRYX_CAD_WORKER_URL</code></td><td>Optional default external CAD worker. Enabled matching registrations take precedence.</td></tr>
+  <tr><td><code>MODELRYX_CAD_PREPROCESSOR_URL</code></td><td>Optional deployment-wide fallback for server-side package analysis. Workstation preprocessors are configured in the Local CAD Agent.</td></tr>
+  <tr><td><code>MODELRYX_EXTERNAL_WORKER_READY_WAIT_SECONDS</code></td><td>How long a job waits for an unavailable worker before failing as <code>WORKER_UNAVAILABLE</code> (default 900).</td></tr>
+  <tr><td><code>MODELRYX_EXTERNAL_WORKER_BUSY_RETRY_SECONDS</code></td><td>How often queued jobs re-check a worker that is at capacity (default 10).</td></tr>
+</table></div>
+
+<h2 id="processing">Processing and database capacity</h2>
+<div class="table-wrap"><table>
+  <tr><th>Setting</th><th>Default</th><th>Purpose</th></tr>
+  <tr><td><code>MODELRYX_GENERAL_WORKER_CONCURRENCY</code></td><td>2 (1 to 32)</td><td>Job slots per general worker process.</td></tr>
+  <tr><td><code>MODELRYX_GENERAL_WORKER_REFRESH_CONCURRENCY</code></td><td>1 (0 to 8)</td><td>Separate lane for knowledge index refreshes.</td></tr>
+  <tr><td><code>MODELRYX_DATABASE_MAX_CONNECTIONS</code></td><td>80</td><td>Connection budget shared by API processes and workers. Keep it below PostgreSQL's <code>max_connections</code>.</td></tr>
+  <tr><td><code>MODELRYX_API_PROCESSES</code>, <code>MODELRYX_GENERAL_WORKER_REPLICAS</code></td><td>auto, 1</td><td>How many processes share the budget.</td></tr>
+</table></div>
+<p>Scale out with <code>docker compose up -d --scale general-worker=3</code>. Every replica must reach the same object storage.</p>
+
+<h2 id="storage">Object storage</h2>
+<p>By default, files live in the persistent <code>object-data</code> volume (<code>MODELRYX_STORAGE_BACKEND=local</code>). Set <code>MODELRYX_STORAGE_BACKEND=s3</code> with <code>MODELRYX_S3_BUCKET</code>, <code>MODELRYX_S3_REGION</code> and, for S3-compatible stores, <code>MODELRYX_S3_ENDPOINT_URL</code> to use an existing private bucket. Read the <a href="https://github.com/Modelryx/Modelryx/blob/main/docs/operations/object-storage.md">object storage guide</a> before switching an existing install.</p>
+
+<h2 id="approvals">Release approvals</h2>
+<div class="table-wrap"><table>
+  <tr><th>Setting</th><th>Default</th></tr>
+  <tr><td><code>MODELRYX_REQUIRE_RELEASE_APPROVAL</code></td><td><code>false</code></td></tr>
+  <tr><td><code>MODELRYX_APPROVAL_REQUIRED_COUNT</code></td><td>1</td></tr>
+  <tr><td><code>MODELRYX_APPROVAL_ASSEMBLY_REQUIRED_COUNT</code></td><td>1</td></tr>
+  <tr><td><code>MODELRYX_APPROVAL_DUE_HOURS</code> / <code>MODELRYX_APPROVAL_EMERGENCY_DUE_HOURS</code></td><td>72 / 4</td></tr>
+</table></div>
+
+<h2 id="ai">AI providers (optional)</h2>
+<p>Modelryx works fully without AI: structured search, lexical retrieval, revision comparison, validation and BOM analysis stay available. With a provider configured, you also get natural-language search, the <strong>Ask Modelryx</strong> assistant and semantic retrieval. Supported chat providers are OpenAI, Anthropic Claude, Gemini and any OpenAI-compatible gateway.</p>
+<pre><code>MODELRYX_AI_GATEWAY_BASE_URL=https://your-gateway.example/v1
+MODELRYX_AI_GATEWAY_API_KEY=replace-me
+MODELRYX_AI_CHAT_MODEL=your-chat-model
+MODELRYX_AI_EMBEDDING_MODEL=your-embedding-model
+MODELRYX_AI_EMBEDDING_DIMENSIONS=1536</code></pre>
+<p>For a native provider, set <code>MODELRYX_AI_CHAT_PROVIDER</code> to <code>openai</code>, <code>anthropic</code> or <code>gemini</code> together with <code>MODELRYX_AI_CHAT_API_KEY</code> and <code>MODELRYX_AI_CHAT_MODEL</code>. Embeddings must have 1536 dimensions to match the database schema. AI requests respect existing access controls and never change engineering records. Check <code>/api/v1/ai/status</code> for status, and see the <a href="https://github.com/Modelryx/Modelryx/blob/main/docs/ai/providers.md">provider guide</a>.</p>
+
+<h2 id="production">Production checklist</h2>
+<ol class="steps">
+  <li>Set <code>MODELRYX_ENVIRONMENT=production</code>, the public <code>MODELRYX_SERVER_URL</code> and exact <code>MODELRYX_CORS_ORIGINS</code>.</li>
+  <li>Use independent secrets: JWT and worker keys of at least 32 characters, an admin password of at least 16.</li>
+  <li>Terminate HTTPS at a reverse proxy in front of API port 8000 and set <code>MODELRYX_TRUSTED_PROXIES</code>.</li>
+  <li>Build the frontend with <code>npm run build</code> in <code>front-end</code> and serve <code>dist</code> with single-page application routing. The web app and API must use the same host name for sign-in sessions.</li>
+  <li>Keep CAD workers on private networks and use TLS across hosts.</li>
+  <li>Plan backups of both the database and stored files with <code>scripts/modelryx_backup.py</code>.</li>
+  <li>Start and verify:
+<pre><code>docker compose config --quiet
+docker compose up -d --build
+curl https://your-domain.example/health/ready</code></pre></li>
+</ol>
+<p>See the <a href="https://github.com/Modelryx/Modelryx/blob/main/docs/operations/deployment.md">deployment guide</a> and <a href="https://github.com/Modelryx/Modelryx/blob/main/docs/security/worker-security.md">worker security</a> for details.</p>
+    </main>
+  </div>
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div>Modelryx is open source under the <a href="https://github.com/Modelryx/Modelryx/blob/main/LICENSE">Apache License 2.0</a>.</div>
+      <nav aria-label="Footer">
+        <a href="https://github.com/Modelryx/Modelryx">GitHub</a>
+        <a href="https://github.com/Modelryx/Modelryx/issues">Issues</a>
+        <a href="https://github.com/Modelryx/Modelryx/blob/main/CONTRIBUTING.md">Contributing</a>
+        <a href="https://github.com/Modelryx/Modelryx/blob/main/SECURITY_POLICY.md">Security</a>
+      </nav>
+    </div>
+  </footer>
+  <script src="assets/site.js"></script>
+</body>
+</html>

@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Architecture · Modelryx</title>
+  <meta name="description" content="Modelryx components, ownership boundaries, product data model and CAD processing flow.">
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="index.html"><img src="assets/mark.svg" alt="" width="28" height="28">Modelryx</a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
+      <nav class="nav" id="site-nav" aria-label="Main">
+        <a href="index.html">Home</a>
+        <a href="getting-started.html">Getting started</a>
+        <a href="configuration.html">Configuration</a>
+        <a href="architecture.html" aria-current="page">Architecture</a>
+        <a href="cad-worker-guide.html">CAD worker guide</a>
+        <a href="worker-setup.html">Worker setup</a>
+        <a href="downloads.html">Downloads</a>
+        <a href="faq.html">FAQ</a>
+        <a href="changelog.html">Changelog</a>
+      </nav>
+    </div>
+  </header>
+  <div class="page">
+    <aside class="toc" aria-label="On this page"><h2>On this page</h2><ol></ol></aside>
+    <main id="main">
+<h1>Architecture</h1>
+<p class="lead">Modelryx is a browser application backed by a modular FastAPI server. PostgreSQL and object storage hold the authoritative product state, background workers run durable processing jobs, and native CAD runs in separate, independently deployed workers.</p>
+
+<h2 id="overview">System overview</h2>
+<div class="diagram" role="img" aria-label="Modelryx architecture diagram">
+<svg viewBox="0 0 860 430" xmlns="http://www.w3.org/2000/svg" font-family="system-ui, sans-serif" font-size="12.5">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#7a869e"/></marker>
+  </defs>
+  <g stroke="#7a869e" stroke-width="1.5" fill="none" marker-end="url(#arrow)">
+    <path d="M190 75 H300"/>
+    <path d="M190 185 H300"/>
+    <path d="M430 200 V230" />
+    <path d="M500 200 V230" />
+    <path d="M540 75 H650"/>
+    <path d="M430 300 V340"/>
+    <path d="M540 270 H650"/>
+    <path d="M540 290 H570 V380 H640"/>
+  </g>
+  <g>
+    <rect x="20" y="40" width="170" height="70" rx="10" fill="#2867ff"/>
+    <text x="105" y="70" fill="#fff" text-anchor="middle" font-weight="600">React frontend</text>
+    <text x="105" y="90" fill="#dbe6ff" text-anchor="middle">3D viewer · :5173</text>
+
+    <rect x="20" y="150" width="170" height="70" rx="10" fill="#59c9ff"/>
+    <text x="105" y="180" fill="#0b1b4d" text-anchor="middle" font-weight="600">Local CAD Agent</text>
+    <text x="105" y="200" fill="#0b1b4d" text-anchor="middle">+ preprocessors · :47832</text>
+
+    <rect x="300" y="30" width="240" height="170" rx="10" fill="#124de5"/>
+    <text x="420" y="80" fill="#fff" text-anchor="middle" font-weight="600">Modelryx FastAPI server :8000</text>
+    <text x="420" y="110" fill="#dbe6ff" text-anchor="middle">auth · Items and Revisions</text>
+    <text x="420" y="132" fill="#dbe6ff" text-anchor="middle">staging · publication · BOM</text>
+    <text x="420" y="154" fill="#dbe6ff" text-anchor="middle">search · approvals · AI</text>
+
+    <rect x="650" y="40" width="190" height="70" rx="10" fill="none" stroke="#7a869e" stroke-dasharray="5 4"/>
+    <text x="745" y="70" fill="currentColor" text-anchor="middle" font-weight="600">AI provider</text>
+    <text x="745" y="90" fill="currentColor" text-anchor="middle" opacity="0.7">optional</text>
+
+    <rect x="300" y="230" width="240" height="70" rx="10" fill="#0b1b4d"/>
+    <text x="420" y="260" fill="#fff" text-anchor="middle" font-weight="600">General worker(s)</text>
+    <text x="420" y="280" fill="#b9c6e8" text-anchor="middle">durable jobs · validation</text>
+
+    <rect x="300" y="340" width="240" height="70" rx="10" fill="#334155"/>
+    <text x="420" y="370" fill="#fff" text-anchor="middle" font-weight="600">PostgreSQL + pgvector</text>
+    <text x="420" y="390" fill="#cbd5e1" text-anchor="middle">+ object storage</text>
+
+    <rect x="650" y="255" width="190" height="70" rx="10" fill="#0e7490"/>
+    <text x="745" y="285" fill="#fff" text-anchor="middle" font-weight="600">STEP worker</text>
+    <text x="745" y="305" fill="#cffafe" text-anchor="middle">built-in · :8080</text>
+
+    <rect x="640" y="340" width="210" height="80" rx="10" fill="#7c3aed"/>
+    <text x="745" y="366" fill="#fff" text-anchor="middle" font-weight="600">External CAD workers</text>
+    <text x="745" y="386" fill="#ede9fe" text-anchor="middle">AutoCAD :5080 · Inventor :5091</text>
+    <text x="745" y="404" fill="#ede9fe" text-anchor="middle">FreeCAD :8090 · others</text>
+  </g>
+</svg>
+</div>
+<p>The server is a modular monolith: API modules share one application, domain model and database transaction boundary. CAD execution is distributed because native engines each have their own runtime, licensing, operating system and failure-isolation needs.</p>
+
+<h2 id="components">Components</h2>
+<div class="table-wrap"><table>
+  <tr><th>Component</th><th>Directory</th><th>Responsibility</th></tr>
+  <tr><td>Frontend</td><td><code>front-end/</code></td><td>React/TypeScript single-page app: Items and revisions, staging and uploads, administration, search, PDF preview and the Three.js 3D viewer. It never talks to the database, storage or CAD workers directly.</td></tr>
+  <tr><td>API server</td><td><code>server/</code></td><td>FastAPI application: authentication, authorization, engineering records, workflows, orchestration and the REST API.</td></tr>
+  <tr><td>General worker</td><td><code>server/</code></td><td>Claims durable processing jobs from PostgreSQL, calls STEP and external CAD workers, validates and publishes results. Multiple slots and replicas are supported.</td></tr>
+  <tr><td>STEP worker</td><td><code>workers/step/</code></td><td>Authenticated geometry and metadata service for neutral STEP files.</td></tr>
+  <tr><td>FreeCAD worker</td><td><code>workers/freecad/</code></td><td>Reference external worker for <code>.FCStd</code>, plus its local preprocessor.</td></tr>
+  <tr><td>Worker SDK</td><td><code>worker-sdk/</code></td><td>Native worker HTTP contract (OpenAPI), manifest validation and a conformance probe.</td></tr>
+  <tr><td>Local CAD Agent</td><td><code>local_cad_agent/</code></td><td>.NET loopback service on each user's computer: native file dialog and dispatch to installed preprocessors for <strong>Open CAD File</strong>.</td></tr>
+  <tr><td>AutoCAD, Inventor and other workers</td><td>Separate repositories</td><td>Proprietary Windows services that wrap each vendor's runtime. See <a href="downloads.html">downloads</a>.</td></tr>
+</table></div>
+
+<h2 id="data-model">Product data model</h2>
+<pre><code>Item
+  └─ Revision
+       └─ Revision content snapshot
+            └─ Revision–Artifact relations
+                 └─ Artifact
+                      └─ verified file content
+
+Item or Revision
+  └─ attachment / Additional File
+       └─ immutable versions
+
+Revision
+  ├─ metadata extractions
+  ├─ BOM views and relationships
+  ├─ processing jobs
+  └─ approvals and comparison</code></pre>
+<p>An <strong>Item</strong> is the stable business identity. A <strong>Revision</strong> represents an engineering configuration. <strong>Content snapshots</strong> preserve immutable, committed file membership, and <strong>Artifacts</strong> are typed, verified files such as native sources, previews, GLB geometry and drawing PDFs.</p>
+
+<h2 id="processing-flow">How CAD processing works</h2>
+<ol class="steps">
+  <li><strong>Select and package.</strong> In the browser, <strong>Open CAD File</strong> asks the Local CAD Agent to show a native file dialog. The matching local preprocessor resolves references and packages the root document with its dependencies.</li>
+  <li><strong>Stage and commit.</strong> The browser uploads the package to Modelryx, which verifies hashes and sizes, checks for duplicates and commits an immutable content snapshot.</li>
+  <li><strong>Dispatch.</strong> A general worker claims the processing job and selects a worker by enabled registration, source extension and CAD system. Ambiguous matches are errors.</li>
+  <li><strong>Extract.</strong> The external worker reconstructs the package, runs the native CAD runtime in a disposable process and produces a native snapshot, PartMetadata, a model preview and optional GLB, PDF or bundle outputs.</li>
+  <li><strong>Validate and publish.</strong> Modelryx downloads job-scoped outputs, checks identities, hashes, sizes, media types and schemas, then publishes Artifacts, metadata and BOM evidence for review.</li>
+</ol>
+<div class="callout"><strong>The governing boundary</strong><p>CAD services extract native evidence and generate representations. Modelryx validates and publishes engineering records. A worker can never allocate Item numbers, choose a Revision, approve content or write Modelryx tables or storage.</p></div>
+
+<h2 id="persistence">Persistence</h2>
+<p><strong>PostgreSQL</strong> is the system of record for users, configuration, Items, Revisions, Artifacts, snapshots, jobs, metadata, BOMs, approvals, audit events, search documents and AI knowledge. Alembic migrations create and upgrade the schema (<code>python -m modelryx.migrate</code>); downgrades are not supported. <strong>pgvector</strong> backs semantic search when embeddings are configured.</p>
+<p><strong>Object storage</strong> holds file content behind a storage abstraction, either the local <code>object-data</code> volume or an S3-compatible bucket. Content becomes readable only after verification of SHA-256, size and snapshot membership. Worker-local job workspaces are bounded operational state, not product data.</p>
+
+<h2 id="security">Security boundaries</h2>
+<ul>
+  <li>Users authenticate with JWT bearer tokens; the web app keeps a short-lived access token in memory and renews it through an HttpOnly refresh cookie.</li>
+  <li>Workers authenticate with per-worker, per-direction keys in <code>X-Modelryx-Worker-Key</code>. Worker keys and user tokens are never interchangeable.</li>
+  <li>External workers need no database credentials and no access to the object volume; they receive job-scoped sources over HTTP.</li>
+  <li>The Local CAD Agent only accepts configured browser origins on loopback, and local preprocessors need no worker key.</li>
+</ul>
+<p>Read more in the <a href="https://github.com/Modelryx/Modelryx/blob/main/docs/architecture/platform-architecture.md">platform architecture</a> and <a href="https://github.com/Modelryx/Modelryx/blob/main/docs/architecture/cad-processing-framework.md">CAD processing framework</a> documents.</p>
+    </main>
+  </div>
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div>Modelryx is open source under the <a href="https://github.com/Modelryx/Modelryx/blob/main/LICENSE">Apache License 2.0</a>.</div>
+      <nav aria-label="Footer">
+        <a href="https://github.com/Modelryx/Modelryx">GitHub</a>
+        <a href="https://github.com/Modelryx/Modelryx/issues">Issues</a>
+        <a href="https://github.com/Modelryx/Modelryx/blob/main/CONTRIBUTING.md">Contributing</a>
+        <a href="https://github.com/Modelryx/Modelryx/blob/main/SECURITY_POLICY.md">Security</a>
+      </nav>
+    </div>
+  </footer>
+  <script src="assets/site.js"></script>
+</body>
+</html>

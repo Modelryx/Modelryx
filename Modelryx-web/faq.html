@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FAQ and troubleshooting · Modelryx</title>
+  <meta name="description" content="Frequently asked questions and troubleshooting for Modelryx setup, CAD workers and AI features.">
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="index.html"><img src="assets/mark.svg" alt="" width="28" height="28">Modelryx</a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
+      <nav class="nav" id="site-nav" aria-label="Main">
+        <a href="index.html">Home</a>
+        <a href="getting-started.html">Getting started</a>
+        <a href="configuration.html">Configuration</a>
+        <a href="architecture.html">Architecture</a>
+        <a href="cad-worker-guide.html">CAD worker guide</a>
+        <a href="worker-setup.html">Worker setup</a>
+        <a href="downloads.html">Downloads</a>
+        <a href="faq.html" aria-current="page">FAQ</a>
+        <a href="changelog.html">Changelog</a>
+      </nav>
+    </div>
+  </header>
+  <div class="page">
+    <aside class="toc" aria-label="On this page"><h2>On this page</h2><ol></ol></aside>
+    <main id="main">
+<h1>FAQ and troubleshooting</h1>
+<p class="lead">Quick answers to common questions, and fixes for the problems people hit most often during setup.</p>
+
+<h2 id="general">General</h2>
+<details><summary>Is Modelryx free to use?</summary><p>Yes. The platform is open source under the Apache License 2.0. Native CAD workers drive commercial CAD applications, which you license separately from their vendors.</p></details>
+<details><summary>Is Modelryx ready for production?</summary><p>Modelryx is in development ahead of its first public release, and a release version and date have not been assigned yet. Package versions currently identify the 0.1.0 development series. Controlled CAD editing sessions are disabled in this release.</p></details>
+<details><summary>Which CAD formats are supported?</summary><p>STEP (<code>.step</code>, <code>.stp</code>) is built in. FreeCAD (<code>.FCStd</code>) has an open reference worker in the repository. AutoCAD (<code>.dwg</code>, <code>.dxf</code>) and Inventor (<code>.ipt</code>, <code>.iam</code>) need their separately distributed workers from the <a href="downloads.html">downloads page</a>. Any other system can be added with a custom worker.</p></details>
+<details><summary>Do I need an AI provider?</summary><p>No. Without one, structured search, lexical retrieval, revision comparison, validation and BOM analysis all work. A chat provider adds natural-language search and the Ask Modelryx assistant; an embedding model adds semantic retrieval. See <a href="configuration.html#ai">AI providers</a>.</p></details>
+<details><summary>Can workers modify my CAD files?</summary><p>No. Workers process copies of immutable source snapshots in disposable workspaces and never save the original documents. The native source stays authoritative; only Modelryx publishes engineering records.</p></details>
+<details><summary>Where are my files stored?</summary><p>In the persistent <code>object-data</code> Docker volume by default, or in an S3-compatible bucket with <code>MODELRYX_STORAGE_BACKEND=s3</code>. Metadata is in PostgreSQL (<code>postgres-data</code> volume).</p></details>
+
+<h2 id="setup">Setup problems</h2>
+<details><summary>Port 5432 is already in use</summary><p>Rerun the helper with <code>-PostgresPort 5433</code>, or set <code>MODELRYX_POSTGRES_PORT</code> in <code>.env</code>. Another clone running Modelryx can also hold the ports; stop it or give each clone its own <code>COMPOSE_PROJECT_NAME</code>.</p></details>
+<details><summary>I changed .env but nothing changed</summary><p>Run <code>docker compose up -d</code> to recreate the affected services. <code>docker compose restart</code> does not apply changed Compose environment variables.</p></details>
+<details><summary>I changed POSTGRES_PASSWORD and the API can't connect</summary><p>The password is set when the database volume is first created. Changing the file does not change the existing database password; update it in PostgreSQL separately.</p></details>
+<details><summary>The frontend shows a CORS or sign-in error</summary><p>Add the exact frontend origin, such as <code>http://192.168.1.20:5173</code>, to <code>MODELRYX_CORS_ORIGINS</code> and recreate the API. On the sign-in screen, enter the server address the browser can reach. For sign-in sessions, the web app and API must use the same host name.</p></details>
+<details><summary>/health/ready reports an outdated schema</summary><p>Run the migrations (<code>python -m modelryx.migrate</code>, which the Compose <code>initialize-db</code> service runs on start). Back up first and stop <code>api</code> and <code>general-worker</code> during upgrades.</p></details>
+<details><summary>Should I run docker compose down -v to reset?</summary><p>Only if you want to delete everything. <code>-v</code> removes the database and file volumes permanently. Use <code>docker compose down</code> for a normal stop.</p></details>
+
+<h2 id="workers">CAD worker problems</h2>
+<details><summary>My worker is running but files are not processed</summary><p>Starting a worker does not register it. Add its URL under <strong>Administrator › External CAD Workers</strong> and enable the registration.</p></details>
+<details><summary>The worker shows as offline or unauthorized</summary><p>Check that the URL you registered matches the origin in <code>MODELRYX_CAD_WORKER_KEYS</code> exactly (scheme, host and port), and that the worker's <code>Worker__ApiKey</code> is the same value. From Docker Desktop, use <code>host.docker.internal</code> rather than <code>localhost</code>, and make sure the worker listens on an address the container can reach.</p></details>
+<details><summary>Processing fails with "ambiguous" or multiple matching workers</summary><p>Two enabled registrations match the same extension and CAD system. Disable one; Modelryx never picks between them arbitrarily.</p></details>
+<details><summary>Previews are missing for AutoCAD or Inventor files</summary><p>The Windows workers convert previews through the STEP worker. Its key must be in <code>MODELRYX_STEP_WORKER_CLIENT_KEYS</code>, and the worker host must reach port 8080. If the worker is on another machine, set <code>MODELRYX_STEP_WORKER_BIND_ADDRESS</code> to a private interface on the Modelryx host.</p></details>
+<details><summary>Jobs fail with WORKER_UNAVAILABLE</summary><p>The worker's <code>/ready</code> stayed unavailable for longer than <code>MODELRYX_EXTERNAL_WORKER_READY_WAIT_SECONDS</code> (900 s by default). Check that the CAD application starts and is licensed on the worker host, and look at the worker's logs.</p></details>
+<details><summary>Open CAD File does not list my CAD system</summary><p>Install the Local CAD Agent, register the preprocessor with the same worker ID, CAD system and extensions as the server registration, and restart the agent. The server must have an enabled registration for that worker, and the frontend origin must be allowed in the agent settings.</p></details>
+<details><summary>Open CAD File reports missing references</summary><p>The preprocessor could not find referenced documents. Fix the paths in the CAD application (or project file) and try again; missing references block acceptance until repaired.</p></details>
+
+<h2 id="logs">Where to look</h2>
+<pre><code>docker compose ps
+docker compose logs -f api
+docker compose logs -f general-worker
+docker compose logs -f db</code></pre>
+<p>Still stuck? Search or open an issue on <a href="https://github.com/Modelryx/Modelryx/issues">GitHub</a>. Report security concerns privately as described in the <a href="https://github.com/Modelryx/Modelryx/blob/main/SECURITY_POLICY.md">security policy</a>.</p>
+    </main>
+  </div>
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div>Modelryx is open source under the <a href="https://github.com/Modelryx/Modelryx/blob/main/LICENSE">Apache License 2.0</a>.</div>
+      <nav aria-label="Footer">
+        <a href="https://github.com/Modelryx/Modelryx">GitHub</a>
+        <a href="https://github.com/Modelryx/Modelryx/issues">Issues</a>
+        <a href="https://github.com/Modelryx/Modelryx/blob/main/CONTRIBUTING.md">Contributing</a>
+        <a href="https://github.com/Modelryx/Modelryx/blob/main/SECURITY_POLICY.md">Security</a>
+      </nav>
+    </div>
+  </footer>
+  <script src="assets/site.js"></script>
+</body>
+</html>

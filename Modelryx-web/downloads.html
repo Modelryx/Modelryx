@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Downloads · Modelryx</title>
+  <meta name="description" content="Download Modelryx CAD worker packages for AutoCAD and Autodesk Inventor.">
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="index.html"><img src="assets/mark.svg" alt="" width="28" height="28">Modelryx</a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
+      <nav class="nav" id="site-nav" aria-label="Main">
+        <a href="index.html">Home</a>
+        <a href="getting-started.html">Getting started</a>
+        <a href="configuration.html">Configuration</a>
+        <a href="architecture.html">Architecture</a>
+        <a href="cad-worker-guide.html">CAD worker guide</a>
+        <a href="worker-setup.html">Worker setup</a>
+        <a href="downloads.html" aria-current="page">Downloads</a>
+        <a href="faq.html">FAQ</a>
+        <a href="changelog.html">Changelog</a>
+      </nav>
+    </div>
+  </header>
+  <div class="page">
+    <aside class="toc" aria-label="On this page"><h2>On this page</h2><ol></ol></aside>
+    <main id="main">
+<h1>Downloads</h1>
+<p class="lead">Native CAD worker packages for Modelryx. Each worker has a <strong>server worker</strong> for the Windows host that runs the CAD application, and a <strong>local preprocessor</strong> for users' computers so they can open native files from the browser.</p>
+
+<h2 id="workers">CAD worker packages</h2>
+<div id="downloads" class="dl-grid">
+  <noscript><p>Enable JavaScript to see the download list, or open <a href="https://github.com/Modelryx/Modelryx/releases">GitHub releases</a>.</p></noscript>
+</div>
+<p>All published packages are also listed on <a href="https://github.com/Modelryx/Modelryx/releases">GitHub releases</a>. Verify the SHA-256 checksum of a download before installing it:</p>
+<pre><code>Get-FileHash .\modelryx-inventor-worker.zip -Algorithm SHA256</code></pre>
+
+<h2 id="install">After downloading</h2>
+<ol class="steps">
+  <li>Generate keys for the worker on the Modelryx host with <code>scripts/configure-project.ps1 -CadWorkers autocad,inventor</code>.</li>
+  <li>Install the server worker on a Windows host with the CAD application, copy in its keys and start it.</li>
+  <li>Register the worker URL under <strong>Administrator › External CAD Workers</strong>.</li>
+  <li>Install the Local CAD Agent and register the preprocessor on each user's computer.</li>
+</ol>
+<p>The full walkthrough is on the <a href="worker-setup.html">worker setup</a> page.</p>
+
+<h2 id="platform">Modelryx platform</h2>
+<p>The platform itself (API, general worker, STEP worker, frontend and the FreeCAD reference worker) is built from source with Docker Compose. See <a href="getting-started.html">getting started</a>.</p>
+<div class="cards">
+  <a class="card" href="https://github.com/Modelryx/Modelryx/archive/refs/heads/main.zip"><h3>Source code (.zip)</h3><p>Latest <code>main</code> branch of the Modelryx repository.</p></a>
+  <a class="card" href="https://github.com/Modelryx/Modelryx/tree/main/local_cad_agent"><h3>Local CAD Agent</h3><p>Install from the repository with <code>install-windows.ps1</code> or <code>install-linux.sh</code>.</p></a>
+  <a class="card" href="https://github.com/Modelryx/Modelryx/tree/main/worker-sdk"><h3>Worker SDK</h3><p>Contract, OpenAPI definition and conformance probe for building your own worker.</p></a>
+</div>
+
+<h2 id="other-systems">Other CAD systems</h2>
+<p>The configuration helper already knows the default ports for Solid Edge (5092), SOLIDWORKS (5093) and Siemens NX (5094). Packages for those systems are not published yet. To connect a CAD system that has no worker, build one with the <a href="cad-worker-guide.html">CAD worker guide</a>.</p>
+
+<h2 id="licensing">Licensing</h2>
+<p>CAD worker packages drive commercial CAD applications that you license separately from their vendors. Modelryx does not include or redistribute any vendor runtime. Autodesk, AutoCAD and Inventor are trademarks of Autodesk, Inc.; Modelryx is not affiliated with or endorsed by Autodesk.</p>
+    </main>
+  </div>
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div>Modelryx is open source under the <a href="https://github.com/Modelryx/Modelryx/blob/main/LICENSE">Apache License 2.0</a>.</div>
+      <nav aria-label="Footer">
+        <a href="https://github.com/Modelryx/Modelryx">GitHub</a>
+        <a href="https://github.com/Modelryx/Modelryx/issues">Issues</a>
+        <a href="https://github.com/Modelryx/Modelryx/blob/main/CONTRIBUTING.md">Contributing</a>
+        <a href="https://github.com/Modelryx/Modelryx/blob/main/SECURITY_POLICY.md">Security</a>
+      </nav>
+    </div>
+  </footer>
+  <script src="assets/downloads.js"></script>
+  <script src="assets/site.js"></script>
+</body>
+</html>
