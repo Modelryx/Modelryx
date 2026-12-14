@@ -21,6 +21,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { Session } from '../api';
+import { permissionsFor } from '../permissions';
 
 function NavigationItem({
   to,
@@ -45,7 +46,7 @@ export function Navigation({ session }: { session: Session }) {
   const menuButton = useRef<HTMLButtonElement>(null);
   const { key } = useLocation();
   useEffect(() => setMenuOpen(false), [key]);
-  const can = (...roles: string[]) => session.roles.some((role) => roles.includes(role));
+  const { isAdmin, canEdit, canReview, canManageChanges } = permissionsFor(session);
   return (
     <nav
       className="sidebar"
@@ -77,25 +78,19 @@ export function Navigation({ session }: { session: Session }) {
       <NavigationItem to="/recent" icon={Clock3} label="Recent" />
       <div className="sidebar-label">My work</div>
       <NavigationItem to="/workspace" icon={FolderKanban} label="Workspace" />
-      {can('designer', 'engineer', 'reviewer', 'administrator') && (
-        <NavigationItem to="/checkin" icon={FilePlus2} label="New item" />
-      )}
-      {['engineer', 'reviewer', 'administrator'].includes(session.role) && (
+      {canEdit && <NavigationItem to="/checkin" icon={FilePlus2} label="New item" />}
+      {canManageChanges && (
         <NavigationItem
           to="/engineering-changes"
           icon={GitPullRequest}
           label="Engineering changes"
         />
       )}
-      {can('reviewer', 'administrator') && (
-        <NavigationItem to="/reviews" icon={ClipboardCheck} label="Reviews" />
-      )}
+      {canReview && <NavigationItem to="/reviews" icon={ClipboardCheck} label="Reviews" />}
       <NavigationItem to="/stages" icon={Activity} label="Processing" />
       <div className="sidebar-label">Tools</div>
       <NavigationItem to="/ai" icon={Sparkles} label="Ask Modelryx" />
-      {can('administrator') && (
-        <NavigationItem to="/admin" icon={Settings2} label="Administration" />
-      )}
+      {isAdmin && <NavigationItem to="/admin" icon={Settings2} label="Administration" />}
       <button
         type="button"
         className="nav-collapse"

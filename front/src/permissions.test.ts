@@ -8,6 +8,7 @@ describe('permissionsFor', () => {
       canEdit: true,
       canReview: true,
       canRelease: true,
+      canManageChanges: true,
     });
   });
   it('lets reviewers edit and review but not release', () => {
@@ -16,6 +17,7 @@ describe('permissionsFor', () => {
       canEdit: true,
       canReview: true,
       canRelease: false,
+      canManageChanges: true,
     });
   });
   it('lets designers edit and release but not review', () => {
@@ -31,6 +33,41 @@ describe('permissionsFor', () => {
       canEdit: false,
       canReview: false,
       canRelease: false,
+      canManageChanges: false,
+    });
+  });
+  it('keeps designers out of engineering changes, as before', () => {
+    expect(permissionsFor({ roles: ['designer'] }).canManageChanges).toBe(false);
+  });
+});
+
+describe('permissionsFor with server permissions', () => {
+  it('uses the permission list instead of roles', () => {
+    expect(
+      permissionsFor({ roles: ['viewer'], permissions: ['item.author', 'revision.review'] })
+    ).toEqual({
+      isAdmin: false,
+      canEdit: true,
+      canReview: true,
+      canRelease: true,
+      canManageChanges: true,
+    });
+  });
+  it('does not give administrators authoring or review on their own', () => {
+    expect(
+      permissionsFor({ roles: ['administrator'], permissions: ['system.administer'] })
+    ).toEqual({
+      isAdmin: true,
+      canEdit: false,
+      canReview: false,
+      canRelease: false,
+      canManageChanges: true,
+    });
+  });
+  it('treats an empty list as no permissions', () => {
+    expect(permissionsFor({ roles: ['administrator'], permissions: [] })).toMatchObject({
+      isAdmin: false,
+      canEdit: false,
     });
   });
 });

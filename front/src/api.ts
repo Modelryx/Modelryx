@@ -5,8 +5,11 @@ import { serverApiUrl } from './workflow-api';
 export type Session = {
   subject: string;
   display_name: string;
+  /** @deprecated Use `roles` or `permissions` through permissionsFor(). */
   role: string;
   roles: string[];
+  /** Sent by newer servers; see permissions.ts. */
+  permissions?: string[] | null;
 };
 export type Item = {
   id: string;
