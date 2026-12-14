@@ -58,6 +58,12 @@ import { PageHeader } from './components/PageHeader';
 import { useCadSystemCatalog } from './cad-systems';
 import { ItemWorkspace } from './pages/ItemWorkspace';
 import { AdminConsole } from './pages/admin/AdminConsole';
+const PersonalItems = lazy(() =>
+  import('./pages/PersonalWork').then((module) => ({ default: module.PersonalItems }))
+);
+const Workspace = lazy(() =>
+  import('./pages/PersonalWork').then((module) => ({ default: module.Workspace }))
+);
 const CheckinWorkflow = lazy(() =>
   import('./pages/checkinNew/CheckinWorkflow').then((module) => ({
     default: module.CheckinWorkflow,
@@ -93,7 +99,6 @@ import type { ReviewInboxEntry } from './workflow-api';
 import { BLANK_FILTER_VALUE, DataTable } from './components/DataTable';
 import {
   api,
-  downloadManagedFile,
   login,
   type Session,
   type Item,
@@ -104,6 +109,7 @@ import {
 import { AUTH_REQUIRED_EVENT, clearAccessToken, restoreSession, signOut } from './auth-session';
 import './styles.css';
 import './workspace.css';
+import './work-lists.css';
 
 function useLoad<T>(load: () => Promise<T>) {
   const [data, setData] = useState<T>();
@@ -325,20 +331,20 @@ function Home({ session }: { session: Session }) {
         <State {...work} />
         {!work.loading && !work.error && work.data && (
           <div className="home-work-grid">
-            <Link to="/workspace">
+            <Link to="/workspace?view=checked-out">
               <FileLock2 size={19} aria-hidden="true" />
               <strong>{work.data.workspace.checked_out.length}</strong>
               <span>Checked-out items</span>
             </Link>
-            <Link to="/workspace">
+            <Link to="/workspace?view=progress">
               <LoaderCircle size={19} aria-hidden="true" />
               <strong>{activeTasks.length}</strong>
               <span>Tasks in progress</span>
             </Link>
-            <Link to="/workspace">
+            <Link to="/workspace?view=failed">
               <CircleAlert size={19} aria-hidden="true" />
               <strong>{failedTasks.length}</strong>
-              <span>Failed uploads</span>
+              <span>Failed tasks</span>
             </Link>
             <Link to="/stages">
               <Workflow size={19} aria-hidden="true" />
@@ -1131,321 +1137,6 @@ function Library({
     </>
   );
 }
-function PersonalItems({ kind }: { kind: 'recent' | 'favorites' }) {
-  const state = useLoad(
-    useCallback(
-      async () =>
-        kind === 'favorites'
-          ? {
-              favorites: (await api<{ items: { item: Item }[] }>('/items/favorites')).items.map(
-                (entry) => entry.item
-              ),
-              activity: [] as Activity[],
-            }
-          : {
-              favorites: [] as Item[],
-              activity: await api<Activity[]>('/me/activity?limit=100'),
-            },
-      [kind]
-    )
-  );
-  const activityColumns: ColumnDef<Activity>[] = [
-    {
-      accessorKey: 'action',
-      header: 'Activity',
-      cell: ({ getValue }) => String(getValue()).replaceAll('.', ' '),
-    },
-    { accessorKey: 'entity_type', header: 'Type' },
-    {
-      accessorKey: 'occurred_at',
-      header: 'When',
-      cell: ({ getValue }) => new Date(String(getValue())).toLocaleString(),
-    },
-  ];
-  return (
-    <>
-      <PageHeader
-        title={kind === 'recent' ? 'Recent activity' : 'Favorites'}
-        description={
-          kind === 'recent'
-            ? 'Your latest activity, up to 100 entries.'
-            : 'Items you have saved for quick access.'
-        }
-      />
-      <State {...state} />
-      {state.data &&
-        !state.error &&
-        (kind === 'favorites' ? (
-          <DataTable
-            initialPageSize={5}
-            pageSizeOptions={[5, 10, 25]}
-            hidePagination={state.data.favorites.length <= 5}
-            data={state.data.favorites}
-            columns={itemColumns}
-            getRowId={(row) => row.id}
-            loading={state.loading}
-          />
-        ) : (
-          <DataTable
-            data={state.data.activity}
-            columns={activityColumns}
-            getRowId={(_row, index) => String(index)}
-            loading={state.loading}
-          />
-        ))}
-    </>
-  );
-}
-type Activity = { action: string; entity_type: string; occurred_at: string };
-function Workspace() {
-  const state = useLoad(
-    useCallback(() => api<{ checked_out: Item[]; uploads: Upload[] }>('/me/workspace'), [])
-  );
-  const navigate = useNavigate();
-  const [scope, setScope] = useState('active');
-  const [workspaceQuery, setWorkspaceQuery] = useState('');
-  const [taskError, setTaskError] = useState('');
-  const [busyTask, setBusyTask] = useState('');
-  const taskEditUrl = (task: Upload) => {
-    if (task.operation === 'EDIT_REVISION_ATTACHMENT' && task.item_id && task.revision_id)
-      return `/items/${encodeURIComponent(task.item_id)}/revisions/${encodeURIComponent(task.revision_id)}/attachments/edit`;
-    if (task.operation === 'EDIT_ITEM_ATTACHMENT' && task.item_id)
-      return `/items/${encodeURIComponent(task.item_id)}/attachments/edit`;
-    if (task.operation === 'EDIT_ITEM_REVISION' && task.item_id && task.revision_id)
-      return `/items/${encodeURIComponent(task.item_id)}/revisions/${encodeURIComponent(task.revision_id)}?section=edit`;
-    return `/checkin?${new URLSearchParams({ resumeStageId: task.id, taskName: task.primary_filename ?? task.item_name ?? task.item_number ?? '' })}`;
-  };
-  const changeTask = async (
-    task: Upload,
-    action: 'ARCHIVE' | 'RESTORE' | 'REMOVE' | 'RETRY' | 'DOWNLOAD'
-  ) => {
-    if (busyTask) return;
-    if (
-      action === 'REMOVE' &&
-      !window.confirm(
-        task.is_finished
-          ? 'Remove this finished task from Workspace?'
-          : 'Remove this task from Workspace? Unfinished staging may be cancelled.'
-      )
-    )
-      return;
-    setBusyTask(task.id);
-    setTaskError('');
-    try {
-      if (action === 'DOWNLOAD') {
-        if (task.download_url)
-          await downloadManagedFile(task.download_url, task.primary_filename || 'cad-files.zip');
-      } else if (action === 'RETRY')
-        await api(`/download-bundles/${encodeURIComponent(task.id)}/retry`, 'POST');
-      else if (task.operation === 'DOWNLOAD_CAD_FILES')
-        await api(`/download-bundles/${encodeURIComponent(task.id)}/workspace`, 'PATCH', {
-          action,
-        });
-      else if (
-        action === 'REMOVE' &&
-        !task.is_finished &&
-        ['EDIT_ITEM_ATTACHMENT', 'EDIT_REVISION_ATTACHMENT'].includes(task.operation) &&
-        task.item_id
-      ) {
-        const endpoint =
-          task.operation === 'EDIT_REVISION_ATTACHMENT' && task.revision_id
-            ? `/items/${encodeURIComponent(task.item_id)}/revisions/${encodeURIComponent(task.revision_id)}/attachment-edit`
-            : `/items/${encodeURIComponent(task.item_id)}/attachment-edit`;
-        await api(endpoint, 'DELETE');
-        await api(`/staging/${encodeURIComponent(task.id)}/workspace`, 'PATCH', {
-          action: 'REMOVE',
-        });
-      } else if (action === 'REMOVE' && !task.is_finished)
-        await api(`/staging/${encodeURIComponent(task.id)}`, 'DELETE');
-      else await api(`/staging/${encodeURIComponent(task.id)}/workspace`, 'PATCH', { action });
-      state.retry();
-    } catch (reason) {
-      setTaskError(reason instanceof Error ? reason.message : 'Unable to update task');
-    } finally {
-      setBusyTask('');
-    }
-  };
-  const cols: ColumnDef<Upload>[] = [
-    {
-      id: 'name',
-      header: 'Item or file',
-      accessorFn: (r) => r.item_number || r.primary_filename || r.item_name || '—',
-    },
-    { accessorKey: 'operation', header: 'Operation' },
-    {
-      id: 'state',
-      header: 'Workflow state',
-      accessorFn: (r) => r.workflow_state || r.status,
-    },
-    {
-      accessorKey: 'progress_percent',
-      header: 'Transfer progress',
-      cell: ({ getValue }) => `${getValue()}%`,
-    },
-  ];
-  return (
-    <>
-      <PageHeader title="Workspace" description="Your checked-out items and upload tasks." />
-      <div className="workspace-search">
-        <label>
-          Search workspace{' '}
-          <input
-            value={workspaceQuery}
-            onChange={(event) => setWorkspaceQuery(event.target.value)}
-            placeholder="Item number, name or file"
-          />
-        </label>
-        <Button variant="secondary" onClick={state.retry}>
-          Refresh
-        </Button>
-      </div>
-      <State {...state} />
-      {taskError && (
-        <p role="alert" className="error">
-          {taskError}
-        </p>
-      )}
-      {state.data && !state.error && (
-        <div className="stack">
-          <section>
-            <div className="section-heading">
-              <div>
-                <h2>Checked out</h2>
-                <p>Items in your workspace</p>
-              </div>
-            </div>
-            <DataTable
-              data={state.data.checked_out.filter((row) =>
-                `${row.item_number} ${row.name}`
-                  .toLocaleLowerCase()
-                  .includes(workspaceQuery.trim().toLocaleLowerCase())
-              )}
-              columns={[
-                ...itemColumns,
-                {
-                  id: 'revision',
-                  header: 'Workspace revision',
-                  accessorFn: (r) => r.workspace_revision_code || r.current_revision_code || '—',
-                  cell: ({ row }) =>
-                    row.original.workspace_revision_id ? (
-                      <Link
-                        to={`/items/${row.original.id}/revisions/${row.original.workspace_revision_id}`}
-                      >
-                        {row.original.workspace_revision_code || 'Open revision'}
-                      </Link>
-                    ) : (
-                      row.original.current_revision_code || '—'
-                    ),
-                },
-              ]}
-              getRowId={(row) => row.id}
-              rowActions={(row) =>
-                row.workspace_revision_id
-                  ? [
-                      {
-                        label: 'Continue editing',
-                        onSelect: () =>
-                          navigate(
-                            `/items/${encodeURIComponent(row.id)}/revisions/${encodeURIComponent(row.workspace_revision_id!)}?section=edit`
-                          ),
-                      },
-                    ]
-                  : []
-              }
-              emptyMessage="No checked-out items."
-            />
-          </section>
-          <section>
-            <div className="section-heading">
-              <div>
-                <h2>Upload tasks</h2>
-                <p>Transfer and staging activity</p>
-              </div>
-            </div>
-            <label>
-              Tasks{' '}
-              <select value={scope} onChange={(event) => setScope(event.target.value)}>
-                <option value="active">Active</option>
-                <option value="archived">Archived</option>
-                <option value="all">All</option>
-              </select>
-            </label>
-            <DataTable
-              data={state.data.uploads.filter(
-                (row) =>
-                  (scope === 'all' ||
-                    (scope === 'archived' ? row.is_archived : !row.is_archived)) &&
-                  `${row.item_number ?? ''} ${row.item_name ?? ''} ${row.primary_filename ?? ''} ${row.operation}`
-                    .toLocaleLowerCase()
-                    .includes(workspaceQuery.trim().toLocaleLowerCase())
-              )}
-              columns={cols}
-              getRowId={(row) => row.id}
-              rowActions={(task) => [
-                ...(![
-                  'EDIT_ITEM_ATTACHMENT',
-                  'EDIT_REVISION_ATTACHMENT',
-                  'DOWNLOAD_CAD_FILES',
-                ].includes(task.operation)
-                  ? [
-                      {
-                        label: 'View status',
-                        onSelect: () => navigate(`/stages?stageId=${encodeURIComponent(task.id)}`),
-                      },
-                    ]
-                  : []),
-                ...(task.is_finished && task.item_id && task.revision_id
-                  ? [
-                      {
-                        label: 'Open revision',
-                        onSelect: () =>
-                          navigate(
-                            `/items/${encodeURIComponent(task.item_id!)}/revisions/${encodeURIComponent(task.revision_id!)}`
-                          ),
-                      },
-                    ]
-                  : []),
-                ...(task.can_edit || task.can_resume
-                  ? [{ label: 'Continue', onSelect: () => navigate(taskEditUrl(task)) }]
-                  : []),
-                ...(task.download_url
-                  ? [
-                      {
-                        label: 'Download',
-                        disabled: !!busyTask,
-                        onSelect: () => void changeTask(task, 'DOWNLOAD'),
-                      },
-                    ]
-                  : []),
-                ...(task.operation === 'DOWNLOAD_CAD_FILES' && task.status === 'FAILED'
-                  ? [
-                      {
-                        label: 'Retry',
-                        disabled: !!busyTask,
-                        onSelect: () => void changeTask(task, 'RETRY'),
-                      },
-                    ]
-                  : []),
-                {
-                  label: task.is_archived ? 'Restore' : 'Archive',
-                  disabled: !!busyTask,
-                  onSelect: () => void changeTask(task, task.is_archived ? 'RESTORE' : 'ARCHIVE'),
-                },
-                {
-                  label: 'Remove',
-                  destructive: true,
-                  disabled: !!busyTask,
-                  onSelect: () => void changeTask(task, 'REMOVE'),
-                },
-              ]}
-              emptyMessage="No tasks."
-            />
-          </section>
-        </div>
-      )}
-    </>
-  );
-}
 const iconProps = {
   width: 18,
   height: 18,
@@ -1645,9 +1336,30 @@ function Shell({ session, signOut }: { session: Session; signOut: () => void }) 
                   </Suspense>
                 }
               />
-              <Route path="/recent" element={<PersonalItems kind="recent" />} />
-              <Route path="/favorites" element={<PersonalItems kind="favorites" />} />
-              <Route path="/workspace" element={<Workspace />} />
+              <Route
+                path="/recent"
+                element={
+                  <Suspense fallback={<p role="status">Loading…</p>}>
+                    <PersonalItems key="recent" kind="recent" />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/favorites"
+                element={
+                  <Suspense fallback={<p role="status">Loading…</p>}>
+                    <PersonalItems key="favorites" kind="favorites" />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/workspace"
+                element={
+                  <Suspense fallback={<p role="status">Loading…</p>}>
+                    <Workspace />
+                  </Suspense>
+                }
+              />
               <Route
                 path="/notifications"
                 element={

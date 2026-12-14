@@ -75,6 +75,14 @@ from modelryx.models import (
 )
 from modelryx.services.artifact_content import current_artifact_files, latest_content_snapshot_id
 from modelryx.services.cad_worker_settings import CAD_ANALYZER_KEY, analyzer_default, configured_url
+from modelryx.services.external_workers import (
+    AmbiguousWorkerError,
+    WorkerCapabilitiesChanged,
+    discover_workers,
+    dispatch_order,
+    matching_workers,
+    probe_external_worker,
+)
 from modelryx.services.storage import get_storage
 
 router = APIRouter(prefix="/api/v1", tags=["cad-workers"])
@@ -105,28 +113,35 @@ def _require_cad_editor(principal: Principal) -> None:
         raise HTTPException(status_code=403, detail="CAD sessions require designer permission")
 
 
-def _resolve_cad_analyzer(
-    db: Session, settings: Settings, worker_id: str | None
-) -> tuple[dict | None, str | None]:
-    """Look up the analyzer endpoint (blocking database work; run in the thread pool)."""
+def _resolve_cad_analyzers(
+    db: Session, settings: Settings, worker_id: str | None, cad_system: str | None, root_path: str
+) -> tuple[list[dict], str | None]:
+    """Keep explicit worker IDs pinned. Only system requests use an assembly pool."""
     try:
-        if worker_id is None:
-            return None, configured_url(db, CAD_ANALYZER_KEY, analyzer_default(settings))
-        from modelryx.services.external_workers import discover_workers
-
-        external_worker = next(
-            (
+        if worker_id is None and cad_system is None:
+            return [], configured_url(db, CAD_ANALYZER_KEY, analyzer_default(settings))
+        if worker_id is not None:
+            workers = [
                 worker
                 for worker in discover_workers(db, settings)
                 if worker["id"] == worker_id and worker["enabled"]
-            ),
-            None,
-        )
-        if external_worker is None or not external_worker["capabilities"]["dependencyAnalysis"]:
+            ]
+        else:
+            if not cad_system or not cad_system.strip():
+                raise HTTPException(status_code=422, detail="CAD system is required")
+            workers = [
+                worker
+                for worker in matching_workers(db, root_path, cad_system, settings)
+                if "assembly" in worker["capabilities"]["documentKinds"]
+            ]
+        workers = [w for w in workers if w["capabilities"]["dependencyAnalysis"]]
+        if not workers:
             raise HTTPException(
                 status_code=422, detail="External worker does not support dependency analysis"
             )
-        return external_worker, external_worker["url"]
+        return workers, None
+    except AmbiguousWorkerError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     finally:
         # Do not hold a pooled connection while the analyzer call runs.
         db.rollback()
@@ -151,20 +166,24 @@ async def analyze_cad_upload(
     settings: Config,
     db: Db,
     worker_id: str | None = None,
+    cad_system: str | None = None,
 ) -> dict:
     """Run the canonical dependency analyzer when no capable local service exists."""
     _require_cad_editor(principal)
-    external_worker, analyzer_url = await run_blocking(
-        _resolve_cad_analyzer, db, settings, worker_id
-    )
     root_path, encoded_root_path = _cad_root_path(request)
-    if external_worker is not None:
+    analyzers, analyzer_url = await run_blocking(
+        _resolve_cad_analyzers, db, settings, worker_id, cad_system, root_path
+    )
+    if analyzers:
         root = PurePosixPath(root_path.replace("\\", "/"))
         if (
             root.is_absolute()
             or ".." in root.parts
             or not root.name
-            or root.suffix.casefold() not in external_worker["capabilities"]["sourceExtensions"]
+            or any(
+                root.suffix.casefold() not in w["capabilities"]["sourceExtensions"]
+                for w in analyzers
+            )
         ):
             raise HTTPException(
                 status_code=422, detail="External worker does not support the requested root path"
@@ -172,24 +191,25 @@ async def analyze_cad_upload(
     content = await _read_limited_body(request, settings.max_assembly_upload_bytes)
     if not content:
         raise HTTPException(status_code=413, detail="CAD analysis package is too large")
+    for worker in dispatch_order(analyzers):
+        try:
+            await probe_external_worker(worker, settings, check_ready=cad_system is not None)
+        except WorkerCapabilitiesChanged as exc:
+            if len(analyzers) == 1:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            continue
+        except (httpx.HTTPError, ValueError, TypeError):
+            continue
+        analyzer_url = worker["url"]
+        break
+    if not analyzer_url:
+        raise HTTPException(status_code=503, detail="No compatible CAD analyzer is available")
+    # Once upload starts, never replay the package against another endpoint.
     analyzer_key = outbound_worker_key(settings, analyzer_url) or ""
     try:
         async with httpx.AsyncClient(
             timeout=settings.converter_timeout_seconds, follow_redirects=False
         ) as client:
-            if external_worker is not None:
-                from modelryx.services.external_workers import validate_capabilities
-
-                capabilities = await client.get(
-                    f"{analyzer_url.rstrip('/')}/api/v1/capabilities",
-                    headers={WORKER_KEY_HEADER: analyzer_key},
-                )
-                capabilities.raise_for_status()
-                if validate_capabilities(capabilities.json()) != external_worker["capabilities"]:
-                    raise HTTPException(
-                        status_code=409,
-                        detail="External worker capabilities changed; re-register it",
-                    )
             response = await client.post(
                 f"{analyzer_url.rstrip('/')}/analyze",
                 content=content,

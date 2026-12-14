@@ -10,6 +10,7 @@ import {
   type ValidationReport,
 } from '../../workflow-api';
 import '../CheckinNew.css';
+import { uniqueWorkerFormats } from './workerFormats';
 import { createPrepareModifiedEditChildren } from './editAssemblyActions';
 import { createAssemblyUploadActions } from './assemblyUploadActions';
 import { randomUUID } from '../../uuid';
@@ -868,7 +869,12 @@ export function useCheckinWorkflowController({
       matched.push(file);
     }
     const formats = await api<
-      Array<{ cadSystem: string; sourceExtensions: string[]; documentKinds: string[] }>
+      Array<{
+        cadSystem: string;
+        cadSystemId?: string;
+        sourceExtensions: string[];
+        documentKinds: string[];
+      }>
     >('/workers/external-formats');
     const proposedPrimaryId = stage.proposal?.artifacts
       ?.find((artifact: { is_primary?: boolean }) => artifact.is_primary)
@@ -884,14 +890,15 @@ export function useCheckinWorkflowController({
     const proposedMain =
       stage.files.find((file) => file.id === proposedPrimaryId) ??
       stage.files.find((file) => file.logical_path === savedExternal.root);
+    const eligibleFormats = uniqueWorkerFormats(
+      formats.filter(
+        (worker) => stage.files.length === 1 || worker.documentKinds.includes('assembly')
+      )
+    );
     const externalRoots = stage.files.flatMap((file) => {
       const extension = `.${file.filename.split('.').pop()?.toLowerCase()}`;
-      return formats
-        .filter(
-          (worker) =>
-            worker.sourceExtensions.includes(extension) &&
-            (stage.files.length === 1 || worker.documentKinds.includes('assembly'))
-        )
+      return eligibleFormats
+        .filter((worker) => worker.sourceExtensions.includes(extension))
         .map((worker) => ({ file, worker }));
     });
     const inferred = externalRoots.length === 1 ? externalRoots[0] : undefined;
@@ -1061,32 +1068,8 @@ export function useCheckinWorkflowController({
         throw new Error('The folder must contain exactly one file with the selected root name.');
       const root = roots[0];
       const rootPath = root.webkitRelativePath || root.name;
-      const extension = `.${root.name.split('.').pop()?.toLowerCase()}`;
-      const system = String(editStaging.proposal?.revision?.cad_system ?? '')
-        .toLowerCase()
-        .replace(/[^a-z0-9]/g, '');
-      const workers = await api<
-        Array<{
-          id: string;
-          cadSystem: string;
-          sourceExtensions: string[];
-          documentKinds: string[];
-          dependencyAnalysis: boolean;
-        }>
-      >('/workers/external-formats');
-      const matches = workers.filter(
-        (worker) =>
-          worker.dependencyAnalysis &&
-          worker.documentKinds.includes('assembly') &&
-          worker.sourceExtensions.includes(extension) &&
-          worker.cadSystem.toLowerCase().replace(/[^a-z0-9]/g, '') === system
-      );
-      if (matches.length !== 1)
-        throw new Error(
-          matches.length
-            ? 'More than one external analyzer matches this assembly.'
-            : 'No enabled external worker offers dependency analysis for this assembly.'
-        );
+      const system = String(editStaging.proposal?.revision?.cad_system ?? '').trim();
+      if (!system) throw new Error('Select a CAD system for this assembly.');
       if (selected.length > 5000) throw new Error('The assembly folder contains too many files.');
       const contents: Record<string, Uint8Array> = {};
       const paths = new Set<string>();
@@ -1109,7 +1092,7 @@ export function useCheckinWorkflowController({
       });
       const archive = zipSync(contents);
       const response = await authorizedFetch(
-        serverApiUrl(`/cad/analyze?worker_id=${encodeURIComponent(matches[0].id)}`),
+        serverApiUrl(`/cad/analyze?cad_system=${encodeURIComponent(system)}`),
         {
           method: 'POST',
           headers: {
@@ -1375,7 +1358,7 @@ export function useCheckinWorkflowController({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(
-            formats.map((format) => ({
+            uniqueWorkerFormats(formats).map((format) => ({
               ...format,
               workerName: format.cadSystemLabel ?? format.workerName,
             }))

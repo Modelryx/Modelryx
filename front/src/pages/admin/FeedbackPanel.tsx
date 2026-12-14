@@ -1,3 +1,4 @@
+import { AdminHeading } from './AdminHeading';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../api';
@@ -31,7 +32,7 @@ function CandidateReview({
     }
   }
   return (
-    <article className="admin-panel feedback-review">
+    <article className="admin-section feedback-review">
       <h3>
         {(candidate.origin === 'assistant' ? candidate.kind : candidate.category).replaceAll(
           '_',
@@ -134,7 +135,7 @@ function CandidateReview({
             />
           </label>
           <button
-            className="button secondary"
+            className="button button--secondary"
             type="button"
             disabled={
               busy ||
@@ -154,7 +155,7 @@ function CandidateReview({
             Approve for evaluation
           </button>
           <button
-            className="button secondary"
+            className="button button--secondary"
             type="button"
             disabled={busy || !note.trim()}
             onClick={() => review('REJECTED')}
@@ -202,35 +203,30 @@ export function FeedbackPanel() {
     void load();
   }, [load]);
   return (
-    <section>
-      <h2>AI feedback review</h2>
-      <p>
-        Only explicitly shared corrections appear here. Reviewed candidates remain separate from
-        engineering evidence and active AI behavior.
-      </p>
-      <label>
-        Review status
-        <select
-          value={state}
-          disabled={busy}
-          onChange={(event) => {
-            setState(event.target.value);
-            setOffset(0);
-          }}
-        >
-          <option value="PENDING">Pending</option>
-          <option value="APPROVED_FOR_EVALUATION">Approved for evaluation</option>
-          <option value="REJECTED">Rejected</option>
-        </select>
-      </label>
-      <button
-        className="button secondary"
-        type="button"
-        disabled={busy}
-        onClick={() => void load()}
-      >
-        Refresh
-      </button>
+    <section className="admin-stack">
+      <AdminHeading
+        title="AI feedback review"
+        description="Only shared corrections appear here. Approval allows evaluation without changing engineering evidence or active AI behavior."
+        loading={busy}
+        refresh={load}
+      />
+      <div className="admin-actions">
+        <label className="admin-actions">
+          Review status
+          <select
+            value={state}
+            disabled={busy}
+            onChange={(event) => {
+              setState(event.target.value);
+              setOffset(0);
+            }}
+          >
+            <option value="PENDING">Pending</option>
+            <option value="APPROVED_FOR_EVALUATION">Approved for evaluation</option>
+            <option value="REJECTED">Rejected</option>
+          </select>
+        </label>
+      </div>
       {busy && <p role="status">Loading feedback…</p>}
       {!busy && !error && candidates.length === 0 && <p>No candidates on this page.</p>}
       {candidates.map((candidate) => (
@@ -240,22 +236,24 @@ export function FeedbackPanel() {
           onReviewed={() => void load()}
         />
       ))}
-      <button
-        className="button secondary"
-        type="button"
-        disabled={busy || offset === 0}
-        onClick={() => setOffset(offset - 25)}
-      >
-        Previous
-      </button>
-      <button
-        className="button secondary"
-        type="button"
-        disabled={busy || candidates.length < 25}
-        onClick={() => setOffset(offset + 25)}
-      >
-        Next
-      </button>
+      <div className="admin-actions">
+        <button
+          className="button button--secondary"
+          type="button"
+          disabled={busy || offset === 0}
+          onClick={() => setOffset(offset - 25)}
+        >
+          Previous
+        </button>
+        <button
+          className="button button--secondary"
+          type="button"
+          disabled={busy || candidates.length < 25}
+          onClick={() => setOffset(offset + 25)}
+        >
+          Next
+        </button>
+      </div>
       {error && (
         <p className="error" role="alert">
           {error}

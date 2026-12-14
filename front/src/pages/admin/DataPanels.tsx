@@ -1,3 +1,6 @@
+import { Button } from '../../components/Button';
+import { AdminHeading } from './AdminHeading';
+import { ListSearch, matchesQuery } from '../../components/ListTools';
 import { useEffect, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
 import type { ColumnDef, ColumnFiltersState, Updater } from '@tanstack/react-table';
 import type { Item } from '../../api';
@@ -73,27 +76,16 @@ export function ItemsPanel({
   };
   return (
     <div className="admin-tab-panel">
-      <div
-        className="admin-section"
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          padding: 0,
-          gap: '0.5rem',
-          height: '100%',
-        }}
-      >
-        <div className="admin-item-heading">
-          <h2>Item management</h2>
-          <div>
-            <button type="button" onClick={() => void onRefresh()}>
-              Refresh
-            </button>
-          </div>
-        </div>
+      <div className="admin-stack">
+        <AdminHeading
+          title="Item management"
+          description="Filter by item number or name using regular expressions."
+          refresh={onRefresh}
+          loading={loading}
+        />
         <div className="admin-item-filters" role="search" aria-label="Filter managed Items">
           <label>
-            Part number
+            Item number
             <input
               value={numberFilter}
               onChange={(event) => setNumberFilter(event.target.value)}
@@ -112,13 +104,13 @@ export function ItemsPanel({
           </label>
           <div className="admin-item-filter-actions">
             <span>{total} Items</span>
-            <button
+            <Button
               type="button"
               disabled={loading || errors.length > 0}
               onClick={() => void onApply()}
             >
               Apply filters
-            </button>
+            </Button>
             <button type="button" disabled={loading} onClick={onClear}>
               Clear filters
             </button>
@@ -137,7 +129,7 @@ export function ItemsPanel({
             and restart the Modelryx server to enable them.
           </p>
         )}
-        <div style={{ flex: 1, minHeight: 0, padding: '0 1.25rem 1.25rem' }}>
+        <div className="admin-table-area">
           <DataTable
             columns={columns}
             data={itemFilterResult.items}
@@ -242,29 +234,20 @@ export function NumberingPanel({
   const numberTemplates = templates;
   return (
     <div className="admin-tab-panel">
-      <div className="admin-section" style={{ padding: '1.25rem', overflow: 'auto' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div>
-            <h2>Automatic Item numbering</h2>
-            <p className="muted">
-              Each named template defines both Part and Assembly formats. Supported fields are{' '}
-              {'{sequence}'} and {'{year}'}, including formats such as {'{sequence:06d}'}.
-            </p>
-          </div>
-          <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <button type="button" onClick={() => setShowAdd(true)}>
-              Add
-            </button>
-            <button type="button" onClick={() => void onRefresh()}>
-              Refresh
-            </button>
-          </div>
-        </div>
+      <div className="admin-stack">
+        <AdminHeading
+          title="Item numbering"
+          description="Define part and assembly patterns using {year} and {sequence}. Use {sequence:06d} for six digits."
+          loading={loading}
+          refresh={onRefresh}
+        >
+          <Button onClick={() => setShowAdd(true)}>Add template</Button>
+        </AdminHeading>
         {loading ? (
           <p>Loading templates…</p>
         ) : (
           <div style={{ overflowX: 'auto' }}>
-            <table className="admin-number-template-table">
+            <table className="admin-number-template-table" aria-label="Numbering templates">
               <thead>
                 <tr>
                   <th>Name</th>
@@ -289,14 +272,16 @@ export function NumberingPanel({
                       <small className="muted">Next: {template.assembly_example}</small>
                     </td>
                     <td>
-                      {template.is_selected
-                        ? 'Default'
-                        : template.is_enabled
-                          ? 'Enabled'
-                          : 'Disabled'}
+                      <span className="template-status" data-selected={template.is_selected}>
+                        {template.is_selected
+                          ? 'Default'
+                          : template.is_enabled
+                            ? 'Enabled'
+                            : 'Disabled'}
+                      </span>
                     </td>
                     <td>
-                      <div style={{ display: 'flex', gap: '0.5rem' }}>
+                      <div className="admin-actions">
                         <button type="button" onClick={() => void onEdit(template)}>
                           Edit
                         </button>
@@ -343,40 +328,37 @@ export function AuditPanel({
   loading: boolean;
   onRefresh: () => Promise<void>;
 }) {
+  const [query, setQuery] = useState('');
+  const filtered = entries.filter((entry) =>
+    matchesQuery(query, entry.action, entry.action.replaceAll('.', ' '), entry.entity_type)
+  );
   return (
     <div className="admin-tab-panel">
-      <div
-        className="admin-section"
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          padding: 0,
-          gap: '0.5rem',
-          height: '100%',
-        }}
-      >
-        <div
-          style={{
-            padding: '1.25rem',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-          }}
-        >
-          <h2>Recent audit activity</h2>
-          <div style={{ flexShrink: 0 }}>
-            <button type="button" onClick={() => void onRefresh()}>
-              Refresh
-            </button>
-          </div>
+      <div className="admin-stack">
+        <AdminHeading
+          title="Recent audit activity"
+          description="Search the 20 most recent events by action or entity."
+          refresh={onRefresh}
+          loading={loading}
+        />
+        <div className="list-tools">
+          <span className="list-hint">
+            {filtered.length} of {entries.length} events
+          </span>
+          <ListSearch
+            label="Search audit activity"
+            placeholder="Action or entity"
+            value={query}
+            onChange={setQuery}
+          />
         </div>
-        <div style={{ flex: 1, minHeight: 0, padding: '0 1.25rem 1.25rem' }}>
+        <div className="admin-table-area">
           <DataTable
             columns={columns}
-            data={entries}
+            data={filtered}
             getRowId={(entry) => entry.id}
             loading={loading}
-            emptyMessage="No recent audit entries"
+            emptyMessage={query ? 'No matching events.' : 'No recent audit entries.'}
           />
         </div>
       </div>

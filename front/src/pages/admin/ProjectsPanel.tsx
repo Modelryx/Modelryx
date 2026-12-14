@@ -1,3 +1,7 @@
+import { AdminHeading } from './AdminHeading';
+import { Button } from '../../components/Button';
+import { useResource, ResourceState } from '../../components/ResourceState';
+import { ListSearch, matchesQuery } from '../../components/ListTools';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, type Item } from '../../api';
 import type { User } from './types';
@@ -56,7 +60,11 @@ export function ProjectsPanel() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [selected, setSelected] = useState<Project | null>(null);
-  const [members, setMembers] = useState<ProjectMember[]>([]);
+  const [query, setQuery] = useState('');
+  const memberState = useResource<ProjectMember[]>(
+    selected ? '/projects/' + selected.id + '/members' : null
+  );
+  const members = memberState.data ?? [];
   const [duplicateLinks, setDuplicateLinks] = useState<DuplicateLink[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -83,25 +91,9 @@ export function ProjectsPanel() {
     }
   }, []);
 
-  const loadMembers = useCallback(async (project: Project | null) => {
-    if (!project) {
-      setMembers([]);
-      return;
-    }
-    try {
-      setMembers(await api<ProjectMember[]>(`/projects/${project.id}/members`));
-    } catch (error) {
-      setMessage(errorText(error));
-    }
-  }, []);
-
   useEffect(() => {
     void load();
   }, [load]);
-
-  useEffect(() => {
-    void loadMembers(selected);
-  }, [selected, loadMembers]);
 
   const run = async (action: () => Promise<unknown>, done: string) => {
     setBusy(true);
@@ -139,7 +131,7 @@ export function ProjectsPanel() {
     if (!userId) return;
     void run(async () => {
       await api(`/projects/${selected.id}/members`, 'POST', { user_id: userId });
-      await loadMembers(selected);
+      memberState.retry();
       form.reset();
     }, 'Member added');
   };
@@ -172,141 +164,216 @@ export function ProjectsPanel() {
 
   return (
     <div className="admin-tab-panel">
-      <div className="admin-section" style={{ padding: '0 1.25rem 1.25rem' }}>
-        <h2>Projects</h2>
-        <p className="muted">
-          Items with no project are General and readable by every signed-in user. An item restricted
-          to one or more projects is readable only by members of those projects and administrators.
-          Drafts stay visible only to their creator and administrators.
-        </p>
+      <div className="admin-stack">
+        <AdminHeading
+          title="Projects"
+          description="Project members and administrators can read restricted items. General items are visible to all signed-in users. Drafts stay private to their creators and administrators."
+          loading={loading || busy}
+          refresh={async () => {
+            await load();
+            memberState.retry();
+          }}
+        />
         {message && <p role="status">{message}</p>}
-        <form className="admin-create-user" onSubmit={createProject}>
-          <input name="key" placeholder="Key (e.g. PRJ-100)" required maxLength={32} />
-          <input name="name" placeholder="Project name" required maxLength={255} />
-          <input name="description" placeholder="Description (optional)" />
-          <button disabled={busy}>Add project</button>
-        </form>
-        <div className="notification-list">
-          {loading && <p className="muted">Loading…</p>}
-          {projects.map((project) => (
-            <div
-              className="notification-card"
-              key={project.id}
-              aria-current={selected?.id === project.id}
-            >
-              <strong>
-                {project.key} · {project.name}
-              </strong>
-              <span className="muted">
-                {' '}
-                {project.member_count} member(s) · {project.item_count ?? 0} restricted item(s)
-              </span>
-              <button type="button" onClick={() => setSelected(project)}>
-                Members
-              </button>
-              <button
-                type="button"
-                disabled={busy || (project.item_count ?? 0) > 0}
-                title={
-                  (project.item_count ?? 0) > 0
-                    ? 'Remove this project from its items first'
-                    : 'Delete project'
-                }
-                onClick={() =>
-                  void run(() => api(`/projects/${project.id}`, 'DELETE'), 'Project deleted')
-                }
-              >
-                Delete
-              </button>
+        <details className="admin-section admin-disclosure">
+          <summary>Create project</summary>
+          <form className="admin-create-user" onSubmit={createProject}>
+            <input
+              aria-label="Project key"
+              name="key"
+              placeholder="Key (e.g. PRJ-100)"
+              required
+              maxLength={32}
+            />
+            <input
+              aria-label="Project name"
+              name="name"
+              placeholder="Project name"
+              required
+              maxLength={255}
+            />
+            <input
+              aria-label="Description"
+              name="description"
+              placeholder="Description (optional)"
+            />
+            <Button type="submit" disabled={busy}>
+              Add project
+            </Button>
+          </form>
+        </details>
+        <div className="project-layout">
+          <section className="admin-section">
+            <div className="list-tools">
+              <h2>Projects ({projects.length})</h2>
+              <ListSearch
+                label="Search projects"
+                value={query}
+                onChange={setQuery}
+                placeholder="Project key or name"
+              />
             </div>
-          ))}
-        </div>
-
-        {selected && (
-          <>
-            <h2>Members of {selected.key}</h2>
-            <form className="admin-create-user" onSubmit={addMember}>
-              <select name="userId" required aria-label="User to add">
-                <option value="">Choose a user</option>
-                {users
-                  .filter((user) => user.is_active && !memberIds.has(user.id))
-                  .map((user) => (
-                    <option key={user.id} value={user.id}>
-                      {user.display_name} ({user.username})
-                    </option>
-                  ))}
-              </select>
-              <button disabled={busy}>Add member</button>
-            </form>
-            <div className="notification-list">
-              {members.length === 0 && <p className="muted">No members yet.</p>}
-              {members.map((member) => (
-                <div className="notification-card" key={member.user_id}>
-                  <strong>{member.display_name}</strong>
-                  <span className="muted"> {member.username}</span>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() =>
-                      void run(async () => {
-                        await api(`/projects/${selected.id}/members/${member.user_id}`, 'DELETE');
-                        await loadMembers(selected);
-                      }, 'Member removed')
-                    }
+            <div className="admin-records">
+              {loading && <p className="muted">Loading…</p>}
+              {!loading &&
+                !projects.some((project) => matchesQuery(query, project.key, project.name)) && (
+                  <p className="list-hint">
+                    {query ? 'No matching projects.' : 'No projects yet.'}
+                  </p>
+                )}
+              {projects
+                .filter((project) => matchesQuery(query, project.key, project.name))
+                .map((project) => (
+                  <div
+                    className="admin-record"
+                    key={project.id}
+                    aria-current={selected?.id === project.id}
                   >
-                    Remove
-                  </button>
+                    <div className="project-label">
+                      <strong>
+                        {project.key} · {project.name}
+                      </strong>
+                      <span className="muted">
+                        {' '}
+                        {project.member_count} member(s) · {project.item_count ?? 0} restricted
+                        item(s)
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      aria-pressed={selected?.id === project.id}
+                      disabled={busy}
+                      onClick={() => setSelected(project)}
+                    >
+                      Members
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || (project.item_count ?? 0) > 0}
+                      title={
+                        (project.item_count ?? 0) > 0
+                          ? 'Remove this project from its items first'
+                          : 'Delete project'
+                      }
+                      onClick={() =>
+                        window.confirm('Delete project ' + project.key + '?') &&
+                        void run(() => api(`/projects/${project.id}`, 'DELETE'), 'Project deleted')
+                      }
+                    >
+                      Delete
+                    </button>
+                  </div>
+                ))}
+            </div>
+          </section>
+          <section className="admin-section">
+            {selected ? (
+              <>
+                <h2>Members of {selected.key}</h2>
+                <ResourceState state={memberState} />
+                <form key={selected.id} className="admin-create-user" onSubmit={addMember}>
+                  <select name="userId" required aria-label="User to add">
+                    <option value="">Choose a user</option>
+                    {users
+                      .filter((user) => user.is_active && !memberIds.has(user.id))
+                      .map((user) => (
+                        <option key={user.id} value={user.id}>
+                          {user.display_name} ({user.username})
+                        </option>
+                      ))}
+                  </select>
+                  <Button
+                    type="submit"
+                    disabled={busy || memberState.loading || !!memberState.error}
+                  >
+                    Add member
+                  </Button>
+                </form>
+                <div className="admin-records">
+                  {memberState.data && members.length === 0 && (
+                    <p className="muted">No members yet.</p>
+                  )}
+                  {members.map((member) => (
+                    <div className="admin-record" key={member.user_id}>
+                      <strong>{member.display_name}</strong>
+                      <span className="muted"> {member.username}</span>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          void run(async () => {
+                            await api(
+                              `/projects/${selected.id}/members/${member.user_id}`,
+                              'DELETE'
+                            );
+                            memberState.retry();
+                          }, 'Member removed')
+                        }
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          </>
-        )}
-
-        <h2>Set the projects of an item</h2>
-        <p className="muted">
-          Tick the projects that may read the item. Leave all unticked to make it General.
-        </p>
-        <form className="admin-create-user" onSubmit={setItemProjects}>
-          <input name="itemNumber" placeholder="Item number" required />
-          {projects.map((project) => (
-            <label key={project.id}>
-              <input name="projectIds" type="checkbox" value={project.id} /> {project.key}
-            </label>
-          ))}
-          <button disabled={busy}>Save item projects</button>
-        </form>
-
-        <h2>Same file in different projects</h2>
-        <p className="muted">
-          These items were checked in from a file identical to an item their creator could not read,
-          so each became its own item. The file is stored once. Merge them if they are the same
-          part, then dismiss the entry. Only administrators see this list.
-        </p>
-        <div className="notification-list">
-          {duplicateLinks.length === 0 && <p className="muted">None found.</p>}
-          {duplicateLinks.map((link) => (
-            <div className="notification-card" key={`${link.item.id}-${link.duplicate_of.id}`}>
-              <strong>{describeItem(link.item)}</strong>
-              <span className="muted"> is identical to {describeItem(link.duplicate_of)}</span>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  void run(
-                    () =>
-                      api(
-                        `/admin/duplicate-links/${link.item.id}/${link.duplicate_of.id}`,
-                        'DELETE'
-                      ),
-                    'Entry dismissed'
-                  )
-                }
-              >
-                Dismiss
-              </button>
-            </div>
-          ))}
+              </>
+            ) : (
+              <>
+                <h2>Project members</h2>
+                <p className="muted">Select Members on a project to manage its access list.</p>
+              </>
+            )}
+          </section>
         </div>
+        <section className="admin-section">
+          <h2>Item access</h2>
+          <p className="muted">
+            Tick the projects that may read the item. Leave all unticked to make it General.
+          </p>
+          <form className="admin-create-user" onSubmit={setItemProjects}>
+            <input aria-label="Item number" name="itemNumber" placeholder="Item number" required />
+            {projects.map((project) => (
+              <label key={project.id}>
+                <input name="projectIds" type="checkbox" value={project.id} /> {project.key}
+              </label>
+            ))}
+            <Button type="submit" disabled={busy}>
+              Save item projects
+            </Button>
+          </form>
+        </section>
+        <section className="admin-section">
+          <h2>Duplicate files across projects ({duplicateLinks.length})</h2>
+          <p className="muted">
+            These items were checked in from a file identical to an item their creator could not
+            read, so each became its own item. The file is stored once. Merge them if they are the
+            same part, then dismiss the entry. Only administrators see this list.
+          </p>
+          <div className="admin-records">
+            {duplicateLinks.length === 0 && <p className="muted">None found.</p>}
+            {duplicateLinks.map((link) => (
+              <div className="admin-record" key={`${link.item.id}-${link.duplicate_of.id}`}>
+                <strong>{describeItem(link.item)}</strong>
+                <span className="muted"> is identical to {describeItem(link.duplicate_of)}</span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(
+                      () =>
+                        api(
+                          `/admin/duplicate-links/${link.item.id}/${link.duplicate_of.id}`,
+                          'DELETE'
+                        ),
+                      'Entry dismissed'
+                    )
+                  }
+                >
+                  Dismiss
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
       </div>
     </div>
   );

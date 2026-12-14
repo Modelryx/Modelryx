@@ -279,6 +279,57 @@ def test_external_dependency_analysis_is_authenticated_and_capability_checked(mo
         client.delete(f"/api/v1/admin/external-workers/{worker_id}", headers=AUTH)
 
 
+def test_pooled_preflight_and_dependency_analysis_respect_explicit_ids(monkeypatch):
+    capabilities = {**CAPABILITIES, "documentKinds": ["assembly"], "dependencyAnalysis": True}
+    offline = set()
+    uploads = []
+
+    class Analyzer(CapabilityClient):
+        async def get(self, url, *, headers=None):
+            request = httpx.Request("GET", url)
+            if request.url.host in offline:
+                raise httpx.ConnectError("Offline", request=request)
+            if url.endswith("/ready"):
+                return httpx.Response(200, request=request)
+            assert headers["X-Modelryx-Worker-Key"]
+            return httpx.Response(200, json=capabilities, request=request)
+
+        async def post(self, url, *, headers, content):
+            assert headers["X-Modelryx-Worker-Key"] and content == b"archive"
+            uploads.append(httpx.URL(url).host)
+            return httpx.Response(200, json={"document_type": "ASSEMBLY"})
+
+    monkeypatch.setattr(admin.httpx, "AsyncClient", lambda **_: Analyzer())
+    first, second = ("pool_" + name + uuid.uuid4().hex for name in ("a", "b"))
+    headers = {**AUTH, "X-Modelryx-Root-Path-B64": base64.b64encode(b"root.generic").decode()}
+    preflight = "/api/v1/workers/preflight?worker_type=example_cad"
+    analyze = "/api/v1/cad/analyze?cad_system=example_cad"
+    try:
+        for worker_id, host in [(first, "a.example"), (second, "b.example")]:
+            result = client.put(
+                f"/api/v1/admin/external-workers/{worker_id}",
+                headers=AUTH,
+                json={"url": f"https://{host}", "enabled": True},
+            )
+            assert result.status_code == 200, result.text
+        offline.add("a.example")
+        assert client.get(preflight, headers=AUTH).json()["available"]
+        assert not client.get(f"{preflight}&worker_id={first}", headers=AUTH).json()["available"]
+        assert client.post(analyze, headers=headers, content=b"archive").status_code == 200
+        pinned = client.post(
+            f"/api/v1/cad/analyze?worker_id={first}", headers=headers, content=b"archive"
+        )
+        assert pinned.status_code == 503
+        assert uploads == ["b.example"]
+        offline.clear()
+        for _ in range(2):
+            assert client.post(analyze, headers=headers, content=b"archive").status_code == 200
+        assert sorted(uploads[1:]) == ["a.example", "b.example"]
+    finally:
+        for worker_id in (first, second):
+            client.delete(f"/api/v1/admin/external-workers/{worker_id}", headers=AUTH)
+
+
 def test_ambiguous_workers_never_select_an_arbitrary_endpoint():
     suffix = uuid.uuid4().hex
     with SessionLocal() as db:

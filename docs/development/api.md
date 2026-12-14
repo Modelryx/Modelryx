@@ -51,8 +51,11 @@ source lineage and managed BOM identity are server-owned.
 - `GET /api/v1/workers/cad-systems`: catalog IDs, names, aliases, and configured worker coverage.
 - `GET /api/v1/workers/external-formats`: enabled worker formats with the catalog system ID and
   label. The worker registration ID and advertised CAD system remain part of the upload contract.
-- `GET /api/v1/workers/preflight?worker_type=FREECAD`: availability of the selected FreeCAD path,
-  including external registration and dedicated external URL; heartbeat alone cannot enable FreeCAD.
+- `GET /api/v1/workers/preflight?worker_type=FREECAD` checks whether any matching server is
+  ready with verified capabilities. Add `worker_id` to check one specific registration.
+- `POST /api/v1/cad/analyze?cad_system=inventor` rotates assembly dependency analysis across
+  compatible servers. Pass `worker_id` to pin a registration. Omitting both parameters uses
+  the configured default analyzer.
 - `GET /api/v1/admin/external-workers`: administrator-managed registrations.
 - `GET /api/v1/admin/external-workers/status`: registered-worker readiness/capability checks.
 - `GET /api/v1/admin/cad-workers/status`: availability of the configured default external processing

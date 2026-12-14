@@ -172,10 +172,10 @@ def _fake_job(tmp_path, monkeypatch, *, ready_status=200, max_concurrent=None, r
     monkeypatch.setattr(processing, "artifact_files_for_snapshot", lambda *_, **__: [file])
     monkeypatch.setattr(
         processing,
-        "matching_worker",
-        lambda *_: {"id": "w", "url": "http://inventor:5091", "capabilities": capabilities},
+        "matching_workers",
+        lambda *_: [{"id": "w", "url": "http://inventor:5091", "capabilities": capabilities}],
     )
-    calls = {"posts": 0}
+    calls = {"posts": 0, "targets": [], "unavailable": {}}
 
     class Client:
         def __enter__(self):
@@ -186,6 +186,15 @@ def _fake_job(tmp_path, monkeypatch, *, ready_status=200, max_concurrent=None, r
 
         def get(self, url, **_):
             request = httpx.Request("GET", url)
+            issue = calls["unavailable"].get(request.url.host)
+            if issue == "offline":
+                raise httpx.ConnectError("offline", request=request)
+            if issue == "changed":
+                return httpx.Response(
+                    200, json={**advertised, "workerVersion": "2"}, request=request
+                )
+            if issue == "starting" and url.endswith("/ready"):
+                return httpx.Response(503, json={"status": "starting"}, request=request)
             if url.endswith("/capabilities"):
                 return httpx.Response(200, json=advertised, request=request)
             if url.endswith("/ready"):
@@ -202,6 +211,9 @@ def _fake_job(tmp_path, monkeypatch, *, ready_status=200, max_concurrent=None, r
 
         def post(self, url, *, files=None, **_):
             calls["posts"] += 1
+            calls["targets"].append(httpx.URL(url).host)
+            if calls.get("disconnect"):
+                raise httpx.ReadTimeout("response lost", request=httpx.Request("POST", url))
             request = json.load(files["request"][1])
             return httpx.Response(
                 202,
@@ -219,6 +231,75 @@ def _fake_job(tmp_path, monkeypatch, *, ready_status=200, max_concurrent=None, r
         }
     )
     return db, job, settings, calls
+
+
+def _pool_job(tmp_path, monkeypatch):
+    db, job, settings, calls = _fake_job(
+        tmp_path,
+        monkeypatch,
+        max_concurrent=1,
+        remote_error={"code": "INVALID_INPUT", "message": "bad input", "retryable": False},
+    )
+    (first,) = processing.matching_workers(db)
+    second = {**first, "id": "second", "url": "http://second:5091"}
+    monkeypatch.setattr(processing, "matching_workers", lambda *_: [first, second])
+    return db, job, settings, calls
+
+
+def test_pool_balances_sequential_jobs_and_never_replays_a_failed_post(tmp_path, monkeypatch):
+    db, job, settings, calls = _pool_job(tmp_path, monkeypatch)
+    for _ in range(6):
+        job.id = uuid.uuid4()
+        with pytest.raises(ExternalWorkerJobFailed):
+            processing.process_external_cad_job(db, job, settings)
+    assert sorted(calls["targets"][:2]) == ["inventor", "second"]
+    assert calls["targets"] == calls["targets"][:2] * 3
+
+
+@pytest.mark.parametrize("issue", ["offline", "changed", "starting"])
+def test_pool_skips_unavailable_workers_before_upload(tmp_path, monkeypatch, issue):
+    db, job, settings, calls = _pool_job(tmp_path, monkeypatch)
+    calls["unavailable"]["inventor"] = issue
+    monkeypatch.setattr(processing, "dispatch_order", lambda workers: workers)
+    with pytest.raises(ExternalWorkerJobFailed):
+        processing.process_external_cad_job(db, job, settings)
+    assert calls["targets"] == ["second"]
+
+
+def test_pool_never_resubmits_when_upload_response_is_lost(tmp_path, monkeypatch):
+    db, job, settings, calls = _pool_job(tmp_path, monkeypatch)
+    calls["disconnect"] = True
+    with pytest.raises(httpx.ReadTimeout):
+        processing.process_external_cad_job(db, job, settings)
+    assert calls["posts"] == 1
+
+
+def test_pool_filters_unsupported_document_kinds_before_dispatch(tmp_path, monkeypatch):
+    db, job, settings, calls = _pool_job(tmp_path, monkeypatch)
+    first, second = processing.matching_workers(db)
+    first["capabilities"] = {**first["capabilities"], "documentKinds": ["drawing"]}
+
+    def ordered(workers):
+        assert workers == [second]
+        return workers
+
+    monkeypatch.setattr(processing, "dispatch_order", ordered)
+    with pytest.raises(ExternalWorkerJobFailed):
+        processing.process_external_cad_job(db, job, settings)
+    assert calls["targets"] == ["second"]
+
+
+def test_pool_exhausts_free_slots_before_deferring(tmp_path, monkeypatch):
+    db, job, settings, calls = _pool_job(tmp_path, monkeypatch)
+    monkeypatch.setattr(processing, "dispatch_order", lambda workers: workers)
+    with external_worker_slot("http://inventor:5091", 1):
+        with pytest.raises(ExternalWorkerJobFailed):
+            processing.process_external_cad_job(db, job, settings)
+        with external_worker_slot("http://second:5091", 1):
+            with pytest.raises(ProcessingDeferred) as deferred:
+                processing.process_external_cad_job(db, job, settings)
+            assert not deferred.value.limited
+    assert calls["targets"] == ["second"]
 
 
 def test_starting_worker_defers_the_job_without_uploading(tmp_path, monkeypatch):

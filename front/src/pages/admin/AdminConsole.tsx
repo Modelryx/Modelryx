@@ -1,3 +1,4 @@
+import { Activity, Users, Folders, Boxes, Hash, History, MessageSquareText } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { PageHeader } from '../../components/PageHeader';
 import { api, type Item } from '../../api';
@@ -14,15 +15,11 @@ import '../Admin.css';
 import {
   type ApprovalGroup,
   type AuditEntry,
-  type CadWorkerSettings,
-  type CadWorkerStatus,
-  type CheckoutNotificationRun,
   type ItemNumberTemplate,
   type ItemPurgeDialog,
   type ItemPurgePreview,
   type RevisionDeletionDialog,
   type RevisionDeletionOption,
-  type Status,
   type User,
   type UserActivity,
 } from './types';
@@ -31,16 +28,17 @@ const roles = ['reader', 'designer', 'reviewer', 'administrator'];
 const formatBytes = (bytes: number) => `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
 const isUserLocked = (user: User) =>
   !!user.locked_until && new Date(user.locked_until).getTime() > Date.now();
-const adminTabs = [
-  'operations',
-  'users',
-  'projects',
-  'items',
-  'numbering',
-  'audit',
-  'feedback',
-] as const;
-type AdminTab = (typeof adminTabs)[number];
+const sections = {
+  operations: { label: 'Operations', icon: Activity },
+  users: { label: 'Users', icon: Users },
+  projects: { label: 'Projects', icon: Folders },
+  items: { label: 'Items', icon: Boxes },
+  numbering: { label: 'Numbering', icon: Hash },
+  audit: { label: 'Audit', icon: History },
+  feedback: { label: 'AI feedback', icon: MessageSquareText },
+};
+type AdminTab = keyof typeof sections;
+const adminTabs = Object.keys(sections) as AdminTab[];
 
 function tabFromHash(): AdminTab {
   const value = window.location.hash.slice(1);
@@ -57,16 +55,6 @@ export function AdminConsole({
   const [users, setUsers] = useState<User[]>([]);
   const [approvalGroups, setApprovalGroups] = useState<ApprovalGroup[]>([]);
   const [items, setItems] = useState<Item[]>([]);
-  const [status, setStatus] = useState<Status | null>(null);
-  const [cadWorkerSettings, setCadWorkerSettings] = useState<CadWorkerSettings>({
-    worker_url: null,
-  });
-  const [cadWorkerStatus, setCadWorkerStatus] = useState<CadWorkerStatus | null>(null);
-  const [cadWorkerSettingsBusy, setCadWorkerSettingsBusy] = useState(false);
-  const [cadWorkerStatusBusy, setCadWorkerStatusBusy] = useState(false);
-  const [cadWorkerSettingsSaved, setCadWorkerSettingsSaved] = useState(false);
-  const [notificationRun, setNotificationRun] = useState<CheckoutNotificationRun | null>(null);
-  const [notificationBusy, setNotificationBusy] = useState(false);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [numberTemplates, setNumberTemplates] = useState<ItemNumberTemplate[]>([]);
   const [error, setError] = useState('');
@@ -100,98 +88,15 @@ export function AdminConsole({
   const [showAddNumberTemplate, setShowAddNumberTemplate] = useState(false);
 
   // per-tab loading + loaded flags
-  const [loadingOps, setLoadingOps] = useState(false);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [loadingItems, setLoadingItems] = useState(false);
   const [loadingAudit, setLoadingAudit] = useState(false);
   const [loadingNumbering, setLoadingNumbering] = useState(false);
 
-  const [loadedOps, setLoadedOps] = useState(false);
   const [loadedUsers, setLoadedUsers] = useState(false);
   const [loadedItems, setLoadedItems] = useState(false);
   const [loadedAudit, setLoadedAudit] = useState(false);
   const [loadedNumbering, setLoadedNumbering] = useState(false);
-
-  const refreshCadWorkerStatus = useCallback(async () => {
-    setCadWorkerStatus(await api<CadWorkerStatus>('/admin/cad-workers/status'));
-  }, []);
-
-  const checkCadWorkerStatus = async () => {
-    setCadWorkerStatusBusy(true);
-    setError('');
-    try {
-      await refreshCadWorkerStatus();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to check CAD server status');
-    } finally {
-      setCadWorkerStatusBusy(false);
-    }
-  };
-
-  const loadOperations = useCallback(async () => {
-    setError('');
-    setLoadingOps(true);
-    try {
-      const [operational, workerSettings, workerStatus] = await Promise.all([
-        api<Status>('/operations/status'),
-        api<CadWorkerSettings>('/admin/cad-workers'),
-        api<CadWorkerStatus>('/admin/cad-workers/status'),
-      ]);
-      setStatus(operational);
-      setCadWorkerSettings(workerSettings);
-      setCadWorkerStatus(workerStatus);
-      setLoadedOps(true);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to load operations');
-    } finally {
-      setLoadingOps(false);
-    }
-  }, []);
-
-  const saveCadWorkerSettings = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    setCadWorkerSettingsBusy(true);
-    setCadWorkerSettingsSaved(false);
-    setError('');
-    try {
-      const saved = await api<CadWorkerSettings>('/admin/cad-workers', 'PUT', {
-        worker_url: String(data.get('cadWorkerUrl') ?? '').trim() || null,
-      });
-      setCadWorkerSettings(saved);
-      setCadWorkerSettingsSaved(true);
-      await refreshCadWorkerStatus();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to save CAD server settings');
-    } finally {
-      setCadWorkerSettingsBusy(false);
-    }
-  };
-
-  useEffect(() => {
-    if (!isAdmin || activeTab !== 'operations') return undefined;
-    const timer = window.setInterval(() => {
-      void refreshCadWorkerStatus().catch(() => undefined);
-    }, 15_000);
-    return () => window.clearInterval(timer);
-  }, [activeTab, isAdmin, refreshCadWorkerStatus]);
-
-  const runCheckoutNotifications = async () => {
-    setNotificationBusy(true);
-    setError('');
-    try {
-      const result = await api<CheckoutNotificationRun>(
-        '/admin/maintenance/checkout-notifications/run',
-        'POST'
-      );
-      setNotificationRun(result);
-      await loadOperations();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to generate notifications');
-    } finally {
-      setNotificationBusy(false);
-    }
-  };
 
   const loadUsers = useCallback(async () => {
     setError('');
@@ -323,14 +228,16 @@ export function AdminConsole({
   }, []);
 
   useEffect(() => {
-    const syncHash = () => setActiveTab(tabFromHash());
+    const syncHash = () => {
+      setError('');
+      setActiveTab(tabFromHash());
+    };
     window.addEventListener('hashchange', syncHash);
     return () => window.removeEventListener('hashchange', syncHash);
   }, []);
 
   useEffect(() => {
     if (!isAdmin) return;
-    if (activeTab === 'operations' && !loadedOps) void loadOperations();
     if (activeTab === 'users' && !loadedUsers) void loadUsers();
     if (activeTab === 'items' && !loadedItems) void loadItems();
     if (activeTab === 'numbering' && !loadedNumbering) void loadNumbering();
@@ -340,12 +247,10 @@ export function AdminConsole({
     isAdmin,
     loadedAudit,
     loadedItems,
-    loadedOps,
     loadedNumbering,
     loadedUsers,
     loadAudit,
     loadItems,
-    loadOperations,
     loadNumbering,
     loadUsers,
   ]);
@@ -379,6 +284,7 @@ export function AdminConsole({
   }, [selectedUser]);
 
   const selectTab = (tab: AdminTab) => {
+    if (activeTab !== tab) setError('');
     window.location.hash = tab;
     setActiveTab(tab);
   };
@@ -713,7 +619,6 @@ export function AdminConsole({
       });
       setPurgeDialog(null);
       await loadItems();
-      await loadOperations();
       setLoadedAudit(false);
     } catch (reason) {
       setPurgeError(reason instanceof Error ? reason.message : 'Unable to permanently delete item');
@@ -749,6 +654,8 @@ export function AdminConsole({
       {
         id: 'user',
         header: 'User',
+        minSize: 160,
+        accessorFn: (user) => user.display_name,
         cell: ({ row }) => (
           <div>
             <strong className="table-strong">{row.original.display_name}</strong>
@@ -759,6 +666,7 @@ export function AdminConsole({
       {
         id: 'roles',
         header: 'Roles',
+        minSize: 150,
         cell: ({ row }) => (
           <div className="admin-user-role-badges">
             {row.original.roles.map((role) => (
@@ -770,6 +678,7 @@ export function AdminConsole({
       {
         id: 'groups',
         header: 'Approval groups',
+        minSize: 150,
         cell: ({ row }) => {
           const names = approvalGroups
             .filter((group) => group.member_ids.includes(row.original.id))
@@ -780,17 +689,20 @@ export function AdminConsole({
       {
         id: 'status',
         header: 'Status',
+        size: 116,
         accessorFn: (u) => (!u.is_active ? 'Disabled' : isUserLocked(u) ? 'Locked' : 'Active'),
       },
       {
         id: 'created',
         header: 'Last sign-in',
+        size: 202,
         accessorFn: (user) =>
           user.last_login_at ? new Date(user.last_login_at).toLocaleString() : 'Never',
       },
       {
         id: 'actions',
-        header: '',
+        size: 112,
+        header: 'Actions',
         cell: ({ row }) => (
           <button
             type="button"
@@ -873,7 +785,7 @@ export function AdminConsole({
         return undefined;
       }
     };
-    compile(itemNumberFilter, 'Part number');
+    compile(itemNumberFilter, 'Item number');
     compile(itemNameFilter, 'Name');
     return {
       errors,
@@ -911,8 +823,7 @@ export function AdminConsole({
           <button
             type="button"
             onClick={() => {
-              if (activeTab === 'operations') void loadOperations();
-              else if (activeTab === 'users') void loadUsers();
+              if (activeTab === 'users') void loadUsers();
               else if (activeTab === 'items') void loadItems(itemOffset);
               else if (activeTab === 'numbering') void loadNumbering();
               else void loadAudit();
@@ -1585,95 +1496,27 @@ export function AdminConsole({
       )}
 
       <div className="admin-tabs">
-        <div className="admin-tab-list" aria-label="Administration sections">
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
-            <button
-              className={activeTab === 'operations' ? 'admin-tab active' : 'admin-tab'}
-              aria-pressed={activeTab === 'operations'}
-              onClick={() => {
-                selectTab('operations');
-              }}
-            >
-              Operations
-            </button>
-
-            <button
-              className={activeTab === 'users' ? 'admin-tab active' : 'admin-tab'}
-              aria-pressed={activeTab === 'users'}
-              onClick={() => {
-                selectTab('users');
-              }}
-            >
-              User management
-            </button>
-
-            <button
-              className={activeTab === 'projects' ? 'admin-tab active' : 'admin-tab'}
-              aria-pressed={activeTab === 'projects'}
-              onClick={() => selectTab('projects')}
-            >
-              Projects
-            </button>
-
-            <button
-              className={activeTab === 'items' ? 'admin-tab active' : 'admin-tab'}
-              aria-pressed={activeTab === 'items'}
-              onClick={() => {
-                selectTab('items');
-              }}
-            >
-              Item management
-            </button>
-
-            <button
-              className={activeTab === 'numbering' ? 'admin-tab active' : 'admin-tab'}
-              aria-pressed={activeTab === 'numbering'}
-              onClick={() => selectTab('numbering')}
-            >
-              Item numbering
-            </button>
-
-            <button
-              className={activeTab === 'audit' ? 'admin-tab active' : 'admin-tab'}
-              aria-pressed={activeTab === 'audit'}
-              onClick={() => {
-                selectTab('audit');
-              }}
-            >
-              Recent audit activity
-            </button>
-            <button
-              className={activeTab === 'feedback' ? 'admin-tab active' : 'admin-tab'}
-              aria-pressed={activeTab === 'feedback'}
-              onClick={() => selectTab('feedback')}
-            >
-              AI feedback
-            </button>
-          </div>
-        </div>
-
+        <nav className="admin-tab-list" aria-label="Administration sections">
+          {adminTabs.map((tab) => {
+            const { label, icon: Icon } = sections[tab];
+            return (
+              <button
+                type="button"
+                className="admin-tab"
+                key={tab}
+                aria-pressed={activeTab === tab}
+                onClick={() => selectTab(tab)}
+              >
+                <Icon size={16} />
+                {label}
+              </button>
+            );
+          })}
+        </nav>
         <div className="admin-tab-panels">
           {activeTab === 'feedback' && <FeedbackPanel />}
           {activeTab === 'projects' && <ProjectsPanel />}
-          {activeTab === 'operations' && (
-            <OperationsPanel
-              status={status}
-              cadWorkerStatus={cadWorkerStatus}
-              cadWorkerSettings={cadWorkerSettings}
-              setCadWorkerSettings={setCadWorkerSettings}
-              setCadWorkerSettingsSaved={setCadWorkerSettingsSaved}
-              cadWorkerSettingsBusy={cadWorkerSettingsBusy}
-              cadWorkerStatusBusy={cadWorkerStatusBusy}
-              cadWorkerSettingsSaved={cadWorkerSettingsSaved}
-              loading={loadingOps}
-              notificationBusy={notificationBusy}
-              notificationRun={notificationRun}
-              onSaveSettings={saveCadWorkerSettings}
-              onRefresh={checkCadWorkerStatus}
-              onRunNotifications={runCheckoutNotifications}
-            />
-          )}
-
+          {activeTab === 'operations' && <OperationsPanel />}
           {activeTab === 'users' && (
             <UsersPanel
               users={users}

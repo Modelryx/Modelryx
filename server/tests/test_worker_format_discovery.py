@@ -181,3 +181,33 @@ def test_catalog_lists_additional_systems_without_advertising_unconfigured_forma
         assert catalog[identifier]["hasWorker"] is False
     assert external_formats(db, None, settings) == []
     assert calls == []
+
+
+def test_pool_matches_aliases_but_never_guesses_between_systems(monkeypatch):
+    def registration(system, enabled=True):
+        return {
+            "enabled": enabled,
+            "url": f"http://worker-{system.replace(' ', '-')}",
+            "capabilities": {"cadSystem": system, "sourceExtensions": [".ipt"]},
+        }
+
+    workers = [
+        registration("Inventor"),
+        registration("Autodesk Inventor"),
+        registration("Inventor Professional", False),
+        registration("Other"),
+    ]
+    monkeypatch.setattr(external_workers, "discover_workers", lambda *_: workers)
+    assert external_workers.matching_workers(None, "test.IPT", "inventor", object()) == workers[:2]
+    with pytest.raises(external_workers.AmbiguousWorkerError):
+        external_workers.matching_workers(None, "test.ipt", "Unknown", object())
+
+
+def test_rotation_stays_balanced_with_one_unreachable_endpoint():
+    workers = [{"url": host} for host in ("http://a", "http://b", "http://c")]
+    choices = [
+        next(w["url"] for w in external_workers.dispatch_order(workers) if w["url"] != "http://a")
+        for _ in range(8)
+    ]
+    assert sorted(choices[:2]) == ["http://b", "http://c"]
+    assert choices == choices[:2] * 4

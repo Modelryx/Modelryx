@@ -10,6 +10,7 @@ import time
 import uuid
 import zipfile
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
@@ -53,7 +54,9 @@ from modelryx.services.external_workers import (
     JOB_TYPE as EXTERNAL_CAD_JOB_TYPE,
 )
 from modelryx.services.external_workers import (
-    matching_worker,
+    dispatch_order,
+    matching_workers,
+    supports_model_state,
     validate_capabilities,
 )
 from modelryx.services.glb_thumbnail import THUMBNAIL_NAME, render_glb_thumbnail
@@ -1701,7 +1704,6 @@ def preferred_cad_outputs(
 
 def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings) -> None:
     """Dispatch native processing to a standalone external CAD server and publish its result."""
-    from modelryx.services.external_workers import supports_model_state
 
     revision = db.get(Revision, job.revision_id)
     snapshot = db.get(RevisionContentSnapshot, job.snapshot_id)
@@ -1718,20 +1720,14 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
     primary = next((value for value in files if value.role == "PRIMARY"), None)
     if primary is None:
         raise RuntimeError("verified native artifact is missing")
-    external_worker = matching_worker(db, primary.original_filename, revision.cad_system, settings)
-    if external_worker is None:
-        raise RuntimeError("No unique enabled external worker matches the source")
-    cad_system = external_worker["capabilities"]["cadSystem"]
+    workers = matching_workers(db, primary.original_filename, revision.cad_system, settings)
+    if not workers:
+        raise RuntimeError("No enabled external worker matches the source")
     model_state = (job.diagnostics_json or {}).get("requested_model_state")
-    if model_state is not None and not supports_model_state(
-        primary.original_filename, external_worker
-    ):
-        raise ValueError("The registered worker cannot select a model state for this source")
-    processing_profile = external_worker["capabilities"].get("processingProfile")
-    server_url = external_worker["url"]
-    worker_key = outbound_worker_key(settings, server_url)
-    if not worker_key:
-        raise RuntimeError("no worker key is configured for this external worker")
+    if model_state is not None:
+        workers = [w for w in workers if supports_model_state(primary.original_filename, w)]
+        if not workers:
+            raise ValueError("The registered worker cannot select a model state for this source")
     update_stage(db, job, "INSPECTING", 10)
     revision = db.get(Revision, job.revision_id)
     source_snapshot = db.get(RevisionContentSnapshot, job.snapshot_id)
@@ -1745,27 +1741,8 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
         (value for value in source_files if value.role == "PRIMARY"),
         source_files[0] if source_files else None,
     )
-    if processing_profile and processing_profile["includeRelatedDrawings"]:
-        source_files.extend(
-            value
-            for value in all_source_files
-            if value.artifact_id != primary.artifact_id
-            and (container := db.get(Artifact, value.artifact_id)) is not None
-            and container.classification == "AUTHORITATIVE"
-            and container.artifact_type in {"DRAWING", "CAD_DRAWING"}
-            and Path(value.original_filename).suffix.casefold()
-            in external_worker["capabilities"]["sourceExtensions"]
-        )
     if revision is None or source_snapshot is None or source_artifact is None:
         raise RuntimeError("verified native artifact is missing")
-    storage = get_storage(settings)
-    for source_file in source_files:
-        if (
-            not storage.exists(source_file.storage_key)
-            or storage.size(source_file.storage_key) != source_file.byte_size
-            or storage.sha256(source_file.storage_key).casefold() != source_file.sha256.casefold()
-        ):
-            raise RuntimeError("Verified native source bytes no longer match the snapshot")
     item = db.get(Item, revision.part_id)
     source_container = (
         db.get(Artifact, source_artifact.artifact_id) if source_artifact.artifact_id else None
@@ -1777,69 +1754,121 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
         document_kind = "drawing"
     else:
         document_kind = "assembly" if item is not None and item.part_type == "ASSEMBLY" else "part"
-    supported_kinds = external_worker["capabilities"]["documentKinds"]
-    if (
-        document_kind == "part"
-        and document_kind not in supported_kinds
-        and ("model" in supported_kinds)
-    ):
-        document_kind = "model"
-    if document_kind not in supported_kinds:
+    workers = [
+        worker
+        for worker in workers
+        if document_kind in worker["capabilities"]["documentKinds"]
+        or (document_kind == "part" and "model" in worker["capabilities"]["documentKinds"])
+    ]
+    if not workers:
         raise RuntimeError("External worker does not support this document kind")
     remote_job_id = uuid.uuid5(job.id, f"attempt:{max(job.attempt_count, 1)}")
-    headers = {WORKER_KEY_HEADER: worker_key}
-    base_url = server_url.rstrip("/")
-    # Check the worker before preparing the upload: a starting or busy worker makes the job wait
-    # in the queue (without using an attempt) instead of failing it (IV-06, IV-07).
-    with httpx.Client(timeout=httpx.Timeout(60.0), follow_redirects=False) as client:
+    with ExitStack() as slots:
+        external_worker, headers = _reserve_external_worker(db, job, settings, workers, slots)
+        base_url = external_worker["url"].rstrip("/")
+        capabilities = external_worker["capabilities"]
+        cad_system = capabilities["cadSystem"]
+        processing_profile = capabilities.get("processingProfile")
+        if document_kind == "part" and "part" not in capabilities["documentKinds"]:
+            document_kind = "model"
+        if processing_profile and processing_profile["includeRelatedDrawings"]:
+            source_files.extend(
+                value
+                for value in all_source_files
+                if value.artifact_id != primary.artifact_id
+                and (container := db.get(Artifact, value.artifact_id)) is not None
+                and container.classification == "AUTHORITATIVE"
+                and container.artifact_type in {"DRAWING", "CAD_DRAWING"}
+                and Path(value.original_filename).suffix.casefold()
+                in external_worker["capabilities"]["sourceExtensions"]
+            )
+        storage = get_storage(settings)
+        for source_file in source_files:
+            if (
+                not storage.exists(source_file.storage_key)
+                or storage.size(source_file.storage_key) != source_file.byte_size
+                or storage.sha256(source_file.storage_key).casefold()
+                != source_file.sha256.casefold()
+            ):
+                raise RuntimeError("Verified native source bytes no longer match the snapshot")
+        if "waiting_for_worker_since" in (job.diagnostics_json or {}):
+            diagnostics = dict(job.diagnostics_json)
+            diagnostics.pop("waiting_for_worker_since", None)
+            diagnostics.pop("waiting_for_worker", None)
+            job.diagnostics_json = diagnostics
+            db.commit()
+        # Past this point a POST may have reached the worker. Never fail over an upload.
+        logger.info("external_cad_dispatch job_id=%s worker_id=%s", job.id, external_worker["id"])
+        _dispatch_external_cad_job(
+            db,
+            job,
+            settings,
+            revision,
+            source_snapshot,
+            source_artifact,
+            source_files,
+            all_source_files,
+            primary,
+            external_worker,
+            processing_profile,
+            cad_system,
+            document_kind,
+            model_state,
+            remote_job_id,
+            headers,
+            base_url,
+            storage,
+        )
+
+
+def _reserve_external_worker(db, job, settings, workers, slots: ExitStack) -> tuple[dict, dict]:
+    """Try each eligible endpoint before deferring. Only reserve a verified, ready worker."""
+    busy = waiting = failure = None
+    timeout = 3.0 if len(workers) > 1 else 60.0
+    for worker in dispatch_order(workers):
         check_processing_cancelled(db, job)
-        capability_response = client.get(f"{base_url}/api/v1/capabilities", headers=headers)
-        capability_response.raise_for_status()
-        advertised = capability_response.json()
-        capabilities = validate_capabilities(advertised)
-        if capabilities != external_worker["capabilities"]:
-            raise RuntimeError(
-                "External worker capabilities changed; an administrator must re-register it"
-            )
-        readiness = client.get(f"{base_url}/ready")
-        if readiness.status_code == 503:
-            _wait_for_external_worker(job, settings, cad_system, readiness)
-        readiness.raise_for_status()
-    if "waiting_for_worker_since" in (job.diagnostics_json or {}):
-        diagnostics = dict(job.diagnostics_json)
-        diagnostics.pop("waiting_for_worker_since", None)
-        diagnostics.pop("waiting_for_worker", None)
-        job.diagnostics_json = diagnostics
-        db.commit()
-    try:
-        with external_worker_slot(base_url, advertised_slot_limit(advertised)):
-            _dispatch_external_cad_job(
-                db,
-                job,
-                settings,
-                revision,
-                source_snapshot,
-                source_artifact,
-                source_files,
-                all_source_files,
-                primary,
-                external_worker,
-                processing_profile,
-                cad_system,
-                document_kind,
-                model_state,
-                remote_job_id,
-                headers,
-                base_url,
-                storage,
-            )
-    except ExternalWorkerBusy as exc:
-        # Only taking a slot raises this; the dispatch itself never does.
+        base_url = worker["url"].rstrip("/")
+        worker_key = outbound_worker_key(settings, worker["url"])
+        if not worker_key:
+            failure = RuntimeError("no worker key is configured for this external worker")
+            continue
+        headers = {WORKER_KEY_HEADER: worker_key}
+        try:
+            with httpx.Client(timeout=httpx.Timeout(timeout), follow_redirects=False) as client:
+                response = client.get(f"{base_url}/api/v1/capabilities", headers=headers)
+                response.raise_for_status()
+                advertised = response.json()
+                if validate_capabilities(advertised) != worker["capabilities"]:
+                    failure = RuntimeError(
+                        "External worker capabilities changed; an administrator must re-register it"
+                    )
+                    continue
+                readiness = client.get(f"{base_url}/ready")
+                if readiness.status_code == 503:
+                    waiting = (worker["capabilities"]["cadSystem"], readiness)
+                    continue
+                readiness.raise_for_status()
+        except (httpx.HTTPError, ValueError, TypeError) as exc:
+            failure = exc
+            continue
+        try:
+            slots.enter_context(external_worker_slot(base_url, advertised_slot_limit(advertised)))
+        except ExternalWorkerBusy as exc:
+            busy = exc
+            continue
+        return worker, headers
+
+    if busy:
         raise ProcessingDeferred(
-            f"{exc}; waiting for a free slot",
+            f"{busy}; waiting for a free slot",
             settings.external_worker_busy_retry_seconds,
             limited=False,
-        ) from exc
+        ) from busy
+    if waiting:
+        _wait_for_external_worker(job, settings, *waiting)
+    if failure:
+        raise failure
+    raise RuntimeError("No enabled external worker matches the source")
 
 
 def _dispatch_external_cad_job(

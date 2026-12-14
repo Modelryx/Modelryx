@@ -2,7 +2,12 @@
 
 import json
 import re
+from collections import deque
+from collections.abc import Iterator
+from functools import lru_cache
 from pathlib import Path
+from secrets import randbelow
+from threading import Lock
 
 import httpx
 from sqlalchemy import select
@@ -11,6 +16,7 @@ from sqlalchemy.orm import Session
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.worker_credentials import WORKER_KEY_HEADER, outbound_worker_key
 from modelryx.models import ApplicationSetting
+from modelryx.services.cad_systems import cad_system_identity
 from modelryx.services.worker_output_policy import validate_processing_profile
 
 PREFIX = "external_worker."
@@ -22,7 +28,7 @@ LEGACY_MODEL_STATE_EXTENSIONS = frozenset({".ipt", ".iam"})
 
 
 class AmbiguousWorkerError(ValueError):
-    """More than one enabled worker matches a source."""
+    """A source maps to different CAD systems or conflicting registrations."""
 
 
 def _capability_system(value: object) -> str:
@@ -135,26 +141,97 @@ def registered_workers(db: Session) -> list[dict]:
     return result
 
 
-def matching_worker(
+class WorkerCapabilitiesChanged(ValueError):
+    """The live worker no longer matches its registered capabilities."""
+
+
+async def probe_external_worker(
+    worker: dict, settings: Settings, *, check_ready: bool = True
+) -> dict:
+    worker_key = outbound_worker_key(settings, worker["url"])
+    if not worker_key:
+        raise ValueError("No worker key is configured for this worker.")
+    async with httpx.AsyncClient(timeout=3.0, follow_redirects=False) as client:
+        if check_ready:
+            readiness = await client.get(f"{worker['url'].rstrip('/')}/ready")
+            readiness.raise_for_status()
+        response = await client.get(
+            f"{worker['url'].rstrip('/')}/api/v1/capabilities",
+            headers={WORKER_KEY_HEADER: worker_key},
+        )
+        response.raise_for_status()
+        capabilities = response.json()
+        if validate_capabilities(capabilities) != worker["capabilities"]:
+            raise WorkerCapabilitiesChanged("External worker capabilities changed; re-register it")
+        return capabilities
+
+
+def matching_workers(
     db: Session, filename: str, cad_system: str, settings: Settings | None = None
-) -> dict | None:
-    """Match a system and extension; never guess when multiple workers qualify."""
+) -> list[dict]:
+    """Return the enabled endpoints for one CAD system and source format."""
     extension = Path(filename).suffix.casefold()
+    system = cad_system_identity(cad_system).id
     candidates = [
         w
         for w in discover_workers(db, settings or get_settings())
-        if w["enabled"] and extension in w["capabilities"]["sourceExtensions"]
+        if w["enabled"]
+        and extension in w["capabilities"]["sourceExtensions"]
+        and (
+            system in {"", "unknown"}
+            or cad_system_identity(w["capabilities"]["cadSystem"]).id == system
+        )
     ]
-    normalized = re.sub(r"[^a-z0-9]", "", cad_system.casefold())
-    if normalized and normalized != "unknown":
-        candidates = [
-            w
-            for w in candidates
-            if re.sub(r"[^a-z0-9]", "", w["capabilities"]["cadSystem"].casefold()) == normalized
-        ]
-    if len(candidates) > 1:
-        raise AmbiguousWorkerError("More than one enabled worker matches this CAD source")
-    return candidates[0] if candidates else None
+    validate_worker_pool(candidates)
+    return candidates
+
+
+def validate_worker_pool(candidates: list[dict]) -> None:
+    if len(candidates) < 2:
+        return
+    systems = {cad_system_identity(w["capabilities"]["cadSystem"]).id for w in candidates}
+    if len(systems) != 1:
+        raise AmbiguousWorkerError("More than one CAD system matches this source")
+    urls = {w.get("url", "").rstrip("/").casefold() for w in candidates}
+    if "" in urls or len(urls) != len(candidates):
+        raise AmbiguousWorkerError("Multiple registrations match the same worker endpoint")
+
+
+def matching_worker(
+    db: Session, filename: str, cad_system: str, settings: Settings | None = None
+) -> dict | None:
+    """Return a format representative for eligibility checks, without consuming a turn."""
+    workers = matching_workers(db, filename, cad_system, settings)
+    return workers[0] if workers else None
+
+
+_rotation_lock = Lock()
+
+
+@lru_cache(maxsize=256)
+def _pool_rotation(endpoints: tuple[str, ...]) -> deque[str]:
+    # Stagger the first choice across independent API and general-worker processes.
+    rotation = deque(endpoints)
+    rotation.rotate(randbelow(len(endpoints)))
+    return rotation
+
+
+def dispatch_order(workers: list[dict]) -> Iterator[dict]:
+    """Take a turn per attempted endpoint, so skipping one keeps its peers balanced."""
+    if len(workers) < 2:
+        yield from workers
+        return
+    remaining = {w["url"]: w for w in workers}
+    endpoints = tuple(sorted(remaining))
+    while remaining:
+        # A concurrent dispatch may advance the rotation between probes. Never
+        # probe the same URL twice or hold the lock while contacting a server.
+        with _rotation_lock:
+            rotation = _pool_rotation(endpoints)
+            url = next(url for url in rotation if url in remaining)
+            rotation.remove(url)
+            rotation.append(url)
+        yield remaining.pop(url)
 
 
 def discover_workers(db: Session, settings: Settings) -> list[dict]:
@@ -186,7 +263,8 @@ def discover_workers(db: Session, settings: Settings) -> list[dict]:
         return workers
     if any(
         w["enabled"]
-        and w["capabilities"]["cadSystem"].casefold() == capabilities["cadSystem"].casefold()
+        and cad_system_identity(w["capabilities"]["cadSystem"]).id
+        == cad_system_identity(capabilities["cadSystem"]).id
         for w in workers
     ):
         return workers

@@ -1,3 +1,6 @@
+import { Box } from 'lucide-react';
+import { ListSearch, ViewOptions, matchesQuery } from '../components/ListTools';
+import { revisionViewPath } from './RevisionNavigation';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { ColumnDef } from '@tanstack/react-table';
@@ -66,6 +69,51 @@ type StructureRow = {
   expanded: boolean;
   canExpand: boolean;
 };
+type ComponentTotal = {
+  item: Item;
+  revision: Revision;
+  occurrences: number;
+  quantity: number;
+  suppressed: number;
+};
+
+function componentTotals(occurrences: Occurrence[]) {
+  const totals = new Map<string, ComponentTotal>();
+  for (const node of occurrences) {
+    const id = node.child_revision.id;
+    const total = totals.get(id) ?? {
+      item: node.child_item,
+      revision: node.child_revision,
+      occurrences: 0,
+      quantity: 0,
+      suppressed: 0,
+    };
+    total.occurrences++;
+    if (node.is_suppressed) total.suppressed += node.quantity;
+    else total.quantity += node.quantity;
+    totals.set(id, total);
+  }
+  return [...totals.values()];
+}
+
+const totalColumns: ColumnDef<ComponentTotal>[] = [
+  {
+    id: 'number',
+    header: 'Item number',
+    accessorFn: (row) => row.item.item_number,
+    cell: ({ row }) => (
+      <Link to={revisionLink(row.original.item.id, row.original.revision.id)}>
+        {row.original.item.item_number}
+      </Link>
+    ),
+  },
+  { id: 'name', header: 'Name', accessorFn: (row) => row.item.name },
+  { id: 'revision', header: 'Revision', accessorFn: (row) => row.revision.revision_code },
+  { accessorKey: 'occurrences', header: 'Occurrences' },
+  { accessorKey: 'quantity', header: 'Active qty' },
+  { accessorKey: 'suppressed', header: 'Suppressed qty' },
+];
+
 function StructureTable({
   occurrences,
   revisionId,
@@ -80,6 +128,8 @@ function StructureTable({
   const [loadingRevision, setLoadingRevision] = useState('');
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
+  const [view, setView] = useState('tree');
+  const totals = componentTotals(occurrences);
   const rows: StructureRow[] = [];
   const visit = (
     nodes: Occurrence[],
@@ -156,7 +206,7 @@ function StructureTable({
     {
       id: 'occurrence',
       header: 'Occurrence',
-      size: 260,
+      size: 208,
       enableSorting: false,
       enableHiding: false,
       accessorFn: (row) => row.path,
@@ -197,6 +247,7 @@ function StructureTable({
     {
       id: 'item',
       header: 'Item number',
+      size: 145,
       enableSorting: false,
       accessorFn: (row) => row.node.child_item.item_number,
       cell: ({ row }) => (
@@ -210,12 +261,14 @@ function StructureTable({
     {
       id: 'name',
       header: 'Name',
+      minSize: 160,
       enableSorting: false,
       accessorFn: (row) => row.node.child_item.name,
     },
     {
       id: 'revision',
-      header: 'Referenced revision',
+      header: 'Revision',
+      size: 95,
       enableSorting: false,
       accessorFn: (row) => row.node.child_revision.revision_code,
       cell: ({ row }) => (
@@ -229,54 +282,98 @@ function StructureTable({
     {
       id: 'quantity',
       header: 'Quantity',
+      size: 90,
       enableSorting: false,
       accessorFn: (row) => row.node.quantity,
     },
     { id: 'level', header: 'Level', enableSorting: false, accessorFn: (row) => row.depth + 1 },
-    { id: 'path', header: 'Occurrence path', enableSorting: false, accessorFn: (row) => row.path },
+    {
+      id: 'path',
+      header: 'Occurrence path',
+      size: 220,
+      enableSorting: false,
+      accessorFn: (row) => row.path,
+    },
     {
       id: 'suppressed',
       header: 'Suppression',
+      size: 130,
       enableSorting: false,
       accessorFn: (row) => (row.node.is_suppressed ? 'Suppressed' : 'Not suppressed'),
     },
     {
       id: 'visibility',
       header: 'Visibility',
+      size: 95,
       enableSorting: false,
       accessorFn: (row) => (row.node.is_visible === false ? 'Hidden' : 'Visible'),
     },
   ];
   return (
     <>
-      <p className="section-description">
-        Expand assemblies to load one level at a time. Search covers loaded occurrences.
-      </p>
-      <label className="preview-picker">
-        Find in loaded structure
-        <input
-          type="search"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Occurrence, item, or revision"
+      <div className="list-tools">
+        <ViewOptions
+          label="BOM view"
+          value={view}
+          onChange={(value) => {
+            setView(value);
+            setQuery('');
+          }}
+          options={[
+            { key: 'tree', label: 'Hierarchy' },
+            { key: 'totals', label: 'Direct components', count: totals.length },
+          ]}
         />
-      </label>
-      {error && (
-        <p className="section-error" role="alert">
-          {error}
-        </p>
+        <ListSearch
+          label={view === 'tree' ? 'Find in loaded structure' : 'Find direct components'}
+          placeholder={
+            view === 'tree' ? 'Occurrence, item or revision' : 'Item number, name or revision'
+          }
+          value={query}
+          onChange={setQuery}
+        />
+      </div>
+      {view === 'totals' ? (
+        <>
+          <p className="section-description">
+            Quantities by child revision at the first level. Suppressed quantities are shown
+            separately.
+          </p>
+          <DataTable
+            data={totals.filter((row) =>
+              matchesQuery(query, row.item.name, row.item.item_number, row.revision.revision_code)
+            )}
+            columns={totalColumns}
+            getRowId={(row) => row.revision.id}
+            emptyMessage={search ? 'No matching components.' : 'No direct components.'}
+          />
+        </>
+      ) : (
+        <>
+          {!historical && (
+            <p className="section-description">
+              Expand assemblies one level at a time. Search covers expanded branches.
+            </p>
+          )}
+          {error && (
+            <p className="section-error" role="alert">
+              {error}
+            </p>
+          )}
+          <DataTable
+            data={visibleRows}
+            columns={columns}
+            getRowId={(row) => row.key}
+            initialPageSize={25}
+            defaultColumnVisibility={{ level: false, path: false }}
+            emptyMessage={
+              search
+                ? 'No loaded occurrences match.'
+                : 'No assembly occurrences are recorded for this revision.'
+            }
+          />
+        </>
       )}
-      <DataTable
-        data={visibleRows}
-        columns={columns}
-        getRowId={(row) => row.key}
-        initialPageSize={25}
-        emptyMessage={
-          search
-            ? 'No loaded occurrences match.'
-            : 'No assembly occurrences are recorded for this revision.'
-        }
-      />
     </>
   );
 }
@@ -312,14 +409,18 @@ export function StructureSection({
   revisionId: string;
   snapshotId?: string;
 }) {
-  const path = `/items/${encodeURIComponent(item.id)}/revisions/${encodeURIComponent(revisionId)}/bom?depth=1${snapshotId ? `&snapshot_id=${encodeURIComponent(snapshotId)}` : ''}`;
+  const base = revisionLink(item.id, revisionId);
+  const path = `${base}/bom?depth=1${snapshotId ? `&snapshot_id=${encodeURIComponent(snapshotId)}` : ''}`;
   return (
     <section>
-      <Title
-        name="Structure"
-        description="The assembly hierarchy and the exact revisions referenced by each occurrence."
-      />
-      {snapshotId && (
+      <div className="section-heading">
+        <h2>Bill of materials</h2>
+        <Link className="line-action" to={revisionViewPath(base, 'preview', snapshotId)}>
+          <Box size={16} />
+          Open model
+        </Link>
+      </div>
+      {snapshotId && item.item_type === 'ASSEMBLY' && (
         <p className="section-description">
           Historical structure shows this assembly version&apos;s direct occurrences. Child
           assemblies are not expanded because their content versions were not pinned.
@@ -329,8 +430,8 @@ export function StructureSection({
         <AssemblyStructure path={path} revisionId={revisionId} historical={!!snapshotId} />
       ) : (
         <p className="empty-panel">
-          Structure is available for assembly revisions. Use Relationships to see where this
-          revision is used.
+          This revision is not an assembly.{' '}
+          <Link to={revisionViewPath(base, 'relationships', snapshotId)}>See where it is used</Link>
         </p>
       )}
     </section>
@@ -383,34 +484,22 @@ function RelationshipTable({
     />
   );
 }
-function References({ path }: { path: string }) {
+function References({ path, direction }: { path: string; direction: Relationship['direction'] }) {
   const state = useResource<Relationship[]>(path);
   return (
     <>
       <ResourceState state={state} />
       {!state.loading && !state.error && state.data && (
-        <div className="relationship-sections">
-          <section>
-            <h3>References</h3>
-            <RelationshipTable
-              rows={state.data.filter((row) => row.direction === 'reference')}
-              direction="reference"
-            />
-          </section>
-          <section>
-            <h3>Referenced by</h3>
-            <RelationshipTable
-              rows={state.data.filter((row) => row.direction === 'referenced_by')}
-              direction="referenced_by"
-            />
-          </section>
-        </div>
+        <RelationshipTable
+          key={direction}
+          rows={state.data.filter((row) => row.direction === direction)}
+          direction={direction}
+        />
       )}
     </>
   );
 }
-function WhereUsedSection({ path }: { path: string }) {
-  const [scope, setScope] = useState('current');
+function WhereUsedSection({ path, scope }: { path: string; scope: string }) {
   const state = useResource<WhereUsed>(`${path}?scope=${scope}`);
   const columns: ColumnDef<WhereUsed['items'][number]>[] = [
     {
@@ -440,15 +529,6 @@ function WhereUsedSection({ path }: { path: string }) {
   ];
   return (
     <section>
-      <h3>Where used</h3>
-      <p className="section-description">Parent assemblies that reference this exact revision.</p>
-      <label>
-        Assembly revisions{' '}
-        <select value={scope} onChange={(event) => setScope(event.target.value)}>
-          <option value="current">Current</option>
-          <option value="released">Released</option>
-        </select>
-      </label>
       <ResourceState state={state} />
       {!state.loading && !state.error && state.data && (
         <>
@@ -475,15 +555,50 @@ export function RelationshipsSection({
   itemId: string;
   revisionId: string;
 }) {
-  const root = `/items/${encodeURIComponent(itemId)}/revisions/${encodeURIComponent(revisionId)}`;
+  const root = revisionLink(itemId, revisionId);
+  const [view, setView] = useState('parents');
+  const [scope, setScope] = useState('current');
   return (
     <section>
       <Title
         name="Relationships"
-        description="References and where-used relationships for this revision."
+        description={
+          view === 'parents'
+            ? 'Parent assemblies that reference this exact revision.'
+            : view === 'reference'
+              ? 'Items referenced by this revision.'
+              : 'Items that reference this revision.'
+        }
       />
-      <References path={`${root}/relationships`} />
-      <WhereUsedSection path={`${root}/where-used`} />
+      <div className="list-tools">
+        <ViewOptions
+          label="Relationship type"
+          value={view}
+          onChange={setView}
+          options={[
+            { key: 'parents', label: 'Where used' },
+            { key: 'reference', label: 'References' },
+            { key: 'referenced_by', label: 'Referenced by' },
+          ]}
+        />
+        {view === 'parents' && (
+          <label className="list-fields list-hint">
+            Assembly revisions
+            <select value={scope} onChange={(event) => setScope(event.target.value)}>
+              <option value="current">Current</option>
+              <option value="released">Released</option>
+            </select>
+          </label>
+        )}
+      </div>
+      {view === 'parents' ? (
+        <WhereUsedSection scope={scope} path={root + '/where-used'} />
+      ) : (
+        <References
+          direction={view === 'reference' ? 'reference' : 'referenced_by'}
+          path={root + '/relationships'}
+        />
+      )}
     </section>
   );
 }

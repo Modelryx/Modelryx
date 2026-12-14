@@ -1,3 +1,13 @@
+import {
+  Activity,
+  Files,
+  GitBranch,
+  Info,
+  ListTree,
+  Network,
+  SlidersHorizontal,
+} from 'lucide-react';
+import { revisionViewPath } from './RevisionNavigation';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { Item, Revision } from '../api';
@@ -12,11 +22,6 @@ type ActivityEntry = {
 
 const KEY_PROPERTY_LIMIT = 6;
 const ACTIVITY_LIMIT = 5;
-
-function sectionLink(basePath: string, section: string, versionId?: string) {
-  const params = new URLSearchParams({ section, ...(versionId ? { version: versionId } : {}) });
-  return `${basePath}?${params}`;
-}
 
 function scalarEntries(values?: Record<string, unknown> | null) {
   return Object.entries(values ?? {}).filter(
@@ -64,10 +69,35 @@ export function RevisionOverview({
   ];
   return (
     <div className="revision-overview">
-      <div className="revision-overview-model">{thumbnail}</div>
+      <div className="revision-overview-model">
+        {thumbnail}
+        <nav className="overview-links" aria-label="Revision shortcuts">
+          {item.item_type === 'ASSEMBLY' && (
+            <Link to={revisionViewPath(basePath, 'structure', versionId)}>
+              <ListTree size={16} />
+              BOM
+            </Link>
+          )}
+          <Link to={revisionViewPath(basePath, 'relationships', versionId)}>
+            <Network size={16} />
+            Where used
+          </Link>
+          <Link to={revisionViewPath(basePath, 'revision-files', versionId)}>
+            <Files size={16} />
+            Files
+          </Link>
+          <Link to={revisionViewPath(basePath, 'versions', versionId)}>
+            <GitBranch size={16} />
+            Versions
+          </Link>
+        </nav>
+      </div>
       <div className="revision-overview-side">
         <section className="overview-card" aria-labelledby="overview-details-title">
-          <h3 id="overview-details-title">Details</h3>
+          <h3 id="overview-details-title">
+            <Info size={16} />
+            Details
+          </h3>
           <dl className="overview-facts">
             {details.map(([label, value]) => (
               <div key={label}>
@@ -80,8 +110,11 @@ export function RevisionOverview({
         </section>
         <section className="overview-card" aria-labelledby="overview-properties-title">
           <header>
-            <h3 id="overview-properties-title">Key properties</h3>
-            <Link to={sectionLink(basePath, 'properties', versionId)}>All properties</Link>
+            <h3 id="overview-properties-title">
+              <SlidersHorizontal size={16} />
+              Key properties
+            </h3>
+            <Link to={revisionViewPath(basePath, 'properties', versionId)}>All properties</Link>
           </header>
           {properties.length ? (
             <dl className="overview-facts">
@@ -96,33 +129,36 @@ export function RevisionOverview({
             <p className="overview-empty">No declared properties on this revision.</p>
           )}
         </section>
-        <section className="overview-card" aria-labelledby="overview-activity-title">
-          <header>
-            <h3 id="overview-activity-title">Recent activity</h3>
-            <Link to={sectionLink(basePath, 'history')}>Full history</Link>
-          </header>
-          {activity.loading ? (
-            <p className="overview-empty" role="status">
-              Loading activity…
-            </p>
-          ) : activity.error ? (
-            <p className="overview-empty">Activity is unavailable.</p>
-          ) : recent.length ? (
-            <ol className="overview-activity">
-              {recent.map((entry) => (
-                <li key={entry.id}>
-                  <span>{humanize(entry.action)}</span>
-                  <small>
-                    {entry.changed_by} · {new Date(entry.occurred_at).toLocaleString()}
-                  </small>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p className="overview-empty">No activity yet.</p>
-          )}
-        </section>
       </div>
+      <section className="overview-card" aria-labelledby="overview-activity-title">
+        <header>
+          <h3 id="overview-activity-title">
+            <Activity size={16} />
+            Recent activity
+          </h3>
+          <Link to={revisionViewPath(basePath, 'history', versionId)}>Full history</Link>
+        </header>
+        {activity.loading ? (
+          <p className="overview-empty" role="status">
+            Loading activity…
+          </p>
+        ) : activity.error ? (
+          <p className="overview-empty">Activity is unavailable.</p>
+        ) : recent.length ? (
+          <ol className="overview-activity">
+            {recent.map((entry) => (
+              <li key={entry.id}>
+                <span>{humanize(entry.action)}</span>
+                <small>
+                  {entry.changed_by} · {new Date(entry.occurred_at).toLocaleString()}
+                </small>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="overview-empty">No activity yet.</p>
+        )}
+      </section>
     </div>
   );
 }

@@ -12,11 +12,7 @@ from sqlalchemy.orm import Session
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
-from modelryx.core.worker_credentials import (
-    WORKER_KEY_HEADER,
-    heartbeat_key_matches,
-    outbound_worker_key,
-)
+from modelryx.core.worker_credentials import heartbeat_key_matches
 from modelryx.models import WorkerHeartbeat
 from modelryx.services.cad_systems import CAD_SYSTEMS, cad_system_identity, worker_system_fields
 
@@ -162,10 +158,14 @@ async def worker_preflight(
     worker_id: Annotated[str | None, Query(max_length=64, pattern=r"^[a-z][a-z0-9_-]*$")] = None,
 ) -> WorkerPreflightResponse:
     from modelryx.services.cad_routing import PLATFORM_WORKER_TYPES
-    from modelryx.services.external_workers import discover_workers, validate_capabilities
+    from modelryx.services.external_workers import (
+        AmbiguousWorkerError,
+        discover_workers,
+        probe_external_worker,
+        validate_worker_pool,
+    )
 
-    requested = worker_type.casefold()
-    normalized = "".join(char for char in requested if char.isalnum())
+    system = cad_system_identity(worker_type).id
     workers = (
         []
         if worker_id is None and worker_type.upper() in PLATFORM_WORKER_TYPES
@@ -179,60 +179,43 @@ async def worker_preflight(
             worker["id"] == worker_id
             if worker_id is not None
             else (
-                worker["id"].casefold() == requested
-                or "".join(
-                    char
-                    for char in worker["capabilities"]["cadSystem"].casefold()
-                    if char.isalnum()
-                )
-                == normalized
+                worker["id"].casefold() == worker_type.casefold()
+                or cad_system_identity(worker["capabilities"]["cadSystem"]).id == system
             )
         )
     ]
-    if len(candidates) > 1:
+    try:
+        validate_worker_pool(candidates)
+    except AmbiguousWorkerError as exc:
         return WorkerPreflightResponse(
             worker_type=worker_type,
             available=False,
             compatible=False,
-            message="Multiple enabled external workers match; select a unique worker registration.",
+            message=str(exc),
         )
-    if candidates:
-        external = candidates[0]
-        available = False
-        capabilities = {}
+    for external in candidates:
         try:
-            worker_key = outbound_worker_key(settings, external["url"])
-            if not worker_key:
-                raise ValueError("No worker key is configured for this worker.")
-            async with httpx.AsyncClient(timeout=3.0, follow_redirects=False) as client:
-                readiness = await client.get(f"{external['url'].rstrip('/')}/ready")
-                readiness.raise_for_status()
-                response = await client.get(
-                    f"{external['url'].rstrip('/')}/api/v1/capabilities",
-                    headers={WORKER_KEY_HEADER: worker_key},
-                )
-                response.raise_for_status()
-                capabilities = response.json()
-                if validate_capabilities(capabilities) != external["capabilities"]:
-                    raise ValueError("Worker capabilities changed; register the worker again.")
-            available = True
+            capabilities = await probe_external_worker(external, settings)
         except (httpx.HTTPError, ValueError, TypeError):
-            pass
+            continue
         return WorkerPreflightResponse(
             worker_type=worker_type,
-            available=available,
-            compatible=available,
-            status="IDLE" if available else None,
+            available=True,
+            compatible=True,
+            status="IDLE",
+            message="External CAD worker is online and compatible.",
+            adapter_version=capabilities.get("workerVersion"),
+            capabilities=capabilities,
+        )
+    if candidates:
+        return WorkerPreflightResponse(
+            worker_type=worker_type,
+            available=False,
+            compatible=False,
             message=(
-                "External CAD worker is online and compatible."
-                if available
-                else (
-                    "The selected external CAD worker is offline or incompatible. "
-                    "Check its readiness, shared key and registration."
-                )
+                "No matching external CAD worker is online and compatible. "
+                "Check readiness, shared keys and registrations."
             ),
-            adapter_version=capabilities.get("workerVersion") if available else None,
-            capabilities=capabilities if available else {},
         )
     if worker_id is not None or worker_type.upper() not in PLATFORM_WORKER_TYPES:
         return WorkerPreflightResponse(

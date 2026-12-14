@@ -1180,15 +1180,6 @@ tbody tr:hover {
 .structure-node .structure-list {
   margin-left: 18px;
 }
-.relationship-sections {
-  display: grid;
-  gap: 25px;
-  margin-bottom: 30px;
-}
-.relationship-sections h3 {
-  margin: 0 0 10px;
-  font-size: 15px;
-}
 .preview-picker {
   display: grid;
   gap: 7px;
@@ -1240,9 +1231,7 @@ tbody tr:hover {
 .content,
 .stack,
 .home-grid,
-.relationship-sections,
 .artifact-groups,
-.relationship-sections > section,
 .artifact-groups > section,
 .data-table {
   min-width: 0;
@@ -1609,45 +1598,11 @@ tbody tr:hover {
   color: var(--text);
 }
 .library-pagination,
-.review-inbox-actions,
-.notification-actions {
+.review-inbox-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-}
-.review-inbox-list,
-.notification-list {
-  display: grid;
-  gap: 12px;
-}
-.review-inbox-card,
-.notification-card {
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-}
-.review-inbox-card {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 12px;
-}
-.notification-card.is-read {
-  opacity: 0.72;
-}
-.notification-card.is-unread {
-  border-left: 4px solid var(--accent);
-}
-.notification-card-header {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-}
-.notification-card h2 {
-  font-size: 16px;
-  margin: 0;
 }
 .item-revision-section .item-revision-panel {
   margin: 12px 0;
@@ -1660,26 +1615,6 @@ tbody tr:hover {
   .engineering-search-box {
     grid-template-columns: 1fr;
   }
-}
-
-.workspace-search {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: end;
-  margin-bottom: 16px;
-}
-.workspace-search label {
-  display: grid;
-  gap: 5px;
-}
-.workspace-search input {
-  padding: 9px;
-  min-width: 240px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--surface);
-  color: var(--text);
 }
 
 .artifact-download-controls {
@@ -2076,6 +2011,34 @@ tbody tr:hover {
 .revision-overview-model .revision-thumbnail-placeholder {
   min-height: 360px;
 }
+.overview-links {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+.overview-links a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 10px 4px;
+  font-size: 13px;
+  font-weight: 560;
+}
+.overview-links a:hover {
+  background: var(--tint);
+  text-decoration: none;
+}
+@media (min-width: 901px) {
+  .revision-overview-side {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+}
 .revision-overview-side {
   display: grid;
   gap: var(--space-3, 12px);
@@ -2094,6 +2057,9 @@ tbody tr:hover {
   gap: 8px;
 }
 .overview-card h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   margin: 0 0 10px;
   font-size: 14px;
 }
@@ -2111,7 +2077,12 @@ tbody tr:hover {
   gap: 10px;
   font-size: 13px;
 }
+.overview-facts > div + div {
+  border-top: 1px solid var(--border);
+  padding-top: 7px;
+}
 .overview-facts dt {
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-weight: 600;
 }
@@ -2139,7 +2110,21 @@ tbody tr:hover {
   list-style: none;
   font-size: 13px;
 }
+.overview-activity li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 5px;
+  background: var(--accent);
+  border-radius: 50%;
+  width: 6px;
+  height: 6px;
+  box-shadow: 0 0 0 3px var(--tint);
+}
 .overview-activity li {
+  position: relative;
+  padding-left: 17px;
+  overflow-wrap: anywhere;
   display: grid;
   gap: 2px;
 }

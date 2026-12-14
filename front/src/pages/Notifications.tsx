@@ -1,114 +1,201 @@
-import { Button } from '../components/Button';
-import { useEffect, useState } from 'react';
-import { PageHeader } from '../components/PageHeader';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import {
+  ArrowUpRight,
+  Bell,
+  CheckCheck,
+  CircleCheck,
+  Clock3,
+  MailOpen,
+  RefreshCw,
+} from 'lucide-react';
+import { Button } from '../components/Button';
+import { PageHeader } from '../components/PageHeader';
+import {
+  ListSearch,
+  matchesQuery,
+  readable,
+  shortDate,
+  ViewOptions,
+} from '../components/ListTools';
 import { api, type UserNotification } from '../workflow-api';
 
-function dateLabel(value: unknown): string {
-  if (typeof value !== 'string') return '';
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(
-    new Date(value)
-  );
+function notificationTarget(row: UserNotification) {
+  const { item_id, revision_id } = row.details;
+  if (typeof item_id !== 'string' || !item_id) return null;
+  const item = '/items/' + encodeURIComponent(item_id);
+  return typeof revision_id === 'string' && revision_id
+    ? { label: 'Open revision', path: item + '/revisions/' + encodeURIComponent(revision_id) }
+    : { label: 'Open item', path: item };
 }
 
 export function Notifications() {
-  const [rows, setRows] = useState<UserNotification[]>();
+  const [rows, setRows] = useState<UserNotification[]>([]);
   const [error, setError] = useState('');
-
-  const load = () =>
-    api<UserNotification[]>('/me/notifications')
-      .then(setRows)
-      .catch((reason) => setError(reason.message));
-
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [filter, setFilter] = useState('all');
+  const [query, setQuery] = useState('');
+  const latest = useRef(0);
+  const load = useCallback(async () => {
+    const id = ++latest.current;
+    setError('');
+    setLoading(true);
+    try {
+      const result = await api<UserNotification[]>('/me/notifications?limit=100');
+      if (id === latest.current) setRows(result);
+    } catch (reason) {
+      if (id === latest.current)
+        setError(reason instanceof Error ? reason.message : 'Unable to load notifications.');
+    } finally {
+      if (id === latest.current) setLoading(false);
+    }
+  }, []);
   useEffect(() => {
     void load();
-  }, []);
+  }, [load]);
 
-  const markRead = async (row: UserNotification) => {
+  const markRead = async (row?: UserNotification) => {
+    if (row?.read_at || saving) return;
+    setSaving(true);
+    setError('');
     try {
-      if (!row.read_at) await api(`/me/notifications/${row.id}/read`, 'POST', {});
+      if (row) await api('/me/notifications/' + encodeURIComponent(row.id) + '/read', 'POST', {});
+      else await api('/me/notifications/read-all', 'POST', {});
       window.dispatchEvent(new Event('modelryx-notifications-changed'));
       await load();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to update notification');
+      setError(reason instanceof Error ? reason.message : 'Unable to update notifications.');
+    } finally {
+      setSaving(false);
     }
   };
-
-  const markAllRead = async () => {
-    try {
-      await api('/me/notifications/read-all', 'POST', {});
-      window.dispatchEvent(new Event('modelryx-notifications-changed'));
-      await load();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to update notifications');
-    }
-  };
-
+  const unread = rows.filter((row) => !row.read_at).length;
+  const visible = rows.filter(
+    (row) =>
+      (filter === 'all' || (filter === 'unread' ? !row.read_at : !!row.read_at)) &&
+      matchesQuery(query, row.title, row.message, readable(row.kind))
+  );
   return (
-    <section className="page notifications-page">
+    <section className="notifications-page">
       <PageHeader
         title="Notifications"
         actions={
-          <Button
-            variant="secondary"
-            onClick={() => void markAllRead()}
-            disabled={!rows?.some((row) => !row.read_at)}
-          >
-            Mark all read
-          </Button>
+          <>
+            <Button variant="secondary" disabled={loading || saving} onClick={() => void load()}>
+              <RefreshCw size={15} />
+              Refresh
+            </Button>
+            <Button disabled={!unread || loading || saving} onClick={() => void markRead()}>
+              <CheckCheck size={16} />
+              Mark all read
+            </Button>
+          </>
         }
       />
-      {error && <p className="error">{error}</p>}
-      {!rows && !error && <p>Loading…</p>}
-      {rows?.length === 0 && (
-        <div className="notifications-empty">
-          <h2>You’re all caught up</h2>
-          <p>Workflow updates and checkout warnings will appear here.</p>
+      <div className="list-tools">
+        <ViewOptions
+          label="Notification status"
+          options={[
+            { key: 'all', label: 'All', count: rows.length },
+            { key: 'unread', label: 'Unread', count: unread },
+            { key: 'read', label: 'Read', count: rows.length - unread },
+          ]}
+          value={filter}
+          onChange={setFilter}
+        />
+        <ListSearch
+          label="Search notifications"
+          value={query}
+          onChange={setQuery}
+          placeholder="Search notifications"
+        />
+      </div>
+      {error && (
+        <div className="section-error" role="alert">
+          {error}
+          <Button variant="secondary" onClick={() => void load()}>
+            Reload
+          </Button>
         </div>
       )}
-      <div className="notification-list">
-        {rows?.map((row) => {
-          const itemId = typeof row.details.item_id === 'string' ? row.details.item_id : null;
-          const revisionId =
-            typeof row.details.revision_id === 'string' ? row.details.revision_id : null;
-          const expiresAt = row.details.expires_at;
-          const dueAt = row.details.due_at;
-          return (
-            <article
-              key={row.id}
-              className={`notification-card ${row.read_at ? 'is-read' : 'is-unread'}`}
-            >
-              <div className="notification-card-header">
-                <h2>{row.title}</h2>
-                {!row.read_at && <span className="notification-unread">New</span>}
-              </div>
-              <p>{row.message}</p>
-              {expiresAt != null && (
-                <p className="notification-meta">Expires {dateLabel(expiresAt)}</p>
-              )}
-              {dueAt != null && <p className="notification-meta">Due {dateLabel(dueAt)}</p>}
-              <div className="notification-actions">
-                {itemId && revisionId ? (
-                  <Link
-                    className="button"
-                    to={`/items/${itemId}/revisions/${revisionId}`}
-                    onClick={() => void markRead(row)}
-                  >
-                    Open revision
-                  </Link>
-                ) : (
-                  itemId && (
-                    <Link className="button" to={`/items/${itemId}`}>
-                      Open item
+      {loading && <p role="status">Loading notifications…</p>}
+      {!loading && !error && !visible.length && (
+        <div className="list-empty">
+          <CircleCheck size={26} />
+          <h2>
+            {query.trim()
+              ? 'No matching notifications'
+              : filter === 'read'
+                ? 'No read notifications'
+                : 'You’re all caught up'}
+          </h2>
+          <p>
+            {query.trim()
+              ? 'Try a different keyword or status.'
+              : 'Workflow updates and checkout warnings will appear here.'}
+          </p>
+        </div>
+      )}
+      {visible.length > 0 && (
+        <div className="notice-feed" aria-busy={loading || saving}>
+          {visible.map((row) => {
+            const target = notificationTarget(row);
+            const { expires_at, due_at } = row.details;
+            return (
+              <article key={row.id} className="notice-entry" data-unread={!row.read_at}>
+                <div className="notice-indicator">
+                  {row.read_at ? <MailOpen size={17} /> : <Bell size={17} />}
+                </div>
+                <div className="notice-body">
+                  <header>
+                    <h2>{row.title}</h2>
+                    {!row.read_at && <span className="unread-flag">New</span>}
+                  </header>
+                  <p>{row.message}</p>
+                  <div className="notice-meta">
+                    <time dateTime={row.created_at}>{shortDate(row.created_at)}</time>
+                    {typeof expires_at === 'string' && (
+                      <span>
+                        <Clock3 size={13} />
+                        Expires {shortDate(expires_at)}
+                      </span>
+                    )}
+                    {typeof due_at === 'string' && (
+                      <span>
+                        <Clock3 size={13} />
+                        Due {shortDate(due_at)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="notice-links">
+                  {target && (
+                    <Link
+                      className="line-action"
+                      to={target.path}
+                      onClick={() => void markRead(row)}
+                    >
+                      {target.label}
+                      <ArrowUpRight size={14} />
                     </Link>
-                  )
-                )}
-                {!row.read_at && <button onClick={() => void markRead(row)}>Mark read</button>}
-              </div>
-            </article>
-          );
-        })}
-      </div>
+                  )}
+                  {!row.read_at && (
+                    <Button
+                      variant="secondary"
+                      disabled={saving || loading}
+                      onClick={() => void markRead(row)}
+                    >
+                      Mark read
+                    </Button>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+      {rows.length === 100 && <p className="list-hint">Showing the latest 100 notifications.</p>}
     </section>
   );
 }

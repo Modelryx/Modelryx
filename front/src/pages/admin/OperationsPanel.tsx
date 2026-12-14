@@ -1,329 +1,261 @@
-import { useCallback, useEffect, useState } from 'react';
-import { api } from '../../api';
+import { useEffect, useState } from 'react';
 import {
-  ExternalWorkers,
-  ExternalWorkerAvailability,
-  type ExternalWorkerStatus,
-} from './ExternalWorkers';
-import type { Dispatch, FormEvent, SetStateAction } from 'react';
+  Activity,
+  Layers,
+  HardDrive,
+  Package,
+  Database,
+  Plus,
+  RefreshCw,
+  Settings2,
+  Bell,
+} from 'lucide-react';
+import { api } from '../../api';
+import { Button } from '../../components/Button';
+import { useResource } from '../../components/ResourceState';
+import { readable, shortDate } from '../../components/ListTools';
+import { ServerDialog, type ServerAction } from './ExternalWorkers';
+import { ServerList } from './ServerList';
+import { serverRows, type ExternalWorker, type ExternalWorkerStatus } from './servers';
 import type { CadWorkerSettings, CadWorkerStatus, CheckoutNotificationRun, Status } from './types';
+import './Operations.css';
 
-const formatBytes = (bytes: number) => `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
+function bytes(amount?: number | null) {
+  if (amount == null) return '—';
+  return amount >= 1024 ** 3
+    ? (amount / 1024 ** 3).toFixed(1) + ' GB'
+    : (amount / 1024 ** 2).toFixed(1) + ' MB';
+}
 
-export type OperationsPanelProps = {
-  status: Status | null;
-  cadWorkerStatus: CadWorkerStatus | null;
-  cadWorkerSettings: CadWorkerSettings;
-  setCadWorkerSettings: Dispatch<SetStateAction<CadWorkerSettings>>;
-  setCadWorkerSettingsSaved: Dispatch<SetStateAction<boolean>>;
-  cadWorkerSettingsBusy: boolean;
-  cadWorkerStatusBusy: boolean;
-  cadWorkerSettingsSaved: boolean;
-  loading: boolean;
-  notificationBusy: boolean;
-  notificationRun: CheckoutNotificationRun | null;
-  onSaveSettings: (event: FormEvent<HTMLFormElement>) => void;
-  onRefresh: () => Promise<void>;
-  onRunNotifications: () => Promise<void>;
-};
-
-export function OperationsPanel({
-  status,
-  cadWorkerStatus,
-  cadWorkerSettings,
-  setCadWorkerSettings,
-  setCadWorkerSettingsSaved,
-  cadWorkerSettingsBusy,
-  cadWorkerStatusBusy,
-  cadWorkerSettingsSaved,
-  loading,
-  notificationBusy,
-  notificationRun,
-  onSaveSettings,
-  onRefresh,
-  onRunNotifications,
-}: OperationsPanelProps) {
-  const [externalStatuses, setExternalStatuses] = useState<ExternalWorkerStatus[]>([]);
-  const [externalStatusError, setExternalStatusError] = useState('');
-  const defaultWorker = cadWorkerStatus?.worker;
-  const refreshExternalStatuses = useCallback(async () => {
-    try {
-      setExternalStatuses(await api<ExternalWorkerStatus[]>('/admin/external-workers/status'));
-      setExternalStatusError('');
-    } catch (reason) {
-      setExternalStatusError(reason instanceof Error ? reason.message : String(reason));
-    }
-  }, []);
-  useEffect(() => {
-    void refreshExternalStatuses();
-  }, [refreshExternalStatuses]);
+function SystemMetrics({ status }: { status?: Status }) {
+  const metrics = [
+    {
+      icon: Activity,
+      label: 'System',
+      value:
+        status?.status === 'ok' ? 'Healthy' : status?.status ? readable(status.status) : undefined,
+    },
+    { icon: Layers, label: 'Queue depth', value: status?.queue_depth },
+    { icon: Package, label: 'Active staging', value: status?.active_staging_sessions },
+    { icon: Database, label: 'Stored artifacts', value: bytes(status?.verified_artifact_bytes) },
+    { icon: HardDrive, label: 'Storage free', value: bytes(status?.storage_free_bytes) },
+  ];
   return (
-    <div className="admin-tab-panel">
-      <div className="admin-section" style={{ padding: '1.25rem' }}>
-        <h2>Operations</h2>
-        <div className="admin-stats">
+    <dl className="system-metrics" aria-label="System overview">
+      {metrics.map(({ icon: Icon, label, value }) => (
+        <div key={label}>
+          <dt>
+            <Icon size={15} />
+            {label}
+          </dt>
+          <dd>{value ?? '—'}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function CheckoutNotifications({ status, refresh }: { status?: Status; refresh: () => void }) {
+  const [result, setResult] = useState<CheckoutNotificationRun>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function run() {
+    setBusy(true);
+    setError('');
+    setResult(undefined);
+    try {
+      setResult(
+        await api<CheckoutNotificationRun>('/admin/maintenance/checkout-notifications/run', 'POST')
+      );
+      refresh();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to generate notifications.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  const failures = status?.checkout_notification_consecutive_failures;
+  return (
+    <section className="admin-section checkout-notifications">
+      <div className="admin-panel-heading">
+        <div>
+          <h2>
+            <Bell size={16} /> Checkout expiry notifications{' '}
+            {status && (
+              <span className="server-status" data-status={status.checkout_notification_health}>
+                {readable(status.checkout_notification_health)}
+              </span>
+            )}
+          </h2>
+          <p>
+            Send missing warnings for expiring checkouts. Existing warnings stay in place and leases
+            keep their expiry dates.
+          </p>
+        </div>
+        <Button variant="secondary" disabled={busy} onClick={() => void run()}>
+          {busy ? 'Generating…' : 'Generate notifications now'}
+        </Button>
+      </div>
+      <dl>
+        <div>
+          <dt>Last successful run</dt>
+          <dd>
+            {status?.checkout_notification_last_success_at
+              ? shortDate(status.checkout_notification_last_success_at)
+              : '—'}
+          </dd>
+        </div>
+        <div>
+          <dt>Examined</dt>
+          <dd>{status?.checkout_notification_last_examined ?? '—'}</dd>
+        </div>
+        <div>
+          <dt>Created</dt>
+          <dd>{status?.checkout_notification_last_created ?? '—'}</dd>
+        </div>
+        <div>
+          <dt>Consecutive failures</dt>
+          <dd>{failures ?? '—'}</dd>
+        </div>
+      </dl>
+      {!!failures && (
+        <p className="server-note" role="alert">
+          Checkout expiry notifications failed {failures} {failures === 1 ? 'time' : 'times'} in a
+          row.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {result && (
+        <p role="status">
+          Examined {result.examined} eligible checkouts and created {result.created} notifications.
+        </p>
+      )}
+    </section>
+  );
+}
+
+export function OperationsPanel() {
+  const status = useResource<Status>('/operations/status');
+  const config = useResource<CadWorkerSettings>('/admin/cad-workers');
+  const fallback = useResource<CadWorkerStatus>('/admin/cad-workers/status');
+  const registrations = useResource<ExternalWorker[]>('/admin/external-workers');
+  const probes = useResource<ExternalWorkerStatus[]>('/admin/external-workers/status');
+  const [action, setAction] = useState<ServerAction>();
+  const [message, setMessage] = useState('');
+  const [added, setAdded] = useState<string>();
+  const resources = [
+    { label: 'System status', resource: status },
+    { label: 'Default settings', resource: config },
+    { label: 'Default worker', resource: fallback },
+    { label: 'Registrations', resource: registrations },
+    { label: 'Availability checks', resource: probes },
+  ];
+  const { retry: checkDefault, loading: checking } = fallback;
+  useEffect(() => {
+    if (checking) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) checkDefault();
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [checkDefault, checking]);
+  const refresh = () => {
+    setMessage('');
+    for (const { resource } of resources) resource.retry();
+  };
+  const loading = resources.some(({ resource }) => resource.loading);
+  const canEdit = !!registrations.data && !registrations.loading && !registrations.error;
+  const canEditDefault = !!config.data && !config.loading && !config.error;
+  const rows = serverRows(
+    registrations.data ?? [],
+    probes.error ? [] : (probes.data ?? []),
+    status.data?.workers ?? [],
+    fallback.data?.worker
+  );
+  return (
+    <div className="admin-tab-panel operations-panel">
+      <SystemMetrics status={status.data} />
+      <section className="server-section" aria-labelledby="worker-health-title">
+        <div className="admin-panel-heading">
           <div>
-            <span>System</span>
-            <strong>{status?.status ?? '—'}</strong>
+            <h2 id="worker-health-title">CAD server availability</h2>
+            <p>Select a server to inspect its connection, capabilities and settings.</p>
           </div>
-          <div>
-            <span>Queue depth</span>
-            <strong>{status?.queue_depth ?? '—'}</strong>
-          </div>
-          <div>
-            <span>Active staging</span>
-            <strong>{status?.active_staging_sessions ?? '—'}</strong>
-          </div>
-          <div>
-            <span>Stored artifacts</span>
-            <strong>{status ? formatBytes(status.verified_artifact_bytes) : '—'}</strong>
-          </div>
-          <div>
-            <span>Storage free</span>
-            <strong>
-              {status && status.storage_free_bytes !== null
-                ? formatBytes(status.storage_free_bytes)
-                : '—'}
-            </strong>
-          </div>
-          <div>
-            <span>Checkout notifications</span>
-            <strong>{status?.checkout_notification_health ?? '—'}</strong>
-          </div>
-          <div>
-            <span>Notification failures</span>
-            <strong>{status?.checkout_notification_consecutive_failures ?? '—'}</strong>
-          </div>
-          <div>
-            <span>Last notification run</span>
-            <strong>
-              {status?.checkout_notification_last_success_at
-                ? new Date(status.checkout_notification_last_success_at).toLocaleString()
-                : '—'}
-            </strong>
-          </div>
-          <div>
-            <span>Last notifications</span>
-            <strong>
-              {status
-                ? `${status.checkout_notification_last_created} / ${status.checkout_notification_last_examined}`
-                : '—'}
-            </strong>
+          <div className="admin-actions">
+            <Button variant="secondary" disabled={loading} onClick={refresh}>
+              <RefreshCw size={15} />
+              Refresh
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={!canEditDefault}
+              onClick={() => setAction({ kind: 'default', url: config.data?.worker_url ?? '' })}
+            >
+              <Settings2 size={15} />
+              Default worker
+            </Button>
+            <Button disabled={!canEdit} onClick={() => setAction({ kind: 'add' })}>
+              <Plus size={16} />
+              Register server
+            </Button>
           </div>
         </div>
-        {status && status.checkout_notification_consecutive_failures > 0 && (
-          <p className="maintenance-warning" role="alert">
-            Checkout expiry notification generation failed{' '}
-            {status.checkout_notification_consecutive_failures} consecutive time(s).
+        {resources.map(
+          ({ label, resource }) =>
+            resource.error && (
+              <div key={label} className="section-error" role="alert">
+                <span>
+                  <strong>{label}</strong> · {resource.error}{' '}
+                  {resource.data ? 'Previously loaded data may be out of date.' : ''}
+                </span>
+                <Button variant="secondary" onClick={resource.retry}>
+                  Retry
+                </Button>
+              </div>
+            )
+        )}
+        {message && (
+          <p role="status" className="server-message">
+            {message}
           </p>
         )}
-        <section className="maintenance-card" aria-labelledby="worker-health-title">
-          <div className="maintenance-card-heading">
-            <div>
-              <h3 id="worker-health-title">CAD server availability</h3>
-              <p>
-                Queue workers use heartbeats. Standalone CAD servers use direct availability checks.
-              </p>
-            </div>
-          </div>
-          {externalStatusError && (
-            <p className="error" role="alert">
-              {externalStatusError}
-            </p>
-          )}
-          <div className="worker-health-grid">
-            {(status?.workers ?? []).map((worker) => (
-              <article className="worker-health-card" key={worker.worker_type}>
-                <div className="maintenance-title-row">
-                  <strong>{worker.worker_type}</strong>
-                  <span
-                    className={`maintenance-health ${worker.availability === 'ONLINE' ? 'healthy' : 'degraded'}`}
-                  >
-                    {worker.availability}
-                  </span>
-                  {worker.status && <span className="worker-state">{worker.status}</span>}
-                </div>
-                <dl>
-                  <div>
-                    <dt>Machine</dt>
-                    <dd>{worker.machine_name ?? 'No heartbeat'}</dd>
-                  </div>
-                  <div>
-                    <dt>Endpoint</dt>
-                    <dd>{worker.configured_url ?? 'Queue worker'}</dd>
-                  </div>
-                  <div>
-                    <dt>Worker</dt>
-                    <dd>{worker.worker_version ?? '—'}</dd>
-                  </div>
-                  <div>
-                    <dt>CAD version</dt>
-                    <dd>{worker.application_version ?? '—'}</dd>
-                  </div>
-                  <div>
-                    <dt>Adapter</dt>
-                    <dd>{worker.adapter_version ?? '—'}</dd>
-                  </div>
-                  <div>
-                    <dt>Compatibility</dt>
-                    <dd>{worker.compatibility_state}</dd>
-                  </div>
-                  <div>
-                    <dt>Capabilities</dt>
-                    <dd>
-                      {Object.entries(worker.capabilities)
-                        .filter(([, value]) => value === true)
-                        .map(([name]) => name.replaceAll('_', ' '))
-                        .join(', ') || '—'}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Last seen</dt>
-                    <dd>
-                      {worker.last_heartbeat_at
-                        ? new Date(worker.last_heartbeat_at).toLocaleString()
-                        : 'Never'}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Current work</dt>
-                    <dd>{worker.current_job ? 'Processing' : 'None'}</dd>
-                  </div>
-                </dl>
-                {worker.detail && <p className="maintenance-warning">{worker.detail}</p>}
-              </article>
-            ))}
-            {defaultWorker?.url && (
-              <article className="worker-health-card">
-                <div className="maintenance-title-row">
-                  <strong>Default CAD worker</strong>
-                  <span
-                    className={`maintenance-health ${defaultWorker.availability === 'ONLINE' ? 'healthy' : 'degraded'}`}
-                  >
-                    {defaultWorker.availability}
-                  </span>
-                </div>
-                <dl>
-                  <div>
-                    <dt>Endpoint</dt>
-                    <dd>{defaultWorker.url}</dd>
-                  </div>
-                  {(defaultWorker.cad_system_label || defaultWorker.availability === 'ONLINE') && (
-                    <div>
-                      <dt>CAD system</dt>
-                      <dd>{defaultWorker.cad_system_label ?? defaultWorker.cad_system}</dd>
-                    </div>
-                  )}
-                  <div>
-                    <dt>Worker version</dt>
-                    <dd>{String(defaultWorker.capabilities.workerVersion ?? '—')}</dd>
-                  </div>
-                  <div>
-                    <dt>File formats</dt>
-                    <dd>
-                      {Array.isArray(defaultWorker.capabilities.sourceExtensions)
-                        ? defaultWorker.capabilities.sourceExtensions.join(', ')
-                        : '—'}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Configuration</dt>
-                    <dd>{defaultWorker.configuration_source.replaceAll('_', ' ')}</dd>
-                  </div>
-                  <div>
-                    <dt>Last checked</dt>
-                    <dd>{new Date(defaultWorker.checked_at).toLocaleString()}</dd>
-                  </div>
-                </dl>
-                {defaultWorker.detail && (
-                  <p className="maintenance-warning">{defaultWorker.detail}</p>
-                )}
-              </article>
-            )}
-            <ExternalWorkerAvailability workers={externalStatuses} />
-          </div>
-        </section>
-        <ExternalWorkers onChanged={refreshExternalStatuses} />
-        <section className="maintenance-card" aria-labelledby="cad-servers-title">
-          <div className="maintenance-card-heading">
-            <div>
-              <h3 id="cad-servers-title">CAD server settings</h3>
-              <p>
-                Configure the optional default external CAD worker. Enabled matching registrations
-                take precedence. Modelryx identifies the CAD system from advertised capabilities.
-              </p>
-            </div>
-          </div>
-          <form className="cad-worker-settings-form" onSubmit={onSaveSettings}>
-            <label>
-              Default CAD worker URL
-              <input
-                name="cadWorkerUrl"
-                type="url"
-                placeholder="http://host.docker.internal:8090"
-                value={cadWorkerSettings.worker_url ?? ''}
-                onChange={(event) => {
-                  setCadWorkerSettings((current) => ({
-                    ...current,
-                    worker_url: event.target.value || null,
-                  }));
-                  setCadWorkerSettingsSaved(false);
-                }}
-              />
-            </label>
-            <div className="cad-worker-settings-actions">
-              <button
-                type="submit"
-                disabled={cadWorkerSettingsBusy || cadWorkerStatusBusy || loading}
-              >
-                {cadWorkerSettingsBusy ? 'Saving…' : 'Save CAD worker URL'}
-              </button>
-              {cadWorkerSettingsSaved && <span role="status">Saved</span>}
-              <button
-                type="button"
-                disabled={cadWorkerSettingsBusy || cadWorkerStatusBusy || loading}
-                onClick={() => {
-                  void onRefresh();
-                  void refreshExternalStatuses();
-                }}
-              >
-                {cadWorkerStatusBusy ? 'Checking…' : 'Check status'}
-              </button>
-            </div>
-          </form>
-        </section>
-        <section className="maintenance-card" aria-labelledby="checkout-notification-title">
-          <div className="maintenance-card-heading">
-            <div>
-              <div className="maintenance-title-row">
-                <h3 id="checkout-notification-title">Checkout expiry notifications</h3>
-                <span
-                  className={`maintenance-health ${(status?.checkout_notification_health ?? 'HEALTHY').toLowerCase()}`}
-                >
-                  {status?.checkout_notification_health ?? 'Loading'}
-                </span>
-              </div>
-              <p>
-                Generate missing warnings for checkouts expiring within the configured window.
-                Existing warnings remain deduplicated and checkout leases are never extended.
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={notificationBusy}
-              onClick={() => void onRunNotifications()}
-            >
-              {notificationBusy ? 'Generating…' : 'Generate notifications now'}
-            </button>
-          </div>
-          {notificationRun && (
-            <p className="maintenance-result" role="status">
-              Examined {notificationRun.examined} eligible checkout(s); created{' '}
-              {notificationRun.created} notification(s).
-            </p>
-          )}
-        </section>
-      </div>
+        <ServerList
+          key={added}
+          requestedKey={added}
+          rows={rows}
+          loading={loading}
+          canEdit={canEdit}
+          canEditDefault={canEditDefault}
+          manage={setAction}
+        />
+        <p className="list-hint server-caption">
+          Last seen shows the latest heartbeat for each queue type and the latest direct check for
+          registered and default workers.
+        </p>
+      </section>
+      <CheckoutNotifications status={status.data} refresh={status.retry} />
+      {action && (
+        <ServerDialog
+          action={action}
+          registrations={registrations.data ?? []}
+          onClose={() => setAction(undefined)}
+          onSaved={(text, key) => {
+            setAction(undefined);
+            setMessage(text);
+            if (action.kind === 'default') {
+              config.retry();
+              fallback.retry();
+            } else {
+              if (action.kind === 'add') setAdded(key);
+              registrations.retry();
+              probes.retry();
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

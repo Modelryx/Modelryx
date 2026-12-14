@@ -1,3 +1,5 @@
+import { Button } from '../../components/Button';
+import { AdminHeading } from './AdminHeading';
 import type { Dispatch, FormEvent, SetStateAction } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { DataTable } from '../../components/DataTable';
@@ -50,30 +52,15 @@ export function UsersPanel(props: UsersPanelProps) {
   } = props;
   return (
     <div className="admin-tab-panel">
-      <div
-        className="admin-section"
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          padding: 0,
-          gap: '0.5rem',
-          height: '100%',
-        }}
-      >
-        <div className="admin-user-heading">
-          <div>
-            <h2>User management</h2>
-            <p>Manage identities, access roles, approval responsibilities, and account status.</p>
-          </div>
-          <div>
-            <button type="button" onClick={() => setShowCreateUser(true)}>
-              Add user
-            </button>
-            <button type="button" onClick={() => void onRefresh()}>
-              Refresh
-            </button>
-          </div>
-        </div>
+      <div className="admin-stack">
+        <AdminHeading
+          title="User management"
+          description="Manage accounts, access roles and review responsibilities."
+          refresh={onRefresh}
+          loading={loading}
+        >
+          <Button onClick={() => setShowCreateUser(true)}>Add user</Button>
+        </AdminHeading>
         <div className="admin-user-filters" role="search" aria-label="Filter users">
           <label>
             Search
@@ -130,7 +117,7 @@ export function UsersPanel(props: UsersPanelProps) {
             </button>
           </div>
         </div>
-        <div style={{ flex: 1, minHeight: 0, padding: '0 1.25rem 1.25rem' }}>
+        <div className="admin-table-area">
           <DataTable
             columns={columns}
             data={filteredUsers}
@@ -139,10 +126,10 @@ export function UsersPanel(props: UsersPanelProps) {
             emptyMessage={users.length ? 'No users match the filters' : 'No users'}
           />
         </div>
-        <div style={{ padding: '0 1.25rem 1.25rem' }}>
+        <div className="admin-section">
           <h2>Reviewer groups</h2>
           <form className="admin-create-user" onSubmit={onCreateGroup}>
-            <input name="groupName" placeholder="Group name" required />
+            <input aria-label="Group name" name="groupName" placeholder="Group name" required />
             <select name="memberIds" multiple required aria-label="Reviewer group members">
               {users
                 .filter(
@@ -154,11 +141,13 @@ export function UsersPanel(props: UsersPanelProps) {
                   </option>
                 ))}
             </select>
-            <button disabled={busy}>Add group</button>
+            <Button type="submit" disabled={busy}>
+              Add group
+            </Button>
           </form>
-          <div className="notification-list">
+          <div className="admin-records">
             {approvalGroups.map((group) => (
-              <div className="notification-card" key={group.id}>
+              <div className="admin-record" key={group.id}>
                 <strong>{group.name}</strong>
                 <span className="muted">
                   {' '}

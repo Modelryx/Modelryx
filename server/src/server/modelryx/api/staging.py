@@ -378,18 +378,21 @@ def _bom_proposal_at_snapshot(
     ]
 
 
-def _external_assembly_worker(db: Session, filename: str, cad_system: str) -> dict | None:
-    from modelryx.services.external_workers import AmbiguousWorkerError, matching_worker
+def _external_assembly_workers(db: Session, filename: str, cad_system: str) -> list[dict]:
+    from modelryx.services.external_workers import AmbiguousWorkerError, matching_workers
 
     if PurePosixPath(filename).suffix.casefold() in {".step", ".stp"}:
-        return None
+        return []
     try:
-        worker = matching_worker(db, filename, cad_system)
+        workers = matching_workers(db, filename, cad_system)
     except AmbiguousWorkerError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    if worker and "assembly" in worker["capabilities"]["documentKinds"]:
-        return worker
-    return None
+    return [w for w in workers if "assembly" in w["capabilities"]["documentKinds"]]
+
+
+def _external_assembly_worker(db: Session, filename: str, cad_system: str) -> dict | None:
+    workers = _external_assembly_workers(db, filename, cad_system)
+    return workers[0] if workers else None
 
 
 class StagingMetadataRequest(BaseModel):
@@ -1879,14 +1882,16 @@ def save_assembly_analysis(
     reported_missing = [
         dict(entry) for entry in report.get("missing_references") or [] if isinstance(entry, dict)
     ]
-    external_worker = _external_assembly_worker(
+    assembly_workers = _external_assembly_workers(
         db,
         str(report.get("root_logical_path") or ""),
         str(((staging.proposal_json or {}).get("revision") or {}).get("cad_system") or ""),
     )
-    cad_document_extensions = set(
-        external_worker["capabilities"]["sourceExtensions"] if external_worker else []
-    )
+    cad_document_extensions = {
+        extension
+        for worker in assembly_workers
+        for extension in worker["capabilities"]["sourceExtensions"]
+    }
 
     def is_missing_supporting_reference(entry: dict[str, Any]) -> bool:
         if str(entry.get("kind") or "").casefold() == "linked-resource":

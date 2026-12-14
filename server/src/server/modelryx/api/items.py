@@ -963,7 +963,7 @@ def revision_worker_capabilities(db: Session, revision: Revision) -> tuple[bool,
     from modelryx.services.artifact_content import current_artifact_files
     from modelryx.services.external_workers import (
         AmbiguousWorkerError,
-        matching_worker,
+        matching_workers,
         supports_model_state,
     )
 
@@ -983,10 +983,10 @@ def revision_worker_capabilities(db: Session, revision: Revision) -> tuple[bool,
         worker_configured = built_in
         if not built_in:
             for name in filenames:
-                worker = matching_worker(db, name, revision.cad_system)
-                if worker is not None:
+                workers = matching_workers(db, name, revision.cad_system)
+                if workers:
                     worker_configured = True
-                    model_state_selection = supports_model_state(name, worker)
+                    model_state_selection = any(supports_model_state(name, w) for w in workers)
                     break
     except AmbiguousWorkerError:
         worker_configured = False

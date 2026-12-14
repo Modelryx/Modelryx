@@ -73,6 +73,16 @@ describe('Revision overview', () => {
       'href',
       `${base}?section=properties&version=v2`
     );
+    for (const [label, section] of [
+      ['Where used', 'relationships'],
+      ['Files', 'revision-files'],
+      ['Versions', 'versions'],
+    ]) {
+      expect(screen.getByRole('link', { name: label })).toHaveAttribute(
+        'href',
+        base + '?section=' + section + '&version=v2'
+      );
+    }
     const entries = await screen.findAllByRole('listitem');
     expect(entries.map((entry) => entry.querySelector('span')?.textContent)).toEqual([
       'approval requested',
@@ -81,7 +91,7 @@ describe('Revision overview', () => {
     expect(fetchMock.mock.calls[0][0]).toContain(`${base}/history`);
     expect(screen.getByRole('link', { name: 'Full history' })).toHaveAttribute(
       'href',
-      `${base}?section=history`
+      `${base}?section=history&version=v2`
     );
   });
 

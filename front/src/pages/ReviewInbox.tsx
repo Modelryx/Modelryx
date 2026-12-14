@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, type ReviewInboxEntry } from '../workflow-api';
+import { Check, Clock3, GitCompare, RefreshCw, X, Box } from 'lucide-react';
+import { Button } from '../components/Button';
+import { PageHeader } from '../components/PageHeader';
+import {
+  ListSearch,
+  matchesQuery,
+  readable,
+  shortDate,
+  StateLabel,
+  ViewOptions,
+} from '../components/ListTools';
 import { ActionDialog } from '../components/ActionDialog';
 
 type DelegateCandidate = { id: string; display_name: string; role: string };
@@ -46,13 +57,30 @@ export function ReviewInbox({
     ? entries.filter((entry) => entry.approval.revision_id === revisionId)
     : entries;
 
-  const visibleEntries = scopedEntries.filter((entry) => {
-    if (queue === 'overdue') return Date.parse(entry.approval.due_at) < Date.now();
-    if (queue === 'actionable')
-      return entry.approval.can_decide && entry.approval.status !== 'STALE';
-    return true;
-  });
-
+  const [query, setQuery] = useState('');
+  const [order, setOrder] = useState('inbox');
+  const overdue = (entry: ReviewInboxEntry) => Date.parse(entry.approval.due_at) < Date.now();
+  const actionable = (entry: ReviewInboxEntry) =>
+    entry.approval.can_decide && entry.approval.status !== 'STALE';
+  const visibleEntries = scopedEntries.filter(
+    (entry) =>
+      (queue === 'overdue' ? overdue(entry) : queue === 'actionable' ? actionable(entry) : true) &&
+      matchesQuery(
+        query,
+        entry.item_number,
+        entry.item_name,
+        entry.approval.request_comment,
+        entry.approval.reviewer_group_name
+      )
+  );
+  if (order === 'due')
+    visibleEntries.sort((a, b) => Date.parse(a.approval.due_at) - Date.parse(b.approval.due_at));
+  const startDecision = (entry: ReviewInboxEntry, decision: 'APPROVED' | 'REJECTED') => {
+    setDecisionDraft({ entry, decision });
+    setDecisionComment('');
+    setWarningsAcknowledged(false);
+    setActionError('');
+  };
   const load = useCallback(() => {
     setLoading(true);
     setLoadError('');
@@ -158,21 +186,34 @@ export function ReviewInbox({
     );
   }
 
+  const refresh = (
+    <Button variant="secondary" onClick={load} disabled={loading}>
+      <RefreshCw size={15} />
+      Refresh
+    </Button>
+  );
   return (
     <section className={`page review-inbox-page${embedded ? ' review-inbox-page--embedded' : ''}`}>
-      <div className="workspace-header">
-        <div>
-          {embedded ? <h2>Review</h2> : <h1>Review inbox</h1>}
-          <p className="page-subtitle">
-            {revisionId ? 'Reviews for the selected revision.' : 'Oldest requests appear first.'}{' '}
-            Decisions apply only to the listed snapshot.{' '}
-            {revisionId && <Link to="/reviews">Show all reviews</Link>}
-          </p>
+      {embedded ? (
+        <div className="workspace-header">
+          <h2>Review</h2>
+          {refresh}
         </div>
-        <button type="button" onClick={load} disabled={loading}>
-          Refresh
-        </button>
-      </div>
+      ) : (
+        <PageHeader
+          title="Review inbox"
+          description={
+            revisionId ? (
+              <span>
+                Requests for this revision. <Link to="/reviews">Show all reviews</Link>
+              </span>
+            ) : (
+              'Review the requested version before recording a decision.'
+            )
+          }
+          actions={refresh}
+        />
+      )}
       {actionError && !decisionDraft && (
         <p className="error" role="alert">
           {actionError}
@@ -222,16 +263,37 @@ export function ReviewInbox({
         </details>
       )}
       {!embedded && !loading && !loadError && (
-        <div role="group" className="queue-filters" aria-label="Review filter">
-          {Object.entries({
-            all: 'All requests',
-            actionable: 'Needs decision',
-            overdue: 'Overdue',
-          }).map(([value, label]) => (
-            <button key={value} aria-pressed={queue === value} onClick={() => setQueue(value)}>
-              {label}
-            </button>
-          ))}
+        <div className="list-tools">
+          <ViewOptions
+            label="Review filter"
+            value={queue}
+            onChange={setQueue}
+            options={[
+              { key: 'all', label: 'All requests', count: scopedEntries.length },
+              {
+                key: 'actionable',
+                label: 'Needs decision',
+                count: scopedEntries.filter(actionable).length,
+              },
+              { key: 'overdue', label: 'Overdue', count: scopedEntries.filter(overdue).length },
+            ]}
+          />
+          <div className="list-fields">
+            <ListSearch
+              label="Search reviews"
+              placeholder="Search items or comments"
+              value={query}
+              onChange={setQuery}
+            />
+            <select
+              aria-label="Review order"
+              value={order}
+              onChange={(event) => setOrder(event.target.value)}
+            >
+              <option value="inbox">Oldest first</option>
+              <option value="due">Due date</option>
+            </select>
+          </div>
         </div>
       )}
       {loading ? (
@@ -244,92 +306,99 @@ export function ReviewInbox({
           </button>
         </div>
       ) : visibleEntries.length === 0 ? (
-        <div className="empty-state">
+        <div className="list-empty">
           <h2>
-            {queue !== 'all' ? 'No matching requests' : 'No pending reviews'}
+            {queue !== 'all' || query.trim() ? 'No matching requests' : 'No pending reviews'}
             {revisionId ? ' for this revision' : ''}
           </h2>
-          <p>New revision approval requests will appear here.</p>
+          <p>
+            {query.trim()
+              ? 'Try another item number, name or comment.'
+              : 'New revision approval requests will appear here.'}
+          </p>
         </div>
       ) : (
-        <div className="review-inbox-list">
-          {visibleEntries.map((entry) => (
-            <article className="review-inbox-card" key={entry.approval.id}>
-              <div>
-                <div className="review-inbox-title">
-                  <Link
-                    to={`/items/${entry.item_id}/revisions/${entry.approval.revision_id}?version=${entry.approval.snapshot_id}`}
-                  >
-                    {entry.item_number} · Revision {entry.revision_code}
-                  </Link>
-                  <span className={`status-badge ${entry.approval.status.toLowerCase()}`}>
-                    {entry.approval.status}
-                  </span>
+        <div className="decision-list">
+          {visibleEntries.map((entry) => {
+            const request = entry.approval;
+            const base =
+              '/items/' +
+              encodeURIComponent(entry.item_id) +
+              '/revisions/' +
+              encodeURIComponent(request.revision_id);
+            const version = 'version=' + encodeURIComponent(request.snapshot_id);
+            const canDecide = actionable(entry) && !deciding;
+            const late = overdue(entry);
+            return (
+              <article key={request.id} className="decision-card">
+                <div className="decision-main">
+                  <div className="decision-identity">
+                    <div className="decision-title">
+                      <Link to={base + '?' + version}>{entry.item_number}</Link>
+                      <span>Rev {entry.revision_code}</span>
+                      <span>Version {entry.snapshot_sequence}</span>
+                      <StateLabel value={request.status} />
+                    </div>
+                    <h3>{entry.item_name}</h3>
+                    {request.request_comment && <p>{request.request_comment}</p>}
+                  </div>
+                  <div className="decision-info">
+                    <span>Processing</span>
+                    <strong>{readable(entry.revision_state)}</strong>
+                    <span>Approvals</span>
+                    <div className="approval-meter">
+                      <progress
+                        aria-label="Approvals"
+                        value={request.approval_count}
+                        max={Math.max(1, request.required_approvals)}
+                      />
+                      {request.approval_count}/{request.required_approvals}
+                    </div>
+                  </div>
+                  <div className="decision-time" data-late={late}>
+                    <span>
+                      <Clock3 size={14} />
+                      {late ? 'Overdue' : 'Due'}
+                    </span>
+                    <time dateTime={request.due_at}>{shortDate(request.due_at)}</time>
+                    {request.reviewer_group_name && <small>{request.reviewer_group_name}</small>}
+                  </div>
                 </div>
-                <strong>{entry.item_name}</strong>
-                <p className="muted">
-                  Snapshot {entry.snapshot_sequence} · Processing{' '}
-                  {entry.revision_state.replaceAll('_', ' ')} · Approvals{' '}
-                  {entry.approval.approval_count}/{entry.approval.required_approvals} · Due{' '}
-                  {new Date(entry.approval.due_at).toLocaleString()}
-                </p>
-                {entry.approval.request_comment && <p>{entry.approval.request_comment}</p>}
-              </div>
-              <div className="review-inbox-actions">
-                <Link
-                  className="button"
-                  to={`/items/${entry.item_id}/revisions/${entry.approval.revision_id}?version=${entry.approval.snapshot_id}`}
-                >
-                  Open revision
-                </Link>
-                <Link
-                  className="button"
-                  to={`/items/${entry.item_id}/revisions/${entry.approval.revision_id}?section=versions&version=${encodeURIComponent(entry.approval.snapshot_id)}`}
-                >
-                  Compare versions
-                </Link>
-                <Link
-                  className="button"
-                  to={`/items/${encodeURIComponent(entry.item_id)}/revisions/${encodeURIComponent(entry.approval.revision_id)}?section=compare&to=${encodeURIComponent(entry.approval.revision_id)}`}
-                >
-                  Compare revisions
-                </Link>
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={
-                    !entry.approval.can_decide ||
-                    deciding !== null ||
-                    entry.approval.status === 'STALE'
-                  }
-                  onClick={() => {
-                    setDecisionDraft({ entry, decision: 'APPROVED' });
-                    setDecisionComment('');
-                    setWarningsAcknowledged(false);
-                    setActionError('');
-                  }}
-                >
-                  Approve
-                </button>
-                <button
-                  type="button"
-                  disabled={
-                    !entry.approval.can_decide ||
-                    deciding !== null ||
-                    entry.approval.status === 'STALE'
-                  }
-                  onClick={() => {
-                    setDecisionDraft({ entry, decision: 'REJECTED' });
-                    setDecisionComment('');
-                    setWarningsAcknowledged(false);
-                    setActionError('');
-                  }}
-                >
-                  Reject
-                </button>
-              </div>
-            </article>
-          ))}
+                <footer>
+                  <div className="decision-links">
+                    <Link className="line-action" to={base + '?section=preview&' + version}>
+                      <Box size={15} />
+                      Open model
+                    </Link>
+                    <Link to={base + '?' + version}>Open revision</Link>
+                    <Link className="line-action" to={base + '?section=versions&' + version}>
+                      <GitCompare size={15} />
+                      Compare versions
+                    </Link>
+                    <Link
+                      to={base + '?section=compare&to=' + encodeURIComponent(request.revision_id)}
+                    >
+                      Compare revisions
+                    </Link>
+                  </div>
+                  <div className="decision-buttons">
+                    <Button
+                      variant="secondary"
+                      disabled={!canDecide}
+                      onClick={() => startDecision(entry, 'REJECTED')}
+                    >
+                      <X size={15} />
+                      Reject
+                    </Button>
+                    <Button disabled={!canDecide} onClick={() => startDecision(entry, 'APPROVED')}>
+                      <Check size={15} />
+                      Approve
+                    </Button>
+                  </div>
+                </footer>
+              </article>
+            );
+          })}
         </div>
       )}
       {decisionDraft && (

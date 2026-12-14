@@ -43,6 +43,21 @@ FreeCAD requires an enabled matching registration or configured external URL. Co
 editing sessions are disabled. Open CAD File requires a separately installed preprocessor on
 each client; all extraction runs on the worker server.
 
+## Multiple servers for one CAD system
+
+In **External CAD Workers**, register each server with its own ID, reachable URL and worker
+key. For example, enable `inventor-01` and `inventor-02` at distinct addresses. Register every
+server you want to share work, including any previously configured as the default. Enabled
+registrations take precedence over the default URL for that CAD system.
+
+Each general-worker process rotates conversion jobs among servers supporting the CAD system,
+file extension, document kind and requested model state. It skips offline servers, changed
+capabilities and occupied slots before uploading. PostgreSQL enforces each server's advertised
+`maxConcurrentJobs` across replicas. Without a valid limit, Modelryx imposes no per-server cap.
+If all slots are occupied, the job waits without using a retry. Once an upload starts, that
+attempt stays on the selected server. Check `external_cad_dispatch` in the general-worker log
+for the job ID and worker ID. STEP and STP files continue to use the built-in STEP route.
+
 ## General worker concurrency
 
 The general worker runs queued work in parallel lanes inside one process:

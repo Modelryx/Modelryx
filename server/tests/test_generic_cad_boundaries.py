@@ -322,12 +322,14 @@ def test_fast_completed_native_conversion_cannot_publish_after_cancellation(tmp_
     monkeypatch.setattr(processing, "artifact_files_for_snapshot", lambda *_, **__: [file])
     monkeypatch.setattr(
         processing,
-        "matching_worker",
-        lambda *_: {
-            "id": "anything",
-            "url": "http://native",
-            "capabilities": capabilities,
-        },
+        "matching_workers",
+        lambda *_: [
+            {
+                "id": "anything",
+                "url": "http://native",
+                "capabilities": capabilities,
+            }
+        ],
     )
     downloads = []
 

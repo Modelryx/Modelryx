@@ -754,16 +754,7 @@
 .app .revision-thumbnail {
   border-radius: 9px;
 }
-.queue-filters {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  padding: 0 0 8px;
-}
-.queue-filters button,
-.review-inbox-page :is(.review-inbox-actions, .workspace-header) button,
-.notifications-page .notification-actions button {
+.review-inbox-page .review-inbox-actions button {
   background: var(--surface);
   color: var(--text);
   padding: 7px 11px;
@@ -774,11 +765,6 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-.queue-filters button[aria-pressed='true'] {
-  background: var(--tint);
-  color: var(--accent);
-  border-color: var(--accent);
 }
 .app .engineering-search-box,
 .app .engineering-filters,
@@ -809,56 +795,9 @@
   color: var(--accent);
   border: 1px solid var(--border);
 }
-.app .review-inbox-card {
-  background: var(--surface);
-  padding: 18px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  flex-wrap: wrap;
-}
-.review-inbox-card p {
-  margin: 6px 0;
-  line-height: 1.5;
-}
-.app .review-inbox-list,
-.app .notification-list {
-  display: grid;
-  gap: 10px;
-}
-.review-inbox-page .review-inbox-actions,
-.notification-actions,
-.review-inbox-page .workspace-header,
-.review-inbox-title {
-  display: flex;
-  gap: 9px;
-  align-items: center;
-  flex-wrap: wrap;
-}
 .review-inbox-page .workspace-header {
   justify-content: space-between;
   margin-bottom: 14px;
-}
-.review-inbox-title {
-  margin-bottom: 8px;
-  font-weight: 620;
-}
-.review-inbox-title .status-badge {
-  padding: 3px 6px;
-  border-radius: 5px;
-  background: var(--tint);
-  color: var(--accent);
-  font-size: 11px;
-}
-.review-inbox-page .review-inbox-actions button.primary {
-  background: #2059e8;
-  color: white;
-}
-.app .queue-filters {
-  margin: 14px 0 6px;
 }
 .app .checkin-new-page {
   padding: 0;
@@ -897,7 +836,6 @@
 }
 .app
   :is(
-    .notification-card,
     .stage-detail,
     .stages-list,
     .admin-section,
@@ -911,14 +849,6 @@
   border: 1px solid var(--border);
   background: var(--surface);
 }
-.app .notification-card {
-  border-left: 3px solid var(--border);
-  padding: 16px;
-}
-.app .notification-card.is-unread {
-  border-left-color: var(--accent);
-}
-.app .notification-card h2,
 .app .admin-section h2,
 .app .stage-detail h3 {
   font-size: 16px;
@@ -1115,14 +1045,39 @@
     max-height: 65vh;
   }
   .app .revision-pickers {
-    max-width: 100%;
-    flex-wrap: wrap;
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .revision-pickers .revision-selector,
+  .revision-pickers select {
+    min-width: 0;
+    width: 100%;
+  }
+  .revision-pickers .revision-selector:only-child {
+    grid-column: 1/-1;
   }
   .app .home-work-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .app .home-work-grid a {
     padding: 10px;
+  }
+}
+@media (max-width: 580px) {
+  .revision-tab-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2px;
+  }
+  .app .content a.revision-tab {
+    padding: 10px 2px;
+    text-align: center;
+    font-size: 13px;
+  }
+  .app .content a.revision-tab[aria-current='page'] {
+    background: var(--tint);
+    border-radius: 6px 6px 0 0;
   }
 }
 @media (max-width: 420px) {

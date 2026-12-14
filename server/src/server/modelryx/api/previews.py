@@ -284,13 +284,13 @@ def reprocess_revision_preview(
             detail="Revision has no supported native CAD source to regenerate",
         )
     if model_state is not None:
-        from modelryx.services.external_workers import matching_worker, supports_model_state
+        from modelryx.services.external_workers import matching_workers, supports_model_state
 
         model_state = model_state.strip()
         if not model_state or not model_state.isprintable():
             raise HTTPException(status_code=422, detail="Enter a valid model state name")
-        worker = matching_worker(db, native.original_filename, revision.cad_system)
-        if not supports_model_state(native.original_filename, worker):
+        workers = matching_workers(db, native.original_filename, revision.cad_system)
+        if not any(supports_model_state(native.original_filename, w) for w in workers):
             raise HTTPException(
                 status_code=422,
                 detail="The registered worker cannot select a model state for this source",

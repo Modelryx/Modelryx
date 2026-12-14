@@ -1,0 +1,195 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import { it, expect } from 'vitest';
+import type { Item } from '../api';
+import { mockFetch } from '../test/fetch';
+import { Workspace } from './PersonalWork';
+import { RelationshipsSection, StructureSection } from './RevisionViews';
+import { Notifications } from './Notifications';
+import { ReviewInbox } from './ReviewInbox';
+
+it('opens the requested task queue and keeps CAD downloads out of check-in', async () => {
+  const user = userEvent.setup();
+  const bundle = {
+    operation: 'DOWNLOAD_CAD_FILES',
+    can_resume: true,
+    progress_percent: 100,
+    is_finished: true,
+  };
+  mockFetch(200, {
+    checked_out: [],
+    uploads: [
+      { ...bundle, id: 'a', primary_filename: 'Bracket.zip', status: 'FAILED' },
+      {
+        ...bundle,
+        id: 'b',
+        primary_filename: 'Frame.zip',
+        status: 'COMPLETED',
+        download_url: '/files/b',
+      },
+      { ...bundle, id: 'c', primary_filename: 'Cover.zip', status: 'FAILED', is_archived: true },
+    ],
+  });
+  render(
+    <MemoryRouter initialEntries={['/workspace?view=failed']}>
+      <Workspace />
+    </MemoryRouter>
+  );
+  expect(await screen.findByText('Bracket.zip')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+  expect(screen.queryByText('Cover.zip')).toBeNull();
+  expect(screen.queryByText('Frame.zip')).toBeNull();
+  await user.click(screen.getByRole('button', { name: /^Tasks/ }));
+  expect(screen.getByRole('button', { name: 'Download' })).toBeEnabled();
+  expect(screen.queryByText('Continue')).toBeNull();
+});
+
+it('groups first-level quantities by revision and preserves historical BOM scope', async () => {
+  const user = userEvent.setup();
+  const item = { id: 'i1', item_type: 'ASSEMBLY' } as Item;
+  const child = { id: 'i2', name: 'Motor', item_number: 'M-01', item_type: 'ASSEMBLY' };
+  const occurrences = ['A', 'A', 'A', 'B'].map((code, i) => ({
+    id: String(i),
+    occurrence_key: 'motor-' + i,
+    quantity: i + 1,
+    is_suppressed: i === 2,
+    child_item: child,
+    child_revision: { id: code, revision_code: code },
+    children: [],
+  }));
+  const requests = mockFetch(200, { occurrences });
+  render(
+    <MemoryRouter>
+      <StructureSection item={item} revisionId="r1" snapshotId="v1" />
+    </MemoryRouter>
+  );
+  const totals = await screen.findByRole('button', { name: /Direct components/ });
+  expect(screen.queryByRole('button', { name: /Expand motor/ })).toBeNull();
+  expect(screen.getByRole('link', { name: 'Open model' })).toHaveAttribute(
+    'href',
+    '/items/i1/revisions/r1?section=preview&version=v1'
+  );
+  await user.click(totals);
+  const rows = screen.getAllByRole('row').slice(1);
+  expect(
+    rows.map((row) =>
+      within(row)
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent)
+        .slice(2, 6)
+    )
+  ).toEqual([
+    ['A', '3', '3', '3'],
+    ['B', '1', '4', '0'],
+  ]);
+  expect(requests).toHaveBeenCalledTimes(1);
+  expect(requests.mock.calls[0][0]).toContain('/bom?depth=1&snapshot_id=v1');
+});
+
+it('combines read status with notification search', async () => {
+  const user = userEvent.setup();
+  const details = { item_id: 'i', revision_id: 'r' };
+  const row = { kind: 'APPROVAL_REQUESTED', created_at: '2026-01-01', details };
+  mockFetch(200, [
+    { ...row, id: 'a', title: 'Review bracket' },
+    { ...row, id: 'b', title: 'Review motor', read_at: '2026-02-01' },
+  ]);
+  render(
+    <MemoryRouter>
+      <Notifications />
+    </MemoryRouter>
+  );
+  await screen.findByText('Review bracket');
+  await user.click(screen.getByRole('button', { name: /^Unread/ }));
+  expect(screen.queryByText('Review motor')).toBeNull();
+  expect(screen.getByRole('link', { name: 'Open revision' })).toHaveAttribute(
+    'href',
+    '/items/i/revisions/r'
+  );
+  await user.type(screen.getByRole('searchbox'), 'motor');
+  expect(screen.getByText('No matching notifications')).toBeVisible();
+});
+
+it('opens the exact model submitted for review and blocks stale decisions', async () => {
+  const request = {
+    item_id: 'i',
+    item_number: 'M-01',
+    item_name: 'Motor',
+    revision_code: 'B',
+    snapshot_sequence: 2,
+    revision_state: 'READY',
+    approval: {
+      id: 'a',
+      revision_id: 'r',
+      snapshot_id: 's2',
+      status: 'STALE',
+      can_decide: true,
+      due_at: '2025-01-01',
+      approval_count: 0,
+      required_approvals: 1,
+    },
+  };
+  mockFetch(200, [request]);
+  render(
+    <MemoryRouter>
+      <ReviewInbox canReview embedded />
+    </MemoryRouter>
+  );
+  expect(await screen.findByRole('link', { name: 'Open model' })).toHaveAttribute(
+    'href',
+    '/items/i/revisions/r?section=preview&version=s2'
+  );
+  expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Reject' })).toBeDisabled();
+});
+
+it('loads parent assemblies by scope and separates incoming from outgoing references', async () => {
+  const user = userEvent.setup();
+  const fetchMock = mockFetch(200, [
+    {
+      id: '1',
+      direction: 'reference',
+      item_id: 'i1',
+      item_number: 'P-10',
+      item_name: 'Bracket',
+      target_revision_id: 't',
+    },
+    {
+      id: '2',
+      direction: 'referenced_by',
+      item_id: 'i2',
+      item_number: 'A-23',
+      item_name: 'Motor',
+      source_revision_id: 's',
+    },
+  ]);
+  const parents = () =>
+    Promise.resolve(
+      new Response(JSON.stringify({ items: [], warnings: [] }), {
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+  fetchMock.mockImplementationOnce(parents).mockImplementationOnce(parents);
+  render(
+    <MemoryRouter>
+      <RelationshipsSection itemId="i" revisionId="r" />
+    </MemoryRouter>
+  );
+  await screen.findByText('No parent assemblies reference this revision.');
+  await user.selectOptions(screen.getByLabelText('Assembly revisions'), 'released');
+  await screen.findByText('No parent assemblies reference this revision.');
+  expect(fetchMock.mock.calls[1][0]).toContain('/where-used?scope=released');
+  await user.click(screen.getByRole('button', { name: 'References' }));
+  expect(await screen.findByRole('link', { name: 'P-10' })).toHaveAttribute(
+    'href',
+    '/items/i1/revisions/t'
+  );
+  expect(screen.queryByText('A-23')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Referenced by' }));
+  expect(screen.getByRole('link', { name: 'A-23' })).toHaveAttribute(
+    'href',
+    '/items/i2/revisions/s'
+  );
+  expect(screen.queryByText('P-10')).toBeNull();
+});
