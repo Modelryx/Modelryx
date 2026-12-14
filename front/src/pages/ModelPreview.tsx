@@ -1,9 +1,17 @@
-import { Scan, Eye, Focus, Box, Ruler, Maximize2, Minimize2 } from 'lucide-react';
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { PanelResize, usePanelWidth } from '../components/PanelResize';
+import { ModelStructure } from './ModelStructure';
+import {
+  ComponentPanel,
+  PreviewDock,
+  engineeringDetails,
+  type AssemblyLinks,
+} from './PreviewPanels';
+import { ModelToolbar, modes, views } from './ModelToolbar';
 import { fetchPreviewBlob, type AssistantViewerCommand } from '../api';
 import { Button } from '../components/Button';
 import { Link } from 'react-router-dom';
-import type { ModelryxBom, ModelryxBomItem, ModelryxViewer, StandardView } from '../viewer';
+import type { ModelryxBom, ModelryxBomItem, ModelryxViewer, RenderMode } from '../viewer';
 
 type ViewerMenu = {
   kind: 'canvas' | 'tree';
@@ -11,18 +19,6 @@ type ViewerMenu = {
   y: number;
   ids: string[];
   trigger: HTMLElement | null;
-};
-export type PreviewEngineeringDetails = {
-  itemNumber: string;
-  itemName: string;
-  revisionCode: string;
-  revisionPath: string;
-  referenceDesignator: string | null;
-  occurrenceKey: string;
-  sourceReference: string;
-  quantity: number;
-  isSuppressed: boolean;
-  isVisible: boolean;
 };
 export function ModelPreview({
   revisionId,
@@ -34,7 +30,9 @@ export function ModelPreview({
   onBomChange,
   onSelectionChange,
   viewerCommand,
-  engineeringDetails,
+  assembly,
+  itemNumber,
+  revisionPath,
 }: {
   revisionId: string;
   revisionCode: string;
@@ -45,7 +43,9 @@ export function ModelPreview({
   onBomChange?: (bom: ModelryxBom | undefined) => void;
   onSelectionChange?: (occurrenceIds: string[]) => void;
   viewerCommand?: AssistantViewerCommand;
-  engineeringDetails?: Map<string, PreviewEngineeringDetails>;
+  assembly?: AssemblyLinks;
+  itemNumber: string;
+  revisionPath: string;
 }) {
   const canvasRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<ModelryxViewer | null>(null);
@@ -58,7 +58,7 @@ export function ModelPreview({
   const callbacks = useRef({ onBomChange, onSelectionChange });
   callbacks.current = { onBomChange, onSelectionChange };
   const [bom, setBom] = useState<ModelryxBom>();
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+
   const [selected, setSelected] = useState<string[]>([]);
   const [visibilityVersion, setVisibilityVersion] = useState(0);
   const [menu, setMenu] = useState<ViewerMenu | null>(null);
@@ -66,18 +66,48 @@ export function ModelPreview({
     'selection' | 'model' | 'view' | 'display' | 'measure' | null
   >(null);
   const [transparency, setTransparency] = useState(0);
-  const [expandedView, setExpandedView] = useState(false);
-  const [showComponents, setShowComponents] = useState(false);
+  const [mode, setMode] = useState<RenderMode>('shaded');
+  const changeMode = (value: RenderMode) => {
+    viewerRef.current?.setRenderMode(value);
+    setMode(value);
+  };
+  const left = usePanelWidth('front-model-left', 242, 200, 380);
+  const right = usePanelWidth('front-model-right', 252, 220, 420);
+  const layout = useRef<HTMLDivElement>(null);
+  const [compact, setCompact] = useState(false);
+  const [drawer, setDrawer] = useState<'structure' | 'details'>();
+  const [showTree, setShowTree] = useState(true);
+  const [showDetails, setShowDetails] = useState(true);
+  const treeVisible = compact ? drawer === 'structure' : showTree;
+  const detailsVisible = compact ? drawer === 'details' : showDetails;
+  const toggleTree = () =>
+    compact ? setDrawer(treeVisible ? undefined : 'structure') : setShowTree(!showTree);
+  const toggleDetails = () =>
+    compact ? setDrawer(detailsVisible ? undefined : 'details') : setShowDetails(!showDetails);
+  useEffect(() => {
+    const element = layout.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => setCompact(entry.contentRect.width < 840));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   const [measurement, setMeasurement] = useState('');
   const [propertiesItem, setPropertiesItem] = useState<ModelryxBomItem>();
   useEffect(() => {
-    if (!expandedView) return;
-    const exit = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape' && !menu && !propertiesItem) setExpandedView(false);
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || menu || propertiesItem) return;
+      if (measurement) {
+        event.preventDefault();
+        viewerRef.current?.cancelMeasurement();
+        setMeasurement('');
+      } else if (compact && drawer) {
+        event.preventDefault();
+        setDrawer(undefined);
+      }
     };
-    document.addEventListener('keydown', exit);
-    return () => document.removeEventListener('keydown', exit);
-  }, [expandedView, menu, propertiesItem]);
+    document.addEventListener('keydown', escape);
+    return () => document.removeEventListener('keydown', escape);
+  }, [compact, drawer, measurement, menu, propertiesItem]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -92,6 +122,9 @@ export function ModelPreview({
     setError('');
     setLoading(true);
     setTransparency(0);
+    setMode('shaded');
+    setMeasurement('');
+    setMenu(null);
     setPropertiesItem(undefined);
     appliedCommandRef.current = '';
     callbacks.current.onBomChange?.(undefined);
@@ -108,9 +141,25 @@ export function ModelPreview({
         if (controller.signal.aborted || !container) return;
         viewer = new ModelryxViewer(container, { renderMode: 'shaded' });
         viewerRef.current = viewer;
+        const app = container.closest('[data-theme]');
+        if (app) {
+          const syncTheme = () =>
+            viewer?.setDisplayProfile(app.getAttribute('data-theme') === 'dark' ? 'studio' : 'cad');
+          if (app.getAttribute('data-theme') === 'dark') syncTheme();
+          const observer = new MutationObserver(syncTheme);
+          observer.observe(app, { attributes: true, attributeFilter: ['data-theme'] });
+          controller.signal.addEventListener('abort', () => observer.disconnect(), { once: true });
+        }
         viewer.on('measurementChanged', (event) => {
-          if (event.state === 'started') setMeasurement('Select points on the model to measure.');
-          else if (event.state === 'completed')
+          if (event.state === 'started' || event.state === 'point-picked') {
+            const count =
+              event.measurementType === 'angle' ? 3 : event.measurementType === 'point' ? 1 : 2;
+            setMeasurement(
+              event.measurementType === 'edge'
+                ? 'Select an edge'
+                : 'Pick point ' + ((event.pointCount ?? 0) + 1) + ' of ' + count
+            );
+          } else if (event.state === 'completed')
             setMeasurement(
               event.formattedValue || event.formattedDistance || 'Measurement complete.'
             );
@@ -120,19 +169,10 @@ export function ModelPreview({
           const tree = viewer?.getBom();
           setBom(tree);
           callbacks.current.onBomChange?.(tree);
-          if (tree)
-            setExpanded(
-              new Set([
-                tree.rootOccurrenceId,
-                ...tree.items
-                  .filter((item) => item.parentOccurrenceId === tree.rootOccurrenceId)
-                  .map((item) => item.occurrenceId),
-              ])
-            );
         });
         viewer.on('bomCleared', () => {
           setBom(undefined);
-          setExpanded(new Set());
+
           callbacks.current.onBomChange?.(undefined);
         });
         viewer.on('selectionChanged', (event) => {
@@ -201,8 +241,15 @@ export function ModelPreview({
       appliedCommandRef.current === viewerCommand.id
     )
       return;
-    if (viewerCommand.type === 'ISOLATE_OCCURRENCES')
+    if (
+      viewerCommand.type === 'ISOLATE_OCCURRENCES' &&
+      viewerCommand.occurrence_ids.some(
+        (id) => viewerRef.current?.isOccurrenceVisible(id) !== undefined
+      )
+    ) {
       viewerRef.current.isolateOccurrences(viewerCommand.occurrence_ids);
+      refreshVisibility();
+    }
     viewerRef.current.selectOccurrences(viewerCommand.occurrence_ids);
     viewerRef.current.fitSelection();
     appliedCommandRef.current = viewerCommand.id;
@@ -293,20 +340,16 @@ export function ModelPreview({
     child.style.left = `${Math.max(8, Math.min(x, window.innerWidth - child.offsetWidth - 8))}px`;
     child.style.top = `${Math.max(8, Math.min(bounds.top, window.innerHeight - child.offsetHeight - 8))}px`;
   }, [submenu]);
-  const byParent = new Map<string, ModelryxBomItem[]>();
-  const items = bom?.items ?? [];
-  const itemIds = new Set(items.map((item) => item.occurrenceId));
-  for (const item of items) {
-    const parent =
-      item.parentOccurrenceId &&
-      item.parentOccurrenceId !== item.occurrenceId &&
-      itemIds.has(item.parentOccurrenceId)
-        ? item.parentOccurrenceId
-        : '__root__';
-    const siblings = byParent.get(parent);
-    if (siblings) siblings.push(item);
-    else byParent.set(parent, [item]);
-  }
+  const nodes = useMemo(() => new Map(bom?.items.map((item) => [item.occurrenceId, item])), [bom]);
+  const links = useMemo(
+    () =>
+      new Map(
+        assembly?.records.flatMap((record) =>
+          record.previewId && !record.ambiguous ? [[record.previewId, record] as const] : []
+        )
+      ),
+    [assembly?.records]
+  );
   const openForItem = (item: ModelryxBomItem, x: number, y: number, trigger: HTMLElement) => {
     const ids = selectedRef.current.includes(item.occurrenceId)
       ? selectedRef.current
@@ -315,105 +358,6 @@ export function ModelPreview({
       viewerRef.current?.selectOccurrence(item.occurrenceId);
     setMenu({ kind: 'tree', x, y, ids: [...ids], trigger });
   };
-  const onItemKey = (event: KeyboardEvent<HTMLButtonElement>, item: ModelryxBomItem) => {
-    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-      event.preventDefault();
-      const rect = event.currentTarget.getBoundingClientRect();
-      openForItem(item, rect.left, rect.bottom, event.currentTarget);
-    }
-  };
-  const renderTree = (parent: string, ancestors: Set<string>): ReactNode => (
-    <ul className="preview-tree-list">
-      {(byParent.get(parent) ?? [])
-        .filter((item) => !ancestors.has(item.occurrenceId))
-        .map((item) => {
-          const children = byParent.get(item.occurrenceId) ?? [];
-          const isExpanded = expanded.has(item.occurrenceId);
-          const visible = viewerRef.current?.isOccurrenceVisible(item.occurrenceId);
-          const chosen = selected.includes(item.occurrenceId);
-          const nextAncestors = new Set(ancestors);
-          nextAncestors.add(item.occurrenceId);
-          return (
-            <li key={item.occurrenceId}>
-              <div className="preview-tree-row">
-                {children.length ? (
-                  <button
-                    className="preview-tree-toggle"
-                    type="button"
-                    aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${item.name}`}
-                    aria-expanded={isExpanded}
-                    onClick={() =>
-                      setExpanded((current) => {
-                        const next = new Set(current);
-                        if (next.has(item.occurrenceId)) next.delete(item.occurrenceId);
-                        else next.add(item.occurrenceId);
-                        return next;
-                      })
-                    }
-                  >
-                    {isExpanded ? '▾' : '▸'}
-                  </button>
-                ) : (
-                  <span className="preview-tree-spacer" />
-                )}
-                <button
-                  type="button"
-                  className="preview-visibility"
-                  disabled={visible === undefined}
-                  aria-label={`${visible === false ? 'Show' : 'Hide'} ${item.name}`}
-                  title={
-                    visible === undefined
-                      ? 'No mapped model geometry'
-                      : visible
-                        ? 'Hide in preview'
-                        : 'Show in preview'
-                  }
-                  onClick={() => {
-                    if (visible === false) viewerRef.current?.showOccurrence(item.occurrenceId);
-                    else viewerRef.current?.hideOccurrence(item.occurrenceId);
-                    refreshVisibility();
-                  }}
-                >
-                  {visible === false ? '○' : '◉'}
-                </button>
-                <button
-                  type="button"
-                  className={`preview-tree-item${chosen ? ' is-selected' : ''}${visible === false ? ' is-hidden' : ''}`}
-                  aria-pressed={chosen}
-                  title={`${item.name}${item.revision ? ` · Revision ${item.revision}` : ''}`}
-                  onClick={(event) => {
-                    if (event.ctrlKey || event.metaKey)
-                      viewerRef.current?.toggleOccurrence(item.occurrenceId);
-                    else viewerRef.current?.selectOccurrence(item.occurrenceId);
-                  }}
-                  onContextMenu={(event) => {
-                    event.preventDefault();
-                    openForItem(item, event.clientX, event.clientY, event.currentTarget);
-                  }}
-                  onKeyDown={(event) => onItemKey(event, item)}
-                >
-                  {item.name}
-                  {item.revision ? ` · Rev ${item.revision}` : ''}
-                </button>
-                <button
-                  type="button"
-                  className="preview-tree-menu"
-                  aria-label={`Actions for ${item.name}`}
-                  aria-haspopup="menu"
-                  onClick={(event) => {
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    openForItem(item, rect.left, rect.bottom, event.currentTarget);
-                  }}
-                >
-                  ⋯
-                </button>
-              </div>
-              {children.length > 0 && isExpanded && renderTree(item.occurrenceId, nextAncestors)}
-            </li>
-          );
-        })}
-    </ul>
-  );
   const validSelection =
     !!menu?.ids.length &&
     menu.ids.every((id) => viewerRef.current?.isOccurrenceVisible(id) !== undefined);
@@ -435,141 +379,132 @@ export function ModelPreview({
       trigger,
     });
   };
-  const selectedComponent =
-    selected.length === 1 ? engineeringDetails?.get(selected[0]) : undefined;
-  const selectedEngineeringDetails = propertiesItem
-    ? engineeringDetails?.get(propertiesItem.occurrenceId)
-    : undefined;
+  const record = propertiesItem && links.get(propertiesItem.occurrenceId);
+  const selectedEngineeringDetails = record && engineeringDetails(record.node);
+  const ready = !loading && !error;
+  const viewer = ready ? viewerRef.current : null;
   return (
     <>
-      <div className="viewer-workspace" data-expanded={expandedView}>
-        <div className="viewer-controls" role="group" aria-label="Model controls">
-          <button disabled={loading || !!error} onClick={() => viewerRef.current?.fitAll()}>
-            <Scan /> Fit all
-          </button>
-          <button disabled={!selected.length} onClick={() => viewerRef.current?.fitSelection()}>
-            <Focus /> Fit selection
-          </button>
-          <button
-            disabled={!selected.length}
-            onClick={() => viewerRef.current?.isolateOccurrences(selected)}
-          >
-            <Box /> Isolate
-          </button>
-          <button disabled={loading || !!error} onClick={() => viewerRef.current?.showAll()}>
-            <Eye /> Show all
-          </button>
-          <button
-            disabled={loading || !!error}
-            onClick={() => viewerRef.current?.startDistanceMeasurement()}
-          >
-            <Ruler /> Distance
-          </button>
-          <button aria-pressed={expandedView} onClick={() => setExpandedView(!expandedView)}>
-            {expandedView ? (
-              <>
-                <Minimize2 /> Exit focus
-              </>
-            ) : (
-              <>
-                <Maximize2 /> Focus view
-              </>
+      <div className="viewer-workspace">
+        <ModelToolbar
+          viewer={viewer}
+          selected={selected}
+          refresh={refreshVisibility}
+          mode={mode}
+          changeMode={changeMode}
+          structure={treeVisible}
+          details={detailsVisible}
+          toggleStructure={toggleTree}
+          toggleDetails={toggleDetails}
+        />
+        <div
+          className="model-layout"
+          ref={layout}
+          data-compact={compact}
+          data-visibility-version={visibilityVersion}
+        >
+          {treeVisible && (
+            <>
+              <div className="structure-slot" style={{ width: left.width }}>
+                <ModelStructure
+                  nodes={nodes}
+                  links={links}
+                  viewer={viewer}
+                  selected={selected}
+                  modelName={modelName || filename}
+                  close={toggleTree}
+                  openMenu={openForItem}
+                  refresh={refreshVisibility}
+                />
+              </div>
+              {!compact && <PanelResize panel={left} side="left" label="Resize model structure" />}
+            </>
+          )}
+          <div className="model-stage">
+            <div
+              className="model-preview"
+              ref={canvasRef}
+              tabIndex={0}
+              aria-label="3D model preview"
+              onKeyDown={(event) => {
+                if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                  event.preventDefault();
+                  openCanvasMenu(event.currentTarget);
+                }
+              }}
+            />
+            {loading && (
+              <div className="model-message" role="status">
+                Loading model…
+              </div>
             )}
-          </button>
-        </div>
-        {measurement && (
-          <p role="status" className="section-description">
-            {measurement}
-          </p>
-        )}
-        {loading && <p role="status">Loading preview…</p>}
-        {error && (
-          <div className="section-error" role="alert">
-            {error}
-            <Button variant="secondary" onClick={() => setAttempt((value) => value + 1)}>
-              Retry
-            </Button>
+            {error && (
+              <div role="alert" className="model-message">
+                {error}
+                <Button variant="secondary" onClick={() => setAttempt((value) => value + 1)}>
+                  Retry
+                </Button>
+              </div>
+            )}
+            {ready && (
+              <div className="model-status" role="status">
+                {measurement ? (
+                  <>
+                    {measurement}
+                    <button onClick={() => viewer?.clearMeasurements()}>Clear</button>
+                  </>
+                ) : selected.length ? (
+                  <>
+                    {selected.length === 1
+                      ? nodes.get(selected[0])?.name || '1 selected'
+                      : selected.length + ' selected'}
+                    <button onClick={() => viewer?.selectOccurrences([])}>Clear</button>
+                  </>
+                ) : (
+                  'Drag to orbit · Scroll to zoom'
+                )}
+              </div>
+            )}
           </div>
-        )}
-        <div className="model-preview-layout">
-          <aside className="preview-navigation" aria-label="Preview model navigation">
-            <div className="preview-navigation-header">
-              <strong>Model</strong>
-              {engineeringDetails?.size ? (
-                <button
-                  aria-pressed={showComponents}
-                  onClick={() => setShowComponents(!showComponents)}
-                >
-                  {showComponents ? 'Show hierarchy' : 'Show linked BOM'}
-                </button>
-              ) : (
-                <span>Preview hierarchy</span>
+          {detailsVisible && (
+            <>
+              {!compact && (
+                <PanelResize panel={right} side="right" label="Resize component details" />
               )}
-            </div>
-            <div data-visibility-version={visibilityVersion} className="preview-tree-scroll">
-              {showComponents && engineeringDetails?.size ? (
-                <ul className="linked-bom">
-                  {Array.from(engineeringDetails, ([id, component]) => (
-                    <li key={id}>
-                      <button
-                        aria-pressed={selected.includes(id)}
-                        onClick={() => viewerRef.current?.selectOccurrence(id)}
-                      >
-                        <strong>
-                          {component.itemNumber} · {component.revisionCode}
-                        </strong>
-                        <span>
-                          {component.itemName} × {component.quantity}
-                        </span>
-                        <small>{component.referenceDesignator || component.occurrenceKey}</small>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <>
-                  {byParent.has('__root__') ? (
-                    renderTree('__root__', new Set())
-                  ) : (
-                    <ul className="preview-tree-list">
-                      <li className="preview-tree-row">
-                        <button
-                          className="preview-tree-item"
-                          type="button"
-                          disabled={loading || Boolean(error)}
-                          title="Fit the entire model"
-                          onClick={() => viewerRef.current?.fitAll()}
-                        >
-                          {modelName || filename}
-                        </button>
-                      </li>
-                    </ul>
-                  )}
-                </>
-              )}
-            </div>
-          </aside>
-          <div
-            className="model-preview"
-            ref={canvasRef}
-            tabIndex={0}
-            aria-label="3D model preview"
-            onKeyDown={(event) => {
-              if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-                event.preventDefault();
-                openCanvasMenu(event.currentTarget);
-              }
-            }}
-          />
+              <div className="details-slot" style={{ width: right.width }}>
+                <ComponentPanel
+                  selected={selected}
+                  nodes={nodes}
+                  links={links}
+                  path={revisionPath}
+                  snapshotId={snapshotId}
+                  number={itemNumber}
+                  name={modelName}
+                  revision={revisionCode}
+                  close={toggleDetails}
+                  clear={() => viewer?.selectOccurrences([])}
+                  openProperties={(node, trigger) => {
+                    propertiesReturnFocusRef.current = trigger;
+                    setPropertiesItem(node);
+                  }}
+                />
+              </div>
+            </>
+          )}
         </div>
-        {selectedComponent && (
-          <div className="model-selection">
-            <Link to={selectedComponent.revisionPath}>
-              {selectedComponent.itemNumber} · {selectedComponent.itemName}
-            </Link>
-            <span>Rev {selectedComponent.revisionCode}</span>
-          </div>
-        )}
+        <PreviewDock
+          revisionId={revisionId}
+          assembly={assembly}
+          nodes={nodes}
+          selected={selected}
+          select={(ids) => {
+            setDrawer(undefined);
+            viewer?.selectOccurrences(ids);
+          }}
+          path={revisionPath}
+          snapshotId={snapshotId}
+          ready={ready}
+        />
       </div>
       {menu && (
         <div
@@ -599,17 +534,7 @@ export function ModelPreview({
                     role="menu"
                     aria-label="View actions"
                   >
-                    {(
-                      [
-                        ['iso', 'Isometric'],
-                        ['front', 'Front'],
-                        ['back', 'Back'],
-                        ['left', 'Left'],
-                        ['right', 'Right'],
-                        ['top', 'Top'],
-                        ['bottom', 'Bottom'],
-                      ] as [StandardView, string][]
-                    ).map(([view, name]) => (
+                    {views.map(([view, name]) => (
                       <button
                         type="button"
                         role="menuitem"
@@ -623,38 +548,17 @@ export function ModelPreview({
                 )}
               </div>
               <span className="preview-menu-label">Display</span>
-              <button
-                type="button"
-                role="menuitem"
-                onMouseEnter={() => setSubmenu(null)}
-                onClick={() => perform(() => viewerRef.current?.setRenderMode('shaded-edges'))}
-              >
-                Shaded + edges
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onMouseEnter={() => setSubmenu(null)}
-                onClick={() => perform(() => viewerRef.current?.setRenderMode('shaded'))}
-              >
-                Shaded
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onMouseEnter={() => setSubmenu(null)}
-                onClick={() => perform(() => viewerRef.current?.setRenderMode('metal'))}
-              >
-                Metal
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onMouseEnter={() => setSubmenu(null)}
-                onClick={() => perform(() => viewerRef.current?.setRenderMode('wireframe'))}
-              >
-                Wireframe
-              </button>
+              {modes.map(([value, label]) => (
+                <button
+                  key={value}
+                  role="menuitem"
+                  type="button"
+                  onMouseEnter={() => setSubmenu(null)}
+                  onClick={() => perform(() => changeMode(value))}
+                >
+                  {label}
+                </button>
+              ))}
               <label className="preview-transparency" onMouseEnter={() => setSubmenu(null)}>
                 Transparency{' '}
                 <span>

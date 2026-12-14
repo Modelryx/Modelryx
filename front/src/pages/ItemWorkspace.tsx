@@ -17,7 +17,7 @@ import { Button } from '../components/Button';
 import { SidePanel } from '../components/SidePanel';
 import { DataTable } from '../components/DataTable';
 import { ResourceState, useResource } from '../components/ResourceState';
-import { StructureSection, RelationshipsSection, PreviewSection } from './RevisionViews';
+import { StructureSection, RelationshipsSection } from './RevisionViews';
 import { ItemActions } from './ItemActions';
 import {
   actionLabel,
@@ -44,6 +44,9 @@ import { useAssistantPage } from '../assistant/AssistantProvider';
 import { itemAssistantPage, revisionAssistantPage } from '../assistant/pages';
 import './revisionProperties/properties.css';
 
+const PreviewSection = lazy(() =>
+  import('./PreviewSection').then((module) => ({ default: module.PreviewSection }))
+);
 const Comparison = lazy(() =>
   import('./Comparison').then((module) => ({ default: module.ComparisonPage }))
 );
@@ -140,7 +143,11 @@ export function RevisionThumbnail({
   return (
     <figure className="revision-thumbnail">
       {status === 'ready' ? (
-        <img src={url} alt={`${itemNumber} revision ${revisionCode} model thumbnail`} />
+        <img
+          src={url}
+          onError={() => setStatus('error')}
+          alt={`${itemNumber} revision ${revisionCode} model thumbnail`}
+        />
       ) : (
         <div
           className="revision-thumbnail-placeholder"
@@ -866,7 +873,12 @@ export function ItemWorkspace({
                     (!revisionId && revisions.data?.length === 0)
                   }
                   onChange={(event) =>
-                    navigate(`${itemPath}/revisions/${encodeURIComponent(event.target.value)}`)
+                    navigate(
+                      revisionViewPath(
+                        `${itemPath}/revisions/${encodeURIComponent(event.target.value)}`,
+                        pageSection === 'preview' ? 'preview' : 'overview'
+                      )
+                    )
                   }
                 >
                   <option value="" disabled>
@@ -1076,7 +1088,10 @@ export function ItemWorkspace({
               )}
             </div>
           )}
-          <div key={`${basePath}:${pageSection}:${historicalSnapshotId ?? 'current'}`}>
+          <div
+            className="revision-content"
+            key={`${basePath}:${pageSection}:${historicalSnapshotId ?? 'current'}`}
+          >
             {pageSection === 'history' && (
               <HistorySection key={basePath} path={`${basePath}/history`} />
             )}
@@ -1159,15 +1174,18 @@ export function ItemWorkspace({
                   <RelationshipsSection key={revisionId} itemId={itemId} revisionId={revisionId} />
                 )}
                 {pageSection === 'preview' && versionReady && (
-                  <PreviewSection
-                    key={`${revisionId}:${historicalSnapshotId ?? 'current'}`}
-                    revisionId={revisionId}
-                    revisionCode={revision.data.revision_code}
-                    item={item.data}
-                    snapshotId={historicalSnapshotId}
-                    onManagedSelection={onManagedSelection}
-                    viewerCommand={viewerCommand}
-                  />
+                  <Suspense fallback={<p role="status">Loading preview…</p>}>
+                    <PreviewSection
+                      version={selectedVersion?.sequence ?? currentVersion?.sequence}
+                      key={`${revisionId}:${historicalSnapshotId ?? 'current'}`}
+                      revisionId={revisionId}
+                      revisionCode={revision.data.revision_code}
+                      item={item.data}
+                      snapshotId={historicalSnapshotId}
+                      onManagedSelection={onManagedSelection}
+                      viewerCommand={viewerCommand}
+                    />
+                  </Suspense>
                 )}
                 {pageSection === 'revision-files' && versionReady && (
                   <ArtifactSection

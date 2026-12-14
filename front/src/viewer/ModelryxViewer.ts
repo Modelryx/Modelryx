@@ -1105,7 +1105,7 @@ export class ModelryxViewer {
     if (box.isEmpty()) return;
     const center = box.getCenter(new THREE.Vector3());
     const radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 0.01);
-    const distance = (radius / Math.sin(THREE.MathUtils.degToRad(this.camera.fov / 2))) * 1.25;
+    const distance = radius * this.framingScale(this.camera.aspect);
     // Keep the user's current viewing direction. Fit is a framing action, not
     // a request to reset the camera to the default isometric orientation.
     const direction = this.camera.position.clone().sub(this.controls.target);
@@ -1145,10 +1145,25 @@ export class ModelryxViewer {
     return texture;
   }
 
+  // The narrower field of view limits a bounding sphere, especially when a panel
+  // opens on a portrait screen. Keep the user's zoom relative to that field.
+  private framingScale(aspect: number): number {
+    const halfAngle = THREE.MathUtils.degToRad(this.camera.fov / 2);
+    return 1.1 / Math.sin(Math.atan(Math.tan(halfAngle) * Math.min(1, aspect)));
+  }
+
   private resize(): void {
     const { width, height } = this.container.getBoundingClientRect();
     if (!width || !height) return;
-    this.camera.aspect = width / height;
+    const aspect = width / height;
+    if (this.modelRoot.children.length && aspect !== this.camera.aspect) {
+      const ratio = this.framingScale(aspect) / this.framingScale(this.camera.aspect);
+      if (ratio !== 1) {
+        const target = this.controls.target;
+        this.camera.position.sub(target).multiplyScalar(ratio).add(target);
+      }
+    }
+    this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
     this.invalidate();

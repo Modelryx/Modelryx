@@ -442,7 +442,12 @@ const searchColumns: ColumnDef<SearchRow>[] = [
       </Link>
     ),
   },
-  { accessorKey: 'name', header: 'Name' },
+  {
+    accessorKey: 'name',
+    header: 'Name',
+    minSize: 194,
+    cell: ({ row }) => <span title={row.original.name}>{row.original.name}</span>,
+  },
   { accessorKey: 'item_type', size: 112, header: 'Type' },
   {
     id: 'revision',
@@ -1099,10 +1104,15 @@ function Library({
                   ? [
                       {
                         label: 'Open revision',
-                        onSelect: () =>
-                          navigate(
-                            `/items/${encodeURIComponent(row.item_id)}/revisions/${encodeURIComponent(row.revision_id!)}`
-                          ),
+                        onSelect: () => navigate(itemTarget(row)),
+                      },
+                      {
+                        label: 'Open preview',
+                        onSelect: () => navigate(itemTarget(row) + '?section=preview'),
+                      },
+                      {
+                        label: 'Where used',
+                        onSelect: () => navigate(itemTarget(row) + '?section=relationships'),
                       },
                     ]
                   : []),

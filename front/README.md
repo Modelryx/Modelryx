@@ -47,7 +47,15 @@ Press `/` to focus Library search or `Ctrl+K` to open Ask Modelryx. Select a Lib
 
 `DataTable` accepts TanStack column definitions, data, a stable `getRowId`, and optional per-row actions. It provides column visibility and sizing, sorting, client-side pagination, loading/error/empty states, right-click menus, Shift+F10 and an action button. The Library uses server-side pagination, sorting and multi-select filters. Structure loads one assembly level at a time; other tables paginate and sort supplied rows locally. Set `enableHiding: false` for required columns.
 
-The 3D preview implementation lives in `src/viewer`. PDF previews use the browser PDF viewer.
+### Model workspace
+
+Open **Model** on a revision, or use **Open preview** from a Library row menu. Switch between ready representations in the preview header. Full screen keeps the revision and version visible.
+
+Select geometry, a tree entry, or a linked row to inspect it. Ctrl-click or Cmd-click adds to the selection. Double-click a tree entry to fit the selection. Filter the tree by name, item number, or reference. Drag a divider or focus it and press the arrow keys to resize a panel. Double-click or press Enter to restore its original width. Narrow screens use the Structure and Component details buttons to open one panel at a time.
+
+**BOM** totals direct components by referenced revision. **Occurrences** lists each direct reference. **Validation** shows ambiguous or missing links and revision differences. Only uniquely mapped direct occurrences link to the model. Use **Full structure** to explore additional levels. The component panel shows the selected component's current usage and history. The bottom panel shows usage and history for the open revision.
+
+The 3D renderer lives in `src/viewer`. PDF previews use the browser PDF viewer.
 
 The 3D preview includes an occurrence navigation list and a right-click menu; changes to selection and visibility affect the viewer only. The hierarchy is shown when the preview package or metadata provides it.
 
