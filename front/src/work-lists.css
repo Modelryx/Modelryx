@@ -293,7 +293,7 @@
 .decision-time[data-late='true'] :is(time, span) {
   color: #b82439;
 }
-.app[data-theme='dark'] .decision-time[data-late='true'] :is(time, span) {
+:root[data-theme='dark'] .decision-time[data-late='true'] :is(time, span) {
   color: #ff9b9b;
 }
 .decision-card footer {

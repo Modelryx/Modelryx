@@ -1,0 +1,76 @@
+/*
+ * Design tokens for the whole app, sign-in included. The theme is set on <html> by
+ * src/theme.ts: data-theme="light" or "dark", following the system setting until the user
+ * picks one. Use these variables instead of hex colors in component styles.
+ */
+:root {
+  color-scheme: light;
+  /* Spacing, radius and type scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --radius: 6px;
+  --radius-lg: 9px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --title-page: 24px;
+  --title-section: 16px;
+
+  /* Surfaces and text */
+  --canvas: #f4f6fa;
+  --surface: #fff;
+  --soft: #f6f8fb;
+  --text: #152239;
+  --muted: #596a81;
+  --border: #dde3ec;
+  --accent: #174fce;
+  --tint: #eaf1ff;
+  --rail: #0d1b34;
+
+  /* Status colors: use for text, icons and borders; the -soft variants for backgrounds. */
+  --success: #168453;
+  --success-soft: #e7f6ee;
+  --warning: #a36313;
+  --warning-soft: #fdf3e2;
+  --danger: #b42318;
+  --danger-soft: #fdecea;
+
+  /* Older names still used by some pages; they follow the tokens above. */
+  --surface-1: var(--surface);
+  --surface-2: var(--soft);
+  --surface-3: var(--surface);
+  --surface-raised: var(--soft);
+  --text-muted: var(--muted);
+  --text-soft: var(--text);
+  --border-light: var(--border);
+  --border-color: var(--border);
+  --row-hover: var(--soft);
+  --primary: var(--accent);
+  --primary-hover: var(--accent);
+
+  background: var(--canvas);
+  color: var(--text);
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --canvas: #101a2c;
+  --surface: #19263b;
+  --soft: #1d2d46;
+  --text: #eef3fb;
+  --muted: #b1bfd1;
+  --border: #30425b;
+  --accent: #95bcff;
+  --tint: #233e65;
+  --rail: #0a1427;
+  --success: #8ce1b9;
+  --success-soft: #173a2e;
+  --warning: #ffd981;
+  --warning-soft: #3d3118;
+  --danger: #ffb2aa;
+  --danger-soft: #45201f;
+}

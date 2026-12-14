@@ -135,6 +135,22 @@ def list_notifications(
     return [notification_response(row) for row in rows]
 
 
+class UnreadNotificationCount(BaseModel):
+    unread: int
+
+
+@router.get("/notifications/unread-count", response_model=UnreadNotificationCount)
+def count_unread_notifications(db: Db, principal: Actor) -> UnreadNotificationCount:
+    """Unread total for the navigation badge, without loading the notifications."""
+    user = user_for_principal(db, principal)
+    unread = db.scalar(
+        select(func.count())
+        .select_from(UserNotification)
+        .where(UserNotification.user_id == user.id, UserNotification.read_at.is_(None))
+    )
+    return UnreadNotificationCount(unread=unread or 0)
+
+
 @router.post("/notifications/{notification_id}/read", response_model=NotificationResponse)
 def mark_notification_read(
     notification_id: uuid.UUID,

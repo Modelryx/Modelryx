@@ -88,32 +88,19 @@ const processingStatus = (job: StageProcessingJob | undefined) => {
   return 'FINISH';
 };
 
-function storedAdministratorRole() {
-  try {
-    const roles = JSON.parse(localStorage.getItem('modelryx-roles') ?? '[]');
-    return (
-      (Array.isArray(roles) && roles.includes('administrator')) ||
-      localStorage.getItem('modelryx-role') === 'administrator'
-    );
-  } catch {
-    return localStorage.getItem('modelryx-role') === 'administrator';
-  }
-}
-
 export function StagesPanel({
   revisionId,
-  isAdmin: adminOverride,
+  isAdmin,
   processingJobs = [],
   onProcessingChanged,
   initialStageId = null,
 }: {
   revisionId?: string;
-  isAdmin?: boolean;
+  isAdmin: boolean;
   processingJobs?: StageProcessingJob[];
   onProcessingChanged?: () => Promise<void>;
   initialStageId?: string | null;
 }) {
-  const isAdmin = adminOverride ?? storedAdministratorRole();
   const [scope, setScope] = useState<'ongoing' | 'finished' | 'all'>(
     revisionId ? 'all' : 'ongoing'
   );

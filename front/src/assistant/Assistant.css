@@ -181,10 +181,10 @@
   color: #b42318;
   font-size: 13px;
 }
-.app[data-theme='dark'] .assistant-warning {
+:root[data-theme='dark'] .assistant-warning {
   color: #ffd981;
 }
-.app[data-theme='dark'] .assistant-error {
+:root[data-theme='dark'] .assistant-error {
   color: #ffb2aa;
 }
 .assistant-suggestions {

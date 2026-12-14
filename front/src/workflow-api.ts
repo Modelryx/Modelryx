@@ -1,3 +1,4 @@
+import { getServerUrl } from './config';
 import { authorizedFetch, requireSignIn } from './auth-session';
 export type Item = {
   id: string;
@@ -512,10 +513,8 @@ export type AssistantMessageResponse = {
   trace_id: string;
 };
 
-const serverUrl = () => localStorage.getItem('modelryx-server') ?? '';
-
 export function serverApiUrl(path: string): string {
-  const server = serverUrl().replace(/\/+$/, '');
+  const server = getServerUrl();
   const base = new URL(server || window.location.origin);
   const apiPath =
     path === '/api/v1' || path.startsWith('/api/v1/')

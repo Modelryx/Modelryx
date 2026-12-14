@@ -343,27 +343,27 @@
 .generation-notice--error {
   color: #b42318;
 }
-.app[data-theme='dark'] .generation-badge--succeeded,
-.app[data-theme='dark'] .generation-file-status--finish {
+:root[data-theme='dark'] .generation-badge--succeeded,
+:root[data-theme='dark'] .generation-file-status--finish {
   background: #174b3b;
   color: #8ce1b9;
 }
-.app[data-theme='dark'] .generation-badge--failed,
-.app[data-theme='dark'] .generation-file-status--error {
+:root[data-theme='dark'] .generation-badge--failed,
+:root[data-theme='dark'] .generation-file-status--error {
   background: #592b2b;
   color: #ffb2aa;
 }
-.app[data-theme='dark'] .generation-file-status--warning {
+:root[data-theme='dark'] .generation-file-status--warning {
   background: #594620;
   color: #ffd981;
 }
-.app[data-theme='dark'] .generation-failure {
+:root[data-theme='dark'] .generation-failure {
   border-color: #81413c;
   background: #412a2d;
   color: #ffb2aa;
 }
-.app[data-theme='dark'] .generation-action-error,
-.app[data-theme='dark'] .generation-notice--error {
+:root[data-theme='dark'] .generation-action-error,
+:root[data-theme='dark'] .generation-notice--error {
   color: #ffb2aa;
 }
 @media (max-width: 940px) {

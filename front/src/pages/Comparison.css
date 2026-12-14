@@ -1,21 +1,6 @@
 .comparison-page {
-  --surface-2: var(--soft);
-  --text-muted: var(--muted);
-  --text-soft: var(--text);
-  --border-light: var(--border);
-  --row-hover: var(--soft);
-  --success: #168453;
-  --warning: #a36313;
-  --danger: #b42318;
   max-width: 1500px;
   margin: 0 auto;
-  color-scheme: light;
-}
-.app[data-theme='dark'] .comparison-page {
-  --success: #8ce1b9;
-  --warning: #ffd981;
-  --danger: #ffb2aa;
-  color-scheme: dark;
 }
 .comparison-page--embedded {
   max-width: none;

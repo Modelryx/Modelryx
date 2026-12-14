@@ -125,17 +125,17 @@
   color: var(--muted);
   background: var(--soft);
 }
-.app[data-theme='dark'] .bom-status-ready {
+:root[data-theme='dark'] .bom-status-ready {
   color: #8ce1b9;
   background: #174b3b;
 }
-.app[data-theme='dark'] .bom-status-ready-with-warnings,
-.app[data-theme='dark'] .bom-severity-warning {
+:root[data-theme='dark'] .bom-status-ready-with-warnings,
+:root[data-theme='dark'] .bom-severity-warning {
   color: #ffd981;
   background: #594620;
 }
-.app[data-theme='dark'] .bom-status-blocked,
-.app[data-theme='dark'] .bom-severity-blocking {
+:root[data-theme='dark'] .bom-status-blocked,
+:root[data-theme='dark'] .bom-severity-blocking {
   color: #ffb2aa;
   background: #592b2b;
 }
@@ -393,8 +393,8 @@
 .bom-state-error {
   color: #b42318;
 }
-.app[data-theme='dark'] .bom-inline-error,
-.app[data-theme='dark'] .bom-state-error {
+:root[data-theme='dark'] .bom-inline-error,
+:root[data-theme='dark'] .bom-state-error {
   color: #ffb2aa;
 }
 .bom-notice {
