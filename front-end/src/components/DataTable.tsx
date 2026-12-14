@@ -344,12 +344,7 @@ export function DataTable<T>({
           </div>
         </details>
       </div>
-      <div
-        className="table-scroll"
-        role="region"
-        aria-label="Table contents"
-        tabIndex={0}
-      >
+      <div className="table-scroll" role="region" aria-label="Table contents" tabIndex={0}>
         <table
           className="resizable-table"
           style={{

@@ -727,11 +727,22 @@ export class ModelryxViewer {
       const occurrenceId = metadata?.occurrenceId;
       if (metadata && occurrenceId && !items.has(occurrenceId)) {
         const { partId, parentOccurrenceId, nodeType } = metadata;
-        items.set(occurrenceId, { occurrenceId, partId, parentOccurrenceId, nodeType, name: partId });
+        items.set(occurrenceId, {
+          occurrenceId,
+          partId,
+          parentOccurrenceId,
+          nodeType,
+          name: partId,
+        });
       }
     });
     const root = [...items.values()].find((item) => !item.parentOccurrenceId);
-    if (root) this.setBom({ schemaVersion: 1, rootOccurrenceId: root.occurrenceId, items: [...items.values()] });
+    if (root)
+      this.setBom({
+        schemaVersion: 1,
+        rootOccurrenceId: root.occurrenceId,
+        items: [...items.values()],
+      });
   }
 
   private isNavigationItem(item: ModelryxBomItem): boolean {

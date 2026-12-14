@@ -23,10 +23,16 @@ it('omits an unavailable placement from the staging proposal and preserves a rep
   }));
   const stage = {
     snapshot_version: 1,
-    files: paths.map((path, index) => ({ id: `file-${index}`, logical_path: path, state: 'VERIFIED' })),
+    files: paths.map((path, index) => ({
+      id: `file-${index}`,
+      logical_path: path,
+      state: 'VERIFIED',
+    })),
   };
   const transform = [1, 0, 0, 20, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-  vi.mocked(api).mockResolvedValueOnce(stage).mockResolvedValueOnce(stage)
+  vi.mocked(api)
+    .mockResolvedValueOnce(stage)
+    .mockResolvedValueOnce(stage)
     .mockResolvedValueOnce({ progress_percent: 100 });
   const actions = createAssemblyUploadActions({
     files,

@@ -1,0 +1,37 @@
+.search-feedback {
+  margin-block: 12px;
+  font-size: 13px;
+}
+.search-feedback summary {
+  cursor: pointer;
+}
+.search-feedback form,
+.search-feedback label {
+  display: grid;
+  gap: 8px;
+}
+.search-feedback :is(textarea, select) {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+.search-feedback textarea {
+  min-height: 64px;
+  resize: vertical;
+}
+.search-feedback .feedback-sharing {
+  display: flex;
+  align-items: flex-start;
+}
+.search-feedback form > button {
+  justify-self: start;
+}
+.feedback-review pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
