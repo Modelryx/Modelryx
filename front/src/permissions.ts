@@ -42,10 +42,11 @@ export function permissionsFor(
     const isAdmin = granted.has(PERMISSION.administer);
     return {
       isAdmin,
-      canEdit: author || review,
+      canEdit: author,
       canReview: review,
-      canRelease: author,
-      canManageChanges: author || review || isAdmin,
+      // Authors may release only revisions they created; the server enforces that.
+      canRelease: author || review,
+      canManageChanges: author || review,
     };
   }
   const has = (allowed: string[]) => session.roles.some((role) => allowed.includes(role));

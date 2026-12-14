@@ -43,11 +43,18 @@ describe('permissionsFor', () => {
 
 describe('permissionsFor with server permissions', () => {
   it('uses the permission list instead of roles', () => {
-    expect(
-      permissionsFor({ roles: ['viewer'], permissions: ['item.author', 'revision.review'] })
-    ).toEqual({
+    expect(permissionsFor({ roles: ['administrator'], permissions: ['item.author'] })).toEqual({
       isAdmin: false,
       canEdit: true,
+      canReview: false,
+      canRelease: true,
+      canManageChanges: true,
+    });
+  });
+  it('lets review-only users review and release but not edit', () => {
+    expect(permissionsFor({ roles: [], permissions: ['revision.review'] })).toEqual({
+      isAdmin: false,
+      canEdit: false,
       canReview: true,
       canRelease: true,
       canManageChanges: true,
@@ -61,7 +68,7 @@ describe('permissionsFor with server permissions', () => {
       canEdit: false,
       canReview: false,
       canRelease: false,
-      canManageChanges: true,
+      canManageChanges: false,
     });
   });
   it('treats an empty list as no permissions', () => {
