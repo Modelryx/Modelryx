@@ -9,6 +9,7 @@ Modelryx's AI subsystem is a set of bounded consumers of authoritative engineeri
 - **[tools.md](./tools.md)** — Read-only tool catalog, provider execution loop, limits, and enablement
 - **[mcp-server.md](./mcp-server.md)** — Modelryx MCP server: the read-only tools for Claude Desktop, Claude Code, IDEs and other agents, with personal tokens
 - **[providers.md](./providers.md)** — Configure OpenAI, Claude, Gemini, or a compatible chat gateway
+- **[on-prem-models.md](./on-prem-models.md)** — Run Ask Modelryx on local models (Ollama, vLLM, llama.cpp, LM Studio): settings, compatibility probe and the on-prem scorecard
 - **[capacity.md](./capacity.md)** — Shared provider concurrency, admission quotas, cancellation, and usage records
 - **[feedback.md](./feedback.md)** — Private search/assistant/global-query corrections, independently reviewed evaluation candidates, and the organization glossary learned from them
 - **[knowledge-refresh.md](./knowledge-refresh.md)** — Durable refresh jobs, recovery, retries, and freshness
