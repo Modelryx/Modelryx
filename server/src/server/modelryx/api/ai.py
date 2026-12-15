@@ -119,6 +119,9 @@ class AiStatusResponse(BaseModel):
     indexed_chunks: int
     indexed_revisions: int
     embedding_space: str
+    # AI-09: which embedding provider and vector size the active space uses.
+    embedding_provider: str = "openai_compatible"
+    embedding_dimensions: int = 1536
     compatible_embedding_chunks: int
     pending_refresh_jobs: int
     failed_refresh_jobs: int
@@ -154,6 +157,8 @@ def ai_status(db: Db, _: Actor, settings: Config) -> AiStatusResponse:
             db.scalar(select(func.count(func.distinct(AiDocument.revision_id)))) or 0
         ),
         embedding_space=embedding_space(settings),
+        embedding_provider=settings.ai_embedding_provider,
+        embedding_dimensions=settings.ai_embedding_dimensions,
         compatible_embedding_chunks=db.scalar(
             select(func.count())
             .select_from(AiDocument)

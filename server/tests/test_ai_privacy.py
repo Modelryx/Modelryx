@@ -34,8 +34,8 @@ client = TestClient(app)
     ],
 )
 def test_invalid_embeddings_are_normalized(monkeypatch, rows):
-    gateway = AiGateway(Settings(ai_gateway_base_url="http://gateway"))
-    monkeypatch.setattr(gateway, "_post", lambda *_: {"data": rows})
+    gateway = AiGateway(Settings(ai_gateway_base_url="http://gateway", ai_embedding_model="m"))
+    monkeypatch.setattr("modelryx.services.embedding_adapters._post", lambda *_: {"data": rows})
     with pytest.raises(HTTPException) as error:
         gateway.embed(["text"])
     assert error.value.status_code == 502
@@ -45,8 +45,7 @@ def test_embedding_order_and_space_identity(monkeypatch):
     settings = Settings(ai_gateway_base_url="http://a", ai_embedding_model="one")
     gateway = AiGateway(settings)
     monkeypatch.setattr(
-        gateway,
-        "_post",
+        "modelryx.services.embedding_adapters._post",
         lambda *_: {
             "data": [
                 {"index": 1, "embedding": [1.0] * 1536},

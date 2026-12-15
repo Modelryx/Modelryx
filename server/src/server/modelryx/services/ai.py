@@ -21,7 +21,14 @@ from modelryx.duplicate_detection.search_document import (
 )
 from modelryx.metadata.array_quality import ARRAY_GEOMETRY_WARNING, has_unverified_array_geometry
 from modelryx.models import AiDocument, Item, Revision
-from modelryx.services.ai_adapters import create_chat_adapter, post_json
+from modelryx.services.ai_adapters import create_chat_adapter
+from modelryx.services.embedding_adapters import (
+    Purpose,
+    embed_texts,
+    embedding_configured,
+    embedding_endpoint,
+)
+from modelryx.services.vectors import cosine_distance, same_size
 
 _QUERY_FILLER = {
     "a",
@@ -57,19 +64,18 @@ logger = logging.getLogger("modelryx.ai")
 
 def embedding_space(settings: Settings) -> str:
     """Identity includes the endpoint: equal dimensions do not imply compatibility."""
-    return hashlib.sha256(
-        json.dumps(
-            {
-                "endpoint": (settings.ai_gateway_base_url or "").rstrip("/"),
-                "model": settings.ai_embedding_model,
-                "version": settings.ai_embedding_space_version,
-                "dimensions": settings.ai_embedding_dimensions,
-                "preprocessing": SEARCH_DOCUMENT_VERSION,
-                "chunking": "revision-documents-v1",
-            },
-            sort_keys=True,
-        ).encode()
-    ).hexdigest()
+    identity = {
+        "endpoint": embedding_endpoint(settings),
+        "model": settings.ai_embedding_model,
+        "version": settings.ai_embedding_space_version,
+        "dimensions": settings.ai_embedding_dimensions,
+        "preprocessing": SEARCH_DOCUMENT_VERSION,
+        "chunking": "revision-documents-v1",
+    }
+    # The original OpenAI-compatible space keeps its identity, so existing vectors stay valid.
+    if settings.ai_embedding_provider != "openai_compatible":
+        identity["provider"] = settings.ai_embedding_provider
+    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
 
 @dataclass
@@ -89,10 +95,10 @@ class AiGateway:
 
     @property
     def embedding_status(self) -> ProviderAvailability:
-        url = self.settings.ai_gateway_base_url
-        if not url or not self.settings.ai_embedding_model:
+        if not embedding_configured(self.settings):
             return "not_configured"
-        return "available" if self.settings.allows_ai_provider("embedding", url) else "blocked"
+        endpoint = embedding_endpoint(self.settings)
+        return "available" if self.settings.allows_ai_provider("embedding", endpoint) else "blocked"
 
     @property
     def embeddings_enabled(self) -> bool:
@@ -106,41 +112,11 @@ class AiGateway:
     def chat_enabled(self) -> bool:
         return self.chat_adapter.enabled
 
-    def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        if not self.settings.ai_gateway_base_url or not self.settings.ai_embedding_model:
-            raise HTTPException(status_code=503, detail="AI gateway is not configured")
-        headers = {"Content-Type": "application/json"}
-        if self.settings.ai_gateway_api_key:
-            headers["Authorization"] = f"Bearer {self.settings.ai_gateway_api_key}"
-        return post_json(
-            f"{self.settings.ai_gateway_base_url.rstrip('/')}/{path.lstrip('/')}",
-            payload,
-            headers,
-            self.settings.ai_request_timeout_seconds,
-            settings=self.settings, output_tokens=0, kind="embedding",
-        )
-
-    def embed(self, texts: list[str]) -> list[list[float]]:
-        if not texts:
-            return []
-        response = self._post(
-            "/embeddings",
-            {
-                "model": self.settings.ai_embedding_model,
-                "input": texts,
-                "dimensions": self.settings.ai_embedding_dimensions,
-            },
-        )
+    def _embed(self, texts: list[str], purpose: Purpose) -> list[list[float]]:
+        vectors = embed_texts(self.settings, texts, purpose)
         try:
-            rows = response["data"]
-            if not isinstance(rows, list) or len(rows) != len(texts):
+            if len(vectors) != len(texts):
                 raise ValueError("cardinality")
-            indices = [row["index"] for row in rows]
-            if any(type(index) is not int for index in indices) or sorted(indices) != list(
-                range(len(texts))
-            ):
-                raise ValueError("indices")
-            vectors = [row["embedding"] for row in sorted(rows, key=lambda row: row["index"])]
             for vector in vectors:
                 if (
                     not isinstance(vector, list)
@@ -151,9 +127,20 @@ class AiGateway:
                     type(value) not in (int, float) or not math.isfinite(value) for value in vector
                 ):
                     raise ValueError("non-finite numeric value")
-        except (KeyError, TypeError, ValueError, OverflowError):
+        except (TypeError, ValueError, OverflowError):
             raise HTTPException(502, "AI gateway returned invalid embeddings") from None
         return vectors
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        """Embed stored documents (revision text, knowledge chunks, staged metadata)."""
+        return self._embed(texts, "document")
+
+    def embed_query(self, text: str) -> list[float]:
+        """Embed a search question. Voyage and Gemini embed queries differently from
+        documents; the other providers embed both the same way."""
+        if self.settings.ai_embedding_provider in {"voyage", "gemini"}:
+            return self._embed([text], "query")[0]
+        return self.embed([text])[0]
 
     def answer(self, question: str, sources: list[RetrievedDocument]) -> str:
         source_text = "\n\n".join(
@@ -546,22 +533,24 @@ def retrieve(
     gateway = AiGateway(settings)
     if gateway.embeddings_enabled:
         try:
-            query_vector = gateway.embed([question])[0]
+            query_vector = gateway.embed_query(question)
         except HTTPException:
             logger.warning("embedding_query_failed; using lexical results")
             if warnings is not None:
                 warnings.append("Embedding retrieval failed; lexical evidence was used.")
             query_vector = None
+        size = len(query_vector) if query_vector is not None else 0
         vector_base = base.where(
             AiDocument.embedding.is_not(None),
+            same_size(AiDocument.embedding, size),
             AiDocument.embedding_model == settings.ai_embedding_model,
             AiDocument.metadata_json["embeddingSpace"].astext == embedding_space(settings),
         )
         for rank, (document, number, code) in enumerate(
             db.execute(
-                vector_base.order_by(AiDocument.embedding.cosine_distance(query_vector)).limit(
-                    limit * 2
-                )
+                vector_base.order_by(
+                    cosine_distance(AiDocument.embedding, query_vector, size)
+                ).limit(limit * 2)
             ).all()
             if query_vector is not None
             else [],

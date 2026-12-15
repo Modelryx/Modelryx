@@ -74,15 +74,28 @@ def generation_settings(db, settings):
     if generation is None:
         return settings
     config = generation.metadata_json["config"]
-    if config["endpoint"] != (settings.ai_gateway_base_url or "").rstrip("/"):
-        # Never send a saved model configuration or credentials to a different gateway.
+    if not same_provider(config, settings):
+        # Never send a saved model configuration or credentials to a different provider.
         return settings.model_copy(update={"ai_embedding_model": ""})
-    return settings.model_copy(
-        update={
-            "ai_embedding_model": config["model"],
-            "ai_embedding_space_version": config["version"],
-        }
+    return settings.model_copy(update=config_settings(config))
+
+
+def same_provider(config, settings):
+    """A generation's vectors came from this provider and endpoint (AI-09)."""
+    from modelryx.services.embedding_adapters import embedding_endpoint
+
+    return config.get("provider", "openai_compatible") == settings.ai_embedding_provider and (
+        config["endpoint"] == embedding_endpoint(settings)
     )
+
+
+def config_settings(config):
+    # Generations built before AI-09 have no dimensions: they were all 1,536.
+    return {
+        "ai_embedding_model": config["model"],
+        "ai_embedding_space_version": config["version"],
+        "ai_embedding_dimensions": config.get("dimensions", 1536),
+    }
 
 
 def source_manifest(db, revision_id=None):
@@ -180,8 +193,9 @@ def frozen_identity(metadata):
     return {"config": metadata["config"], "manifest": metadata["manifest"]}
 
 
-def create_generation(db, settings, *, model=None, version=None):
+def create_generation(db, settings, *, model=None, version=None, dimensions=None):
     from modelryx.services.ai import embedding_space
+    from modelryx.services.embedding_adapters import embedding_configured, embedding_endpoint
 
     exclusive_generation_lock(db)
     current = generation_settings(db, settings)
@@ -189,12 +203,13 @@ def create_generation(db, settings, *, model=None, version=None):
         update={
             "ai_embedding_model": model if model is not None else current.ai_embedding_model,
             "ai_embedding_space_version": version or current.ai_embedding_space_version,
+            "ai_embedding_dimensions": dimensions or current.ai_embedding_dimensions,
         }
     )
-    if target.ai_embedding_model and not target.ai_gateway_base_url:
+    if target.ai_embedding_model and not embedding_configured(target):
         raise HTTPException(422, "Configure the embedding gateway before building vector indexes")
     if target.ai_embedding_model and not target.allows_ai_provider(
-        "embedding", target.ai_gateway_base_url
+        "embedding", embedding_endpoint(target)
     ):
         raise HTTPException(422, "The embedding provider is blocked by deployment policy")
     metadata = {
@@ -204,7 +219,9 @@ def create_generation(db, settings, *, model=None, version=None):
         "config": {
             "model": target.ai_embedding_model,
             "version": target.ai_embedding_space_version,
-            "endpoint": (target.ai_gateway_base_url or "").rstrip("/"),
+            "endpoint": embedding_endpoint(target),
+            "provider": target.ai_embedding_provider,
+            "dimensions": target.ai_embedding_dimensions,
             "space": embedding_space(target),
         },
         "manifest": source_manifest(db),
@@ -235,14 +252,9 @@ def target_settings(row, settings):
     if row.index_version != "generation-v1":
         raise HTTPException(409, "This generation archive version is unsupported")
     config = row.metadata_json["config"]
-    if config["endpoint"] != (settings.ai_gateway_base_url or "").rstrip("/"):
+    if not same_provider(config, settings):
         raise HTTPException(409, "The embedding gateway changed; build a new generation")
-    target = settings.model_copy(
-        update={
-            "ai_embedding_model": config["model"],
-            "ai_embedding_space_version": config["version"],
-        }
-    )
+    target = settings.model_copy(update=config_settings(config))
     if embedding_space(target) != config["space"]:
         raise HTTPException(409, "Index preprocessing changed; build a new generation")
     return target

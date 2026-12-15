@@ -176,10 +176,10 @@ def test_partial_and_casefold_unique_indexes_are_enforced(empty_database):
 def test_search_and_workflow_indexes_exist(empty_database):
     initialize_database(empty_database)
     expected = {
-        "ai_documents": {"ix_ai_documents_content_fts", "ix_ai_documents_embedding_hnsw"},
+        "ai_documents": {"ix_ai_documents_content_fts", "ix_ai_documents_embedding_1536_hnsw"},
         "knowledge_chunks": {
             "ix_knowledge_chunks_content_fts",
-            "ix_knowledge_chunks_embedding_hnsw",
+            "ix_knowledge_chunks_embedding_1536_hnsw",
         },
         "parts": {"ix_parts_engineering_search_en", "uq_parts_part_number_casefold"},
         "checkouts": {"uq_checkouts_unversioned_item"},

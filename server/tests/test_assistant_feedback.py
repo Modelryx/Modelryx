@@ -118,7 +118,7 @@ def test_tool_choice_feedback_validates_but_never_executes_expected_tool(exchang
         pytest.fail("Feedback must not execute tools or invoke a provider")
 
     monkeypatch.setattr("modelryx.assistant.tools.EngineeringToolRegistry.execute", forbidden)
-    monkeypatch.setattr("modelryx.services.ai.AiGateway._post", forbidden)
+    monkeypatch.setattr("modelryx.services.embedding_adapters._post", forbidden)
     feedback = candidate(
         exchange,
         kind="tool_choice",
