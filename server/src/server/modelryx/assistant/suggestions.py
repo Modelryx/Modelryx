@@ -88,6 +88,11 @@ CATALOG: tuple[Phrasing, ...] = (
         "validation validate fail failed error problem fix broken processing job",
     ),
     _phrasing(
+        "Anything unusual about this part?",
+        "item",
+        "insight insights unusual odd duplicate check review notice look right material",
+    ),
+    _phrasing(
         "How do I fix this?",
         "item",
         "fix repair solve steps wrong broken error failed problem how",

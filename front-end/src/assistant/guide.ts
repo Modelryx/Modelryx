@@ -43,6 +43,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
       'Show the drawing notes',
       'Why did validation fail?',
       'How do I fix this?',
+      'Anything unusual about this part?',
     ],
   },
   {
