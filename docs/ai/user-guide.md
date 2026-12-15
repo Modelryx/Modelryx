@@ -53,6 +53,7 @@ number. A test runs each one against the assistant, so the list stays accurate.
 | "What tolerances are on the drawing?" | Toleranced dimensions and GD&T frames recorded from its Inventor or AutoCAD drawing, with the verified tolerance count; ask "Is there an 8 mm dimension?" to check one value |
 | "Show the drawing notes" | The notes text recorded on its drawing (ask for the title block the same way) |
 | "Why did validation fail?" | The failed stage, recorded errors, source files and what to fix |
+| "How do I fix this?" | Numbered fix steps for the failure or the metadata issues, written for its CAD application (for example Rebuild All and Pack and Go in Inventor, AUDIT in AutoCAD), saying when an administrator must act |
 
 ### With an assembly open
 

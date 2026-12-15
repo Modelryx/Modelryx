@@ -32,6 +32,7 @@ NEEDS_MORE_DATA = {
     "What changed from the previous revision?",
     "Find similar parts",
     "Why did validation fail?",
+    "How do I fix this?",
 }
 
 # Guide section heading -> the context the questions in it are asked from.

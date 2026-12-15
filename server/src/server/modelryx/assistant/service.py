@@ -46,6 +46,12 @@ from .feature_search import (
     requested_features,
     validate_feature_question,
 )
+from .fix_guidance import (
+    finding_fix,
+    processing_fix,
+    render_steps,
+    revision_quality_issues,
+)
 from .models import (
     AssistantAction,
     AssistantAssemblyImpact,
@@ -150,7 +156,9 @@ def classify_intent(message: str, context: AssistantContext | None = None) -> As
         )
     )
     if re.search(
-        r"\b(validation|validate|failed|failure|which file|caused the problem|what should i fix)\b",
+        r"\b(validation|validate|failed|failure|which file|caused the problem|what should i fix|"
+        r"how (?:do|can|should) i (?:fix|repair)|how to (?:fix|repair)|"
+        r"what(?:'s| is) wrong with (?:it|this))\b",
         normalized,
     ):
         return "VALIDATION_DIAGNOSIS"
@@ -485,17 +493,30 @@ class AssistantToolGateway:
                 if isinstance(raw, dict):
                     message = str(raw.get("message") or raw.get("detail") or "").strip()
                     if message:
-                        errors.append(
-                            {
-                                "stage": str(raw.get("stage") or job.stage),
-                                "message": message[:1000],
-                            }
-                        )
+                        error = {
+                            "stage": str(raw.get("stage") or job.stage),
+                            "message": message[:1000],
+                        }
+                        for key in ("code", "fix_suggestion"):
+                            if isinstance(raw.get(key), str) and raw[key].strip():
+                                error[key] = raw[key].strip()[:1000]
+                        errors.append(error)
                 elif str(raw).strip():
                     errors.append({"stage": job.stage, "message": str(raw)[:1000]})
         if not errors and job.error_detail:
             errors.append({"stage": job.stage, "message": job.error_detail[:1000]})
         return errors
+
+    @staticmethod
+    def _failed_files(job: ProcessingJob) -> list[str]:
+        rows = (job.diagnostics_json or {}).get("files") or {}
+        if not isinstance(rows, dict):
+            return []
+        return [
+            str(row.get("logical_path"))
+            for row in rows.values()
+            if isinstance(row, dict) and row.get("status") == "ERROR" and row.get("logical_path")
+        ][:10]
 
     @staticmethod
     def _recommended_fix(stage: str) -> str:
@@ -567,6 +588,8 @@ class AssistantToolGateway:
             if filenames
             else " No verified native source file is linked to this job."
         )
+        fix_plan = None
+        issue_plans: list[dict] = []
         if job.state == "FAILED":
             evidence = (
                 "\nRecorded diagnostics:\n" + "\n".join(error_lines)
@@ -574,14 +597,49 @@ class AssistantToolGateway:
                 else " No detailed diagnostic was recorded."
             )
             diagnostic_stage = errors[0]["stage"] if errors else job.stage
-            recommendation = self._recommended_fix(diagnostic_stage)
-            answer = (
-                f"The {job.type} job failed.{file_sentence}{evidence}\n"
-                f"Recommended action: {recommendation}"
+            recommendation = (errors[0].get("fix_suggestion") if errors else None) or (
+                self._recommended_fix(diagnostic_stage)
+            )
+            fix_plan = processing_fix(
+                code=errors[0].get("code") if errors else None,
+                message=errors[0]["message"] if errors else (job.error_detail or ""),
+                stage=diagnostic_stage,
+                revision=revision,
+                files=self._failed_files(job) or filenames,
+                can_author=self.principal.can("item.author"),
+                can_administer=self.principal.can("system.administer"),
+            )
+            answer = "\n".join(
+                [
+                    f"The {job.type} job failed.{file_sentence}{evidence}",
+                    f"Recommended action: {recommendation}",
+                    *render_steps(fix_plan),
+                ]
             )
         elif job.state == "SUCCEEDED":
-            recommendation = "No corrective action is required for this job."
-            answer = f"The {job.type} job succeeded.{file_sentence} {recommendation}"
+            issues = revision_quality_issues(self.db, revision)
+            if issues:
+                recommendation = "Review the metadata issues below."
+                lines = [
+                    f"The {job.type} job succeeded.{file_sentence} The validation rules found "
+                    f"{len(issues)} issue(s) in its recorded metadata:"
+                ]
+                can_author = self.principal.can("item.author")
+                for issue in issues:
+                    plan = finding_fix(issue, revision, can_author)
+                    issue_plans.append({**plan.data(), "message": issue.message})
+                    detail = issue.message
+                    if issue.details.get("domains"):
+                        detail += " Partial: " + ", ".join(
+                            f"{domain} ({state})"
+                            for domain, state in issue.details["domains"].items()
+                        )
+                    lines.append(f"- {issue.title} ({issue.severity.lower()}): {detail}")
+                    lines.extend(f"  {line}" for line in render_steps(plan)[1:])
+                answer = "\n".join(lines)
+            else:
+                recommendation = "No corrective action is required for this job."
+                answer = f"The {job.type} job succeeded.{file_sentence} {recommendation}"
         else:
             recommendation = "Wait for the current job to finish before diagnosing a failure."
             answer = (
@@ -614,6 +672,8 @@ class AssistantToolGateway:
                 "errors": errors,
                 "source_files": filenames,
                 "recommended_action": recommendation,
+                "fix_plan": fix_plan.data() if fix_plan else None,
+                "metadata_issues": issue_plans,
             },
         )
 
