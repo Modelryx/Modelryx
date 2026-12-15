@@ -114,9 +114,14 @@ def test_checkout_expiry_notification_is_deduplicated_without_extending_lease() 
         entry for entry in response.json() if entry["details"]["checkout_id"] == str(checkout_id)
     )
     assert row["read_at"] is None
+    unread_before = client.get("/api/v1/me/notifications/unread-count", headers=AUTH)
+    assert unread_before.status_code == 200
+    assert unread_before.json()["unread"] >= 1
     marked = client.post(f"/api/v1/me/notifications/{row['id']}/read", headers=AUTH)
     assert marked.status_code == 200
     assert marked.json()["read_at"] is not None
+    unread_after = client.get("/api/v1/me/notifications/unread-count", headers=AUTH)
+    assert unread_after.json()["unread"] == unread_before.json()["unread"] - 1
 
 
 def test_user_cannot_read_another_users_notification() -> None:

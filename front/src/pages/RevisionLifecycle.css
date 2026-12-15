@@ -118,7 +118,7 @@
   color: var(--accent);
 }
 .revision-impact-warning {
-  color: var(--danger, #b42318);
+  color: var(--danger);
 }
 @media (max-width: 560px) {
   .lifecycle-action-form,

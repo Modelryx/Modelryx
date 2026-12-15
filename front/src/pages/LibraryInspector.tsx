@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowUpRight, Box, Boxes, X } from 'lucide-react';
 import type { Revision, SearchRow } from '../api';
 import { ResourceState, useResource } from '../components/ResourceState';
-import { RevisionThumbnail } from './ItemWorkspace';
+import { RevisionThumbnail } from './RevisionThumbnail';
 import { References, RecentHistory } from './RevisionReferences';
 import { PanelResize, usePanelWidth } from '../components/PanelResize';
 

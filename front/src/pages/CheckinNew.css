@@ -21,7 +21,7 @@
 
 :where(.checkin-new-page) .page-subtitle {
   margin: 0;
-  color: var(--text-muted, #666);
+  color: var(--text-muted);
   font-size: 0.95rem;
 }
 
@@ -30,7 +30,7 @@
   gap: 2rem;
   margin-bottom: 2rem;
   padding: 1rem;
-  background: var(--surface-raised, #2a2a2a);
+  background: var(--surface-raised);
   border-radius: 8px;
 }
 
@@ -49,7 +49,7 @@
 :where(.checkin-new-page) .checkin-file-select {
   margin-bottom: 2rem;
   padding: 2rem;
-  background: var(--surface-raised, #2a2a2a);
+  background: var(--surface-raised);
   border-radius: 8px;
   text-align: center;
 }
@@ -57,7 +57,7 @@
 :where(.checkin-new-page) .file-select-button {
   display: inline-block;
   padding: 0.75rem 2rem;
-  background: var(--primary, #4a9eff);
+  background: var(--primary);
   color: white;
   border-radius: 6px;
   cursor: pointer;
@@ -68,12 +68,12 @@
 }
 
 :where(.checkin-new-page) .file-select-button:hover {
-  background: var(--primary-hover, #3a8eef);
+  background: var(--primary-hover);
 }
 
 :where(.checkin-new-page) .file-select-hint {
   margin: 1rem 0 0 0;
-  color: var(--text-muted, #888);
+  color: var(--text-muted);
   font-size: 0.9rem;
 }
 
@@ -96,7 +96,7 @@
 :where(.checkin-new-page) .cad-folder-selection label {
   display: grid;
   gap: 0.35rem;
-  color: var(--text-muted, #aaa);
+  color: var(--text-muted);
   font-size: 0.85rem;
 }
 
@@ -104,10 +104,10 @@
 :where(.checkin-new-page) .cad-folder-selection select {
   min-width: 0;
   padding: 0.65rem;
-  border: 1px solid var(--border, #555);
+  border: 1px solid var(--border);
   border-radius: 0.4rem;
-  background: var(--surface, #202020);
-  color: var(--text, #fff);
+  background: var(--surface);
+  color: var(--text);
 }
 
 :where(.checkin-new-page) .cad-reference-folders {
@@ -117,7 +117,7 @@
   flex-wrap: wrap;
   gap: 0.75rem;
   padding: 0.85rem;
-  border: 1px solid var(--border, #555);
+  border: 1px solid var(--border);
   border-radius: 0.5rem;
   text-align: left;
 }
@@ -127,7 +127,7 @@
   gap: 0.2rem;
 }
 :where(.checkin-new-page) .cad-reference-folders > div:first-child span {
-  color: var(--text-muted, #aaa);
+  color: var(--text-muted);
   font-size: 0.85rem;
 }
 :where(.checkin-new-page) .cad-reference-folders ul {
@@ -142,7 +142,7 @@
   justify-content: space-between;
   gap: 1rem;
   padding: 0.55rem 0;
-  border-top: 1px solid var(--border, #444);
+  border-top: 1px solid var(--border);
 }
 :where(.checkin-new-page) .file-select-secondary-button {
   margin: 0;
@@ -163,7 +163,7 @@
 
 :where(.checkin-new-page) .summary-stat {
   padding: 1rem;
-  background: var(--surface-raised, #2a2a2a);
+  background: var(--surface-raised);
   border-radius: 6px;
   text-align: center;
 }
@@ -171,7 +171,7 @@
 :where(.checkin-new-page) .stat-label {
   display: block;
   font-size: 0.85rem;
-  color: var(--text-muted, #888);
+  color: var(--text-muted);
   margin-bottom: 0.5rem;
   text-transform: uppercase;
   letter-spacing: 0.5px;
@@ -181,15 +181,15 @@
   display: block;
   font-size: 2rem;
   font-weight: 600;
-  color: var(--text, #fff);
+  color: var(--text);
 }
 
 :where(.checkin-new-page) .stat-value.duplicate {
-  color: #ff9800;
+  color: var(--warning);
 }
 
 :where(.checkin-new-page) .stat-value.success {
-  color: #4caf50;
+  color: var(--success);
 }
 
 :where(.checkin-new-page) .checkin-actions {
@@ -200,7 +200,7 @@
 
 :where(.checkin-new-page) .button-primary {
   padding: 0.75rem 2rem;
-  background: var(--primary, #4a9eff);
+  background: var(--primary);
   color: white;
   border: none;
   border-radius: 6px;
@@ -211,7 +211,7 @@
 }
 
 :where(.checkin-new-page) .button-primary:hover:not(:disabled) {
-  background: var(--primary-hover, #3a8eef);
+  background: var(--primary-hover);
 }
 
 :where(.checkin-new-page) .button-primary:disabled {
@@ -228,7 +228,7 @@
   display: block;
   width: fit-content;
   margin: 0.8rem auto 0;
-  color: var(--text-muted, #aaa);
+  color: var(--text-muted);
   cursor: pointer;
   text-decoration: underline;
   font-size: 0.85rem;
@@ -238,7 +238,7 @@
   margin: 1rem auto 0;
   max-width: 900px;
   padding: 1rem;
-  border: 1px solid #f0a33a;
+  border: 1px solid var(--warning);
   border-radius: 6px;
   background: rgba(240, 163, 58, 0.08);
   text-align: left;
@@ -256,12 +256,12 @@
 }
 :where(.checkin-new-page) .dependency-report li span {
   display: block;
-  color: var(--text-muted, #aaa);
+  color: var(--text-muted);
   font-size: 0.85rem;
 }
 :where(.checkin-new-page) .dependency-success {
   margin: 1rem 0 0;
-  color: #63c174;
+  color: var(--success);
 }
 
 :where(.checkin-new-page) .target-revision-banner,
@@ -298,16 +298,16 @@
 
 :where(.checkin-new-page) .button-secondary {
   padding: 0.7rem 1rem;
-  color: var(--text, #fff);
+  color: var(--text);
   background: transparent;
-  border: 1px solid var(--border, #555);
+  border: 1px solid var(--border);
   border-radius: 6px;
   cursor: pointer;
   font-weight: 600;
 }
 
 :where(.checkin-new-page) .button-secondary:hover:not(:disabled) {
-  border-color: var(--primary, #4a9eff);
+  border-color: var(--primary);
 }
 
 :where(.checkin-new-page) .checkin-plan-panel {
@@ -351,7 +351,7 @@
 
 :where(.checkin-new-page) .edit-content-table-wrap {
   overflow-x: auto;
-  border: 1px solid var(--border-color, #2d383d);
+  border: 1px solid var(--border-color);
   border-radius: 8px;
 }
 
@@ -363,7 +363,7 @@
 :where(.checkin-new-page) .edit-content-table th,
 :where(.checkin-new-page) .edit-content-table td {
   padding: 0.65rem 0.8rem;
-  border-bottom: 1px solid var(--border-color, #2d383d);
+  border-bottom: 1px solid var(--border-color);
   text-align: left;
 }
 
@@ -395,7 +395,7 @@
 }
 
 :where(.checkin-new-page) .component-root-row {
-  background: color-mix(in srgb, var(--accent, #2563eb) 7%, transparent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
 }
 
 :where(.checkin-new-page) .edit-content-child {
@@ -410,9 +410,9 @@
   align-items: stretch;
   min-width: 150px;
   padding: 0.35rem;
-  border: 1px solid var(--border-color, #39454b);
+  border: 1px solid var(--border-color);
   border-radius: 7px;
-  background: #11191d;
+  background: var(--surface);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
 }
 
@@ -422,19 +422,19 @@
   width: 100%;
   padding: 0.55rem 0.7rem;
   border: 0;
-  color: var(--text, #f3f6f7);
+  color: var(--text);
   background: transparent;
   text-align: left;
 }
 
 :where(.checkin-new-page) .edit-content-menu button:hover:not(:disabled),
 :where(.checkin-new-page) .edit-content-menu-file:hover {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.1);
+  color: var(--text);
+  background: var(--soft);
 }
 
 :where(.checkin-new-page) .edit-content-menu button:disabled {
-  color: var(--text-muted, #8d9aa0);
+  color: var(--text-muted);
   cursor: not-allowed;
 }
 
@@ -609,16 +609,16 @@
 
 :where(.checkin-new-page) .commit-processing-error,
 :where(.checkin-new-page) .commit-processing-job .commit-processing-error {
-  color: var(--danger, #ff8a80);
+  color: var(--danger);
 }
 
 :where(.checkin-new-page) .structure-recovery-summary {
   margin: 0.8rem 0;
   padding: 0.8rem;
-  border: 1px solid var(--warning, #b7791f);
+  border: 1px solid var(--warning);
   border-radius: 0.45rem;
   color: var(--text);
-  background: color-mix(in srgb, var(--warning, #b7791f) 12%, var(--surface));
+  background: color-mix(in srgb, var(--warning) 12%, var(--surface));
 }
 
 :where(.checkin-new-page) .structure-recovery-summary p {
@@ -674,8 +674,8 @@
 }
 
 :where(.checkin-new-page) .structure-resume-state.verified {
-  border-color: var(--success, #2f855a);
-  color: var(--success, #2f855a);
+  border-color: var(--success);
+  color: var(--success);
 }
 
 :where(.checkin-new-page) .structure-resume-state.partial {
@@ -739,7 +739,7 @@
 
 :where(.checkin-new-page) .structure-match-state.missing,
 :where(.checkin-new-page) .status-badge.blocked {
-  color: var(--danger, #e45b5b);
+  color: var(--danger);
 }
 
 :where(.checkin-new-page) .structure-unexpected-files {
@@ -835,8 +835,8 @@
 :where(.checkin-new-page) .validation-panel {
   margin-bottom: 1.5rem;
   padding: 1.25rem;
-  background: var(--surface-raised, #2a2a2a);
-  border: 1px solid var(--border, #444);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
   border-radius: 8px;
 }
 
@@ -855,7 +855,7 @@
 }
 :where(.checkin-new-page) .validation-heading-row p {
   margin: 0.35rem 0 0;
-  color: var(--text-muted, #aaa);
+  color: var(--text-muted);
 }
 
 :where(.checkin-new-page) .validation-status,
@@ -871,28 +871,28 @@
 
 :where(.checkin-new-page) .validation-status.ready,
 :where(.checkin-new-page) .validator-state.pass {
-  color: #67d68a;
+  color: var(--success);
   background: rgba(76, 175, 80, 0.14);
 }
 :where(.checkin-new-page) .validation-status.ready_with_warnings,
 :where(.checkin-new-page) .validator-state.warning,
 :where(.checkin-new-page) .validator-state.not_evaluated {
-  color: #ffbd59;
+  color: var(--warning);
   background: rgba(255, 152, 0, 0.14);
 }
 :where(.checkin-new-page) .validation-status.blocked,
 :where(.checkin-new-page) .validation-status.error,
 :where(.checkin-new-page) .validator-state.fail {
-  color: #ff7b72;
+  color: var(--danger);
   background: rgba(244, 67, 54, 0.14);
 }
 
 :where(.checkin-new-page) .validation-empty {
-  color: var(--text-muted, #aaa);
+  color: var(--text-muted);
 }
 :where(.checkin-new-page) .validation-error {
   margin-top: 1rem;
-  color: #ff7b72;
+  color: var(--danger);
 }
 
 :where(.checkin-new-page) .validation-summary,
@@ -905,7 +905,7 @@
 
 :where(.checkin-new-page) .validation-summary span {
   padding: 0.5rem 0.7rem;
-  background: var(--surface, #1e1e1e);
+  background: var(--surface);
   border-radius: 5px;
 }
 
@@ -934,9 +934,9 @@
 :where(.checkin-new-page) .edit-reconciliation-counts span,
 :where(.checkin-new-page) .edit-review-summary span {
   padding: 0.4rem 0.6rem;
-  border: 1px solid var(--border, #444);
+  border: 1px solid var(--border);
   border-radius: 5px;
-  background: var(--surface, #1e1e1e);
+  background: var(--surface);
 }
 
 :where(.checkin-new-page) .edit-reconciliation-toolbar label {
@@ -953,9 +953,9 @@
 :where(.checkin-new-page) .edit-review-panel {
   margin-top: 1rem;
   padding: 1rem;
-  border: 1px solid var(--border, #444);
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--surface-raised, #171d21);
+  background: var(--surface-raised);
 }
 
 :where(.checkin-new-page) .edit-review-heading h3,
@@ -975,19 +975,19 @@
 :where(.checkin-new-page) .validation-finding {
   margin-bottom: 0.75rem;
   padding: 0.8rem;
-  border-left: 3px solid #999;
+  border-left: 3px solid var(--muted);
 }
 :where(.checkin-new-page) .validation-finding.critical,
 :where(.checkin-new-page) .validation-finding.error {
-  border-left-color: #f44336;
+  border-left-color: var(--danger);
   background: rgba(244, 67, 54, 0.06);
 }
 :where(.checkin-new-page) .validation-finding.warning {
-  border-left-color: #ff9800;
+  border-left-color: var(--warning);
   background: rgba(255, 152, 0, 0.06);
 }
 :where(.checkin-new-page) .validation-finding.info {
-  border-left-color: #2196f3;
+  border-left-color: var(--accent);
   background: rgba(33, 150, 243, 0.06);
 }
 :where(.checkin-new-page) .validation-finding-title span {
@@ -1001,32 +1001,32 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
-  color: var(--text-muted, #aaa);
+  color: var(--text-muted);
   font-size: 0.8rem;
 }
 
 :where(.checkin-new-page) .validation-analysis {
   margin-top: 1rem;
   padding: 1rem;
-  background: var(--surface, #1e1e1e);
+  background: var(--surface);
   border-radius: 6px;
 }
 :where(.checkin-new-page) .validation-analysis-heading span {
-  color: var(--text-muted, #aaa);
+  color: var(--text-muted);
   font-size: 0.8rem;
 }
 :where(.checkin-new-page) .validation-analysis-issue {
   padding-top: 0.75rem;
-  border-top: 1px solid var(--border, #444);
+  border-top: 1px solid var(--border);
 }
 :where(.checkin-new-page) .validation-analysis-issue p {
   margin: 0.35rem 0;
 }
 :where(.checkin-new-page) .validation-analysis-warning {
-  color: #ffbd59;
+  color: var(--warning);
 }
 :where(.checkin-new-page) .validation-acknowledged {
-  color: #67d68a;
+  color: var(--success);
   font-size: 0.85rem;
   font-weight: 600;
 }
@@ -1051,13 +1051,13 @@
 :where(.checkin-new-page) .validation-history td {
   padding: 0.55rem;
   text-align: left;
-  border-bottom: 1px solid var(--border, #444);
+  border-bottom: 1px solid var(--border);
 }
 :where(.checkin-new-page) .validation-history tr[aria-current='true'] {
   background: rgba(74, 158, 255, 0.08);
 }
 :where(.checkin-new-page) .validation-history-note {
-  color: var(--text-muted, #aaa);
+  color: var(--text-muted);
   font-size: 0.8rem;
 }
 
@@ -1072,7 +1072,7 @@
 }
 
 :where(.checkin-new-page) .checkin-files-table {
-  background: var(--surface-raised, #2a2a2a);
+  background: var(--surface-raised);
   border-radius: 8px;
   overflow-x: auto;
 }
@@ -1084,23 +1084,23 @@
 }
 
 :where(.checkin-new-page) .checkin-files-table thead {
-  background: var(--surface, #1e1e1e);
+  background: var(--surface);
 }
 
 :where(.checkin-new-page) .checkin-files-table th {
   padding: 1rem;
   text-align: left;
   font-weight: 600;
-  color: var(--text-muted, #aaa);
+  color: var(--text-muted);
   font-size: 0.85rem;
   text-transform: uppercase;
   letter-spacing: 0.5px;
-  border-bottom: 2px solid var(--border, #444);
+  border-bottom: 2px solid var(--border);
 }
 
 :where(.checkin-new-page) .checkin-files-table td {
   padding: 1rem;
-  border-bottom: 1px solid var(--border, #333);
+  border-bottom: 1px solid var(--border);
 }
 
 :where(.checkin-new-page) .checkin-files-table tbody tr:last-child td {
@@ -1127,7 +1127,7 @@
 
 :where(.checkin-new-page) .file-size {
   font-size: 0.85rem;
-  color: var(--text-muted, #888);
+  color: var(--text-muted);
 }
 
 :where(.checkin-new-page) .status-cell {
@@ -1146,38 +1146,38 @@
 :where(.checkin-new-page) .status-badge.hashing,
 :where(.checkin-new-page) .status-badge.checking {
   background: rgba(33, 150, 243, 0.2);
-  color: #2196f3;
+  color: var(--accent);
 }
 
 :where(.checkin-new-page) .status-badge.duplicate {
   background: rgba(255, 152, 0, 0.2);
-  color: #ff9800;
+  color: var(--warning);
 }
 
 :where(.checkin-new-page) .status-badge.ready {
   background: rgba(76, 175, 80, 0.2);
-  color: #4caf50;
+  color: var(--success);
 }
 
 :where(.checkin-new-page) .status-badge.uploading {
   background: rgba(33, 150, 243, 0.2);
-  color: #2196f3;
+  color: var(--accent);
 }
 
 :where(.checkin-new-page) .status-badge.complete {
   background: rgba(76, 175, 80, 0.2);
-  color: #4caf50;
+  color: var(--success);
 }
 
 :where(.checkin-new-page) .status-badge.error {
   background: rgba(244, 67, 54, 0.2);
-  color: #f44336;
+  color: var(--danger);
   max-width: 300px;
   white-space: normal;
 }
 
 :where(.checkin-new-page) .duplicate-reference {
-  color: #ff9800;
+  color: var(--warning);
   font-weight: 500;
 }
 
@@ -1185,10 +1185,10 @@
 :where(.checkin-new-page) .checkin-files-table textarea {
   width: 100%;
   padding: 0.5rem;
-  background: var(--surface, #1e1e1e);
-  border: 1px solid var(--border, #444);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 4px;
-  color: var(--text, #fff);
+  color: var(--text);
   font-size: 0.9rem;
 }
 
@@ -1201,7 +1201,7 @@
 :where(.checkin-new-page) .checkin-files-table input[type='text']:focus,
 :where(.checkin-new-page) .checkin-files-table textarea:focus {
   outline: none;
-  border-color: var(--primary, #4a9eff);
+  border-color: var(--primary);
 }
 
 :where(.checkin-new-page) .checkin-files-table input[type='text']:disabled,
@@ -1217,7 +1217,7 @@
 
 :where(.checkin-new-page) .button-small {
   padding: 0.4rem 0.75rem;
-  background: var(--primary, #4a9eff);
+  background: var(--primary);
   color: white;
   border: none;
   border-radius: 4px;
@@ -1229,25 +1229,25 @@
 }
 
 :where(.checkin-new-page) .button-small:hover {
-  background: var(--primary-hover, #3a8eef);
+  background: var(--primary-hover);
 }
 
 :where(.checkin-new-page) .button-small.button-danger {
-  background: #f44336;
+  background: var(--danger);
 }
 
 :where(.checkin-new-page) .button-small.button-danger:hover {
-  background: #d32f2f;
+  background: color-mix(in srgb, var(--danger) 85%, black);
 }
 
 :where(.checkin-new-page) .muted {
-  color: var(--text-muted, #888);
+  color: var(--text-muted);
 }
 
 :where(.checkin-new-page) .ai-action-card {
   margin: 1rem 0;
   padding: 1rem;
-  border: 1px solid #4a9eff;
+  border: 1px solid var(--accent);
   border-left-width: 4px;
   border-radius: 8px;
   background: rgba(74, 158, 255, 0.08);
@@ -1263,7 +1263,7 @@
 
 :where(.checkin-new-page) .ai-action-label,
 :where(.checkin-new-page) .ai-action-risk {
-  color: var(--text-muted, #aaa);
+  color: var(--text-muted);
   font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -1283,7 +1283,7 @@
   gap: 0.75rem;
 }
 :where(.checkin-new-page) .ai-action-card dt {
-  color: var(--text-muted, #aaa);
+  color: var(--text-muted);
   font-weight: 600;
 }
 :where(.checkin-new-page) .ai-action-card dd {
@@ -1308,7 +1308,7 @@
 
 :where(.checkin-new-page) .duplicate-choice p {
   margin: 0;
-  color: var(--text-muted, #aaa);
+  color: var(--text-muted);
 }
 :where(.checkin-new-page) .duplicate-choice select {
   width: 100%;
@@ -1330,19 +1330,19 @@
   box-sizing: border-box;
   width: 100%;
   padding: 0.72rem 0.8rem;
-  border: 1px solid var(--border, #444);
+  border: 1px solid var(--border);
   border-radius: 6px;
-  color: var(--text, #fff);
-  background: var(--surface, #1e1e1e);
+  color: var(--text);
+  background: var(--surface);
   font: inherit;
 }
 
 :where(.checkin-new-page) .checkin-single-editor,
 :where(.checkin-new-page) .assembly-editor {
   overflow: hidden;
-  border: 1px solid var(--border, #444);
+  border: 1px solid var(--border);
   border-radius: 10px;
-  background: var(--surface-raised, #222a2e);
+  background: var(--surface-raised);
 }
 
 :where(.checkin-new-page) .checkin-properties {
@@ -1376,12 +1376,12 @@
 :where(.checkin-new-page) .assembly-panel-heading span,
 :where(.checkin-new-page) .assembly-file-identity > span {
   margin: 0;
-  color: var(--text-muted, #999);
+  color: var(--text-muted);
   font-size: 0.84rem;
 }
 
 :where(.checkin-new-page) .checkin-eyebrow {
-  color: var(--primary, #4a9eff);
+  color: var(--primary);
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -1414,20 +1414,20 @@
 :where(.checkin-new-page) .checkin-readonly-value {
   min-height: 1.25rem;
   padding: 0.72rem 0.8rem;
-  border: 1px solid var(--border, #444);
+  border: 1px solid var(--border);
   border-radius: 6px;
-  background: var(--surface-3, #182126);
+  background: var(--surface-3);
 }
 
 :where(.checkin-new-page) .checkin-editor-footer {
   padding: 1rem 1.5rem;
-  border-top: 1px solid var(--border, #444);
-  background: var(--surface, #171d20);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
 }
 
 :where(.checkin-new-page) .button-danger-outline {
-  color: #ff7b72;
-  border-color: #9c3d3d;
+  color: var(--danger);
+  border-color: var(--danger);
 }
 
 :where(.checkin-new-page) .assembly-editor {
@@ -1437,7 +1437,7 @@
 
 :where(.checkin-new-page) .assembly-file-panel {
   min-width: 0;
-  border-right: 1px solid var(--border, #444);
+  border-right: 1px solid var(--border);
 }
 
 :where(.checkin-new-page) .assembly-panel-heading {
@@ -1458,15 +1458,15 @@
   box-sizing: border-box;
   width: 100%;
   padding: 0.68rem 0.75rem;
-  border: 1px solid var(--border, #444);
+  border: 1px solid var(--border);
   border-radius: 6px;
-  color: var(--text, #fff);
-  background: var(--surface, #171d20);
+  color: var(--text);
+  background: var(--surface);
   font: inherit;
 }
 
 :where(.checkin-new-page) .assembly-main-select > span {
-  color: var(--text-muted, #999);
+  color: var(--text-muted);
   font-size: 0.78rem;
   font-weight: 400;
 }
@@ -1474,7 +1474,7 @@
 :where(.checkin-new-page) .assembly-file-list {
   max-height: 46rem;
   overflow: auto;
-  border-top: 1px solid var(--border, #444);
+  border-top: 1px solid var(--border);
 }
 
 :where(.checkin-new-page) .assembly-file-list-header,
@@ -1490,8 +1490,8 @@
   top: 0;
   z-index: 1;
   padding: 0.55rem 0.9rem;
-  color: var(--text-muted, #999);
-  background: var(--surface, #171d20);
+  color: var(--text-muted);
+  background: var(--surface);
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -1500,7 +1500,7 @@
 
 :where(.checkin-new-page) .assembly-file-row {
   padding: 0.7rem 0.9rem;
-  border-bottom: 1px solid var(--border, #333);
+  border-bottom: 1px solid var(--border);
   cursor: pointer;
 }
 
@@ -1509,10 +1509,10 @@
   background: rgba(74, 158, 255, 0.1);
 }
 :where(.checkin-new-page) .assembly-file-row.selected {
-  box-shadow: inset 3px 0 var(--primary, #4a9eff);
+  box-shadow: inset 3px 0 var(--primary);
 }
 :where(.checkin-new-page) .assembly-file-row.has-error {
-  box-shadow: inset 3px 0 #f44336;
+  box-shadow: inset 3px 0 var(--danger);
 }
 
 :where(.checkin-new-page) .assembly-file-identity {
@@ -1561,7 +1561,7 @@
   }
   :where(.checkin-new-page) .assembly-file-panel {
     border-right: 0;
-    border-bottom: 1px solid var(--border, #444);
+    border-bottom: 1px solid var(--border);
   }
   :where(.checkin-new-page) .assembly-file-list {
     max-height: 24rem;

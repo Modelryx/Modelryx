@@ -7,6 +7,8 @@
  * before it expires and after a 401. See docs/security/browser-sessions.md.
  */
 
+import { getServerUrl, setServerUrl } from './config';
+
 /** Storage key used by builds before browser sessions; read once to move it into memory. */
 export const LEGACY_TOKEN_KEY = 'modelryx-token';
 export const AUTH_REQUIRED_EVENT = 'modelryx-auth-required';
@@ -29,7 +31,7 @@ export type TokenResult = {
   roles: string[];
 };
 
-const serverUrl = () => (localStorage.getItem('modelryx-server') ?? '').replace(/\/+$/, '');
+const serverUrl = getServerUrl;
 
 export function getAccessToken(): string | null {
   return accessToken;
@@ -197,7 +199,7 @@ export async function signIn(url: string, username: string, password: string) {
     throw new Error(
       typeof result.detail === 'string' ? result.detail : `Sign in failed (${response.status})`
     );
-  localStorage.setItem('modelryx-server', server);
+  setServerUrl(server);
   localStorage.removeItem(LEGACY_TOKEN_KEY);
   setAccessToken(result.access_token, result.expires_in);
   return result as TokenResult;

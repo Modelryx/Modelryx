@@ -29,12 +29,17 @@ function load(path, dependencies = {}) {
   }, exports);
   return exports;
 }
-const session = load('../src/auth-session.ts');
+const config = load('../src/config.ts');
+const session = load('../src/auth-session.ts', { './config': config });
 // Not refreshable, so no renewal timer keeps this script running.
 const signIn = () => session.setAccessToken('test-token', 900, false);
 signIn();
-const workflow = load('../src/workflow-api.ts', { './auth-session': session });
-const core = load('../src/api.ts', { './auth-session': session, './workflow-api': workflow });
+const workflow = load('../src/workflow-api.ts', { './auth-session': session, './config': config });
+const core = load('../src/api.ts', {
+  './auth-session': session,
+  './config': config,
+  './workflow-api': workflow,
+});
 for (const api of [workflow.api, core.api]) {
   for (const path of ['https://other.example/api/v1/items',
     'https://api.example/private', '/api/v1/../private',

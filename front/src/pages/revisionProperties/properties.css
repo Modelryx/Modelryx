@@ -11,14 +11,14 @@
 }
 
 .revision-properties-view .source-compatibility-panel.has-compatibility-warning {
-  border-color: var(--warning, #b7791f);
+  border-color: var(--warning);
 }
 
 .revision-properties-view .compatibility-warning {
   margin: 1rem 0 0;
   padding: 0.75rem;
   border-radius: 0.5rem;
-  background: color-mix(in srgb, var(--warning, #b7791f) 12%, transparent);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
   color: var(--text-primary);
 }
 
@@ -324,7 +324,6 @@
   --text-primary: var(--text);
   --text-muted: var(--muted);
   --accent-strong: var(--accent);
-  --warning: #b7791f;
   min-width: 0;
 }
 .revision-properties-view .item-revision-section {

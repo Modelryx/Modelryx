@@ -1,11 +1,15 @@
 import { authorizedFetch, requireSignIn, signIn } from './auth-session';
+import { getServerUrl } from './config';
 import { serverApiUrl } from './workflow-api';
 
 export type Session = {
   subject: string;
   display_name: string;
+  /** @deprecated Use `roles` or `permissions` through permissionsFor(). */
   role: string;
   roles: string[];
+  /** Sent by newer servers; see permissions.ts. */
+  permissions?: string[] | null;
 };
 export type Item = {
   id: string;
@@ -234,7 +238,6 @@ export type Upload = {
   can_cancel: boolean;
   download_url: string | null;
 };
-const server = () => localStorage.getItem('modelryx-server')?.replace(/\/$/, '') || '';
 export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const response = await authorizedFetch(serverApiUrl(path), {
     method,
@@ -254,7 +257,7 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
 export const login = signIn;
 
 export async function downloadManagedFile(path: string, filename: string): Promise<void> {
-  const base = new URL(server());
+  const base = new URL(getServerUrl());
   const url = new URL(path, base);
   if (url.origin !== base.origin || !url.pathname.startsWith('/api/v1/')) {
     throw new Error('The server returned an unsupported download address.');
@@ -275,7 +278,7 @@ export async function downloadManagedFile(path: string, filename: string): Promi
 }
 
 export async function fetchPreviewBlob(path: string, signal: AbortSignal): Promise<Blob> {
-  const base = new URL(server());
+  const base = new URL(getServerUrl());
   const apiPath = path.startsWith('/api/v1/') ? path : `/api/v1${path}`;
   const url = new URL(apiPath, base);
   if (url.origin !== base.origin || !url.pathname.startsWith('/api/v1/revisions/')) {

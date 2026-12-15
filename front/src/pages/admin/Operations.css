@@ -272,15 +272,15 @@
   color: #915200;
   background: #fff3d8;
 }
-.app[data-theme='dark'] .server-status:is([data-status='ONLINE'], [data-status='HEALTHY']) {
+:root[data-theme='dark'] .server-status:is([data-status='ONLINE'], [data-status='HEALTHY']) {
   background: #133f39;
   color: #78e9c0;
 }
-.app[data-theme='dark'] .server-status:is([data-status='OFFLINE'], [data-status='DEGRADED']) {
+:root[data-theme='dark'] .server-status:is([data-status='OFFLINE'], [data-status='DEGRADED']) {
   background: #522438;
   color: #ffa6b2;
 }
-.app[data-theme='dark'] .server-status:is([data-status='CHANGED'], [data-status='WARNING']) {
+:root[data-theme='dark'] .server-status:is([data-status='CHANGED'], [data-status='WARNING']) {
   background: #47371e;
   color: #ffce80;
 }
@@ -348,7 +348,7 @@
 .server-actions .remove-server {
   color: #b7283c;
 }
-.app[data-theme='dark'] .server-actions .remove-server {
+:root[data-theme='dark'] .server-actions .remove-server {
   color: #ff92a1;
 }
 .server-note {

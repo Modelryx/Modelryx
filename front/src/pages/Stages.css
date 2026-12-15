@@ -209,30 +209,30 @@
   background: var(--surface-2);
 }
 :where(.stages-page) .file-stage-status.status-queue {
-  color: #9ca3af;
+  color: var(--muted);
 }
 :where(.stages-page) .file-stage-status.status-processing {
-  color: #60a5fa;
+  color: var(--accent);
 }
 :where(.stages-page) .file-stage-status.status-error {
-  color: #f87171;
+  color: var(--danger);
 }
 :where(.stages-page) .file-stage-status.status-fail {
-  color: #f87171;
+  color: var(--danger);
 }
 :where(.stages-page) .file-stage-status.status-warning {
-  color: #fbbf24;
+  color: var(--warning);
 }
 :where(.stages-page) .file-stage-status.status-finish {
-  color: #4ade80;
+  color: var(--success);
 }
 :where(.stages-page) .stage-files .file-message {
-  color: #f87171;
+  color: var(--danger);
   margin-top: 0.35rem;
   white-space: pre-wrap;
 }
 :where(.stages-page) .stage-files .file-suggestion {
-  color: #fbbf24;
+  color: var(--warning);
   margin-top: 0.2rem;
   white-space: normal;
 }
@@ -247,12 +247,12 @@
   white-space: pre-wrap;
 }
 :where(.stages-page) .stage-diagnostic.error {
-  border-left: 3px solid #f87171;
-  background: color-mix(in srgb, #f87171 8%, var(--surface));
+  border-left: 3px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
 }
 :where(.stages-page) .stage-diagnostic.suggestion {
-  border-left: 3px solid #fbbf24;
-  background: color-mix(in srgb, #fbbf24 8%, var(--surface));
+  border-left: 3px solid var(--warning);
+  background: color-mix(in srgb, var(--warning) 8%, var(--surface));
 }
 :where(.stages-page) .stage-components {
   display: grid;

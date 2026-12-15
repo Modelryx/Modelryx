@@ -75,8 +75,8 @@
   color: var(--muted);
 }
 .cad-session-readiness[data-state='ready'] {
-  border-color: color-mix(in srgb, #168453 40%, var(--border));
-  background: color-mix(in srgb, #168453 7%, var(--surface));
+  border-color: color-mix(in srgb, var(--success) 40%, var(--border));
+  background: color-mix(in srgb, var(--success) 7%, var(--surface));
 }
 .cad-session-diagnostics {
   padding: 10px 14px;
@@ -150,7 +150,7 @@
   font-size: 13px;
 }
 .cad-session-row .cad-session-row-error {
-  color: #b42318;
+  color: var(--danger);
   overflow-wrap: anywhere;
 }
 .cad-session-row-actions {
@@ -169,13 +169,13 @@
   font-size: 12px;
 }
 .cad-session-state--ready-to-review {
-  background: color-mix(in srgb, #168453 12%, var(--surface));
-  color: #168453;
+  background: color-mix(in srgb, var(--success) 12%, var(--surface));
+  color: var(--success);
 }
 .cad-session-state--failed,
 .cad-session-state--expired {
-  background: color-mix(in srgb, #b42318 10%, var(--surface));
-  color: #b42318;
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  color: var(--danger);
 }
 .cad-session-empty {
   margin: 0;

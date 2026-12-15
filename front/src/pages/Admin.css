@@ -12,9 +12,9 @@
 .maintenance-warning {
   margin: 0.75rem 0 0;
   padding: 0.6rem;
-  border-left: 3px solid var(--warning, #b7791f);
+  border-left: 3px solid var(--warning);
   color: var(--text);
-  background: color-mix(in srgb, var(--warning, #b7791f) 10%, var(--surface));
+  background: color-mix(in srgb, var(--warning) 10%, var(--surface));
 }
 .admin-create-user {
   display: flex;
@@ -276,7 +276,7 @@
   padding: 0.4rem 0.7rem;
 }
 .admin-purge-form .admin-purge-error {
-  color: var(--danger, #b42318);
+  color: var(--danger);
   padding: 0.7rem 0.8rem;
   border: 1px solid currentColor;
   border-radius: 6px;
@@ -438,7 +438,7 @@
   grid-column: 1 / -1;
   display: grid;
   gap: 0.2rem;
-  color: var(--danger, #b42318);
+  color: var(--danger);
   font-size: 0.82rem;
 }
 .danger-button {

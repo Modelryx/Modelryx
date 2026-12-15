@@ -39,6 +39,18 @@ application routing and allow the deployed frontend origin in the API's CORS set
 
 The development server binds to loopback by default. To run alongside another app on port 5173, use `npm run dev -- --port 5174` and include `http://localhost:5174` in the API CORS origins.
 
+## Code layout and theming
+
+`src/main.tsx` only restores the session and chooses between `pages/SignIn.tsx` and
+`AppShell.tsx`, which holds the top bar and routes. Pages other than Home and Library load on
+demand behind `LazyPage`, which shows a shared loading state and an error boundary.
+UI permissions come from `src/permissions.ts`; the API still enforces access on every request.
+
+Theme colors, spacing and status colors (`--success`, `--warning`, `--danger` and their
+`-soft` backgrounds) live in `src/tokens.css`. `src/theme.ts` sets `data-theme` on `<html>`,
+following the system setting until the user picks light or dark. Use the tokens instead of
+hex colors so new styles work in both themes.
+
 ## Navigating the workspace
 
 Press `/` to focus Library search or `Ctrl+K` to open Ask Modelryx. Select a Library row or press Space to inspect it. Double-click the row or press Enter to open its workspace. Back restores the selected item and page. On phones, use Menu to switch sections.
