@@ -2369,6 +2369,28 @@ tbody tr:hover {
   color: var(--muted);
   font-size: 13px;
 }
+.overview-insights {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.overview-insights li {
+  padding-left: 10px;
+  border-left: 3px solid var(--border);
+}
+.overview-insights li[data-severity='warning'] {
+  border-left-color: var(--warning);
+}
+.overview-insights p {
+  margin: 4px 0 0;
+  line-height: 1.45;
+}
+.overview-insight-related {
+  color: var(--muted);
+}
 .overview-activity {
   display: grid;
   gap: 8px;

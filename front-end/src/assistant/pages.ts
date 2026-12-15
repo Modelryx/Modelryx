@@ -29,6 +29,7 @@ export function revisionStarters({
       : ['Does this part have holes?', 'Find parts with a similar shape']),
     'Find similar parts',
     'What tolerances are on the drawing?',
+    'Anything unusual about this part?',
     'Check the latest validation result',
     ...(selectedOccurrenceId
       ? ['What is this selected component?', 'Where else is this selected component used?']

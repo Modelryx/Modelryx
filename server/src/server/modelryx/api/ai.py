@@ -519,3 +519,42 @@ def search_ai_documents(
         )
         for index, source in enumerate(retrieve(db, question, principal, settings, limit=limit), 1)
     ]
+
+
+class RevisionInsightRelated(BaseModel):
+    item_id: uuid.UUID
+    revision_id: uuid.UUID
+    item_number: str
+    revision_code: str
+
+
+class RevisionInsight(BaseModel):
+    code: str
+    severity: Literal["warning", "info"]
+    title: str
+    message: str
+    related: list[RevisionInsightRelated]
+
+
+class RevisionInsightsResponse(BaseModel):
+    item_id: uuid.UUID
+    revision_id: uuid.UUID
+    insights: list[RevisionInsight]
+    checks: dict[str, str]
+
+
+@router.get(
+    "/items/{item_id}/revisions/{revision_id}/insights",
+    response_model=RevisionInsightsResponse,
+)
+def get_revision_insights(
+    item_id: uuid.UUID, revision_id: uuid.UUID, db: Db, principal: Actor
+) -> RevisionInsightsResponse:
+    """L3: what Modelryx noticed about a revision after upload; no provider needed."""
+    from modelryx.assistant.insights import revision_insights
+
+    revision = readable_item_revision(db, item_id, revision_id, principal)
+    item = db.get(Item, item_id)
+    return RevisionInsightsResponse.model_validate(
+        revision_insights(db, principal, item, revision).data()
+    )

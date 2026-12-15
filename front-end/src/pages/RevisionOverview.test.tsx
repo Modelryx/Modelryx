@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Item, Revision } from '../api';
 import { mockFetch } from '../test/fetch';
 import { RevisionOverview } from './RevisionOverview';
@@ -99,5 +99,49 @@ describe('Revision overview', () => {
     );
     expect(screen.getByText('No declared properties on this revision.')).toBeInTheDocument();
     expect(await screen.findByText('No activity yet.')).toBeInTheDocument();
+  });
+
+  it('lists what Modelryx noticed about the revision', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const body = String(input).includes('/ai/items/i1/revisions/r1/insights')
+          ? {
+              item_id: 'i1',
+              revision_id: 'r1',
+              checks: { duplicates: 'checked' },
+              insights: [
+                {
+                  code: 'LIKELY_DUPLICATE',
+                  severity: 'warning',
+                  title: 'Likely duplicate',
+                  message: 'P-100 B looks like a likely duplicate of P-7 A, 93% similar.',
+                  related: [
+                    { item_id: 'i7', revision_id: 'r7', item_number: 'P-7', revision_code: 'A' },
+                  ],
+                },
+              ],
+            }
+          : [];
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      })
+    );
+    renderOverview();
+    expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument();
+    expect(screen.getByText('Likely duplicate')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'P-7 rev A' })).toHaveAttribute(
+      'href',
+      '/items/i7/revisions/r7'
+    );
+  });
+
+  it('shows no insights card when nothing stands out', async () => {
+    mockFetch(200, []);
+    renderOverview();
+    expect(await screen.findByText('No activity yet.')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Insights' })).not.toBeInTheDocument();
   });
 });

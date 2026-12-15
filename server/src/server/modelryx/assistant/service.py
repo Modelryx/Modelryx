@@ -52,6 +52,7 @@ from .fix_guidance import (
     render_steps,
     revision_quality_issues,
 )
+from .insights import render_insights, revision_insights
 from .models import (
     AssistantAction,
     AssistantAssemblyImpact,
@@ -80,6 +81,7 @@ AssistantIntent = Literal[
     "SELECTED_WHERE_USED",
     "CHANGE_IMPACT",
     "SIMILAR_SHAPE_SEARCH",
+    "REVISION_INSIGHTS",
     "DRAWING_QUESTION",
 ]
 
@@ -106,6 +108,15 @@ DRAWING_QUESTION = re.compile(
 NOT_DRAWING_QUESTION = re.compile(
     r"\b(?:find|search|look for|highlight|isolate|overall|bounding|envelope|size|"
     r"components?|bom|revision history)\b",
+    re.I,
+)
+
+INSIGHTS_QUESTION = re.compile(
+    r"\b(?:insights?|anything (?:unusual|odd|off|stand(?:s|ing)? out)|"
+    r"(?:check|review) (?:this|the) (?:part|item|revision|upload)|"
+    r"(?:does|do) (?:this|it)(?: part| item| revision)? look (?:right|ok|okay|correct)|"
+    r"what did you notice|"
+    r"(?:any|other) (?:issues|problems|concerns) (?:with|for|about) (?:this|it))\b",
     re.I,
 )
 
@@ -155,6 +166,8 @@ def classify_intent(message: str, context: AssistantContext | None = None) -> As
             or (context.selection and context.selection.object_ids)
         )
     )
+    if context is not None and context.item is not None and INSIGHTS_QUESTION.search(normalized):
+        return "REVISION_INSIGHTS"
     if re.search(
         r"\b(validation|validate|failed|failure|which file|caused the problem|what should i fix|"
         r"how (?:do|can|should) i (?:fix|repair)|how to (?:fix|repair)|"
@@ -320,6 +333,9 @@ class AssistantToolGateway:
         elif intent == "DRAWING_QUESTION":
             tool_name = "get_drawing_annotations"
             result = self._drawing_question(item, revision, message)
+        elif intent == "REVISION_INSIGHTS":
+            tool_name = "get_revision_insights"
+            result = self._insights(item, revision)
         elif intent == "SIMILAR_SHAPE_SEARCH":
             tool_name = "find_similar_shapes"
             result = self._similar_shapes(item, revision, message)
@@ -788,6 +804,35 @@ class AssistantToolGateway:
         return ToolResult(
             render_drawing_report(report),
             [self._reference(item, revision, "METADATA")],
+            [self._action(item, revision)],
+            report.data(),
+        )
+
+    def _insights(self, item: Item, revision: Revision) -> ToolResult:
+        report = revision_insights(self.db, self.principal, item, revision)
+        references = [self._reference(item, revision, "METADATA")]
+        seen = {revision.id}
+        for insight in report.insights:
+            for related_item, related_revision in insight.related:
+                if related_revision.id in seen:
+                    continue
+                seen.add(related_revision.id)
+                references.append(
+                    AssistantReference(
+                        type="SEARCH_RESULT",
+                        item_id=related_item.id,
+                        revision_id=related_revision.id,
+                        item_number=related_item.part_number,
+                        revision_code=related_revision.revision_code,
+                        label=(
+                            f"{related_item.part_number} revision "
+                            f"{related_revision.revision_code}"
+                        ),
+                    )
+                )
+        return ToolResult(
+            render_insights(report),
+            references[:12],
             [self._action(item, revision)],
             report.data(),
         )

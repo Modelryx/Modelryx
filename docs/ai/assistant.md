@@ -481,6 +481,30 @@ one stored for search, and it is reported as unknown when the worker did not rep
 dimension and GD&T coverage. A PDF without structured entities and PMI inside 3D models
 (model-based definition) are not read yet; extracting 3D PMI needs worker support first.
 
+## Insights on upload (L3)
+
+With an item open, "Anything unusual about this part?", "Does this part look right?" or "Check
+this upload" use the read-only `REVISION_INSIGHTS` intent; with a provider the model can call
+the `get_revision_insights` tool. The same notes appear in an Insights card on the revision
+Overview (`GET /api/v1/ai/items/{item_id}/revisions/{revision_id}/insights`), shown only when
+something stands out. No provider or AI index is needed.
+
+- **Likely duplicate (warning):** the latest automatic duplicate check for the revision found
+  exact-file, engineering or likely duplicates among active items. Candidates the user cannot
+  read are left out. Once anyone records a decision on the check (use existing, create new or
+  not a duplicate) the note is no longer shown.
+- **Missing material (warning):** a part whose geometry was measured for its latest content
+  has no material.
+- **Feature or material mismatch (info):** the revision is compared with up to 10 parts of a
+  similar shape and size (shape score at least 0.85, see [shape similarity](#shape-similarity-l2)).
+  With at least three such parts, a hole, thread, fillet, chamfer, pocket or pattern count, or
+  a material, that differs from what 75% of them share is noted. Feature counts are compared
+  only when feature extraction is complete on both sides.
+
+Each note names the related revisions. The answer lists what was checked and why a check was
+skipped (no extraction, stale geometry, too few similar parts). Notes are hints for review, not
+validation failures, and nothing is changed or blocked by them.
+
 ## Shape similarity (L2)
 
 With a part revision open, "Find parts with a similar shape" or "Which parts look like this?"

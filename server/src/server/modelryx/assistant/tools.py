@@ -19,6 +19,7 @@ from modelryx.api.items import readable_item_revision
 from modelryx.assistant.change_impact import analyze_change_impact, render_change_impact
 from modelryx.assistant.drawing_questions import drawing_report, render_drawing_report
 from modelryx.assistant.feature_search import SUPPORTED_FEATURES, UNSUPPORTED_FEATURES
+from modelryx.assistant.insights import render_insights, revision_insights
 from modelryx.assistant.knowledge import (
     PUBLISHED_SOURCE_TYPES,
     knowledge_evidence,
@@ -264,6 +265,20 @@ class EngineeringToolRegistry:
                 ),
                 DrawingArguments,
                 self.get_drawing_annotations,
+            ),
+            "get_revision_insights": RegisteredTool(
+                ToolDefinition(
+                    "get_revision_insights",
+                    "What Modelryx noticed about an exact readable revision after upload: a "
+                    "likely duplicate from the duplicate check (until someone records a "
+                    "decision), a part with no material, and feature counts or material that "
+                    "differ from at least three readable parts of similar shape and size. Each "
+                    "insight has a code, severity, message and related revisions; checks says "
+                    "which checks ran. Insights are prompts to check, not errors.",
+                    RevisionArguments.model_json_schema(),
+                ),
+                RevisionArguments,
+                self.get_revision_insights,
             ),
             "find_similar_shapes": RegisteredTool(
                 ToolDefinition(
@@ -518,11 +533,40 @@ class EngineeringToolRegistry:
             summary=render_drawing_report(report),
             references=[reference],
             actions=[
-                AssistantAction(
-                    type="OPEN_REVISION", item_id=item.id, revision_id=revision.id
-                )
+                AssistantAction(type="OPEN_REVISION", item_id=item.id, revision_id=revision.id)
             ],
             versions=[(item.id, revision.id, latest_content_snapshot_id(self.db, revision.id))],
+        )
+
+    def get_revision_insights(self, arguments: RevisionArguments) -> EvidenceResult:
+        revision = readable_item_revision(
+            self.db, arguments.item_id, arguments.revision_id, self.principal
+        )
+        item = self.db.get(Item, arguments.item_id)
+        report = revision_insights(self.db, self.principal, item, revision)
+        pairs = [(item, revision)]
+        for insight in report.insights:
+            for related in insight.related:
+                if related[1].id not in {known.id for _, known in pairs}:
+                    pairs.append(related)
+        pairs = pairs[:12]
+        return EvidenceResult(
+            data=report.data(),
+            summary=render_insights(report),
+            references=[
+                self._reference(pair_item, pair_revision) for pair_item, pair_revision in pairs
+            ],
+            actions=[
+                AssistantAction(type="OPEN_REVISION", item_id=item.id, revision_id=revision.id)
+            ],
+            versions=[
+                (
+                    pair_item.id,
+                    pair_revision.id,
+                    latest_content_snapshot_id(self.db, pair_revision.id),
+                )
+                for pair_item, pair_revision in pairs
+            ],
         )
 
     def find_similar_shapes(self, arguments: ShapeSearchArguments) -> EvidenceResult:
@@ -540,8 +584,7 @@ class EngineeringToolRegistry:
         )
         references = [self._reference(item, revision)]
         references.extend(
-            self._reference(match.item, match.revision, "SEARCH_RESULT")
-            for match in search.matches
+            self._reference(match.item, match.revision, "SEARCH_RESULT") for match in search.matches
         )
         return EvidenceResult(
             data=search.data(),
@@ -690,7 +733,8 @@ class EngineeringToolRegistry:
             f"{item.part_number} revision {revision.revision_code} contains "
             f"{len(rows)} occurrence(s)."
             + (
-                " " + "; ".join(
+                " "
+                + "; ".join(
                     f"{row.child_part.part_number} revision {row.child_revision.revision_code} "
                     f"x{row.quantity}"
                     for row in shown
@@ -870,7 +914,8 @@ class EngineeringToolRegistry:
                 }
             )
         answer = f"Indexed search returned {len(rows)} passage(s)." + (
-            " " + "; ".join(
+            " "
+            + "; ".join(
                 f"{row['item_number']} revision {row['revision_code']}: {row['title']}"
                 for row in rows
             )

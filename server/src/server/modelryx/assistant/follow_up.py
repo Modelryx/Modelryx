@@ -84,6 +84,7 @@ _REGISTRY_TOOLS = {
     "analyze_change_impact",
     "find_similar_shapes",
     "get_drawing_annotations",
+    "get_revision_insights",
 }
 
 

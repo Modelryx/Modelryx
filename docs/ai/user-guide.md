@@ -54,6 +54,7 @@ number. A test runs each one against the assistant, so the list stays accurate.
 | "Show the drawing notes" | The notes text recorded on its drawing (ask for the title block the same way) |
 | "Why did validation fail?" | The failed stage, recorded errors, source files and what to fix |
 | "How do I fix this?" | Numbered fix steps for the failure or the metadata issues, written for its CAD application (for example Rebuild All and Pack and Go in Inventor, AUDIT in AutoCAD), saying when an administrator must act |
+| "Anything unusual about this part?" | What Modelryx noticed after upload: a likely duplicate nobody has reviewed yet, a part with no material, or a hole/thread/fillet count or material that differs from most parts with a similar shape and size; the same notes appear on the revision Overview |
 
 ### With an assembly open
 
