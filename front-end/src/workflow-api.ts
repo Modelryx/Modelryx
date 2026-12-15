@@ -503,7 +503,8 @@ export type AssistantMessageResponse = {
     | 'VIEWER_HIGHLIGHT'
     | 'VIEWER_ISOLATE'
     | 'VIEWER_MODIFIED_COMPONENTS'
-    | 'SELECTED_WHERE_USED';
+    | 'SELECTED_WHERE_USED'
+    | 'CHANGE_IMPACT';
   references: AssistantReference[];
   actions: AssistantAction[];
   warnings: string[];

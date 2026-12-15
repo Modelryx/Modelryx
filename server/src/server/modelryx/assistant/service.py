@@ -35,6 +35,7 @@ from modelryx.services.artifact_content import (
     latest_content_snapshot_id,
 )
 
+from .change_impact import analyze_change_impact, render_change_impact
 from .feature_search import (
     SUPPORTED_FEATURES as _SUPPORTED_FEATURES,
 )
@@ -69,11 +70,19 @@ AssistantIntent = Literal[
     "VIEWER_ISOLATE",
     "VIEWER_MODIFIED_COMPONENTS",
     "SELECTED_WHERE_USED",
+    "CHANGE_IMPACT",
 ]
 
 WHERE_USED_QUESTION = re.compile(
     r"\b(where[- ]?used|where (?:is|are) .* used|where .* (?:is|are) used|"
     r"assemblies (?:that )?use|assemblies (?:is|are) .* used in|used in which)\b", re.I
+)
+
+CHANGE_IMPACT_QUESTION = re.compile(
+    r"\b(?:change impact|impact (?:of|if)|impacted|affected|affects?|"
+    r"what (?:would |will |could )?(?:break|happen)s?|ripple|"
+    r"if (?:i|we) (?:change|modify|update|revise|edit|redesign))\b",
+    re.I,
 )
 
 COMPOUND_WHERE_USED = re.compile(
@@ -120,6 +129,13 @@ def classify_intent(message: str, context: AssistantContext | None = None) -> As
         normalized,
     ):
         return "VALIDATION_DIAGNOSIS"
+    if (
+        context is not None
+        and context.item is not None
+        and CHANGE_IMPACT_QUESTION.search(normalized)
+        and not re.search(r"\b(?:find|search|look for)\b", normalized)
+    ):
+        return "CHANGE_IMPACT"
     if re.search(r"\b(modified|changed) components?\b", normalized) and re.search(
         r"\b(show|highlight|isolate)\b", normalized
     ):
@@ -259,6 +275,9 @@ class AssistantToolGateway:
         elif intent == "VIEWER_MODIFIED_COMPONENTS":
             tool_name = "highlight_modified_components"
             result = self._viewer_modified_components(item, revision)
+        elif intent == "CHANGE_IMPACT":
+            tool_name = "analyze_change_impact"
+            result = self._change_impact(item, revision)
         elif intent == "SELECTED_WHERE_USED":
             tool_name = "get_selected_component_where_used"
             result = self._selected_where_used(
@@ -662,6 +681,32 @@ class AssistantToolGateway:
                 "warnings": result.warnings,
                 "assembly_revision_ids": [str(row.parent_revision.id) for row in result.items],
             },
+        )
+
+    def _change_impact(self, item: Item, revision: Revision) -> ToolResult:
+        impact = analyze_change_impact(self.db, self.principal, item, revision)
+        references = [self._reference(item, revision, "ITEM")]
+        references.extend(
+            AssistantReference(
+                type="ASSEMBLY",
+                item_id=row.item_id,
+                revision_id=row.revision_id,
+                item_number=row.item_number,
+                revision_code=row.revision_code,
+                label=row.label,
+            )
+            for row in impact.assemblies
+        )
+        return ToolResult(
+            render_change_impact(impact),
+            references,
+            [
+                AssistantAction(
+                    type="OPEN_REVISION", item_id=ref.item_id, revision_id=ref.revision_id
+                )
+                for ref in references
+            ],
+            impact.data(),
         )
 
     @staticmethod

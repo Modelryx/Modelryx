@@ -168,6 +168,7 @@ class AssistantMessageResponse(StrictModel):
         "VIEWER_ISOLATE",
         "VIEWER_MODIFIED_COMPONENTS",
         "SELECTED_WHERE_USED",
+        "CHANGE_IMPACT",
         "ASSEMBLY_IMPACT",
         "DOCUMENT_SEARCH",
     ]

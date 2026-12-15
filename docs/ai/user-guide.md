@@ -45,6 +45,7 @@ number. A test runs each one against the assistant, so the list stays accurate.
 | "What changed from the previous revision?" | Metadata and file differences, and the recorded reason if there is one |
 | "Which current assemblies use this revision?" | Parent assemblies, direct and indirect |
 | "Which released assemblies use this revision?" | The same, limited to released assemblies |
+| "What is affected if I change this revision?" | Current and released assemblies that use it, open engineering changes, pending approvals, checkouts and newer revisions, with a coverage note |
 | "Does this part have holes?" | Recorded hole count and diameters, or "unknown" when the CAD data has no feature record |
 | "How many fillets and chamfers are there?" | Each feature counted on its own |
 | "Find similar parts" | Parts with similar recorded metadata (needs the AI index) |
