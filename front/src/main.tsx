@@ -53,6 +53,7 @@ import type {
 } from '@tanstack/react-table';
 import { AssistantLauncher, AssistantPanel } from './assistant/AssistantPanel';
 import { AssistantProvider } from './assistant/AssistantProvider';
+import { AccountDialog } from './components/AccountDialog';
 import { Button } from './components/Button';
 import { PageHeader } from './components/PageHeader';
 import { useCadSystemCatalog } from './cad-systems';
@@ -1177,8 +1178,16 @@ function initials(name: string) {
     (parts[0]?.[0] ?? '?') + (parts.length > 1 ? (parts[parts.length - 1][0] ?? '') : '')
   ).toUpperCase();
 }
-/** The signed-in person: name, open-source licenses and sign out, behind their initials. */
-function UserMenu({ name, signOut }: { name: string; signOut: () => void }) {
+/** The signed-in person: name, account, open-source licenses and sign out, behind their initials. */
+function UserMenu({
+  name,
+  signOut,
+  openAccount,
+}: {
+  name: string;
+  signOut: () => void;
+  openAccount: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -1211,6 +1220,15 @@ function UserMenu({ name, signOut }: { name: string; signOut: () => void }) {
       {open && (
         <div className="user-menu-popover">
           <strong>{name}</strong>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              setOpen(false);
+              openAccount();
+            }}
+          >
+            My account
+          </Button>
           <a href={`${import.meta.env.BASE_URL}third-party-licenses.txt`}>Open-source licenses</a>
           <Button variant="secondary" onClick={signOut}>
             Sign out
@@ -1220,7 +1238,16 @@ function UserMenu({ name, signOut }: { name: string; signOut: () => void }) {
     </div>
   );
 }
-function Shell({ session, signOut }: { session: Session; signOut: () => void }) {
+function Shell({
+  session,
+  signOut,
+  onSessionChanged,
+}: {
+  session: Session;
+  signOut: () => void;
+  onSessionChanged: (session: Session) => void;
+}) {
+  const [accountOpen, setAccountOpen] = useState(false);
   const [positions] = useState(() => new Map<string, LibraryPosition>());
   const [unread, setUnread] = useState(0);
   useEffect(() => {
@@ -1284,9 +1311,23 @@ function Shell({ session, signOut }: { session: Session; signOut: () => void }) 
             >
               {dark ? <SunIcon /> : <MoonIcon />}
             </button>
-            <UserMenu name={session.display_name} signOut={signOut} />
+            <UserMenu
+              name={session.display_name}
+              signOut={signOut}
+              openAccount={() => setAccountOpen(true)}
+            />
           </div>
         </header>
+        {accountOpen && (
+          <AccountDialog
+            onClose={() => setAccountOpen(false)}
+            onProfileSaved={onSessionChanged}
+            onPasswordChanged={() => {
+              setAccountOpen(false);
+              signOut();
+            }}
+          />
+        )}
         <div className="shell">
           <Navigation session={session} />
           <main id="main" className="content">
@@ -1524,6 +1565,7 @@ function App() {
   return (
     <Shell
       session={session}
+      onSessionChanged={setSession}
       signOut={() => {
         void signOut().finally(() => setSession(null));
       }}

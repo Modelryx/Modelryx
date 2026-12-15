@@ -6,7 +6,7 @@ AUTH = {
         Principal(
             subject="local-development-user",
             display_name="Local Engineer",
-            role="administrator",
+            roles=("administrator",),
         )
     )
 }

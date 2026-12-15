@@ -1,19 +1,17 @@
 import { Button } from '../../components/Button';
 import { AdminHeading } from './AdminHeading';
-import type { Dispatch, FormEvent, SetStateAction } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { DataTable } from '../../components/DataTable';
-import type { ApprovalGroup, User } from './types';
-
-const roles = ['reader', 'designer', 'reviewer', 'administrator'];
+import { ROLES, type UserGroup, type User } from './types';
+import { groupPath, roleLabel } from './OrganizationPanel';
 
 export type UsersPanelProps = {
   users: User[];
   filteredUsers: User[];
-  approvalGroups: ApprovalGroup[];
+  userGroups: UserGroup[];
   columns: ColumnDef<User>[];
   loading: boolean;
-  busy: boolean;
   search: string;
   roleFilter: string;
   statusFilter: string;
@@ -25,18 +23,15 @@ export type UsersPanelProps = {
   setSelectedUser: Dispatch<SetStateAction<User | null>>;
   setShowCreateUser: Dispatch<SetStateAction<boolean>>;
   onRefresh: () => Promise<void>;
-  onCreateGroup: (event: FormEvent<HTMLFormElement>) => void;
-  onToggleGroup: (group: ApprovalGroup) => Promise<void>;
 };
 
 export function UsersPanel(props: UsersPanelProps) {
   const {
     users,
     filteredUsers,
-    approvalGroups,
+    userGroups,
     columns,
     loading,
-    busy,
     search,
     roleFilter,
     statusFilter,
@@ -47,15 +42,13 @@ export function UsersPanel(props: UsersPanelProps) {
     setGroupFilter,
     setShowCreateUser,
     onRefresh,
-    onCreateGroup,
-    onToggleGroup,
   } = props;
   return (
     <div className="admin-tab-panel">
       <div className="admin-stack">
         <AdminHeading
           title="User management"
-          description="Manage accounts, access roles and review responsibilities."
+          description="Manage accounts. Roles come from group memberships, managed in Organization."
           refresh={onRefresh}
           loading={loading}
         >
@@ -74,8 +67,10 @@ export function UsersPanel(props: UsersPanelProps) {
             Role
             <select value={roleFilter} onChange={(event) => setRoleFilter(event.target.value)}>
               <option value="">All roles</option>
-              {roles.map((role) => (
-                <option key={role}>{role}</option>
+              {ROLES.map((role) => (
+                <option key={role} value={role}>
+                  {roleLabel(role)}
+                </option>
               ))}
             </select>
           </label>
@@ -89,12 +84,12 @@ export function UsersPanel(props: UsersPanelProps) {
             </select>
           </label>
           <label>
-            Approval group
+            Group
             <select value={groupFilter} onChange={(event) => setGroupFilter(event.target.value)}>
               <option value="">All groups</option>
-              {approvalGroups.map((group) => (
+              {userGroups.map((group) => (
                 <option key={group.id} value={group.id}>
-                  {group.name}
+                  {groupPath(userGroups, group)}
                 </option>
               ))}
             </select>
@@ -125,40 +120,6 @@ export function UsersPanel(props: UsersPanelProps) {
             loading={loading}
             emptyMessage={users.length ? 'No users match the filters' : 'No users'}
           />
-        </div>
-        <div className="admin-section">
-          <h2>Reviewer groups</h2>
-          <form className="admin-create-user" onSubmit={onCreateGroup}>
-            <input aria-label="Group name" name="groupName" placeholder="Group name" required />
-            <select name="memberIds" multiple required aria-label="Reviewer group members">
-              {users
-                .filter(
-                  (user) => user.is_active && ['reviewer', 'administrator'].includes(user.role)
-                )
-                .map((user) => (
-                  <option key={user.id} value={user.id}>
-                    {user.display_name} ({user.role})
-                  </option>
-                ))}
-            </select>
-            <Button type="submit" disabled={busy}>
-              Add group
-            </Button>
-          </form>
-          <div className="admin-records">
-            {approvalGroups.map((group) => (
-              <div className="admin-record" key={group.id}>
-                <strong>{group.name}</strong>
-                <span className="muted">
-                  {' '}
-                  {group.member_ids.length} member(s) · {group.is_active ? 'Active' : 'Inactive'}
-                </span>
-                <button type="button" onClick={() => void onToggleGroup(group)}>
-                  {group.is_active ? 'Deactivate' : 'Activate'}
-                </button>
-              </div>
-            ))}
-          </div>
         </div>
       </div>
     </div>

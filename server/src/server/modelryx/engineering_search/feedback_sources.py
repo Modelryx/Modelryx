@@ -93,7 +93,8 @@ def source_versions(db, principals, pointers, *, fresh=False):
             raise HTTPException(404, "Feedback evidence is unavailable")
         if revision and revision.state not in {"READY", "READY_WITH_WARNINGS"}:
             if any(
-                p.role != "administrator" and item.created_by != actor_id for p, actor_id in actors
+                not p.can("system.administer") and item.created_by != actor_id
+                for p, actor_id in actors
             ):
                 raise HTTPException(404, "Feedback evidence is unavailable")
     extractions = _load(

@@ -24,13 +24,24 @@ from modelryx.core.access import (
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.db import get_db
-from modelryx.models import Item, ItemDuplicateLink, ItemProject, Project, ProjectMember, User
+from modelryx.models import (
+    Item,
+    ItemDuplicateLink,
+    ItemProject,
+    Project,
+    ProjectGroup,
+    ProjectMember,
+    User,
+    UserGroup,
+)
 from modelryx.models.schemas import (
     DuplicateLinkItem,
     DuplicateLinkResponse,
     ItemProjectsResponse,
     ItemProjectsUpdate,
     ProjectCreate,
+    ProjectGroupAdd,
+    ProjectGroupResponse,
     ProjectMemberAdd,
     ProjectMemberResponse,
     ProjectResponse,
@@ -75,14 +86,14 @@ def _responses(db: Session, projects: list[Project], principal: Principal) -> li
         if is_administrator(principal)
         else {}
     )
-    user_id = user_for_principal(db, principal).id
-    memberships = set(
-        db.scalars(
-            select(ProjectMember.project_id).where(
-                ProjectMember.project_id.in_(ids), ProjectMember.user_id == user_id
-            )
-        )
+    group_counts = dict(
+        db.execute(
+            select(ProjectGroup.project_id, func.count())
+            .where(ProjectGroup.project_id.in_(ids))
+            .group_by(ProjectGroup.project_id)
+        ).all()
     )
+    memberships = member_project_ids(db, user_for_principal(db, principal).id)
     return [
         ProjectResponse(
             id=project.id,
@@ -90,6 +101,7 @@ def _responses(db: Session, projects: list[Project], principal: Principal) -> li
             name=project.name,
             description=project.description,
             member_count=member_counts.get(project.id, 0),
+            group_count=group_counts.get(project.id, 0),
             item_count=item_counts.get(project.id, 0) if is_administrator(principal) else None,
             is_member=project.id in memberships,
             created_at=project.created_at,
@@ -281,6 +293,84 @@ def remove_project_member(
         entity_id=project.id,
         request_id=request.state.request_id,
         details={"user_id": str(user_id)},
+    )
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/projects/{project_id}/groups", response_model=list[ProjectGroupResponse])
+def list_project_groups(
+    project_id: uuid.UUID, db: Db, principal: Actor
+) -> list[ProjectGroupResponse]:
+    project = _project_or_404(db, project_id, principal)
+    rows = db.execute(
+        select(ProjectGroup, UserGroup)
+        .join(UserGroup, UserGroup.id == ProjectGroup.group_id)
+        .where(ProjectGroup.project_id == project.id)
+        .order_by(UserGroup.name)
+    ).all()
+    return [
+        ProjectGroupResponse(
+            group_id=group.id, name=group.name, is_active=group.is_active, added_at=link.added_at
+        )
+        for link, group in rows
+    ]
+
+
+@router.post(
+    "/projects/{project_id}/groups",
+    response_model=ProjectGroupResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def add_project_group(
+    project_id: uuid.UUID, payload: ProjectGroupAdd, request: Request, db: Db, principal: Actor
+) -> ProjectGroupResponse:
+    require_admin(principal)
+    project = _project_or_404(db, project_id, principal)
+    group = db.get(UserGroup, payload.group_id)
+    if group is None:
+        raise HTTPException(status_code=404, detail="Group not found")
+    actor = user_for_principal(db, principal)
+    link = db.get(ProjectGroup, {"project_id": project.id, "group_id": group.id})
+    if link is None:
+        link = ProjectGroup(project_id=project.id, group_id=group.id, added_by=actor.id)
+        db.add(link)
+        db.flush()
+        record_audit(
+            db,
+            actor_id=actor.id,
+            action="project.group_added",
+            entity_type="project",
+            entity_id=project.id,
+            request_id=request.state.request_id,
+            details={"group_id": str(group.id), "group_name": group.name},
+        )
+        db.commit()
+        db.refresh(link)
+    return ProjectGroupResponse(
+        group_id=group.id, name=group.name, is_active=group.is_active, added_at=link.added_at
+    )
+
+
+@router.delete("/projects/{project_id}/groups/{group_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_project_group(
+    project_id: uuid.UUID, group_id: uuid.UUID, request: Request, db: Db, principal: Actor
+) -> Response:
+    require_admin(principal)
+    project = _project_or_404(db, project_id, principal)
+    link = db.get(ProjectGroup, {"project_id": project.id, "group_id": group_id})
+    if link is None:
+        raise HTTPException(status_code=404, detail="Project group not found")
+    actor = user_for_principal(db, principal)
+    db.delete(link)
+    record_audit(
+        db,
+        actor_id=actor.id,
+        action="project.group_removed",
+        entity_type="project",
+        entity_id=project.id,
+        request_id=request.state.request_id,
+        details={"group_id": str(group_id)},
     )
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

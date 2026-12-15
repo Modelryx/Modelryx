@@ -3,6 +3,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from modelryx.core.roles import holds_permission_condition
 from modelryx.models import (
     Item,
     Revision,
@@ -23,7 +24,7 @@ def notify_reviewers(
     """Create one durable inbox notification per eligible active reviewer."""
     statement = select(User).where(
         User.is_active.is_(True),
-        User.role.in_(("reviewer", "administrator")),
+        holds_permission_condition("revision.review"),
         User.id != approval.requested_by,
     )
     if eligible_user_ids is not None:

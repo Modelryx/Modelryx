@@ -254,7 +254,7 @@ def test_oracle_reaches_the_tool_loop_and_needed_tools_for_every_question(
 def seeded(eval_set):
     with SessionLocal() as db:
         ids = seed_dataset(db, eval_set["dataset"])
-    principal = Principal("modelryx-evaluation", "Evaluation", "administrator")
+    principal = Principal("modelryx-evaluation", "Evaluation", ("administrator",))
     return ids, principal
 
 
@@ -310,7 +310,7 @@ def test_new_tools_reject_unknown_arguments_and_unreadable_ids(seeded):
         registry.tools["get_item_properties"].arguments.model_validate(
             {"item_id": str(item_id), "revision_id": str(revision_id), "features": ["weld"]}
         )
-    viewer = Principal("nobody", "Nobody", "viewer", roles=("viewer",))
+    viewer = Principal("nobody", "Nobody", roles=("reader",))
     from fastapi import HTTPException
 
     with pytest.raises(HTTPException):

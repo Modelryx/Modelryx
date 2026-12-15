@@ -39,9 +39,9 @@ class ChangeOrderRequired(HTTPException):
 
 
 def can_release_revision(revision: Revision, principal: Principal, actor_id: uuid.UUID) -> bool:
-    return principal.role in {"engineer", "reviewer", "administrator"} and (
-        revision.created_by == actor_id or principal.has_role("reviewer")
-    )
+    if principal.can("revision.review"):
+        return True
+    return principal.can("item.author") and revision.created_by == actor_id
 
 
 def check_revision_release(

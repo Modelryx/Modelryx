@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from auth_helpers import AUTH
+from conftest import LEGACY_TEST_ROLES
 from fastapi.testclient import TestClient
 from modelryx.api.main import app
 from modelryx.core.auth import Principal, create_access_token
@@ -1013,7 +1014,11 @@ def test_search_reliability_role_visibility_does_not_leak_foreign_drafts(role: s
     headers = {
         "Authorization": "Bearer "
         + create_access_token(
-            Principal(subject=subject, display_name=f"Visibility {role}", role=role)
+            Principal(
+                subject=subject,
+                display_name=f"Visibility {role}",
+                roles=LEGACY_TEST_ROLES[role],
+            )
         )
     }
     response = client.post(

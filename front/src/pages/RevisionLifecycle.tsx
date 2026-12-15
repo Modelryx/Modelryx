@@ -13,7 +13,7 @@ type Approval = {
   can_withdraw: boolean;
   request_comment: string | null;
 };
-type Group = { id: string; name: string; eligible_member_count: number };
+type Group = { id: string; name: string; path: string; eligible_member_count: number };
 type Snapshot = { id: string; sequence: number };
 export type RevisionReleaseBlocker = { message: string; change_id: string | null };
 export type RevisionLifecycleAction = 'approval' | 'emergency' | 'release' | 'withdraw';
@@ -239,8 +239,13 @@ export function RevisionLifecyclePanel({
                 <select value={group} onChange={(event) => setGroup(event.target.value)}>
                   <option value="">Any eligible reviewer</option>
                   {groups.data?.map((entry) => (
-                    <option key={entry.id} value={entry.id}>
-                      {entry.name} ({entry.eligible_member_count})
+                    <option
+                      key={entry.id}
+                      value={entry.id}
+                      disabled={entry.eligible_member_count === 0}
+                    >
+                      {entry.path} ({entry.eligible_member_count} reviewer
+                      {entry.eligible_member_count === 1 ? '' : 's'})
                     </option>
                   ))}
                 </select>

@@ -117,7 +117,7 @@ def test_unsupported_question_uses_the_tool_loop_when_ai_tools_are_on(monkeypatc
         AssistantMessageRequest(message=question, context=AssistantContext()),
         SimpleNamespace(state=SimpleNamespace(request_id="trace")),
         db,
-        Principal("reader", "Reader", "viewer"),
+        Principal("reader", "Reader", ("reader",)),
         config(ai_tool_calling_enabled=True),
     )
     assert response.intent == "TOOL_ASSISTED"

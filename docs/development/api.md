@@ -14,16 +14,62 @@ curl -X POST http://localhost:8000/api/v1/auth/login \
 ```
 
 Login accepts `username` and `password`; it is not an email-registration API. The response includes
-`access_token`, `token_type`, `expires_in`, `display_name`, `role` and `roles`.
+`access_token`, `token_type`, `expires_in`, `display_name`, `roles` and `permissions`. The
+single `role` field is deprecated and kept only for older clients.
 
 ```bash
 curl http://localhost:8000/api/v1/session \
   -H 'Authorization: Bearer <access_token>'
 ```
 
-There is no public `/auth/register` or refresh-cookie endpoint. Administrators manage users/roles.
+Any signed-in user can read and change their own display name with `GET` and
+`PATCH /api/v1/me/profile` `{display_name}`, and change their password with
+`POST /api/v1/me/password` `{current_password, new_password}`. A password change signs out
+every session. Administrators reset other users' passwords with
+`POST /api/v1/admin/users/{id}/password`.
+
+There is no public `/auth/register` or refresh-cookie endpoint. Administrators manage users, groups and memberships.
 Authorization is enforced on the server. Not every endpoint uses JSON: follow the declared
 content types for native uploads, resumable chunks and downloads.
+
+## Groups, roles and permissions
+
+Access is organized like a PDM group tree. A **group** can have a parent group and offers a set
+of roles (`reader`, `designer`, `reviewer`, `administrator`). A **membership** is one user holding
+one of those roles in one group. A user can hold several memberships; one is marked as their
+default (home) group, and a membership can be flagged as group administrator.
+
+A user's roles are the union of the roles in all their memberships of active groups (everyone
+also has `reader`). Roles map to permissions:
+
+| Role | Permission |
+| --- | --- |
+| `designer` | `item.author` |
+| `reviewer` | `revision.review` |
+| `administrator` | `system.administer` |
+
+`administrator` does not imply the other roles. Clients should gate features on the
+`permissions` list from login or `/session`, not on role names.
+
+| Action | API |
+| --- | --- |
+| List groups (admins: all; group admins: their subtree) | `GET /api/v1/admin/groups` |
+| Create a group (admin) | `POST /api/v1/admin/groups` `{name, description?, parent_id?, roles}` |
+| Rename, move, (de)activate or change offered roles (admin) | `PATCH /api/v1/admin/groups/{id}` |
+| Delete an empty, unreferenced group (admin) | `DELETE /api/v1/admin/groups/{id}` |
+| Add a membership (admin or group admin) | `POST /api/v1/admin/groups/{id}/members` `{user_id, role, is_group_admin?, is_default?}` |
+| Change admin/default flags | `PATCH /api/v1/admin/groups/{id}/members/{user_id}/{role}` |
+| Remove a membership | `DELETE /api/v1/admin/groups/{id}/members/{user_id}/{role}` |
+| Approval routing targets | `GET /api/v1/approval-groups` |
+
+The built-in **System Administration** group holds the `administrator` role and cannot be deleted.
+The server refuses changes that would leave no active administrator (`409`). A group with
+children, or one referenced by approval history, cannot be deleted; deactivate it instead.
+A role cannot be removed from a group while members hold it.
+
+Approval requests can target a group. Eligible approvers are the members holding `reviewer`
+in that group or any active subgroup. `GET /api/v1/approval-groups` returns each active group
+with its `path` and `eligible_member_count`.
 
 ## Route families
 
@@ -36,10 +82,10 @@ Inspect the OpenAPI tags and modules under `server/src/server/modelryx/api` for 
 | Files/snapshots | `artifacts.py`, `artifact_commits.py`, `attachments.py` |
 | Staging/validation | `staging.py`, `staging_workflows.py`, `validation.py` |
 | Managed structures | `assemblies.py`, `relationships.py`, `bom_analysis.py` |
-| Checkout/approvals | `checkouts.py`, `revision_approvals.py`, `approval_groups.py`, `approval_delegations.py` |
+| Checkout/approvals | `checkouts.py`, `revision_approvals.py`, `approval_delegations.py` |
 | Search/AI | `search.py`, `engineering_search.py`, `ai.py`, `assistant.py`, `knowledge.py` |
 | Personal state/views | `personal.py`, `ui_views.py` |
-| Administration | `admin.py`, `operations.py`, `worker_health.py` |
+| Administration | `admin.py`, `organization.py`, `operations.py`, `worker_health.py` |
 | CAD dependency analysis | `cad.py` (editing session routes are disabled) |
 
 The frontend Workspace label does not imply a generic `/workspaces` CRUD API. Revision content

@@ -148,7 +148,7 @@ def test_model_can_search_indexed_text_when_tools_are_on():
         db.flush()
         index_revision(db, db.get(Revision, uuid.UUID(revision_id)), get_settings())
         db.commit()
-        principal = Principal("local-development-user", "Developer", "administrator")
+        principal = Principal("local-development-user", "Developer", ("administrator",))
         assert "search_documents" not in EngineeringToolRegistry(db, principal).tools
         registry = EngineeringToolRegistry(db, principal, get_settings())
         result = registry.search_documents(DocumentSearchArguments(query=f"{marker} flange"))

@@ -75,6 +75,8 @@ Administrators use **Admin → Projects** in the web app, or the API:
 | Delete a project that restricts no items (admin) | `DELETE /api/v1/projects/{id}` |
 | List members | `GET /api/v1/projects/{id}/members` |
 | Add or remove a member (admin) | `POST /api/v1/projects/{id}/members` `{user_id}`, `DELETE /api/v1/projects/{id}/members/{user_id}` |
+| List member groups | `GET /api/v1/projects/{id}/groups` |
+| Add or remove a member group (admin) | `POST /api/v1/projects/{id}/groups` `{group_id}`, `DELETE /api/v1/projects/{id}/groups/{group_id}` |
 | Read an item's projects | `GET /api/v1/items/{id}/projects` |
 | Set an item's projects (empty list = General) | `PUT /api/v1/items/{id}/projects` `{project_ids}` |
 | Create an item in a project | `POST /api/v1/items` with `project_id` |
@@ -101,8 +103,10 @@ the caller cannot read.
 
 ## Limits
 
-- Membership grants read access. What a member can change still depends on their role
-  (reader, designer, reviewer, administrator).
+- A user is a project member if they are added directly, or if they hold any membership in a
+  group added to the project or in one of its subgroups. Membership grants read access. What a
+  member can change still depends on the roles from their group memberships (reader, designer,
+  reviewer, administrator).
 - AI search indexes are shared, but results are filtered at query time, so a restricted item
   never appears in another user's results or assistant answers.
 - The edit-assembly flow has no per-component access choice yet. Reusing a component that is

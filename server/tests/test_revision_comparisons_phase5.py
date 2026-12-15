@@ -283,7 +283,7 @@ def test_phase51_compare_previous_and_reauthorizes_both_revisions() -> None:
     reader_auth = {
         "Authorization": "Bearer "
         + create_access_token(
-            Principal(subject=reader_subject, display_name="Comparison Reader", role="reader")
+            Principal(subject=reader_subject, display_name="Comparison Reader", roles=("reader",))
         )
     }
     denied = client.get(f"/api/v1/revision-comparisons/{hidden.json()['id']}", headers=reader_auth)
@@ -346,7 +346,7 @@ def test_cross_item_comparison_uses_exact_revisions_and_checks_both_items() -> N
         db.add(User(external_subject=reader_subject, display_name="Item Reader", role="reader"))
         db.get(Revision, uuid.UUID(source_revision)).state = "DRAFT"
         db.commit()
-    reader = Principal(subject=reader_subject, display_name="Item Reader", role="reader")
+    reader = Principal(subject=reader_subject, display_name="Item Reader", roles=("reader",))
     reader_auth = {"Authorization": "Bearer " + create_access_token(reader)}
     assert client.post(url, headers=reader_auth, json=payload).status_code == 404
     assert client.get(read_url, headers=reader_auth).status_code == 404
@@ -463,7 +463,7 @@ def test_bom_comparison_rechecks_access_to_saved_component_revisions() -> None:
     reader_auth = {
         "Authorization": "Bearer "
         + create_access_token(
-            Principal(subject=reader_subject, display_name="BOM Reader", role="reader")
+            Principal(subject=reader_subject, display_name="BOM Reader", roles=("reader",))
         )
     }
     create_url = f"/api/v1/items/{item_id}/revision-comparisons"

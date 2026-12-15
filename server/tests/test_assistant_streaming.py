@@ -656,7 +656,7 @@ def test_stopped_answer_saves_nothing(monkeypatch):
                 AssistantMessageRequest(message="Find housing", context=AssistantContext()),
                 "trace",
                 db,
-                Principal("reader", "Reader", "viewer"),
+                Principal("reader", "Reader", ("reader",)),
                 config(),
                 progress=Recorder(),
             )

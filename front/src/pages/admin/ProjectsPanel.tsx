@@ -4,7 +4,8 @@ import { useResource, ResourceState } from '../../components/ResourceState';
 import { ListSearch, matchesQuery } from '../../components/ListTools';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, type Item } from '../../api';
-import type { User } from './types';
+import type { User, UserGroup } from './types';
+import { groupPath, groupTree } from './OrganizationPanel';
 
 export type Project = {
   id: string;
@@ -12,6 +13,7 @@ export type Project = {
   name: string;
   description: string | null;
   member_count: number;
+  group_count: number;
   item_count: number | null;
   is_member: boolean;
 };
@@ -20,6 +22,13 @@ type ProjectMember = {
   user_id: string;
   username: string;
   display_name: string;
+  added_at: string;
+};
+
+type ProjectGroup = {
+  group_id: string;
+  name: string;
+  is_active: boolean;
   added_at: string;
 };
 
@@ -65,6 +74,11 @@ export function ProjectsPanel() {
     selected ? '/projects/' + selected.id + '/members' : null
   );
   const members = memberState.data ?? [];
+  const groupState = useResource<ProjectGroup[]>(
+    selected ? '/projects/' + selected.id + '/groups' : null
+  );
+  const projectGroups = groupState.data ?? [];
+  const [groups, setGroups] = useState<UserGroup[]>([]);
   const [duplicateLinks, setDuplicateLinks] = useState<DuplicateLink[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -73,13 +87,15 @@ export function ProjectsPanel() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [projectRows, userRows, linkRows] = await Promise.all([
+      const [projectRows, userRows, linkRows, groupRows] = await Promise.all([
         api<Project[]>('/projects'),
         api<User[]>('/admin/users'),
         api<DuplicateLink[]>('/admin/duplicate-links'),
+        api<UserGroup[]>('/admin/groups'),
       ]);
       setProjects(projectRows);
       setUsers(userRows);
+      setGroups(groupRows);
       setDuplicateLinks(linkRows);
       setSelected((current) =>
         current ? (projectRows.find((row) => row.id === current.id) ?? null) : null
@@ -136,6 +152,19 @@ export function ProjectsPanel() {
     }, 'Member added');
   };
 
+  const addGroup = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!selected) return;
+    const form = event.currentTarget;
+    const groupId = String(new FormData(form).get('groupId') ?? '');
+    if (!groupId) return;
+    void run(async () => {
+      await api(`/projects/${selected.id}/groups`, 'POST', { group_id: groupId });
+      groupState.retry();
+      form.reset();
+    }, 'Group added');
+  };
+
   const setItemProjects = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -161,17 +190,19 @@ export function ProjectsPanel() {
   };
 
   const memberIds = new Set(members.map((member) => member.user_id));
+  const projectGroupIds = new Set(projectGroups.map((group) => group.group_id));
 
   return (
     <div className="admin-tab-panel">
       <div className="admin-stack">
         <AdminHeading
           title="Projects"
-          description="Project members and administrators can read restricted items. General items are visible to all signed-in users. Drafts stay private to their creators and administrators."
+          description="Project members, members of project groups (and their subgroups) and administrators can read restricted items. General items are visible to all signed-in users. Drafts stay private to their creators and administrators."
           loading={loading || busy}
           refresh={async () => {
             await load();
             memberState.retry();
+            groupState.retry();
           }}
         />
         {message && <p role="status">{message}</p>}
@@ -235,8 +266,8 @@ export function ProjectsPanel() {
                       </strong>
                       <span className="muted">
                         {' '}
-                        {project.member_count} member(s) · {project.item_count ?? 0} restricted
-                        item(s)
+                        {project.member_count} member(s) · {project.group_count} group(s) ·{' '}
+                        {project.item_count ?? 0} restricted item(s)
                       </span>
                     </div>
                     <button
@@ -315,11 +346,64 @@ export function ProjectsPanel() {
                     </div>
                   ))}
                 </div>
+                <h3>Groups in {selected.key}</h3>
+                <p className="muted">
+                  Every member of these groups and of their subgroups belongs to the project.
+                </p>
+                <ResourceState state={groupState} />
+                <form
+                  key={`groups-${selected.id}`}
+                  className="admin-create-user"
+                  onSubmit={addGroup}
+                >
+                  <select name="groupId" required aria-label="Group to add">
+                    <option value="">Choose a group</option>
+                    {groupTree(groups)
+                      .filter(({ group }) => !projectGroupIds.has(group.id))
+                      .map(({ group }) => (
+                        <option key={group.id} value={group.id}>
+                          {groupPath(groups, group)}
+                          {!group.is_active && ' (inactive)'}
+                        </option>
+                      ))}
+                  </select>
+                  <Button type="submit" disabled={busy || groupState.loading || !!groupState.error}>
+                    Add group
+                  </Button>
+                </form>
+                <div className="admin-records">
+                  {groupState.data && projectGroups.length === 0 && (
+                    <p className="muted">No groups yet.</p>
+                  )}
+                  {projectGroups.map((group) => (
+                    <div className="admin-record" key={group.group_id}>
+                      <strong>{group.name}</strong>
+                      {!group.is_active && <span className="muted"> inactive</span>}
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          void run(async () => {
+                            await api(
+                              `/projects/${selected.id}/groups/${group.group_id}`,
+                              'DELETE'
+                            );
+                            groupState.retry();
+                          }, 'Group removed')
+                        }
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </>
             ) : (
               <>
                 <h2>Project members</h2>
-                <p className="muted">Select Members on a project to manage its access list.</p>
+                <p className="muted">
+                  Select Members on a project to manage the users and groups that can read it.
+                </p>
               </>
             )}
           </section>

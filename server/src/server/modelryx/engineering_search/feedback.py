@@ -14,8 +14,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, func, select
 
 from modelryx.core.audit import record_audit
-from modelryx.core.auth import Principal
-from modelryx.core.roles import effective_role, roles_for_user
+from modelryx.core.auth import principal_for_user
 from modelryx.engineering_search.models import SearchRequest
 from modelryx.models import (
     AiSearchFeedback,
@@ -143,14 +142,7 @@ def live_principal(db, user_id):
     user = db.get(User, user_id)
     if user is None or not user.is_active:
         return None
-    roles = tuple(sorted(roles_for_user(user)))
-    return Principal(
-        user.external_subject,
-        user.display_name,
-        effective_role(roles),
-        auth_version=user.auth_version or 0,
-        roles=roles,
-    )
+    return principal_for_user(user)
 
 
 def versions_available(db, principal, versions) -> bool:

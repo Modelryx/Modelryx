@@ -1,5 +1,6 @@
 import hashlib
 import json
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -36,9 +37,9 @@ class ActionProposalService:
         self.db = db
 
     @staticmethod
-    def authorize(tool: ToolDefinition, role: str) -> None:
-        if role not in tool.required_roles:
-            raise PermissionError(f"Role {role} cannot use {tool.name}")
+    def authorize(tool: ToolDefinition, permissions: Iterable[str]) -> None:
+        if tool.required_permission not in set(permissions):
+            raise PermissionError(f"Your roles cannot use {tool.name}")
 
     def create(
         self,
@@ -46,10 +47,10 @@ class ActionProposalService:
         *,
         staging: StagingSession,
         user_id: UUID,
-        role: str,
+        permissions: Iterable[str],
     ) -> AIActionProposal:
         tool = tool_for(payload.tool_name)
-        self.authorize(tool, role)
+        self.authorize(tool, permissions)
         arguments = tool.input_model.model_validate(payload.arguments).model_dump(mode="json")
         if UUID(str(arguments["staging_id"])) != staging.id:
             raise ValueError("Tool target does not match the authorized staging session")

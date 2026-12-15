@@ -10,8 +10,7 @@ from modelryx.api import staging
 from modelryx.api.auth import LoginRequest, secrets_match_bootstrap
 from modelryx.api.cad import _require_cad_editor
 from modelryx.core.auth import Principal
-from modelryx.core.roles import assign_roles
-from modelryx.models import User
+from modelryx.models import GroupMember, User, UserGroup
 from modelryx.services.staging_workflow import _principal
 
 
@@ -33,27 +32,29 @@ def test_bootstrap_comparison_accepts_unicode(username, password, expected):
 
 
 def test_combined_designer_reviewer_can_edit_cad():
-    principal = Principal(
-        subject="dual", display_name="Dual role", role="reviewer", roles=("designer", "reviewer")
-    )
+    principal = Principal(subject="dual", display_name="Dual role", roles=("designer", "reviewer"))
     _require_cad_editor(principal)
 
 
 @pytest.mark.parametrize("role", ["reader", "reviewer"])
 def test_non_designers_cannot_edit_cad(role):
-    principal = Principal(subject="user", display_name="User", role=role, roles=(role,))
+    principal = Principal(subject="user", display_name="User", roles=(role,))
     with pytest.raises(HTTPException) as error:
         _require_cad_editor(principal)
     assert error.value.status_code == 403
 
 
 def test_staging_workflow_preserves_all_assigned_roles():
-    user = User(external_subject="dual", display_name="Dual role", role="engineer")
-    assign_roles(user, ["designer", "reviewer"])
+    group = UserGroup(name="Dual", is_active=True)
+    user = User(external_subject="dual", display_name="Dual role")
+    user.memberships = [
+        GroupMember(role="designer", group=group),
+        GroupMember(role="reviewer", group=group),
+    ]
     principal = _principal(user)
-    assert set(principal.roles) == {"designer", "reviewer"}
-    assert principal.has_role("designer")
-    assert principal.has_role("reviewer")
+    assert set(principal.roles) == {"reader", "designer", "reviewer"}
+    assert principal.can("item.author")
+    assert principal.can("revision.review")
 
 
 def test_edit_without_content_snapshot_reports_conflict(monkeypatch):
@@ -81,7 +82,7 @@ def test_edit_without_content_snapshot_reports_conflict(monkeypatch):
     db.scalars.return_value = []
     db.get.return_value = SimpleNamespace(part_id=item_id)
     db.scalar.side_effect = [SimpleNamespace(base_snapshot_id=base_snapshot_id), None]
-    principal = Principal(subject="designer", display_name="Designer", role="engineer")
+    principal = Principal(subject="designer", display_name="Designer", roles=("designer",))
     with pytest.raises(HTTPException) as error:
         staging.mark_staging_ready(
             session.id,

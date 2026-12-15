@@ -18,7 +18,6 @@ from modelryx.api.ai import router as ai_router
 from modelryx.api.ai_capacity import router as ai_capacity_router
 from modelryx.api.ai_feedback import router as ai_feedback_router
 from modelryx.api.approval_delegations import router as approval_delegations_router
-from modelryx.api.approval_groups import router as approval_groups_router
 from modelryx.api.artifact_commits import router as artifact_commits_router
 from modelryx.api.artifacts import router as artifacts_router
 from modelryx.api.assemblies import router as assemblies_router
@@ -38,6 +37,7 @@ from modelryx.api.items import router as items_router
 from modelryx.api.knowledge import router as knowledge_router
 from modelryx.api.metadata import router as metadata_router
 from modelryx.api.operations import router as operations_router
+from modelryx.api.organization import router as organization_router
 from modelryx.api.parts import router as parts_router
 from modelryx.api.personal import router as personal_router
 from modelryx.api.previews import router as previews_router
@@ -54,6 +54,7 @@ from modelryx.api.worker_health import router as worker_health_router
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import get_settings
 from modelryx.core.db import check_pool, get_db
+from modelryx.core.roles import legacy_role
 from modelryx.core.uploads import run_blocking
 from modelryx.engineering_search.catalog_loader import active_scenario_catalog
 from modelryx.services.ai_request_context import AIRequestContextMiddleware
@@ -90,7 +91,7 @@ app.include_router(worker_health_router)
 app.include_router(bom_analysis_router)
 app.include_router(admin_router)
 app.include_router(approval_delegations_router)
-app.include_router(approval_groups_router)
+app.include_router(organization_router)
 app.include_router(projects_router)
 app.include_router(ai_router)
 app.include_router(ai_capacity_router)
@@ -187,8 +188,9 @@ class DetailedHealthResponse(BaseModel):
 class SessionResponse(BaseModel):
     subject: str
     display_name: str
-    role: str
+    role: str  # Deprecated display label for the retiring front-end UI; never authorize on it.
     roles: list[str]
+    permissions: list[str]
 
 
 @app.get("/health/live", response_model=HealthResponse, tags=["health"])
@@ -246,8 +248,7 @@ def session(principal: Annotated[Principal, Depends(current_principal)]) -> Sess
     return SessionResponse(
         subject=principal.subject,
         display_name=principal.display_name,
-        role=principal.role,
-        roles=list(principal.roles) if principal.roles else [
-            "designer" if principal.role == "engineer" else principal.role
-        ],
+        role=legacy_role(principal.roles),
+        roles=list(principal.roles),
+        permissions=sorted(principal.permissions),
     )

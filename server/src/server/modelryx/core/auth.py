@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
-from modelryx.core.roles import effective_role, roles_for_user
+from modelryx.core.roles import PERMISSIONS, normalize_roles, permissions_for, roles_for_user
 from modelryx.models import User
 
 bearer = HTTPBearer(auto_error=False)
@@ -23,17 +23,34 @@ bearer = HTTPBearer(auto_error=False)
 
 @dataclass(frozen=True)
 class Principal:
+    """The signed-in user as seen by authorization checks.
+
+    ``roles`` is the union of the user's roles across their group memberships. Checks ask
+    for a permission with :meth:`can`; see ``modelryx.core.roles`` for the mapping.
+    """
+
     subject: str
     display_name: str
-    role: str
+    roles: tuple[str, ...] = ("reader",)
     auth_version: int = 0
-    roles: tuple[str, ...] = ()
 
-    def has_role(self, *roles: str) -> bool:
-        assigned = set(self.roles) if self.roles else {
-            "designer" if self.role == "engineer" else self.role
-        }
-        return bool(assigned.intersection(roles))
+    @property
+    def permissions(self) -> frozenset[str]:
+        return permissions_for(self.roles)
+
+    def can(self, permission: str) -> bool:
+        if permission not in PERMISSIONS:
+            raise ValueError(f"Unknown permission {permission!r}")
+        return permission in self.permissions
+
+
+def principal_for_user(user: User) -> Principal:
+    return Principal(
+        subject=user.external_subject,
+        display_name=user.display_name,
+        roles=tuple(sorted(roles_for_user(user))),
+        auth_version=user.auth_version or 0,
+    )
 
 
 def current_principal(
@@ -62,14 +79,7 @@ def current_principal(
             detail="User account is disabled or the token has been revoked",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    roles = tuple(sorted(roles_for_user(user)))
-    return Principal(
-        subject=user.external_subject,
-        display_name=user.display_name,
-        role=effective_role(roles),
-        auth_version=user.auth_version or 0,
-        roles=roles,
-    )
+    return principal_for_user(user)
 
 
 def _b64encode(value: bytes) -> str:
@@ -122,20 +132,13 @@ def decode_access_token(token: str, settings: Settings) -> Principal:
         if not isinstance(claims.get("exp"), int) or claims["exp"] <= int(time.time()):
             raise ValueError("expired token")
         claim_roles = claims.get("roles")
-        if not claim_roles:
-            claim_roles = ["designer" if claims.get("role") == "engineer" else claims.get("role")]
-        if (
-            not isinstance(claim_roles, list)
-            or not claim_roles
-            or not set(claim_roles) <= {"reader", "designer", "reviewer", "administrator"}
-        ):
+        if not isinstance(claim_roles, list):
             raise ValueError("invalid role")
         return Principal(
             subject=str(claims["subject"]),
             display_name=str(claims["display_name"]),
-            role=str(claims["role"]),
+            roles=tuple(sorted(normalize_roles(str(value) for value in claim_roles))),
             auth_version=int(claims.get("auth_version", 0)),
-            roles=tuple(sorted(str(value) for value in claim_roles)),
         )
     except (
         binascii.Error,

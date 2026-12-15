@@ -839,7 +839,9 @@ def commit_staging_upload(
     staging = db.scalar(
         select(StagingSession).where(StagingSession.id == staging_id).with_for_update()
     )
-    if staging is None or (principal.role != "administrator" and staging.created_by != actor.id):
+    if staging is None or (
+        not principal.can("system.administer") and staging.created_by != actor.id
+    ):
         raise HTTPException(status_code=404, detail="Staging session not found")
     if staging.status == "COMPLETED":
         if staging.commit_id != payload.commit_id:

@@ -19,30 +19,6 @@ from modelryx.core.db import Base
 from modelryx.models.common import utcnow
 
 
-class ApprovalReviewerGroup(Base):
-    __tablename__ = "approval_reviewer_groups"
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    name: Mapped[str] = mapped_column(String(100), unique=True)
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-
-
-class ApprovalReviewerGroupMember(Base):
-    __tablename__ = "approval_reviewer_group_members"
-
-    group_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("approval_reviewer_groups.id", ondelete="CASCADE"),
-        primary_key=True,
-    )
-    user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
-    )
-    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-
-
 class ApprovalReviewerDelegation(Base):
     __tablename__ = "approval_reviewer_delegations"
 
@@ -78,7 +54,7 @@ class RevisionApprovalRequest(Base):
         UUID(as_uuid=True), ForeignKey("revision_content_snapshots.id"), index=True
     )
     reviewer_group_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("approval_reviewer_groups.id")
+        UUID(as_uuid=True), ForeignKey("user_groups.id")
     )
     reviewer_group_name: Mapped[str | None] = mapped_column(String(100))
     status: Mapped[str] = mapped_column(String(24), default="PENDING", index=True)

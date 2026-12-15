@@ -129,7 +129,7 @@ def state_counts(
 
 @router.get("/status", response_model=OperationalStatus)
 def operational_status(db: Db, principal: Actor, settings: Config) -> OperationalStatus:
-    if principal.role != "administrator":
+    if not principal.can("system.administer"):
         raise HTTPException(status_code=403, detail="Administrator role required")
     jobs = state_counts(db, ProcessingJob)
     revisions = state_counts(db, Revision)
@@ -205,7 +205,7 @@ def operational_status(db: Db, principal: Actor, settings: Config) -> Operationa
 
 @router.get("/metrics", response_class=PlainTextResponse)
 def operational_metrics(db: Db, principal: Actor, settings: Config) -> str:
-    if principal.role != "administrator":
+    if not principal.can("system.administer"):
         raise HTTPException(status_code=403, detail="Administrator role required")
     jobs = state_counts(db, ProcessingJob)
     bundles = state_counts(db, DownloadBundle)
@@ -480,7 +480,7 @@ def read_audit_log(
     principal: Actor,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> list[dict]:
-    if principal.role != "administrator":
+    if not principal.can("system.administer"):
         raise HTTPException(status_code=403, detail="Administrator role required")
     records = db.scalars(select(AuditLog).order_by(AuditLog.occurred_at.desc()).limit(limit))
     return [

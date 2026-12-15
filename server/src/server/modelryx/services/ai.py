@@ -500,7 +500,7 @@ def retrieve(
     settings = generation_settings(db, settings)
     limit = limit or settings.ai_retrieval_limit
     allowed = Revision.state.in_(["READY", "READY_WITH_WARNINGS"])
-    if principal.role != "administrator":
+    if not principal.can("system.administer"):
         from modelryx.core.audit import user_for_principal
 
         user = user_for_principal(db, principal)

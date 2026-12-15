@@ -141,7 +141,7 @@ def test_phase41_reauthorizes_results_and_rejects_unknown_filters() -> None:
     reader_auth = {
         "Authorization": "Bearer "
         + create_access_token(
-            Principal(subject=reader_subject, display_name="Knowledge Reader", role="reader")
+            Principal(subject=reader_subject, display_name="Knowledge Reader", roles=("reader",))
         )
     }
     hidden = client.post(

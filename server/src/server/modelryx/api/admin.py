@@ -8,17 +8,33 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import AliasChoices, BaseModel, Field, computed_field
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from modelryx.api.organization import (
+    MembershipResponse,
+    administered_group_ids,
+    ensure_administrator_remains,
+    lock_access_changes,
+    membership_response,
+)
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal, hash_password
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
-from modelryx.core.roles import assign_roles, effective_role, roles_for_user, user_has_role
+from modelryx.core.roles import legacy_role, roles_for_user, user_has_permission
 from modelryx.core.worker_credentials import WORKER_KEY_HEADER, outbound_worker_key
-from modelryx.models import ApplicationSetting, AuditLog, Item, Revision, User
+from modelryx.models import (
+    ApplicationSetting,
+    AuditLog,
+    GroupMember,
+    GroupRole,
+    Item,
+    Revision,
+    User,
+    UserGroup,
+)
 from modelryx.services.approval_escalations import create_overdue_approval_escalations
 from modelryx.services.cad_systems import cad_system_identity, worker_system_fields
 from modelryx.services.cad_worker_settings import (
@@ -50,7 +66,8 @@ router = APIRouter(prefix="/api/v1/admin", tags=["administration"])
 Db = Annotated[Session, Depends(get_db)]
 Actor = Annotated[Principal, Depends(current_principal)]
 Config = Annotated[Settings, Depends(get_settings)]
-Role = Literal["reader", "engineer", "designer", "reviewer", "administrator"]
+Role = Literal["reader", "designer", "reviewer", "administrator"]
+LegacyRole = Literal["reader", "engineer", "reviewer", "administrator"]
 ProcessingReadiness = Literal["READY", "NOT_READY", "UNKNOWN", "NOT_APPLICABLE"]
 CadWorkerConfigurationSource = Literal[
     "ADMIN_OVERRIDE", "ENVIRONMENT_DEFAULT", "ADMIN_DISABLED", "NOT_CONFIGURED"
@@ -61,8 +78,10 @@ class UserResponse(BaseModel):
     id: uuid.UUID
     username: str
     display_name: str
-    role: Role
+    # Deprecated display label for the retiring front-end UI; never authorize on it.
+    role: LegacyRole
     roles: list[Role]
+    memberships: list[MembershipResponse]
     is_active: bool
     failed_login_attempts: int
     locked_until: datetime | None
@@ -80,18 +99,22 @@ class UserActivityResponse(BaseModel):
     details: dict
 
 
-class UserCreate(BaseModel):
+class UserMembershipCreate(BaseModel, extra="forbid"):
+    group_id: uuid.UUID
+    role: Role
+
+
+class UserCreate(BaseModel, extra="forbid"):
+    """A new user. Roles come only from group memberships; none means reader."""
+
     username: str = Field(min_length=1, max_length=255)
     display_name: str = Field(min_length=1, max_length=255)
-    role: Role | None = None
-    roles: list[Role] | None = None
     password: str = Field(min_length=8, max_length=1024)
+    memberships: list[UserMembershipCreate] = Field(default_factory=list, max_length=50)
 
 
-class UserUpdate(BaseModel):
+class UserUpdate(BaseModel, extra="forbid"):
     display_name: str | None = Field(default=None, min_length=1, max_length=255)
-    role: Role | None = None
-    roles: list[Role] | None = None
     is_active: bool | None = None
 
 
@@ -324,7 +347,7 @@ async def _probe_freecad_worker(cad_system, url, worker_key):
 
 
 def require_admin(principal: Principal) -> None:
-    if not principal.has_role("administrator"):
+    if not principal.can("system.administer"):
         raise HTTPException(status_code=403, detail="Administrator role required")
 
 
@@ -619,8 +642,14 @@ def user_response(user: User) -> UserResponse:
         id=user.id,
         username=user.external_subject,
         display_name=user.display_name,
-        role=effective_role(roles),
+        role=legacy_role(roles),
         roles=roles,
+        memberships=[
+            membership_response(membership, user)
+            for membership in sorted(
+                user.memberships, key=lambda value: (value.group.name.lower(), value.role)
+            )
+        ],
         is_active=user.is_active,
         failed_login_attempts=user.failed_login_attempts or 0,
         locked_until=user.locked_until,
@@ -632,7 +661,8 @@ def user_response(user: User) -> UserResponse:
 
 @router.get("/users", response_model=list[UserResponse])
 def list_users(db: Db, principal: Actor) -> list[UserResponse]:
-    require_admin(principal)
+    if not principal.can("system.administer") and not administered_group_ids(db, principal):
+        raise HTTPException(status_code=403, detail="Administrator role required")
     users = db.scalars(select(User).order_by(User.display_name, User.external_subject))
     return [user_response(user) for user in users]
 
@@ -644,27 +674,35 @@ def create_user(payload: UserCreate, request: Request, db: Db, principal: Actor)
     display_name = payload.display_name.strip()
     if not username or not display_name:
         raise HTTPException(status_code=422, detail="Username and display name cannot be blank")
-    requested_roles = payload.roles or ([payload.role] if payload.role else None)
-    if not requested_roles:
-        raise HTTPException(status_code=422, detail="At least one role is required")
     user = User(
         external_subject=username,
         display_name=display_name,
-        role="reader",
         password_hash=hash_password(payload.password),
         password_changed_at=datetime.now(UTC),
         is_active=True,
     )
-    try:
-        assigned_roles = assign_roles(user, requested_roles)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
     db.add(user)
     try:
         db.flush()
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Username already exists") from exc
+    seen = set()
+    for index, value in enumerate(payload.memberships):
+        if (value.group_id, value.role) in seen:
+            continue
+        seen.add((value.group_id, value.role))
+        group = db.get(UserGroup, value.group_id)
+        if group is None:
+            raise HTTPException(status_code=404, detail="Group not found")
+        if db.get(GroupRole, {"group_id": group.id, "role": value.role}) is None:
+            raise HTTPException(
+                status_code=422, detail=f"{group.name} does not offer the {value.role} role"
+            )
+        user.memberships.append(
+            GroupMember(group_id=group.id, role=value.role, is_default=index == 0, group=group)
+        )
+    db.flush()
     actor = user_for_principal(db, principal)
     record_audit(
         db,
@@ -673,7 +711,13 @@ def create_user(payload: UserCreate, request: Request, db: Db, principal: Actor)
         entity_type="user",
         entity_id=user.id,
         request_id=request.state.request_id,
-        details={"username": username, "roles": sorted(assigned_roles)},
+        details={
+            "username": username,
+            "memberships": [
+                {"group_id": str(group_id), "role": role}
+                for group_id, role in sorted(seen, key=str)
+            ],
+        },
     )
     db.commit()
     db.refresh(user)
@@ -687,7 +731,7 @@ def update_user(
     require_admin(principal)
     # Serialize access changes, including requests authenticated before another
     # administrator's transaction committed. Released automatically on rollback/commit.
-    db.execute(select(func.pg_advisory_xact_lock(724196203)))
+    lock_access_changes(db)
     actor = db.scalar(
         select(User)
         .where(User.external_subject == principal.subject)
@@ -696,7 +740,7 @@ def update_user(
     if (
         actor is None
         or not actor.is_active
-        or not user_has_role(actor, "administrator")
+        or not user_has_permission(actor, "system.administer")
         or (actor.auth_version or 0) != principal.auth_version
     ):
         raise HTTPException(status_code=403, detail="Active administrator access is required")
@@ -706,40 +750,12 @@ def update_user(
     changes = payload.model_dump(exclude_unset=True, exclude_none=True)
     if "display_name" in changes and not changes["display_name"].strip():
         raise HTTPException(status_code=422, detail="Display name cannot be blank")
-    requested_roles = changes.pop("roles", None)
-    legacy_role = changes.pop("role", None)
-    if requested_roles is None and legacy_role is not None:
-        requested_roles = [legacy_role]
-    resulting_roles = (
-        set(requested_roles) if requested_roles is not None else set(roles_for_user(user))
-    )
-    removing_access = changes.get("is_active") is False or "administrator" not in resulting_roles
-    if user.is_active and user_has_role(user, "administrator") and removing_access:
-        active_admins = sum(
-            1
-            for candidate in db.scalars(select(User).where(User.is_active.is_(True)))
-            if user_has_role(candidate, "administrator")
-        )
-        if active_admins <= 1:
-            raise HTTPException(
-                status_code=409,
-                detail="At least one active administrator must remain",
-            )
-    if user.external_subject == principal.subject and (
-        changes.get("is_active") is False or "administrator" not in resulting_roles
-    ):
-        raise HTTPException(
-            status_code=409,
-            detail="You cannot remove your own administrator access",
-        )
+    if user.external_subject == principal.subject and changes.get("is_active") is False:
+        raise HTTPException(status_code=409, detail="You cannot deactivate your own account")
     for field, value in changes.items():
         setattr(user, field, value.strip() if field == "display_name" else value)
-    if requested_roles is not None:
-        try:
-            assign_roles(user, requested_roles)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-    actor = user_for_principal(db, principal)
+    if changes.get("is_active") is False:
+        ensure_administrator_remains(db)
     record_audit(
         db,
         actor_id=actor.id,
@@ -747,10 +763,7 @@ def update_user(
         entity_type="user",
         entity_id=user.id,
         request_id=request.state.request_id,
-        details={
-            "fields": sorted([*changes, *(["roles"] if requested_roles is not None else [])]),
-            "roles": sorted(roles_for_user(user)),
-        },
+        details={"fields": sorted(changes)},
     )
     db.commit()
     db.refresh(user)

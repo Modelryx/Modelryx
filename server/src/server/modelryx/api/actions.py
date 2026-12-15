@@ -73,7 +73,9 @@ def owned_proposal(
     else:
         proposal = db.get(AIActionProposal, proposal_id)
     user = user_for_principal(db, principal)
-    if proposal is None or (principal.role != "administrator" and proposal.requested_by != user.id):
+    if proposal is None or (
+        not principal.can("system.administer") and proposal.requested_by != user.id
+    ):
         raise HTTPException(status_code=404, detail="Action proposal not found")
     return proposal
 
@@ -81,7 +83,9 @@ def owned_proposal(
 @router.get("/tools", response_model=list[ToolDescription])
 def list_tools(principal: Actor) -> list[ToolDescription]:
     return [
-        tool.public() for tool in TOOL_REGISTRY.values() if principal.role in tool.required_roles
+        tool.public()
+        for tool in TOOL_REGISTRY.values()
+        if principal.can(tool.required_permission)
     ]
 
 
@@ -95,7 +99,7 @@ def create_proposal(
         arguments = tool.input_model.model_validate(payload.arguments)
         staging = _owned_staging(db, arguments.staging_id, principal)
         proposal = ActionProposalService(db).create(
-            payload, staging=staging, user_id=user.id, role=principal.role
+            payload, staging=staging, user_id=user.id, permissions=principal.permissions
         )
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -163,7 +167,7 @@ def confirm_proposal(
         return execution_response(existing)
     staging = _owned_staging(db, proposal.target_id, principal)
     try:
-        service.authorize(tool_for(proposal.tool_name), principal.role)
+        service.authorize(tool_for(proposal.tool_name), principal.permissions)
         service.refresh_state(proposal, staging)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc

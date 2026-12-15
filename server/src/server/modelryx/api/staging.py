@@ -671,7 +671,7 @@ def _owned_staging(db: Session, staging_id: uuid.UUID, principal: Principal) -> 
     if staging is None:
         raise HTTPException(status_code=404, detail="Staging session not found")
     user = user_for_principal(db, principal)
-    if principal.role != "administrator" and staging.created_by != user.id:
+    if not principal.can("system.administer") and staging.created_by != user.id:
         raise HTTPException(status_code=404, detail="Staging session not found")
     return staging
 
@@ -804,7 +804,7 @@ def list_staging_sessions(
 ) -> StagingListResponse:
     user = user_for_principal(db, principal)
     conditions = []
-    if principal.role != "administrator":
+    if not principal.can("system.administer"):
         conditions.append(StagingSession.created_by == user.id)
     elif owner_id is not None:
         conditions.append(StagingSession.created_by == owner_id)
@@ -1013,7 +1013,7 @@ def create_staging(
     # are persisted for package-level matching after promotion support is added.
     if len(payload.files) == 1:
         visible = Revision.state.in_(["READY", "READY_WITH_WARNINGS"])
-        if principal.role != "administrator":
+        if not principal.can("system.administer"):
             visible = or_(visible, Item.created_by == user.id)
         rows = db.execute(
             select(Revision, Item)
@@ -1031,7 +1031,7 @@ def create_staging(
         ).all()
     else:
         visible = Revision.state.in_(["READY", "READY_WITH_WARNINGS"])
-        if principal.role != "administrator":
+        if not principal.can("system.administer"):
             visible = or_(visible, Item.created_by == user.id)
         rows = db.execute(
             select(Revision, Item)
@@ -3232,7 +3232,7 @@ def add_staging_metadata(
     check = build_duplicate_repository(db, settings).run_staging(
         staging,
         actor_id=staging.created_by,
-        administrator=principal.role == "administrator",
+        administrator=principal.can("system.administer"),
         source_embedding=source_embedding,
     )
     db.flush()

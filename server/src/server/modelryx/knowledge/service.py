@@ -57,12 +57,12 @@ def authorize_source(db: Session, principal: Principal, source: KnowledgeSource)
         item = db.get(Item, source.item_id)
         if item is None or item.status != "ACTIVE":
             return False
-        if principal.role == "administrator":
+        if principal.can("system.administer"):
             return True
         return can_access_item(db, item, principal) and (
             item.created_by == user_for_principal(db, principal).id
         )
-    return principal.role == "administrator"
+    return principal.can("system.administer")
 
 
 def _embed(contents: list[str], settings: Settings) -> list[list[float] | None]:
@@ -374,7 +374,7 @@ def publish_knowledge(
     from modelryx.knowledge.generations import generation_settings
 
     settings = generation_settings(db, settings)
-    if principal.role not in {"engineer", "reviewer", "administrator"}:
+    if not principal.can("item.author"):
         raise HTTPException(status_code=403, detail="Engineer role required")
     item_id = payload.item_id
     if payload.revision_id:
@@ -426,7 +426,7 @@ def relate_sources(
     relation_type: str,
     metadata: dict,
 ) -> KnowledgeRelation:
-    if principal.role not in {"engineer", "reviewer", "administrator"}:
+    if not principal.can("item.author"):
         raise HTTPException(status_code=403, detail="Engineer role required")
     if not authorize_source(db, principal, from_source) or not authorize_source(
         db, principal, to_source

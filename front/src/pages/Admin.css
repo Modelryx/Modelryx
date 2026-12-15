@@ -593,6 +593,158 @@
 .admin-record strong {
   font-weight: 600;
 }
+.organization-tree {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.organization-tree > li + li {
+  border-top: 1px solid var(--border);
+}
+.organization-tree > li.muted,
+.organization-tree > li.list-hint {
+  padding: 10px 12px;
+}
+.organization-node {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  width: 100%;
+  padding-block: 9px;
+  padding-inline-end: 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+}
+.organization-node:hover {
+  background: var(--tint);
+}
+.organization-node[aria-pressed='true'] {
+  background: var(--tint);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.organization-node .badge-muted {
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.organization-node strong {
+  font-weight: 600;
+}
+.organization-node .muted {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 13px;
+}
+.organization-group-form {
+  display: grid;
+  gap: 14px;
+  max-width: 560px;
+  margin: 0 0 24px;
+}
+.organization-create {
+  margin-top: 14px;
+}
+.organization-field {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.organization-field :is(input, select),
+.organization-create > :is(input, select),
+.organization-add-member select {
+  width: 100%;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-weight: 400;
+}
+.organization-field input[readonly] {
+  background: var(--tint);
+}
+.organization-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.organization-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 4px;
+}
+.organization-add-member {
+  display: grid;
+  grid-template-columns: minmax(160px, 2fr) minmax(120px, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+}
+@media (max-width: 720px) {
+  .organization-add-member {
+    grid-template-columns: 1fr;
+    justify-items: start;
+  }
+}
+.organization-member {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 4px;
+}
+.organization-member-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.organization-add-member .organization-check,
+.organization-add-member button {
+  white-space: nowrap;
+}
+@media (max-width: 1100px) {
+  .organization-member {
+    grid-template-columns: 1fr;
+  }
+  .organization-member-actions {
+    justify-content: flex-start;
+  }
+}
+.organization-roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 0;
+  padding: 10px 14px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.organization-roles legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+.organization-roles label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 400;
+}
 .project-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(310px, 1fr);

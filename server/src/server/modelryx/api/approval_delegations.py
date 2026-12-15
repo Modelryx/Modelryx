@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.db import get_db
+from modelryx.core.roles import holds_permission_condition, user_has_permission
 from modelryx.models import ApprovalReviewerDelegation, User
 
 router = APIRouter(prefix="/api/v1/approval-delegations", tags=["approval-routing"])
@@ -56,7 +57,7 @@ def delegation_response(
 
 
 def require_reviewer(principal: Principal) -> None:
-    if principal.role not in {"reviewer", "administrator"}:
+    if not principal.can("revision.review"):
         raise HTTPException(status_code=403, detail="Reviewer role required")
 
 
@@ -77,7 +78,7 @@ def list_delegations(db: Db, principal: Actor) -> list[DelegationResponse]:
     return [
         delegation_response(
             value,
-            can_revoke=value.grantor_id == actor.id or principal.role == "administrator",
+            can_revoke=value.grantor_id == actor.id or principal.can("system.administer"),
         )
         for value in values
     ]
@@ -91,13 +92,13 @@ def list_delegate_candidates(db: Db, principal: Actor) -> list[DelegateCandidate
         select(User)
         .where(
             User.is_active.is_(True),
-            User.role.in_(("reviewer", "administrator")),
+            holds_permission_condition("revision.review"),
             User.id != actor.id,
         )
         .order_by(User.display_name)
     )
     return [
-        DelegateCandidate(id=user.id, display_name=user.display_name, role=user.role)
+        DelegateCandidate(id=user.id, display_name=user.display_name, role="reviewer")
         for user in users
     ]
 
@@ -112,11 +113,9 @@ def create_delegation(
     if (
         delegate is None
         or not delegate.is_active
-        or delegate.role not in {"reviewer", "administrator"}
+        or not user_has_permission(delegate, "revision.review")
     ):
-        raise HTTPException(
-            status_code=422, detail="Delegate must be an active reviewer or administrator"
-        )
+        raise HTTPException(status_code=422, detail="Delegate must be an active reviewer")
     if delegate.id == actor.id:
         raise HTTPException(status_code=422, detail="A reviewer cannot delegate to themselves")
     starts_at = payload.starts_at or datetime.now(UTC)
@@ -170,7 +169,7 @@ def revoke_delegation(
     delegation = db.get(ApprovalReviewerDelegation, delegation_id)
     if delegation is None:
         raise HTTPException(status_code=404, detail="Delegation not found")
-    if delegation.grantor_id != actor.id and principal.role != "administrator":
+    if delegation.grantor_id != actor.id and not principal.can("system.administer"):
         raise HTTPException(
             status_code=403,
             detail="Only the grantor or an administrator can revoke",

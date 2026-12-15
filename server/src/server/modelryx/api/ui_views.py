@@ -94,7 +94,7 @@ def list_views(db: Db, principal: Actor) -> list[SavedViewResponse]:
             or_(UiSavedView.scope == "SHARED", UiSavedView.owner_id == user.id),
         ).order_by(UiSavedView.scope, UiSavedView.name)
     )
-    return [response(row, user.id, principal.role == "administrator") for row in rows]
+    return [response(row, user.id, principal.can("system.administer")) for row in rows]
 
 
 @router.post("/ui-views", response_model=SavedViewResponse, status_code=status.HTTP_201_CREATED)
@@ -103,7 +103,7 @@ def create_view(payload: SavedViewWrite, request: Request, db: Db, principal: Ac
     name = payload.name.strip()
     if not name:
         raise HTTPException(status_code=422, detail="View name is required")
-    if payload.scope == "SHARED" and principal.role != "administrator":
+    if payload.scope == "SHARED" and not principal.can("system.administer"):
         raise HTTPException(status_code=403, detail="Only administrators can publish shared views")
     conditions = [
         UiSavedView.entity_type == "LIBRARY",
@@ -130,7 +130,7 @@ def create_view(payload: SavedViewWrite, request: Request, db: Db, principal: Ac
             status_code=409, detail="A view with this name already exists"
         ) from error
     db.refresh(row)
-    return response(row, user.id, principal.role == "administrator")
+    return response(row, user.id, principal.can("system.administer"))
 
 
 @router.put("/ui-views/{view_id}", response_model=SavedViewResponse)
@@ -138,7 +138,7 @@ def update_view(view_id: uuid.UUID, payload: SavedViewWrite, request: Request,
                 db: Db, principal: Actor):
     user = user_for_principal(db, principal)
     row = db.get(UiSavedView, view_id)
-    if row is None or not editable(row, user.id, principal.role == "administrator"):
+    if row is None or not editable(row, user.id, principal.can("system.administer")):
         raise HTTPException(status_code=404, detail="Saved view not found")
     if row.scope != payload.scope:
         raise HTTPException(status_code=409, detail="Create a new view to change its scope")
@@ -167,14 +167,14 @@ def update_view(view_id: uuid.UUID, payload: SavedViewWrite, request: Request,
             status_code=409, detail="A view with this name already exists"
         ) from error
     db.refresh(row)
-    return response(row, user.id, principal.role == "administrator")
+    return response(row, user.id, principal.can("system.administer"))
 
 
 @router.delete("/ui-views/{view_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_view(view_id: uuid.UUID, request: Request, db: Db, principal: Actor) -> None:
     user = user_for_principal(db, principal)
     row = db.get(UiSavedView, view_id)
-    if row is None or not editable(row, user.id, principal.role == "administrator"):
+    if row is None or not editable(row, user.id, principal.can("system.administer")):
         raise HTTPException(status_code=404, detail="Saved view not found")
     record_audit(db, actor_id=user.id, action="ui_view.deleted", entity_type="ui_view",
                  entity_id=row.id, request_id=request.state.request_id,

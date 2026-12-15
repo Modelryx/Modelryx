@@ -74,6 +74,15 @@ button:disabled {
   color: var(--text, #172033);
   box-shadow: 0 24px 72px #10182855;
 }
+.account-dialog h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.account-dialog form + form {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border, #e2e8f1);
+}
 .action-dialog::backdrop {
   background: #10182899;
 }

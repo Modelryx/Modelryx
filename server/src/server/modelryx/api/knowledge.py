@@ -85,7 +85,7 @@ def refresh_revision(revision_id: uuid.UUID, request: Request, db: Db, principal
     if revision is None:
         raise HTTPException(404, "Revision not found")
     readable_item_revision(db, revision.part_id, revision.id, principal)
-    if principal.role not in {"engineer", "reviewer", "administrator"}:
+    if not principal.can("item.author"):
         raise HTTPException(403, "Engineer role required")
     job = enqueue_refresh(db, revision.id)
     user = user_for_principal(db, principal)
@@ -146,7 +146,7 @@ def index_revision(
     if revision is None:
         raise HTTPException(status_code=404, detail="Revision not found")
     readable_item_revision(db, revision.part_id, revision.id, principal)
-    if principal.role not in {"engineer", "reviewer", "administrator"}:
+    if not principal.can("item.author"):
         raise HTTPException(status_code=403, detail="Engineer role required")
     source, changed = index_revision_knowledge(db, revision, settings)
     user = user_for_principal(db, principal)

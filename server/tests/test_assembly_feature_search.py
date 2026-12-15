@@ -25,7 +25,11 @@ from modelryx.models import (
 from sqlalchemy import select
 
 client = TestClient(app)
-ADMIN = Principal(subject="local-development-user", display_name="Admin", role="administrator")
+ADMIN = Principal(
+    subject="local-development-user",
+    display_name="Admin",
+    roles=("administrator", "designer", "reviewer"),
+)
 
 
 def _node(
@@ -221,7 +225,7 @@ def test_inaccessible_child_is_redacted_and_makes_totals_incomplete():
         _line(db, root, private, 1)
         _line(db, root, visible, 3)
         db.commit()
-        reader = Principal(subject="local-development-user", display_name="Reader", role="reader")
+        reader = Principal(subject="local-development-user", display_name="Reader")
         report = AssemblyFeatureSearch(db, reader).count(root.id, ["hole"])
         assert report.totals["hole"] == 6
         assert report.complete["hole"] is False

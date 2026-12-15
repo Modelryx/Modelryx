@@ -204,7 +204,7 @@ def _authorize_check_owner(db: Session, check: DuplicateCheck, principal: Princi
         if staging is None:
             raise HTTPException(status_code=404, detail="Duplicate check not found")
         owner_id = staging.created_by
-    if principal.role != "administrator" and owner_id != user.id:
+    if not principal.can("system.administer") and owner_id != user.id:
         raise HTTPException(status_code=403, detail="Only the source owner can decide")
     return user.id
 
@@ -220,7 +220,7 @@ def create_duplicate_check(
     revision, actor_id = _source_for_actor(db, revision_id, principal)
     try:
         check = build_duplicate_repository(db, settings).run(
-            revision, actor_id=actor_id, administrator=principal.role == "administrator"
+            revision, actor_id=actor_id, administrator=principal.can("system.administer")
         )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

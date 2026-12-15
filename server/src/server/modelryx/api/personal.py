@@ -2,15 +2,15 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request, status
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from modelryx.api.items import get_item_or_404, item_response
 from modelryx.core.access import item_scope_condition
 from modelryx.core.audit import record_audit, user_for_principal
-from modelryx.core.auth import Principal, current_principal
+from modelryx.core.auth import Principal, current_principal, hash_password, verify_password
 from modelryx.core.db import get_db
 from modelryx.models import (
     AuditLog,
@@ -104,6 +104,74 @@ class NotificationResponse(BaseModel):
     details: dict
     created_at: datetime
     read_at: datetime | None
+
+
+class ProfileUpdate(BaseModel, extra="forbid"):
+    display_name: str = Field(min_length=1, max_length=255)
+
+
+class ProfileResponse(BaseModel):
+    username: str
+    display_name: str
+
+
+class PasswordChange(BaseModel, extra="forbid"):
+    current_password: str = Field(min_length=1, max_length=1024)
+    new_password: str = Field(min_length=8, max_length=1024)
+
+
+@router.get("/profile", response_model=ProfileResponse)
+def get_profile(db: Db, principal: Actor) -> ProfileResponse:
+    user = user_for_principal(db, principal)
+    return ProfileResponse(username=user.external_subject, display_name=user.display_name)
+
+
+@router.patch("/profile", response_model=ProfileResponse)
+def update_profile(
+    payload: ProfileUpdate, request: Request, db: Db, principal: Actor
+) -> ProfileResponse:
+    """Anyone can change their own display name. The next token carries the new name."""
+    user = user_for_principal(db, principal)
+    display_name = payload.display_name.strip()
+    if not display_name:
+        raise HTTPException(status_code=422, detail="Display name is required")
+    if display_name != user.display_name:
+        user.display_name = display_name
+        record_audit(
+            db,
+            actor_id=user.id,
+            action="user.profile_updated",
+            entity_type="user",
+            entity_id=user.id,
+            request_id=request.state.request_id,
+            details={"fields": ["display_name"]},
+        )
+        db.commit()
+    return ProfileResponse(username=user.external_subject, display_name=user.display_name)
+
+
+@router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
+def change_password(payload: PasswordChange, request: Request, db: Db, principal: Actor) -> None:
+    """Change your own password. Every session, this one included, has to sign in again."""
+    user = user_for_principal(db, principal)
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+    if payload.new_password == payload.current_password:
+        raise HTTPException(
+            status_code=422, detail="New password must differ from the current password"
+        )
+    user.password_hash = hash_password(payload.new_password)
+    user.password_changed_at = datetime.now(UTC)
+    user.auth_version = (user.auth_version or 0) + 1
+    record_audit(
+        db,
+        actor_id=user.id,
+        action="user.password_changed",
+        entity_type="user",
+        entity_id=user.id,
+        request_id=request.state.request_id,
+    )
+    db.commit()
 
 
 def notification_response(row: UserNotification) -> NotificationResponse:

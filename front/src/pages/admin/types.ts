@@ -1,11 +1,29 @@
 import type { Item } from '../../api';
 
+export const ROLES = ['reader', 'designer', 'reviewer', 'administrator'] as const;
+export type Role = (typeof ROLES)[number];
+
+/** One role held by one user in one group. */
+export type Membership = {
+  group_id: string;
+  group_name: string;
+  user_id: string;
+  username: string;
+  display_name: string;
+  user_is_active: boolean;
+  role: Role;
+  is_group_admin: boolean;
+  is_default: boolean;
+  added_at: string;
+};
+
 export type User = {
   id: string;
   username: string;
   display_name: string;
-  role: string;
-  roles: string[];
+  /** Union of the roles of the user's memberships in active groups, plus reader. */
+  roles: Role[];
+  memberships: Membership[];
   is_active: boolean;
   failed_login_attempts: number;
   locked_until: string | null;
@@ -23,11 +41,19 @@ export type UserActivity = {
   details: Record<string, unknown>;
 };
 
-export type ApprovalGroup = {
+/** A node of the organization tree. */
+export type UserGroup = {
   id: string;
   name: string;
+  description: string | null;
+  parent_id: string | null;
   is_active: boolean;
-  member_ids: string[];
+  is_system: boolean;
+  roles: Role[];
+  members: Membership[];
+  can_manage_members: boolean;
+  created_by: string;
+  created_at: string;
 };
 
 export type Status = {

@@ -81,7 +81,7 @@ def test_proposal_creation_persists_exact_arguments_and_does_not_mutate_target()
         ),
         staging=value,
         user_id=value.created_by,
-        role="engineer",
+        permissions={"item.author"},
     )
 
     assert db.added == [proposal]
@@ -120,5 +120,8 @@ def test_confirmation_detects_stale_and_expired_proposals() -> None:
 def test_role_policy_rejects_readers() -> None:
     tool = tool_for("request_validation")
     with pytest.raises(PermissionError):
-        ActionProposalService.authorize(tool, "reader")
-    ActionProposalService.authorize(tool, "engineer")
+        ActionProposalService.authorize(tool, set())
+    with pytest.raises(PermissionError):
+        # Administrator does not imply designer.
+        ActionProposalService.authorize(tool, {"system.administer"})
+    ActionProposalService.authorize(tool, {"item.author"})

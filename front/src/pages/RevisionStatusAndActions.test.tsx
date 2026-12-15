@@ -25,7 +25,7 @@ function stubLifecycleFetch() {
       const body = url.includes('content-snapshots')
         ? [{ id: 's1', sequence: 1 }]
         : url.includes('approval-groups')
-          ? [{ id: 'g1', name: 'Design' }]
+          ? [{ id: 'g1', name: 'Design', path: 'Design', eligible_member_count: 1 }]
           : [];
       return new Response(JSON.stringify(body), {
         status: 200,

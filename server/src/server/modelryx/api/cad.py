@@ -109,7 +109,7 @@ def _cad_root_path(request: Request) -> tuple[str, str]:
 
 
 def _require_cad_editor(principal: Principal) -> None:
-    if not principal.has_role("designer", "administrator"):
+    if not principal.can("item.author"):
         raise HTTPException(status_code=403, detail="CAD sessions require designer permission")
 
 
@@ -347,7 +347,7 @@ def owned_session(
     statement = select(CADSession).where(CADSession.id == session_id)
     value = db.scalar(statement.with_for_update() if lock else statement)
     user = user_for_principal(db, principal)
-    if value is None or (principal.role != "administrator" and value.owner_id != user.id):
+    if value is None or (not principal.can("system.administer") and value.owner_id != user.id):
         raise HTTPException(status_code=404, detail="CAD session not found")
     if expire_if_needed(value):
         checkout = db.scalar(
@@ -538,7 +538,7 @@ def list_cad_sessions(revision_id: uuid.UUID, db: Db, principal: Actor) -> list[
     readable_item_revision(db, revision.part_id, revision.id, principal)
     user = user_for_principal(db, principal)
     statement = select(CADSession).where(CADSession.revision_id == revision.id)
-    if principal.role != "administrator":
+    if not principal.can("system.administer"):
         statement = statement.where(CADSession.owner_id == user.id)
     sessions = db.scalars(statement.order_by(CADSession.created_at.desc()))
     return [session_response(value) for value in sessions]

@@ -123,7 +123,7 @@ def ask(monkeypatch, ids):
     settings = deterministic_settings(5)
     monkeypatch.setitem(app.dependency_overrides, get_settings, lambda: settings)
     client = TestClient(app)
-    principal = Principal(subject=EVAL_SUBJECT, display_name="Evaluation", role="administrator")
+    principal = Principal(subject=EVAL_SUBJECT, display_name="Evaluation", roles=("administrator",))
     headers = {"Authorization": "Bearer " + create_access_token(principal, settings)}
 
     def send(message, conversation_id=None, item=None):
@@ -268,7 +268,7 @@ def test_model_gets_previous_turns_as_validated_requests_only(monkeypatch, ids):
     settings = oracle_settings(5)
     monkeypatch.setitem(app.dependency_overrides, get_settings, lambda: settings)
     client = TestClient(app)
-    principal = Principal(subject=EVAL_SUBJECT, display_name="Evaluation", role="administrator")
+    principal = Principal(subject=EVAL_SUBJECT, display_name="Evaluation", roles=("administrator",))
     headers = {"Authorization": "Bearer " + create_access_token(principal, settings)}
 
     def send(message, conversation=None):

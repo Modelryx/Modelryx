@@ -150,7 +150,7 @@ def test_partial_and_casefold_unique_indexes_are_enforced(empty_database):
     with empty_database.begin() as connection:
         user_id = connection.execute(
             User.__table__.insert()
-            .values(external_subject="initializer", display_name="Test", role="administrator")
+            .values(external_subject="initializer", display_name="Test")
             .returning(User.id)
         ).scalar_one()
         connection.execute(

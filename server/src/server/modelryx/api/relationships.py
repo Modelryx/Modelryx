@@ -48,7 +48,7 @@ def list_relationships(item_id: uuid.UUID, revision_id: uuid.UUID, db: Db, princ
         if related is not None:
             return can_read_revision(db, related, principal)
         return (
-            principal.role == "administrator"
+            principal.can("system.administer")
             or item.created_by == user_for_principal(db, principal).id
         )
 
