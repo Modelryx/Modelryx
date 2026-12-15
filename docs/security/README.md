@@ -26,6 +26,9 @@ For deployment configuration, use the [deployment guide](../operations/deploymen
   - Projects, membership, General items and reuse across projects
   - Draft visibility
   - Where the rule is enforced
+- **[MCP server tokens](../ai/mcp-server.md)** - Personal tokens for MCP clients
+  - Accepted only on the read-only MCP endpoint; stored as SHA-256 hashes, shown once
+  - Expire, can be revoked, and end with a password change or sign out everywhere
 
 ## Quick Links
 

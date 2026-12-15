@@ -80,6 +80,7 @@ import {
   type Upload,
 } from './api';
 import { AUTH_REQUIRED_EVENT, clearAccessToken, restoreSession, signOut } from './auth-session';
+import { McpConnections } from './pages/McpConnections';
 import './styles.css';
 
 function useLoad<T>(load: () => Promise<T>) {
@@ -1303,6 +1304,9 @@ function UserMenu({ name, signOut }: { name: string; signOut: () => void }) {
       {open && (
         <div className="user-menu-popover">
           <strong>{name}</strong>
+          <Link to="/connections/ai-tools" onClick={() => setOpen(false)}>
+            Connect AI tools
+          </Link>
           <a href={`${import.meta.env.BASE_URL}third-party-licenses.txt`}>Open-source licenses</a>
           <Button variant="secondary" onClick={signOut}>
             Sign out
@@ -1455,6 +1459,7 @@ function Shell({ session, signOut }: { session: Session; signOut: () => void }) 
               <Route path="/recent" element={<PersonalItems kind="recent" />} />
               <Route path="/favorites" element={<PersonalItems kind="favorites" />} />
               <Route path="/workspace" element={<Workspace />} />
+              <Route path="/connections/ai-tools" element={<McpConnections />} />
               <Route
                 path="/notifications"
                 element={

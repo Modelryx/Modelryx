@@ -7,6 +7,7 @@ Modelryx's AI subsystem is a set of bounded consumers of authoritative engineeri
 - **[user-guide.md](./user-guide.md)** — Ask Modelryx user guide: where to ask, example questions, reading answers (also in the panel's **Guide** view)
 
 - **[tools.md](./tools.md)** — Read-only tool catalog, provider execution loop, limits, and enablement
+- **[mcp-server.md](./mcp-server.md)** — Modelryx MCP server: the read-only tools for Claude Desktop, Claude Code, IDEs and other agents, with personal tokens
 - **[providers.md](./providers.md)** — Configure OpenAI, Claude, Gemini, or a compatible chat gateway
 - **[capacity.md](./capacity.md)** — Shared provider concurrency, admission quotas, cancellation, and usage records
 - **[feedback.md](./feedback.md)** — Private search/assistant/global-query corrections and independently reviewed evaluation candidates
