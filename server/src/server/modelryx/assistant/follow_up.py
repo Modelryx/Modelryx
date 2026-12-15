@@ -83,6 +83,7 @@ _REGISTRY_TOOLS = {
     "search_documents",
     "analyze_change_impact",
     "find_similar_shapes",
+    "get_drawing_annotations",
 }
 
 

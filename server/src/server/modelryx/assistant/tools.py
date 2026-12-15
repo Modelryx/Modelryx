@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from modelryx.api.assemblies import WhereUsedScope, find_where_used, read_bom
 from modelryx.api.items import readable_item_revision
 from modelryx.assistant.change_impact import analyze_change_impact, render_change_impact
+from modelryx.assistant.drawing_questions import drawing_report, render_drawing_report
 from modelryx.assistant.feature_search import SUPPORTED_FEATURES, UNSUPPORTED_FEATURES
 from modelryx.assistant.knowledge import (
     PUBLISHED_SOURCE_TYPES,
@@ -68,6 +69,11 @@ class WhereUsedArguments(RevisionArguments):
 class ShapeSearchArguments(RevisionArguments):
     limit: int = Field(default=10, ge=1, le=20)
     similar_size: bool = False
+
+
+class DrawingArguments(RevisionArguments):
+    focus: Literal["summary", "dimensions", "tolerances", "notes", "title_block"] = "summary"
+    values_mm: list[float] = Field(default_factory=list, max_length=5)
 
 
 class DocumentSearchArguments(BaseModel):
@@ -241,6 +247,20 @@ class EngineeringToolRegistry:
                 ),
                 RevisionArguments,
                 self.find_similar_parts,
+            ),
+            "get_drawing_annotations": RegisteredTool(
+                ToolDefinition(
+                    "get_drawing_annotations",
+                    "Read the structured drawing data recorded for an exact readable revision: "
+                    "dimensions (value, unit, tolerance, sheet, view), tolerances and GD&T "
+                    "frames, notes and title-block text. focus selects summary, dimensions, "
+                    "tolerances, notes or title_block; values_mm finds dimensions equal to "
+                    "given lengths. Reports why no drawing data exists. PMI inside 3D models "
+                    "is not extracted.",
+                    DrawingArguments.model_json_schema(),
+                ),
+                DrawingArguments,
+                self.get_drawing_annotations,
             ),
             "find_similar_shapes": RegisteredTool(
                 ToolDefinition(
@@ -480,6 +500,26 @@ class EngineeringToolRegistry:
                 for ref in references
             ],
             where_used_check=check,
+        )
+
+    def get_drawing_annotations(self, arguments: DrawingArguments) -> EvidenceResult:
+        revision = readable_item_revision(
+            self.db, arguments.item_id, arguments.revision_id, self.principal
+        )
+        item = self.db.get(Item, arguments.item_id)
+        values = " ".join(f"{value:g} mm" for value in arguments.values_mm)
+        report = drawing_report(self.db, item, revision, values, focus=arguments.focus)
+        reference = self._reference(item, revision)
+        return EvidenceResult(
+            data=report.data(),
+            summary=render_drawing_report(report),
+            references=[reference],
+            actions=[
+                AssistantAction(
+                    type="OPEN_REVISION", item_id=item.id, revision_id=revision.id
+                )
+            ],
+            versions=[(item.id, revision.id, latest_content_snapshot_id(self.db, revision.id))],
         )
 
     def find_similar_shapes(self, arguments: ShapeSearchArguments) -> EvidenceResult:

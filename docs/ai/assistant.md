@@ -430,6 +430,27 @@ answer) instead of silently discarding them. The service
 works without embeddings or a chat provider and requires no reindexing. Matching components
 can be opened through cited revision links; precise feature/face highlighting is not implemented.
 
+## Drawing and PMI questions (L2)
+
+With a revision open, questions about its drawing, such as "What tolerances are on the
+drawing?", "Show the drawing notes", "What GD&T is called out?" or "Is there an 8 mm
+dimension?", use the read-only `DRAWING_QUESTION` intent; with a provider the model can call
+the `get_drawing_annotations` tool. Questions that also ask to find, search, or about overall
+size, components or the BOM keep their existing intents.
+
+Answers come only from the structured drawing data the CAD worker stored in the revision's
+current metadata extraction (`drawings` in PartMetadata v1): dimension, tolerance, GD&T,
+annotation, view, weld and finish entities with their sheet and view, and notes and title-block
+text. Today the Inventor and AutoCAD workers record these for drawing files. The extraction must
+have succeeded and describe the revision's latest content; otherwise the answer says why.
+
+Nothing is inferred. A value asked for ("8 mm", "Ø12.5") matches recorded dimensions within
+0.01 mm, and a value that is not recorded is reported as not found, with the note that
+dimensions the worker did not extract are not checked. The verified tolerance count is the same
+one stored for search, and it is reported as unknown when the worker did not report complete
+dimension and GD&T coverage. A PDF without structured entities and PMI inside 3D models
+(model-based definition) are not read yet; extracting 3D PMI needs worker support first.
+
 ## Shape similarity (L2)
 
 With a part revision open, "Find parts with a similar shape" or "Which parts look like this?"
