@@ -49,6 +49,7 @@ number. A test runs each one against the assistant, so the list stays accurate.
 | "Does this part have holes?" | Recorded hole count and diameters, or "unknown" when the CAD data has no feature record |
 | "How many fillets and chamfers are there?" | Each feature counted on its own |
 | "Find similar parts" | Parts with similar recorded metadata (needs the AI index) |
+| "Find parts with a similar shape" | Parts (not assemblies) whose recorded geometry has a similar form at any size, with a shape score; add "and similar size" to keep parts within 25% of its size |
 | "Why did validation fail?" | The failed stage, recorded errors, source files and what to fix |
 
 ### With an assembly open

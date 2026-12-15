@@ -430,6 +430,28 @@ answer) instead of silently discarding them. The service
 works without embeddings or a chat provider and requires no reindexing. Matching components
 can be opened through cited revision links; precise feature/face highlighting is not implemented.
 
+## Shape similarity (L2)
+
+With a part revision open, "Find parts with a similar shape" or "Which parts look like this?"
+use the read-only `SIMILAR_SHAPE_SEARCH` intent; with a provider the model can call the
+`find_similar_shapes` tool. It is separate from "Find similar parts", which compares metadata
+text embeddings and needs the AI index. Shape similarity needs no provider or index.
+
+Each part's signature comes from the geometry its CAD worker recorded: bounding-box
+proportions (middle/longest and shortest/longest, so orientation does not matter), fill
+(volume over bounding-box volume), compactness (36πV²/A³), face count on a log scale, and the
+mix of hole, fillet, chamfer, pocket, thread, pattern, extrusion and revolution counts when
+feature extraction is complete for both parts. The score is a weighted average of the
+components both parts have (0.35, 0.25, 0.15, 0.10, 0.15), so it ignores size: a part scaled
+up 2× scores as the same shape. Asking for "similar size" keeps only parts whose longest edge
+is within 25%.
+
+Candidates are readable current revisions of active parts whose proportions are within 0.2 of
+the source (at most 2,000 are compared); matches need a score of at least 0.7 and geometry
+measured for the revision's latest content. Parts with incomplete or unverified geometry,
+assemblies and parts with no extraction are not compared, and the answer says why. The score
+summarizes measurements, not surfaces, and is not proof that parts are interchangeable.
+
 ## Change impact analysis (L2)
 
 With a part or assembly revision open, questions such as "What is affected if I change this

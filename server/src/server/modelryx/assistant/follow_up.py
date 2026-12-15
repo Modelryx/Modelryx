@@ -82,6 +82,7 @@ _REGISTRY_TOOLS = {
     "find_similar_parts",
     "search_documents",
     "analyze_change_impact",
+    "find_similar_shapes",
 }
 
 
