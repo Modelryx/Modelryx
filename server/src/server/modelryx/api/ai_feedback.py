@@ -31,6 +31,7 @@ from modelryx.engineering_search.feedback import (
     request_versions,
     validate_interpretations,
 )
+from modelryx.engineering_search.glossary import learn_from_feedback
 from modelryx.engineering_search.models import SearchRequest, StrictModel
 from modelryx.models import AiSearchFeedback
 
@@ -252,6 +253,9 @@ def review(feedback_id: uuid.UUID, payload: Review, db: Db, principal: Actor, se
     }
     feedback.interpretation_json = {**feedback.interpretation_json, KEY: meta}
     audit(db, user, feedback, "reviewed")
+    if payload.decision == "APPROVED_FOR_EVALUATION":
+        # L3: an approved search correction may propose a glossary entry; never activates one.
+        learn_from_feedback(db, [feedback.id])
     result = candidate_view(db, principal, feedback, settings)
     db.commit()
     return result

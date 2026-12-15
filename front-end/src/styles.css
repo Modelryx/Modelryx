@@ -2646,3 +2646,36 @@ tbody tr:hover {
   border-bottom: 1px solid var(--border);
   text-align: left;
 }
+.glossary-panel {
+  display: grid;
+  gap: 12px;
+  margin-top: 24px;
+}
+.glossary-add,
+.glossary-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.glossary-add label,
+.glossary-toolbar label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.glossary-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.glossary-table th,
+.glossary-table td {
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+.glossary-table td button + button {
+  margin-left: 8px;
+}

@@ -5,6 +5,7 @@ import type { ColumnDef, ColumnFiltersState, Updater } from '@tanstack/react-tab
 import { BLANK_FILTER_VALUE } from '../../components/DataTable';
 import { OperationsPanel } from './OperationsPanel';
 import { FeedbackPanel } from './FeedbackPanel';
+import { GlossaryPanel } from './GlossaryPanel';
 import { ProjectsPanel } from './ProjectsPanel';
 import { UsersPanel } from './UsersPanel';
 import { AuditPanel, ItemsPanel, NumberingPanel } from './DataPanels';
@@ -1653,7 +1654,12 @@ export function AdminConsole({
         </div>
 
         <div className="admin-tab-panels">
-          {activeTab === 'feedback' && <FeedbackPanel />}
+          {activeTab === 'feedback' && (
+            <>
+              <FeedbackPanel />
+              <GlossaryPanel />
+            </>
+          )}
           {activeTab === 'projects' && <ProjectsPanel />}
           {activeTab === 'operations' && (
             <OperationsPanel

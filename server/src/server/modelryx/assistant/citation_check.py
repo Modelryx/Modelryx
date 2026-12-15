@@ -49,6 +49,8 @@ _NEGATIONS = {
     "neither",
 }
 _NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
+# Record IDs are not quantities: digits inside a UUID must not support a stated value.
+_UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
 _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z*])")
 _LIST_LINE = re.compile(r"^\s*(?:[-*+•]|\d+[.)]|\|)")
 _THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}\b)")
@@ -106,7 +108,9 @@ class _Evidence:
         raw = json.dumps(data, default=str, ensure_ascii=False) + "\n" + summary + "\n"
         raw += "\n".join(labels)
         self.text = raw.casefold()
-        self.numbers = [float(value) for value in _NUMBER.findall(_THOUSANDS.sub("", raw))]
+        self.numbers = [
+            float(value) for value in _NUMBER.findall(_THOUSANDS.sub("", _UUID.sub(" ", raw)))
+        ]
 
     def states(self, fact: _Fact) -> bool:
         if fact.kind == "identifier":

@@ -35,6 +35,7 @@ EXPECTED_TABLES = {
     "duplicate_candidates",
     "duplicate_checks",
     "duplicate_feedback",
+    "glossary_terms",
     "engineering_changes",
     "engineering_change_revisions",
     "engineering_change_submissions",

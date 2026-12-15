@@ -31,6 +31,7 @@ from modelryx.api.checkouts import router as checkouts_router
 from modelryx.api.duplicate_checks import router as duplicate_checks_router
 from modelryx.api.engineering_changes import router as engineering_changes_router
 from modelryx.api.engineering_search import router as engineering_search_router
+from modelryx.api.glossary import router as glossary_router
 from modelryx.api.index_generations import router as index_generations_router
 from modelryx.api.item_number_templates import router as item_number_templates_router
 from modelryx.api.items import router as items_router
@@ -98,6 +99,7 @@ app.include_router(projects_router)
 app.include_router(ai_router)
 app.include_router(ai_capacity_router)
 app.include_router(ai_feedback_router)
+app.include_router(glossary_router)
 app.include_router(index_generations_router)
 app.include_router(assistant_router)
 app.include_router(artifacts_router)
