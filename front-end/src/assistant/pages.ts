@@ -26,7 +26,7 @@ export function revisionStarters({
           // Viewer commands act on the current content only.
           ...(historical ? [] : ['Highlight modified components', 'Highlight all bearings']),
         ]
-      : ['Does this part have holes?']),
+      : ['Does this part have holes?', 'Find parts with a similar shape']),
     'Find similar parts',
     'Check the latest validation result',
     ...(selectedOccurrenceId

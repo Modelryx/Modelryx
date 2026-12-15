@@ -61,6 +61,11 @@ CATALOG: tuple[Phrasing, ...] = (
     _phrasing("How many holes are in this assembly?", "assembly", "hole count many feature"),
     _phrasing("Does this part have holes?", "part", "hole feature have count many"),
     _phrasing("Does this part have threads?", "part", "thread tapped feature have"),
+    _phrasing(
+        "Find parts with a similar shape",
+        "part",
+        "shape shaped geometry form look looks similar same like outline proportion",
+    ),
     _phrasing("Find similar parts", "item", "similar alternative like same replace substitute"),
     _phrasing(
         "Find aluminum parts heavier than 2 kg",

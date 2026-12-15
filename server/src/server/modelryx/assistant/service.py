@@ -54,6 +54,7 @@ from .models import (
     AssistantSource,
     AssistantViewerAction,
 )
+from .shape_similarity import find_similar_shapes, render_shape_search
 
 AssistantIntent = Literal[
     "ITEM_SUMMARY",
@@ -71,6 +72,7 @@ AssistantIntent = Literal[
     "VIEWER_MODIFIED_COMPONENTS",
     "SELECTED_WHERE_USED",
     "CHANGE_IMPACT",
+    "SIMILAR_SHAPE_SEARCH",
 ]
 
 WHERE_USED_QUESTION = re.compile(
@@ -84,6 +86,13 @@ CHANGE_IMPACT_QUESTION = re.compile(
     r"if (?:i|we) (?:change|modify|update|revise|edit|redesign))\b",
     re.I,
 )
+
+SHAPE_QUESTION = re.compile(
+    r"\b(?:(?:similar|same|comparable|matching) (?:shape|shaped|geometry|form)s?|"
+    r"shaped like|geometr(?:y|ically) similar|looks? like this)\b",
+    re.I,
+)
+SIMILAR_SIZE = re.compile(r"\b(?:same|similar|comparable) (?:size|dimensions)\b", re.I)
 
 COMPOUND_WHERE_USED = re.compile(
     r"^\s*(?:please\s+)?(?:find|search|look for|show me)\b.+\b(?:and|then)\b", re.I | re.S
@@ -164,6 +173,8 @@ def classify_intent(message: str, context: AssistantContext | None = None) -> As
         normalized,
     ):
         return "SELECTED_COMPONENT"
+    if context is not None and context.item is not None and SHAPE_QUESTION.search(normalized):
+        return "SIMILAR_SHAPE_SEARCH"
     if re.search(r"\b(similar|similarity|alternatives? like this)\b", normalized):
         return "SIMILAR_PART_SEARCH"
     if WHERE_USED_QUESTION.search(normalized):
@@ -275,6 +286,9 @@ class AssistantToolGateway:
         elif intent == "VIEWER_MODIFIED_COMPONENTS":
             tool_name = "highlight_modified_components"
             result = self._viewer_modified_components(item, revision)
+        elif intent == "SIMILAR_SHAPE_SEARCH":
+            tool_name = "find_similar_shapes"
+            result = self._similar_shapes(item, revision, message)
         elif intent == "CHANGE_IMPACT":
             tool_name = "analyze_change_impact"
             result = self._change_impact(item, revision)
@@ -681,6 +695,37 @@ class AssistantToolGateway:
                 "warnings": result.warnings,
                 "assembly_revision_ids": [str(row.parent_revision.id) for row in result.items],
             },
+        )
+
+    def _similar_shapes(self, item: Item, revision: Revision, message: str) -> ToolResult:
+        search = find_similar_shapes(
+            self.db,
+            self.principal,
+            item,
+            revision,
+            similar_size=bool(SIMILAR_SIZE.search(message)),
+        )
+        references = [
+            AssistantReference(
+                type="SEARCH_RESULT",
+                item_id=match.item.id,
+                revision_id=match.revision.id,
+                item_number=match.item.part_number,
+                revision_code=match.revision.revision_code,
+                label=match.label,
+            )
+            for match in search.matches
+        ]
+        return ToolResult(
+            render_shape_search(search),
+            references,
+            [
+                AssistantAction(
+                    type="OPEN_REVISION", item_id=ref.item_id, revision_id=ref.revision_id
+                )
+                for ref in references
+            ],
+            search.data(),
         )
 
     def _change_impact(self, item: Item, revision: Revision) -> ToolResult:

@@ -38,6 +38,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
       'Does this part have holes?',
       'How many fillets and chamfers are there?',
       'Find similar parts',
+      'Find parts with a similar shape',
       'Why did validation fail?',
     ],
   },

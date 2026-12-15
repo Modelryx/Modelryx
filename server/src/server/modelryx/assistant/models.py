@@ -169,6 +169,7 @@ class AssistantMessageResponse(StrictModel):
         "VIEWER_MODIFIED_COMPONENTS",
         "SELECTED_WHERE_USED",
         "CHANGE_IMPACT",
+        "SIMILAR_SHAPE_SEARCH",
         "ASSEMBLY_IMPACT",
         "DOCUMENT_SEARCH",
     ]

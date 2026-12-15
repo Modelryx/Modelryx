@@ -30,6 +30,7 @@ from modelryx.assistant.models import (
     AssistantSource,
 )
 from modelryx.assistant.service import AssistantToolGateway, ToolResult
+from modelryx.assistant.shape_similarity import find_similar_shapes, render_shape_search
 from modelryx.core.auth import Principal
 from modelryx.core.config import Settings
 from modelryx.engineering_search.models import SearchRequest
@@ -62,6 +63,11 @@ class ItemPropertiesArguments(RevisionArguments):
 class WhereUsedArguments(RevisionArguments):
     scope: WhereUsedScope
     depth: int = Field(default=5, ge=1, le=5, strict=True)
+
+
+class ShapeSearchArguments(RevisionArguments):
+    limit: int = Field(default=10, ge=1, le=20)
+    similar_size: bool = False
 
 
 class DocumentSearchArguments(BaseModel):
@@ -235,6 +241,19 @@ class EngineeringToolRegistry:
                 ),
                 RevisionArguments,
                 self.find_similar_parts,
+            ),
+            "find_similar_shapes": RegisteredTool(
+                ToolDefinition(
+                    "find_similar_shapes",
+                    "Find readable parts whose recorded CAD geometry has a similar shape to an "
+                    "exact readable part revision: proportions, fill, compactness, face count "
+                    "and feature mix, scale-free. Set similar_size to also require a longest "
+                    "edge within 25%. Works without the AI index; reports why a part cannot be "
+                    "compared. A high score is not proof of interchangeability.",
+                    ShapeSearchArguments.model_json_schema(),
+                ),
+                ShapeSearchArguments,
+                self.find_similar_shapes,
             ),
             "analyze_change_impact": RegisteredTool(
                 ToolDefinition(
@@ -461,6 +480,40 @@ class EngineeringToolRegistry:
                 for ref in references
             ],
             where_used_check=check,
+        )
+
+    def find_similar_shapes(self, arguments: ShapeSearchArguments) -> EvidenceResult:
+        revision = readable_item_revision(
+            self.db, arguments.item_id, arguments.revision_id, self.principal
+        )
+        item = self.db.get(Item, arguments.item_id)
+        search = find_similar_shapes(
+            self.db,
+            self.principal,
+            item,
+            revision,
+            limit=arguments.limit,
+            similar_size=arguments.similar_size,
+        )
+        references = [self._reference(item, revision)]
+        references.extend(
+            self._reference(match.item, match.revision, "SEARCH_RESULT")
+            for match in search.matches
+        )
+        return EvidenceResult(
+            data=search.data(),
+            summary=render_shape_search(search),
+            references=references,
+            actions=[
+                AssistantAction(
+                    type="OPEN_REVISION", item_id=ref.item_id, revision_id=ref.revision_id
+                )
+                for ref in references
+            ],
+            versions=[
+                (ref.item_id, ref.revision_id, latest_content_snapshot_id(self.db, ref.revision_id))
+                for ref in references
+            ],
         )
 
     def analyze_change_impact(self, arguments: RevisionArguments) -> EvidenceResult:
