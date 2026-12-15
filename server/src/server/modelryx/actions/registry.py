@@ -3,7 +3,12 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from modelryx.actions.models import RequestValidationArguments, ToolDescription
+from modelryx.actions.models import (
+    CreateChangeRequestArguments,
+    RequestValidationArguments,
+    ToolDescription,
+    UpdateItemPropertiesArguments,
+)
 from modelryx.core.roles import AUTHOR, ROLES_WITH
 
 
@@ -44,7 +49,35 @@ TOOL_REGISTRY: dict[str, ToolDefinition] = {
         requires_confirmation=True,
         required_permission=AUTHOR,
         input_model=RequestValidationArguments,
-    )
+    ),
+    "update_item_properties": ToolDefinition(
+        name="update_item_properties",
+        version="1.0",
+        description=(
+            "Fix an item's name, description or category. Shows the before and after values; "
+            "nothing changes until the user confirms."
+        ),
+        category="metadata",
+        mode="PROPOSE",
+        risk="MEDIUM",
+        requires_confirmation=True,
+        required_permission=AUTHOR,
+        input_model=UpdateItemPropertiesArguments,
+    ),
+    "create_change_request": ToolDefinition(
+        name="create_change_request",
+        version="1.0",
+        description=(
+            "Open a draft engineering change (ECO) with a title, reason, priority and the "
+            "working revisions it affects. It is not submitted for review."
+        ),
+        category="change",
+        mode="PROPOSE",
+        risk="MEDIUM",
+        requires_confirmation=True,
+        required_permission=AUTHOR,
+        input_model=CreateChangeRequestArguments,
+    ),
 }
 
 

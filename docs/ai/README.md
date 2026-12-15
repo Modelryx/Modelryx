@@ -7,6 +7,7 @@ Modelryx's AI subsystem is a set of bounded consumers of authoritative engineeri
 - **[user-guide.md](./user-guide.md)** — Ask Modelryx user guide: where to ask, example questions, reading answers (also in the panel's **Guide** view)
 
 - **[tools.md](./tools.md)** — Read-only tool catalog, provider execution loop, limits, and enablement
+- **[controlled-actions.md](./controlled-actions.md)** — Typed action proposals (fix item properties, open a draft change, run validation) that change nothing until the user confirms, and the zero-unconfirmed-writes audit check
 - **[mcp-server.md](./mcp-server.md)** — Modelryx MCP server: the read-only tools for Claude Desktop, Claude Code, IDEs and other agents, with personal tokens
 - **[providers.md](./providers.md)** — Configure OpenAI, Claude, Gemini, or a compatible chat gateway
 - **[on-prem-models.md](./on-prem-models.md)** — Run Ask Modelryx on local models (Ollama, vLLM, llama.cpp, LM Studio): settings, compatibility probe and the on-prem scorecard

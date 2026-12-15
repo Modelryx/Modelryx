@@ -1,13 +1,62 @@
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 
 class RequestValidationArguments(BaseModel):
     model_config = ConfigDict(extra="forbid")
     staging_id: uuid.UUID
+
+
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Notes = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+
+
+class UpdateItemPropertiesArguments(BaseModel):
+    """Fix an item's name, description or category. Lifecycle and status stay manual."""
+
+    model_config = ConfigDict(extra="forbid")
+    item_id: uuid.UUID
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    description: str | None = Field(default=None, max_length=10_000)
+    category: str | None = Field(default=None, max_length=100)
+
+    @field_validator("name")
+    @classmethod
+    def name_not_blank(cls, value: str | None) -> str:
+        if value is None or not (value := value.strip()):
+            raise ValueError("name must not be null or blank")
+        return value
+
+    @model_validator(mode="after")
+    def changes_something(self) -> "UpdateItemPropertiesArguments":
+        if not self.model_fields_set & {"name", "description", "category"}:
+            raise ValueError("propose at least one of name, description or category")
+        return self
+
+
+class ChangeRequestRevision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    item_id: uuid.UUID
+    revision_id: uuid.UUID  # the working revision that will carry the change
+    impact: Notes
+
+
+class CreateChangeRequestArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: Text
+    reason: Notes
+    priority: Literal["LOW", "NORMAL", "HIGH", "URGENT"] = "NORMAL"
+    revisions: list[ChangeRequestRevision] = Field(default_factory=list, max_length=32)
 
 
 class ProposalCreate(BaseModel):

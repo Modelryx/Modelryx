@@ -1,0 +1,274 @@
+"""Typed controlled actions (L4, assistant phase 3.7).
+
+Each action is a handler with four steps. ``load`` reads and authorizes the target with the
+same rules as the regular API, ``fingerprint`` hashes the target state the proposal was made
+against, ``preview`` describes the exact change for the person who must confirm it, and
+``execute`` makes the change. Proposing never writes to the target; only a confirmed,
+unexpired proposal whose fingerprint still matches runs ``execute`` (actions/service.py).
+
+Every audit row an action writes carries ``ai_action_proposal_id`` so the
+"zero unconfirmed writes" check (actions/audit_check.py) can tie it to a confirmation.
+"""
+
+import hashlib
+import json
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Protocol
+
+from fastapi import HTTPException
+from sqlalchemy.orm import Session
+
+from modelryx.actions.models import (
+    CreateChangeRequestArguments,
+    RequestValidationArguments,
+    UpdateItemPropertiesArguments,
+)
+from modelryx.core.audit import record_audit
+from modelryx.core.auth import Principal
+from modelryx.core.config import Settings
+from modelryx.models import EngineeringChange, Item, StagingSession, User
+
+
+@dataclass
+class ActionContext:
+    db: Session
+    principal: Principal
+    user: User
+    settings: Settings
+    request_id: str | None
+    # Known before the proposal row exists, so an action that creates a record can give
+    # that record a stable id (a retried confirmation can never create two).
+    proposal_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class Target:
+    type: str
+    id: uuid.UUID
+    value: Any
+
+
+class ActionHandler(Protocol):
+    def load(self, ctx: ActionContext, args: Any) -> Target: ...
+
+    def fingerprint(self, ctx: ActionContext, target: Target, args: Any) -> str: ...
+
+    def preview(self, ctx: ActionContext, target: Target, args: Any) -> dict[str, Any]: ...
+
+    def execute(self, ctx: ActionContext, target: Target, args: Any) -> dict[str, Any]: ...
+
+
+def fingerprint(value: Any) -> str:
+    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode()
+    return hashlib.sha256(raw).hexdigest()
+
+
+def staging_fingerprint(staging: StagingSession) -> str:
+    return fingerprint(
+        {
+            "id": staging.id,
+            "status": staging.status,
+            "package_sha256": staging.package_sha256,
+            "metadata": staging.metadata_json,
+            "updated_at": staging.updated_at,
+        }
+    )
+
+
+def _audit(ctx: ActionContext, action: str, entity_type: str, entity_id, details: dict) -> None:
+    record_audit(
+        ctx.db,
+        actor_id=ctx.user.id,
+        action=action,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        request_id=ctx.request_id,
+        details={**details, "ai_action_proposal_id": str(ctx.proposal_id)},
+    )
+
+
+class RequestValidation:
+    def load(self, ctx: ActionContext, args: RequestValidationArguments) -> Target:
+        from modelryx.api.staging import _owned_staging
+
+        staging = _owned_staging(ctx.db, args.staging_id, ctx.principal)
+        if staging.status in {"CANCELLED", "PROMOTED"}:
+            raise HTTPException(422, "Staging session is no longer validatable")
+        return Target("staging_session", staging.id, staging)
+
+    def fingerprint(self, ctx, target, args) -> str:
+        return staging_fingerprint(target.value)
+
+    def preview(self, ctx, target, args) -> dict[str, Any]:
+        return {
+            "title": "Run staging validation",
+            "summary": "Create a new immutable deterministic validation run.",
+            "target": str(target.id),
+            "persistent_change": "A validation run and normalized findings will be added.",
+            "confirmation_reason": "This operation creates persistent audit records.",
+        }
+
+    def execute(self, ctx, target, args) -> dict[str, Any]:
+        from modelryx.validation.service import ValidationService
+
+        run = ValidationService(ctx.db, ctx.settings).run(target.value, ctx.user.id)
+        return {"validation_id": str(run.id), "status": run.status, "summary": run.summary_json}
+
+
+ITEM_FIELDS = ("name", "description", "category")
+
+
+def _item_state(item: Item) -> dict[str, Any]:
+    return {field: getattr(item, field) for field in (*ITEM_FIELDS, "status")}
+
+
+class UpdateItemProperties:
+    def load(self, ctx: ActionContext, args: UpdateItemPropertiesArguments) -> Target:
+        from modelryx.api.items import get_item_or_404
+
+        item = get_item_or_404(ctx.db, args.item_id, ctx.principal)
+        if item.status != "ACTIVE":
+            raise HTTPException(409, "Archived items cannot be changed")
+        if not self._changes(item, args):
+            raise HTTPException(422, "The proposed values match the item already")
+        return Target("item", item.id, item)
+
+    @staticmethod
+    def _changes(item: Item, args: UpdateItemPropertiesArguments) -> dict[str, dict]:
+        proposed = args.model_dump(include=set(ITEM_FIELDS), exclude_unset=True)
+        return {
+            field: {"before": getattr(item, field), "after": value}
+            for field, value in proposed.items()
+            if getattr(item, field) != value
+        }
+
+    def fingerprint(self, ctx, target, args) -> str:
+        item = target.value
+        return fingerprint({"id": item.id, **_item_state(item), "updated_at": item.updated_at})
+
+    def preview(self, ctx, target, args) -> dict[str, Any]:
+        item = target.value
+        changes = self._changes(item, args)
+        return {
+            "title": f"Update {item.part_number} properties",
+            "summary": "Change " + ", ".join(sorted(changes)) + f" of {item.part_number}.",
+            "target": item.part_number,
+            "changes": changes,
+            "persistent_change": "The item record changes; the edit is audited.",
+            "confirmation_reason": "Item properties are shared engineering records.",
+        }
+
+    def execute(self, ctx, target, args) -> dict[str, Any]:
+        item = target.value
+        changes = self._changes(item, args)
+        for field, change in changes.items():
+            setattr(item, field, change["after"])
+        _audit(
+            ctx,
+            "item.updated",
+            "item",
+            item.id,
+            {"fields": sorted(changes), "changes": changes},
+        )
+        ctx.db.flush()
+        return {"item_id": str(item.id), "item_number": item.part_number, "fields": sorted(changes)}
+
+
+class CreateChangeRequest:
+    """Open a draft engineering change (ECO); submitting it stays a separate, manual step."""
+
+    def load(self, ctx: ActionContext, args: CreateChangeRequestArguments) -> Target:
+        from modelryx.api.engineering_changes import require_change_participant
+        from modelryx.api.items import readable_item_revision
+
+        require_change_participant(ctx.principal)
+        if len({entry.item_id for entry in args.revisions}) != len(args.revisions):
+            raise HTTPException(422, "Choose one resulting revision per item")
+        revisions = []
+        for entry in args.revisions:
+            revision = readable_item_revision(
+                ctx.db, entry.item_id, entry.revision_id, ctx.principal
+            )
+            if revision.lifecycle_state != "WORKING":
+                raise HTTPException(409, "Choose a working resulting revision")
+            revisions.append(revision)
+        # The draft does not exist yet: the proposal id becomes its id.
+        return Target("engineering_change", ctx.proposal_id, revisions)
+
+    def fingerprint(self, ctx, target, args) -> str:
+        return fingerprint(
+            [
+                {"id": revision.id, "lifecycle": revision.lifecycle_state, "state": revision.state}
+                for revision in target.value
+            ]
+        )
+
+    def preview(self, ctx, target, args) -> dict[str, Any]:
+        affected = []
+        for entry, revision in zip(args.revisions, target.value, strict=True):
+            item = ctx.db.get(Item, entry.item_id)
+            affected.append(
+                {
+                    "item_number": item.part_number if item else str(entry.item_id),
+                    "revision": revision.revision_code,
+                    "impact": entry.impact,
+                }
+            )
+        return {
+            "title": "Open a draft engineering change",
+            "summary": f"{args.priority.title()} priority change: {args.title}",
+            "target": args.title,
+            "reason": args.reason,
+            "affected": affected,
+            "persistent_change": "A draft change is created; it is not submitted for review.",
+            "confirmation_reason": "Engineering changes are shared, audited records.",
+        }
+
+    def execute(self, ctx, target, args) -> dict[str, Any]:
+        from modelryx.api.engineering_changes import ChangeDraft, RevisionTarget, _write_draft
+
+        change = EngineeringChange(
+            id=target.id,
+            number=f"ECO-{target.id.hex[:16].upper()}",
+            title=args.title,
+            reason=args.reason,
+            priority=args.priority,
+            owner_id=ctx.user.id,
+            created_by=ctx.user.id,
+            tasks_json=[],
+        )
+        ctx.db.add(change)
+        ctx.db.flush()
+        draft = ChangeDraft(
+            title=args.title,
+            reason=args.reason,
+            priority=args.priority,
+            revisions=[
+                RevisionTarget(
+                    item_id=entry.item_id,
+                    after_revision_id=entry.revision_id,
+                    impact=entry.impact,
+                )
+                for entry in args.revisions
+            ],
+        )
+        _write_draft(ctx.db, change, draft, ctx.principal, ctx.user)
+        change.updated_at = datetime.now(UTC)
+        _audit(
+            ctx,
+            "engineering_change.created",
+            "engineering_change",
+            change.id,
+            {"number": change.number, "status": change.status},
+        )
+        ctx.db.flush()
+        return {"change_id": str(change.id), "number": change.number, "status": change.status}
+
+
+HANDLERS: dict[str, ActionHandler] = {
+    "request_validation": RequestValidation(),
+    "update_item_properties": UpdateItemProperties(),
+    "create_change_request": CreateChangeRequest(),
+}
