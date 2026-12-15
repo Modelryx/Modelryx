@@ -430,6 +430,31 @@ answer) instead of silently discarding them. The service
 works without embeddings or a chat provider and requires no reindexing. Matching components
 can be opened through cited revision links; precise feature/face highlighting is not implemented.
 
+## Change impact analysis (L2)
+
+With a part or assembly revision open, questions such as "What is affected if I change this
+revision?", "What would break if we change this part?" or "Show the change impact" use the
+read-only `CHANGE_IMPACT` intent. With a chat provider and tools enabled, the model can call
+the same analysis as the `analyze_change_impact` tool. No provider or index is needed.
+
+The answer combines records Modelryx already keeps, each re-authorized for the caller:
+
+- current assemblies (each assembly's latest revision) that use the revision, direct or
+  indirect, with quantities, to depth 5;
+- released assemblies that use the item's production revision (its latest released revision),
+  through pinned release baselines;
+- open engineering changes (draft or in review) that include the item or an affected assembly;
+  changes whose target revisions the caller cannot read are left out, and the list needs the
+  designer or reviewer role, the same rule as the changes page;
+- pending approval requests and active checkouts on the revision, the production revision or
+  an affected assembly;
+- newer revisions of the item, so a change can be made on the right one.
+
+Assembly lists show up to 12 rows each with the full count; changes, approvals and checkouts
+show up to 10. `coverage` is `partial` when a list or traversal hit its limit or open changes
+could not be checked, and the answer says so. The analysis reports facts only: it does not
+judge whether a change is safe or propose any action.
+
 ## Explicit feedback and candidate review
 
 Each new revision-assistant answer can be reported as incorrect, missing evidence,

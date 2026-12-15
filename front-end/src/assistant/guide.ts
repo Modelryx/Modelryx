@@ -34,6 +34,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
       'What changed from the previous revision?',
       'Which current assemblies use this revision?',
       'Which released assemblies use this revision?',
+      'What is affected if I change this revision?',
       'Does this part have holes?',
       'How many fillets and chamfers are there?',
       'Find similar parts',

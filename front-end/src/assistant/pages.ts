@@ -18,6 +18,7 @@ export function revisionStarters({
     'Show revision history',
     'Which current assemblies use this revision?',
     'Which released assemblies use this revision?',
+    'What is affected if I change this revision?',
     ...(isAssembly
       ? [
           'What components are in this assembly?',

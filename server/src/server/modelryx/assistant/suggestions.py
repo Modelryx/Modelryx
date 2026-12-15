@@ -49,6 +49,11 @@ CATALOG: tuple[Phrasing, ...] = (
         "where used parent assembly use using released production",
     ),
     _phrasing(
+        "What is affected if I change this revision?",
+        "item",
+        "impact affected affect change break happen ripple consequence modify update",
+    ),
+    _phrasing(
         "What components are in this assembly?",
         "assembly",
         "bom component child part list contain structure inside",

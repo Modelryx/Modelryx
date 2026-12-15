@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from modelryx.api.assemblies import WhereUsedScope, find_where_used, read_bom
 from modelryx.api.items import readable_item_revision
+from modelryx.assistant.change_impact import analyze_change_impact, render_change_impact
 from modelryx.assistant.feature_search import SUPPORTED_FEATURES, UNSUPPORTED_FEATURES
 from modelryx.assistant.knowledge import (
     PUBLISHED_SOURCE_TYPES,
@@ -235,6 +236,19 @@ class EngineeringToolRegistry:
                 RevisionArguments,
                 self.find_similar_parts,
             ),
+            "analyze_change_impact": RegisteredTool(
+                ToolDefinition(
+                    "analyze_change_impact",
+                    "Analyze what a change to an exact readable item revision would affect: "
+                    "current assemblies that use it, released assemblies that use its "
+                    "production revision, open engineering changes, pending approvals, active "
+                    "checkouts and newer revisions. Use it for impact, 'what breaks if I change "
+                    "this' and change-planning questions. Disclose partial coverage.",
+                    RevisionArguments.model_json_schema(),
+                ),
+                RevisionArguments,
+                self.analyze_change_impact,
+            ),
         }
         if settings is not None:
             # Indexed revision text (descriptions, notes, extracted metadata) needs the
@@ -447,6 +461,35 @@ class EngineeringToolRegistry:
                 for ref in references
             ],
             where_used_check=check,
+        )
+
+    def analyze_change_impact(self, arguments: RevisionArguments) -> EvidenceResult:
+        revision = readable_item_revision(
+            self.db, arguments.item_id, arguments.revision_id, self.principal
+        )
+        item = self.db.get(Item, arguments.item_id)
+        impact = analyze_change_impact(self.db, self.principal, item, revision)
+        references = [self._reference(item, revision)]
+        references.extend(
+            self._reference(
+                self.db.get(Item, row.item_id), self.db.get(Revision, row.revision_id), "ASSEMBLY"
+            )
+            for row in impact.assemblies
+        )
+        return EvidenceResult(
+            data=impact.data(),
+            summary=render_change_impact(impact),
+            references=references,
+            actions=[
+                AssistantAction(
+                    type="OPEN_REVISION", item_id=ref.item_id, revision_id=ref.revision_id
+                )
+                for ref in references
+            ],
+            versions=[
+                (ref.item_id, ref.revision_id, latest_content_snapshot_id(self.db, ref.revision_id))
+                for ref in references
+            ],
         )
 
     def search_items(self, arguments: SearchArguments) -> EvidenceResult:

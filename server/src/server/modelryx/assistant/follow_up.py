@@ -81,6 +81,7 @@ _REGISTRY_TOOLS = {
     "get_processing_status",
     "find_similar_parts",
     "search_documents",
+    "analyze_change_impact",
 }
 
 
