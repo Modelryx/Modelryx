@@ -230,8 +230,11 @@ class EngineeringToolRegistry:
                 ToolDefinition(
                     "get_processing_status",
                     "Get the latest processing/validation job of an exact readable revision: "
-                    "state, stage, recorded errors, source files and the recommended fix. Use it "
-                    "for failed uploads, conversion or validation problems.",
+                    "state, stage, recorded errors, source files, the recommended fix and a "
+                    "step-by-step fix_plan for the revision's CAD system (who must act, whether a "
+                    "retry can help). For a succeeded job it lists metadata_issues found by the "
+                    "validation rules, each with steps. Use it for failed uploads, conversion or "
+                    "validation problems and 'how do I fix this' questions.",
                     RevisionArguments.model_json_schema(),
                 ),
                 RevisionArguments,

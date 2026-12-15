@@ -430,6 +430,36 @@ answer) instead of silently discarding them. The service
 works without embeddings or a chat provider and requires no reindexing. Matching components
 can be opened through cited revision links; precise feature/face highlighting is not implemented.
 
+## Validation fix guidance (L2)
+
+"Why did validation fail?", "What should I fix?" and "How do I fix this?" (the
+`VALIDATION_DIAGNOSIS` intent and the `get_processing_status` tool) now end with numbered fix
+steps instead of one generic sentence. The steps come only from what was recorded:
+
+- For a failed job, the error `code` that processing stored when the job failed (missing
+  reference, invalid document, failed features, protected document, model state, unsupported
+  content, resource limit, out of memory, timeout, crash, cancelled, and the worker problems:
+  unavailable, lease expired, configuration, native library, file access). Older jobs without a
+  code are classified again from the recorded message with the same rules. Files marked ERROR in
+  the job's per-file diagnostics are named in the steps.
+- Steps that open the source are written for the revision's CAD system: Rebuild All, Resolve
+  Link and Pack and Go in Inventor; RECOVER, AUDIT, PURGE, XREF and eTransmit in AutoCAD;
+  forced rebuild and What's Wrong in SOLIDWORKS; PathFinder in Solid Edge; Examine Geometry in
+  NX; recompute in FreeCAD; generic steps otherwise.
+- Worker, license, configuration and access problems are marked as administrator work. When the
+  person asking is not an administrator the steps say to ask one, and they say that nothing in
+  the file needs to change.
+- The last step says how to run processing again: Generate metadata & preview on a working
+  revision, a new revision for released content, or asking a designer when the person cannot
+  generate.
+- For a job that succeeded, the validation rules used at check-in (`geometry_findings` and
+  `metadata_quality_findings`) run on the revision's current, up-to-date extraction, and each
+  warning or error is listed with its own steps (informational findings are left out).
+  Geometry rules run only when the worker recorded a bounding box.
+
+The plan is also in the tool data as `fix_plan` and `metadata_issues`, with `owner` and
+`retryable`. The assistant only explains; it does not change files or start processing.
+
 ## Drawing and PMI questions (L2)
 
 With a revision open, questions about its drawing, such as "What tolerances are on the
