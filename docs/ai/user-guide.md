@@ -119,6 +119,9 @@ The model reads data only through the same read-only tools, with your permission
   work where you are.
 - **Report or correct this answer** sends a private correction. You choose whether
   administrators can see it.
+- **Company words.** If your organization's glossary defines a word, such as "SS" for stainless
+  steel, search reads it that way and the answer says so ("Organization glossary: read "ss" as
+  "stainless steel"."). Shared corrections of searches help administrators add such words.
 - **Preview** next to the Ask Modelryx title means it is still in its pilot: its accuracy has not
   yet been signed off for your deployment. Check important answers against their cited sources.
 

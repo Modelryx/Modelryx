@@ -2,7 +2,9 @@
 
 Search, revision-assistant and retained global-query feedback support owner corrections and an opt-in administrator review
 queue. It does not train a model, execute corrected filters, modify engineering
-records, or supply examples to any active interpreter or assistant.
+records, or supply examples to any active interpreter or assistant. The one way reviewed
+feedback can change search is the [organization glossary](#organization-glossary-l3): an
+approved correction may *propose* a term, which only an administrator can activate.
 
 ## Capture and provenance
 
@@ -202,7 +204,40 @@ No source references means an interpretation-only candidate, never factual proof
 
 Advanced Search, the revision assistant and retained global queries offer correction forms; Admin → AI feedback offers the review
 queue. Approval marks readiness for offline evaluation only. There is no automatic
-memory ingestion, activation or provider call on these paths.
+memory ingestion, activation or provider call on these paths; a glossary proposal (below)
+stays inactive until an administrator activates it.
+
+## Organization glossary (L3)
+
+Companies have their own words: "SS" for stainless steel, "bkt" for bracket. The glossary
+teaches search those words.
+
+**Learned proposals.** When an administrator approves a shared search correction, Modelryx
+compares the original interpretation with the corrected request. If the correction drops
+exactly one search word and either adds one material (meaning: the material as written, for
+example `stainless steel`) or adds one to three replacement words (meaning: those words), the
+pair is saved as a `PROPOSED` glossary term with its supporting feedback IDs and count. Further
+approved corrections teaching the same pair add support rather than a new row. Rejected,
+private, pending, assistant and legacy feedback teach nothing, and no raw question text is
+used. **Check approved feedback** (`POST /api/v1/ai/glossary/learn`) re-runs this over every
+approved correction.
+
+**Activation.** Proposals do nothing until an administrator activates them in Admin → AI
+feedback → **Search glossary** (`POST /api/v1/ai/glossary/{id}/status` with `ACTIVE` or
+`RETIRED`). Administrators can also add a term by hand (`POST /api/v1/ai/glossary`), which is
+active at once. A term has one active meaning at a time (409 otherwise). Terms are 1-40
+lowercase letters, digits, spaces, dots, dashes or slashes; the meaning (1-100 characters) must
+differ from the term and must not contain it. Creating, activating and retiring are audited as
+`ai.glossary.created`, `ai.glossary.activated` and `ai.glossary.retired`.
+
+**Use.** Before Advanced Search or Ask Modelryx interprets a question, each active term found as
+a whole word (any case, longest term first, one pass so meanings are never rewritten again) is
+replaced by its meaning. The parser or model then reads the rewritten question. Each rewrite is
+reported as a warning, `Organization glossary: read "ss" as "stainless steel".`, and Ask
+Modelryx adds the same line to its search answer. Search evaluation runs (`engineering_search.
+evaluation`) do not apply the glossary, so the scorecard measures the parser and model alone.
+Everyone can list the active terms (`GET /api/v1/ai/glossary`); proposed and retired terms are
+for administrators.
 
 ## Retention and privacy policy
 

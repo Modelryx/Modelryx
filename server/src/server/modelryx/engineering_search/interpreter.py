@@ -752,11 +752,22 @@ SEARCH_INTERPRETER_SYSTEM = (
 
 
 class AISearchInterpreter:
-    def __init__(self, gateway: AiGateway):
+    def __init__(self, gateway: AiGateway, glossary: list | None = None):
         self.gateway = gateway
+        # L3: ACTIVE organization glossary entries (engineering_search.glossary.GlossaryEntry).
+        self.glossary = glossary or []
 
     def interpret(
         self, payload: AISearchRequest, previous_request: SearchRequest | None = None
+    ) -> tuple[SearchRequest, list[str], float, str]:
+        from modelryx.engineering_search.glossary import glossary_payload
+
+        payload, notes = glossary_payload(payload, self.glossary)
+        request, warnings, confidence, parser = self._interpret(payload, previous_request)
+        return request, [*notes, *warnings], confidence, parser
+
+    def _interpret(
+        self, payload: AISearchRequest, previous_request: SearchRequest | None
     ) -> tuple[SearchRequest, list[str], float, str]:
         if not self.gateway.chat_enabled:
             request, warnings, confidence = deterministic_interpret(payload, previous_request)

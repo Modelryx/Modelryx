@@ -19,6 +19,7 @@ from modelryx.engineering_search.feedback import (
     request_versions,
     versions_available,
 )
+from modelryx.engineering_search.glossary import active_glossary
 from modelryx.engineering_search.interpreter import AISearchInterpreter, refine_displayed_search
 from modelryx.engineering_search.models import (
     AISearchRequest,
@@ -75,9 +76,9 @@ def ai_search(
             payload, payload.refine_from
         )
     else:
-        request, warnings, confidence, parser = AISearchInterpreter(AiGateway(settings)).interpret(
-            payload, previous_request
-        )
+        request, warnings, confidence, parser = AISearchInterpreter(
+            AiGateway(settings), active_glossary(db)
+        ).interpret(payload, previous_request)
     response = execute_search(
         db,
         principal,

@@ -9,9 +9,11 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -79,6 +81,51 @@ class AiSearchFeedback(Base):
             "category IN ('incorrect_interpretation', 'missing_result', "
             "'irrelevant_result', 'other')",
             name="ck_ai_search_feedback_category",
+        ),
+    )
+
+
+class GlossaryTerm(Base):
+    """An organization word and what search should read it as (L3).
+
+    Learned entries come from search feedback an independent administrator approved for
+    evaluation; they start PROPOSED and do nothing until an administrator activates them.
+    Manual entries are added ACTIVE by an administrator. Search rewrites each ACTIVE term in a
+    question to its meaning before interpreting it, and says so in the result's warnings.
+    """
+
+    __tablename__ = "glossary_terms"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    term: Mapped[str] = mapped_column(String(40))
+    meaning: Mapped[str] = mapped_column(String(100))
+    status: Mapped[str] = mapped_column(String(16), default="PROPOSED")
+    origin: Mapped[str] = mapped_column(String(16), default="feedback")
+    support_count: Mapped[int] = mapped_column(default=0)
+    source_feedback_ids: Mapped[list] = mapped_column(JSONB, default=list)
+    notes: Mapped[str | None] = mapped_column(String(500))
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        UniqueConstraint("term", "meaning", name="uq_glossary_terms_term_meaning"),
+        CheckConstraint(
+            "status IN ('PROPOSED', 'ACTIVE', 'RETIRED')", name="ck_glossary_terms_status"
+        ),
+        CheckConstraint("origin IN ('feedback', 'manual')", name="ck_glossary_terms_origin"),
+        # One meaning per term at a time.
+        Index(
+            "ix_glossary_terms_active_term",
+            "term",
+            unique=True,
+            postgresql_where=text("status = 'ACTIVE'"),
         ),
     )
 

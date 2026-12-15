@@ -14,6 +14,7 @@ from modelryx.comparison.explanations import explain_comparison, explanation_res
 from modelryx.comparison.service import comparison_response, create_comparison
 from modelryx.core.auth import Principal
 from modelryx.core.config import Settings
+from modelryx.engineering_search.glossary import active_glossary
 from modelryx.engineering_search.interpreter import AISearchInterpreter
 from modelryx.engineering_search.models import (
     AISearchRequest,
@@ -408,6 +409,12 @@ class AssistantToolGateway:
         answer = f"{heading} I found {response.total} result(s)." + (
             "\n" + "\n".join(lines) if lines else ""
         )
+        # L3: say how organization words were read, so a surprising result can be traced.
+        glossary_notes = [
+            warning for warning in response.warnings if warning.startswith("Organization glossary:")
+        ]
+        if glossary_notes:
+            answer += "\n" + "\n".join(glossary_notes)
         references = [
             AssistantReference(
                 type="SEARCH_RESULT",
@@ -468,7 +475,7 @@ class AssistantToolGateway:
             limit=10,
         )
         request, warnings, confidence, parser = AISearchInterpreter(
-            AiGateway(self.settings)
+            AiGateway(self.settings), active_glossary(self.db)
         ).interpret(payload)
         response = execute_search(
             self.db,

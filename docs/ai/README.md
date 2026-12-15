@@ -10,7 +10,7 @@ Modelryx's AI subsystem is a set of bounded consumers of authoritative engineeri
 - **[mcp-server.md](./mcp-server.md)** — Modelryx MCP server: the read-only tools for Claude Desktop, Claude Code, IDEs and other agents, with personal tokens
 - **[providers.md](./providers.md)** — Configure OpenAI, Claude, Gemini, or a compatible chat gateway
 - **[capacity.md](./capacity.md)** — Shared provider concurrency, admission quotas, cancellation, and usage records
-- **[feedback.md](./feedback.md)** — Private search/assistant/global-query corrections and independently reviewed evaluation candidates
+- **[feedback.md](./feedback.md)** — Private search/assistant/global-query corrections, independently reviewed evaluation candidates, and the organization glossary learned from them
 - **[knowledge-refresh.md](./knowledge-refresh.md)** — Durable refresh jobs, recovery, retries, and freshness
 - **[index-generations.md](./index-generations.md)** — Retained revision-index builds, activation, and rollback
 - **[design-spec.md](./design-spec.md)** — AI design specification (target architecture, contracts, release gates) with its December 2026 implementation status

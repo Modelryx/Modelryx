@@ -82,3 +82,13 @@ def test_wrong_revision_and_lifecycle_are_flagged():
     check = check_citations("KST-1002 revision C is obsolete [T1].", [("T1", KST_1002)])
     assert check.unsupported[0].facts == ["revision C", "obsolete"]
     assert check.stored()["unsupported"][0]["reason"] == "unsupported"
+
+
+def test_digits_inside_record_ids_do_not_support_a_value():
+    # This ID's "-422" group once let "0.42 kg" (420 g) pass as stated by the evidence.
+    with_id = evidence(
+        {**KST_1001.data, "item_id": "5a98611f-c422-428a-93a6-697f065e9bf0"},
+        "KST-1001 revision B",
+    )
+    check = check_citations("KST-1001 weighs 0.42 kg [T1].", [("T1", with_id)])
+    assert [claim.facts for claim in check.unsupported] == [["0.42 kg"]]
