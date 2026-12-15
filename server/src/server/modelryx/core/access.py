@@ -22,12 +22,21 @@ import uuid
 from collections.abc import Iterable
 
 from fastapi import HTTPException
-from sqlalchemy import ColumnElement, and_, exists, or_, select, true
+from sqlalchemy import ColumnElement, Select, and_, exists, or_, select, true
 from sqlalchemy.orm import Session
 
 from modelryx.core.audit import user_for_principal
 from modelryx.core.auth import Principal
-from modelryx.models import Item, ItemProject, Project, ProjectMember, Revision
+from modelryx.models import (
+    GroupMember,
+    Item,
+    ItemProject,
+    Project,
+    ProjectGroup,
+    ProjectMember,
+    Revision,
+    UserGroup,
+)
 
 READABLE_REVISION_STATES = frozenset({"READY", "READY_WITH_WARNINGS"})
 _READABLE_STATES_SQL = ("READY", "READY_WITH_WARNINGS")
@@ -35,7 +44,7 @@ REUSE_ACCESS_CHOICES = ("NONE", "ADD_PROJECT", "MAKE_GENERAL")
 
 
 def is_administrator(principal: Principal) -> bool:
-    return principal.role == "administrator"
+    return principal.can("system.administer")
 
 
 def is_readable_state(state: str | None) -> bool:
@@ -53,15 +62,36 @@ def _user_id(db: Session, principal: Principal) -> uuid.UUID:
 # --- projects ---------------------------------------------------------------
 
 
+def member_project_ids_query(user_id: uuid.UUID) -> Select:
+    """SQL: projects the user belongs to.
+
+    A user belongs to a project directly, or through a project group: membership in that
+    group or any group below it in the organization tree counts.
+    """
+    user_groups = (
+        select(UserGroup.id, UserGroup.parent_id)
+        .join(GroupMember, GroupMember.group_id == UserGroup.id)
+        .where(GroupMember.user_id == user_id, UserGroup.is_active.is_(True))
+        .cte(name="user_group_ancestors", recursive=True)
+    )
+    user_groups = user_groups.union(
+        select(UserGroup.id, UserGroup.parent_id).join(
+            user_groups, UserGroup.id == user_groups.c.parent_id
+        )
+    )
+    direct = select(ProjectMember.project_id).where(ProjectMember.user_id == user_id)
+    via_group = select(ProjectGroup.project_id).where(
+        ProjectGroup.group_id.in_(select(user_groups.c.id))
+    )
+    return direct.union(via_group)
+
+
 def member_project_ids(db: Session, user_id: uuid.UUID) -> set[uuid.UUID]:
-    return set(db.scalars(select(ProjectMember.project_id).where(ProjectMember.user_id == user_id)))
+    return set(db.scalars(member_project_ids_query(user_id)))
 
 
 def is_project_member(db: Session, project_id: uuid.UUID, principal: Principal) -> bool:
-    return (
-        db.get(ProjectMember, {"project_id": project_id, "user_id": _user_id(db, principal)})
-        is not None
-    )
+    return project_id in member_project_ids(db, _user_id(db, principal))
 
 
 def can_access_project(db: Session, project: Project, principal: Principal) -> bool:
@@ -115,8 +145,7 @@ def item_scope_condition_for_user(
     restricted = exists().where(ItemProject.item_id == item_entity.id)
     member = exists().where(
         ItemProject.item_id == item_entity.id,
-        ItemProject.project_id == ProjectMember.project_id,
-        ProjectMember.user_id == user_id,
+        ItemProject.project_id.in_(member_project_ids_query(user_id)),
     )
     return or_(~restricted, member)
 

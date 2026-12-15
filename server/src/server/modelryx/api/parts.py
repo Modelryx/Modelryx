@@ -42,7 +42,7 @@ def get_part_or_404(db: Session, part_id: uuid.UUID, principal: Principal | None
 
 
 def require_engineer(principal: Principal) -> None:
-    if principal.role not in {"engineer", "reviewer", "administrator"}:
+    if not principal.can("item.author"):
         raise HTTPException(status_code=403, detail="Engineer role required")
 
 
@@ -84,7 +84,7 @@ def list_parts(
         predicate = predicate & Part.current_revision_id.in_(
             select(Revision.id).where(Revision.state.in_(["READY", "READY_WITH_WARNINGS"]))
         )
-    elif principal.role != "administrator":
+    elif not principal.can("system.administer"):
         user = user_for_principal(db, principal)
         predicate = predicate & (
             Part.current_revision_id.in_(
@@ -155,7 +155,7 @@ def update_part(
 ) -> Part:
     require_engineer(principal)
     changes = payload.model_dump(exclude_unset=True)
-    if "status" in changes and principal.role != "administrator":
+    if "status" in changes and not principal.can("system.administer"):
         raise HTTPException(status_code=403, detail="Administrator role required to archive parts")
     part = get_part_or_404(db, part_id, principal)
     for field, value in changes.items():
@@ -186,7 +186,7 @@ def resolve_provisional_identity(
     require_engineer(principal)
     part = get_part_or_404(db, part_id, principal)
     user = user_for_principal(db, principal)
-    if principal.role != "administrator" and part.created_by != user.id:
+    if not principal.can("system.administer") and part.created_by != user.id:
         raise HTTPException(status_code=403, detail="Only the owner can resolve this identity")
     if not part.part_number.startswith("AUTO-"):
         raise HTTPException(status_code=409, detail="Part identity is not provisional")

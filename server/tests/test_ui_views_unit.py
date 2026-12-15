@@ -5,11 +5,12 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi import HTTPException
 from modelryx.api.ui_views import LibraryViewSettings, SavedViewWrite, create_view, editable
+from modelryx.core.auth import Principal
 
 
 def test_non_admin_cannot_publish_shared_library_view() -> None:
     payload = SavedViewWrite(name="Team parts", scope="SHARED", settings=LibraryViewSettings())
-    principal = SimpleNamespace(role="engineer")
+    principal = Principal(subject="designer", display_name="Designer", roles=("designer",))
     user = SimpleNamespace(id=uuid.uuid4())
     with patch("modelryx.api.ui_views.user_for_principal", return_value=user):
         with pytest.raises(HTTPException) as error:

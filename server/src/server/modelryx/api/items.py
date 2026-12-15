@@ -234,7 +234,7 @@ def list_items(
     item_statuses: Annotated[list[str] | None, Query()] = None,
     include_facets: bool = False,
 ) -> ItemListResponse:
-    if include_archived and principal.role != "administrator":
+    if include_archived and not principal.can("system.administer"):
         raise HTTPException(status_code=403, detail="Administrator role required")
     predicate = (
         Item.status.in_(["ACTIVE", "ARCHIVED"]) if include_archived else Item.status == "ACTIVE"
@@ -242,7 +242,7 @@ def list_items(
     ready = Item.current_revision_id.in_(select(Revision.id).where(readable_state_condition()))
     if not include_incomplete:
         predicate &= ready
-    elif principal.role != "administrator":
+    elif not principal.can("system.administer"):
         user = user_for_principal(db, principal)
         predicate &= ready | (Item.created_by == user.id)
     predicate &= item_scope_condition(db, principal)
@@ -415,7 +415,7 @@ def update_item(
 ) -> ItemResponse:
     require_engineer(principal)
     changes = payload.model_dump(exclude_unset=True)
-    if "status" in changes and principal.role != "administrator":
+    if "status" in changes and not principal.can("system.administer"):
         raise HTTPException(status_code=403, detail="Administrator role required to archive items")
     item = get_item_or_404(db, item_id, principal)
     changed_values = {
@@ -445,7 +445,7 @@ def update_item(
 @router.delete("/items/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_item(item_id: uuid.UUID, request: Request, db: Db, principal: Actor) -> None:
     """Soft-delete an item while preserving its controlled history and files."""
-    if principal.role != "administrator":
+    if not principal.can("system.administer"):
         raise HTTPException(status_code=403, detail="Administrator role required")
     item = get_item_or_404(db, item_id, principal)
     if item.status == "ARCHIVED":
@@ -475,7 +475,7 @@ def resolve_item_identity(
     require_engineer(principal)
     item = get_item_or_404(db, item_id, principal)
     user = user_for_principal(db, principal)
-    if principal.role != "administrator" and item.created_by != user.id:
+    if not principal.can("system.administer") and item.created_by != user.id:
         raise HTTPException(status_code=403, detail="Only the owner can resolve this identity")
     if not item.part_number.startswith("AUTO-"):
         raise HTTPException(status_code=409, detail="Item identity is not provisional")
@@ -1006,9 +1006,9 @@ def revision_action_availability(
         RevisionApprovalRequest.revision_id == revision.id,
         RevisionApprovalRequest.snapshot_id == (snapshot.id if snapshot else None),
     )))
-    assigned = any(actor_is_eligible(approval, actor.id, principal.role) for approval in approvals)
+    assigned = any(actor_is_eligible(approval, actor.id, principal.roles) for approval in approvals)
     can_review = any(approval.status == "PENDING" and actor_is_eligible(
-        approval, actor.id, principal.role) for approval in approvals)
+        approval, actor.id, principal.roles) for approval in approvals)
     worker_configured, model_state_selection = revision_worker_capabilities(db, revision)
     can_release = can_release_revision(revision, principal, actor.id)
     release_blocker = None
@@ -1030,7 +1030,7 @@ def revision_action_availability(
         "can_release": can_release,
         "release_blocker": release_blocker,
         "can_generate": revision.lifecycle_state == "WORKING"
-        and principal.has_role("designer", "administrator"),
+        and principal.can("item.author"),
         "worker_configured": worker_configured,
         "model_state_selection": model_state_selection,
     }

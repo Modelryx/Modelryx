@@ -215,7 +215,7 @@ def release_checkout(part_id: uuid.UUID, request: Request, db: Db, principal: Ac
         db.commit()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     user = user_for_principal(db, principal)
-    if checkout.owner_id != user.id and principal.role != "administrator":
+    if checkout.owner_id != user.id and not principal.can("system.administer"):
         raise HTTPException(status_code=403, detail="Only the owner can release this checkout")
     db.delete(checkout)
     record_audit(
@@ -268,7 +268,7 @@ def release_revision_checkout(
         db.commit()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     user = user_for_principal(db, principal)
-    if checkout.owner_id != user.id and principal.role != "administrator":
+    if checkout.owner_id != user.id and not principal.can("system.administer"):
         raise HTTPException(status_code=403, detail="Only the owner can release this checkout")
     db.delete(checkout)
     record_audit(

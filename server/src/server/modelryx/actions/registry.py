@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from modelryx.actions.models import RequestValidationArguments, ToolDescription
+from modelryx.core.roles import AUTHOR, ROLES_WITH
 
 
 @dataclass(frozen=True)
@@ -15,7 +16,7 @@ class ToolDefinition:
     mode: Literal["READ", "PROPOSE", "EXECUTE"]
     risk: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
     requires_confirmation: bool
-    required_roles: frozenset[str]
+    required_permission: str
     input_model: type[BaseModel]
 
     def public(self) -> ToolDescription:
@@ -27,7 +28,7 @@ class ToolDefinition:
             mode=self.mode,
             risk=self.risk,
             requires_confirmation=self.requires_confirmation,
-            required_roles=sorted(self.required_roles),
+            required_roles=list(ROLES_WITH[self.required_permission]),
             input_schema=self.input_model.model_json_schema(),
         )
 
@@ -41,7 +42,7 @@ TOOL_REGISTRY: dict[str, ToolDefinition] = {
         mode="PROPOSE",
         risk="LOW",
         requires_confirmation=True,
-        required_roles=frozenset({"engineer", "reviewer", "administrator"}),
+        required_permission=AUTHOR,
         input_model=RequestValidationArguments,
     )
 }

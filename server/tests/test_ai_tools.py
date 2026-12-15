@@ -324,7 +324,7 @@ def test_where_used_limits_results_and_rechecks_assembly_paths(monkeypatch):
     import modelryx.assistant.tools as domain
     from modelryx.models.schemas import WhereUsedPathSegmentResponse
 
-    db, principal = MagicMock(), Principal("reader", "Reader", "viewer")
+    db, principal = MagicMock(), Principal("reader", "Reader", ("reader",))
     args = WhereUsedArguments(item_id=uuid.uuid4(), revision_id=uuid.uuid4(), scope="released")
     item = SimpleNamespace(id=args.item_id, part_number="BEARING")
     revision = SimpleNamespace(id=args.revision_id, revision_code="A")
@@ -539,7 +539,7 @@ def test_global_assembly_query_returns_linked_tool_sources_and_respects_save_opt
         where_used_checks=[check],
         evidence=[("T1", search), ("T2", result)],
     )
-    db, principal = Mock(), Principal("reader", "Reader", "viewer")
+    db, principal = Mock(), Principal("reader", "Reader", ("reader",))
     loop = Mock(return_value=run)
     capture = Mock()
     save = Mock(side_effect=lambda *args, **kwargs: args[5])
@@ -648,7 +648,7 @@ def test_global_assembly_query_rejects_limits_that_prevent_dependent_tools(monke
             api.AiQueryRequest(question="Find bearings", assembly_scope="released"),
             Mock(),
             Mock(),
-            Principal("reader", "Reader", "viewer"),
+            Principal("reader", "Reader", ("reader",)),
             config(ai_tool_calling_enabled=True, **limits),
         )
     loop.assert_not_called()
@@ -691,7 +691,7 @@ def test_exact_assembly_lookup_uses_number_and_scope_without_a_provider(monkeypa
         api.AiQueryRequest(question="  a  ", assembly_scope=scope, assembly_lookup="part_number"),
         Mock(),
         db,
-        Principal("reader", "Reader", "viewer"),
+        Principal("reader", "Reader", ("reader",)),
         config(ai_tool_calling_enabled=False, ai_tool_max_calls=1, ai_tool_max_rounds=1),
     )
     search_call, usage_call = tools.execute.call_args_list
@@ -803,7 +803,7 @@ def test_assembly_impact_coverage_comes_from_verified_search_and_usage(state, st
 def test_assembly_impact_manifest_rechecks_the_saved_where_used_paths(monkeypatch):
     from modelryx.assistant import query_feedback
 
-    db, principal = Mock(), Principal("reader", "Reader", "viewer")
+    db, principal = Mock(), Principal("reader", "Reader", ("reader",))
     args = WhereUsedArguments(item_id=uuid.uuid4(), revision_id=uuid.uuid4(), scope="released")
     check = WhereUsedCheck(args, "fingerprint")
     source = {
@@ -836,7 +836,7 @@ def test_revision_handler_uses_existing_authorization_boundary(monkeypatch):
     import modelryx.assistant.tools as domain
 
     db = Mock()
-    principal = Principal("reader", "Reader", "viewer")
+    principal = Principal("reader", "Reader", ("reader",))
     args = RevisionArguments(item_id=uuid.uuid4(), revision_id=uuid.uuid4())
     authorize = Mock(side_effect=HTTPException(404, "Item revision not found"))
     monkeypatch.setattr(domain, "readable_item_revision", authorize)
@@ -851,7 +851,7 @@ def test_revision_handler_uses_existing_authorization_boundary(monkeypatch):
 def test_search_handler_passes_principal_and_validated_request(monkeypatch):
     import modelryx.assistant.tools as domain
 
-    db, principal = Mock(), Principal("reader", "Reader", "viewer")
+    db, principal = Mock(), Principal("reader", "Reader", ("reader",))
     args = SearchArguments(request={"filters": {"material_presence": "missing"}})
     execute = Mock(
         return_value=SimpleNamespace(
@@ -921,7 +921,7 @@ def test_assistant_endpoint_persists_each_tool_execution(monkeypatch, question, 
         AssistantMessageRequest(message=question, context=AssistantContext()),
         SimpleNamespace(state=SimpleNamespace(request_id="trace")),
         db,
-        Principal("reader", "Reader", "viewer"),
+        Principal("reader", "Reader", ("reader",)),
         config(ai_tool_calling_enabled=True),
     )
     assert response.trace_id == "trace"
@@ -978,7 +978,7 @@ def test_tool_mode_preserves_specialized_deterministic_handlers(
         ),
         SimpleNamespace(state=SimpleNamespace(request_id="trace")),
         db,
-        Principal("reader", "Reader", "viewer"),
+        Principal("reader", "Reader", ("reader",)),
         config(ai_tool_calling_enabled=True),
     )
     assert response.intent == expected_intent and response.answer == "Recorded BOM"

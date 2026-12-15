@@ -8,21 +8,22 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from modelryx.api.organization import eligible_reviewer_ids
 from modelryx.api.parts import require_engineer
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
+from modelryx.core.roles import holds_permission_condition
 from modelryx.models import (
     ApprovalReviewerDelegation,
-    ApprovalReviewerGroup,
-    ApprovalReviewerGroupMember,
     Item,
     Revision,
     RevisionApprovalDecision,
     RevisionApprovalRequest,
     RevisionContentSnapshot,
     User,
+    UserGroup,
 )
 from modelryx.services.approval_escalations import create_overdue_approval_escalations
 from modelryx.services.approval_notifications import (
@@ -185,10 +186,11 @@ def submit_approval_request(
     principal: Actor,
     settings: Config,
 ) -> ApprovalResponse:
-    require_engineer(principal)
-    incident_reference = (payload.incident_reference or "").strip()
-    if payload.emergency and principal.role != "administrator":
+    if payload.emergency and not principal.can("system.administer"):
         raise HTTPException(status_code=403, detail="Emergency review requires administrator role")
+    if not payload.emergency:
+        require_engineer(principal)
+    incident_reference = (payload.incident_reference or "").strip()
     if payload.emergency and not incident_reference:
         raise HTTPException(
             status_code=422, detail="Emergency review requires an incident reference"
@@ -234,37 +236,26 @@ def submit_approval_request(
         else settings.approval_required_count
     )
     reviewer_group = (
-        db.get(ApprovalReviewerGroup, payload.reviewer_group_id)
+        db.get(UserGroup, payload.reviewer_group_id)
         if payload.reviewer_group_id is not None
         else None
     )
     if payload.reviewer_group_id is not None and (
-        reviewer_group is None or not reviewer_group.is_active
+        reviewer_group is None
+        or not reviewer_group.is_active
     ):
         raise HTTPException(
             status_code=422, detail="Reviewer group is not active or does not exist"
         )
     eligible_user_ids = (
-        list(
-            db.scalars(
-                select(ApprovalReviewerGroupMember.user_id)
-                .join(User, User.id == ApprovalReviewerGroupMember.user_id)
-                .where(
-                    ApprovalReviewerGroupMember.group_id == reviewer_group.id,
-                    User.is_active.is_(True),
-                    User.role.in_(("reviewer", "administrator")),
-                )
-            )
-        )
-        if reviewer_group is not None
-        else None
+        eligible_reviewer_ids(db, reviewer_group) if reviewer_group is not None else None
     )
     if payload.emergency:
         eligible_user_ids = list(
             db.scalars(
                 select(User.id).where(
                     User.is_active.is_(True),
-                    User.role == "administrator",
+                    holds_permission_condition("system.administer"),
                     User.id != actor.id,
                 )
             )
@@ -284,7 +275,7 @@ def submit_approval_request(
                     ApprovalReviewerDelegation.starts_at <= submitted_at,
                     ApprovalReviewerDelegation.ends_at > submitted_at,
                     User.is_active.is_(True),
-                    User.role.in_(("reviewer", "administrator")),
+                    holds_permission_condition("revision.review"),
                 )
             )
         )
@@ -327,9 +318,7 @@ def submit_approval_request(
         policy_json={
             "version": "emergency-1" if payload.emergency else "1",
             APPROVAL_EVIDENCE_KEY: review_evidence,
-            "eligible_roles": ["administrator"]
-            if payload.emergency
-            else ["reviewer", "administrator"],
+            "eligible_roles": ["administrator"] if payload.emergency else ["reviewer"],
             "due_hours": settings.approval_emergency_due_hours
             if payload.emergency
             else settings.approval_due_hours,
@@ -423,7 +412,7 @@ def list_approval_requests(
             can_decide=(
                 value.status == "PENDING"
                 and effective_review_status(db, revision, value, snapshot) == "PENDING"
-                and actor_is_eligible(value, actor.id, principal.role)
+                and actor_is_eligible(value, actor.id, principal.roles)
             ),
         )
         for value in values
@@ -432,7 +421,7 @@ def list_approval_requests(
 
 @router.get("/approval-requests/inbox", response_model=list[ReviewInboxEntry])
 def review_inbox(db: Db, principal: Actor) -> list[ReviewInboxEntry]:
-    if principal.role not in {"reviewer", "administrator"}:
+    if not principal.can("revision.review"):
         raise HTTPException(status_code=403, detail="Reviewer role required")
     actor = user_for_principal(db, principal)
     rows = db.execute(
@@ -479,7 +468,7 @@ def review_inbox(db: Db, principal: Actor) -> list[ReviewInboxEntry]:
                     snapshot if latest_snapshot_ids.get(revision.id) == snapshot.id else None,
                 ),
                 approval_count=approval_counts.get(approval.id, 0),
-                can_decide=actor_is_eligible(approval, actor.id, principal.role),
+                can_decide=actor_is_eligible(approval, actor.id, principal.roles),
             ),
             item_id=item.id,
             item_number=item.part_number,
@@ -489,7 +478,7 @@ def review_inbox(db: Db, principal: Actor) -> list[ReviewInboxEntry]:
             snapshot_sequence=snapshot.sequence,
         )
         for approval, revision, item, snapshot in rows
-        if actor_is_eligible(approval, actor.id, principal.role)
+        if actor_is_eligible(approval, actor.id, principal.roles)
     ]
 
 
@@ -501,7 +490,7 @@ def decide_approval_request(
     db: Db,
     principal: Actor,
 ) -> ApprovalResponse:
-    if principal.role not in {"reviewer", "administrator"}:
+    if not principal.can("revision.review"):
         raise HTTPException(status_code=403, detail="Reviewer role required")
     revision_id = db.scalar(
         select(RevisionApprovalRequest.revision_id).where(RevisionApprovalRequest.id == approval_id)
@@ -531,7 +520,7 @@ def decide_approval_request(
         raise HTTPException(
             status_code=409, detail="Requester cannot approve or reject own request"
         )
-    if not actor_is_eligible(approval, actor.id, principal.role):
+    if not actor_is_eligible(approval, actor.id, principal.roles):
         raise HTTPException(status_code=403, detail="Reviewer is not assigned to this request")
     prior_decision = db.scalar(
         select(RevisionApprovalDecision.id).where(

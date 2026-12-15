@@ -169,7 +169,7 @@ def test_incompatible_vectors_are_excluded_and_gateway_failure_preserves_lexical
                 )
             )
         db.commit()
-        principal = Principal("test", "Test", "administrator")
+        principal = Principal("test", "Test", ("administrator",))
         results = retrieve(db, "unmatchable", principal, settings, item_id=uuid.UUID(item_id))
         assert [result.document.chunk_key for result in results] == ["compatible"]
 

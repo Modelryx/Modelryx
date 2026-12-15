@@ -222,7 +222,9 @@ def test_non_administrator_processing_control_is_limited_to_item_creator() -> No
         db.commit()
 
     def headers(subject: str, name: str) -> dict[str, str]:
-        token = create_access_token(Principal(subject=subject, display_name=name, role="engineer"))
+        token = create_access_token(
+            Principal(subject=subject, display_name=name, roles=("designer",))
+        )
         return {"Authorization": f"Bearer {token}"}
 
     owner_jobs = client.get(

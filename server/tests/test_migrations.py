@@ -301,3 +301,91 @@ def test_ai_capacity_ledger_moves_out_of_the_audit_log_and_back(isolated_schemas
         ("ai.provider.reserved", unfinished),
     ])
     assert details == {"actor": "a" * 64, "input_bytes": 120, "output_tokens": 900, "kind": "chat"}
+
+
+def test_organization_migration_carries_roles_into_group_memberships(isolated_schemas):
+    from alembic import command
+
+    database = isolated_schemas()
+    migrate_database(database, revision="0006")
+    ids = {name: uuid.uuid4() for name in ("admin", "engineer", "reviewer", "dual", "group")}
+    with database.begin() as connection:
+        for name, role in (
+            ("admin", "administrator"),
+            ("engineer", "engineer"),
+            ("reviewer", "reviewer"),
+            ("dual", "reviewer"),
+        ):
+            connection.execute(
+                text(
+                    "INSERT INTO users (id, external_subject, display_name, role, is_active, "
+                    "auth_version, created_at) VALUES (:id, :name, :name, :role, true, 0, now())"
+                ),
+                {"id": ids[name], "name": f"legacy-{name}", "role": role},
+            )
+        # A user with independent roles is carried over from user_roles, not users.role.
+        connection.execute(
+            text(
+                "INSERT INTO user_roles (user_id, role) "
+                "VALUES (:id, 'designer'), (:id, 'reviewer')"
+            ),
+            {"id": ids["dual"]},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO approval_reviewer_groups "
+                "(id, name, is_active, created_by, created_at) "
+                "VALUES (:group, 'Design', true, :admin, now())"
+            ),
+            ids,
+        )
+        connection.execute(
+            text(
+                "INSERT INTO approval_reviewer_group_members (group_id, user_id, added_at) "
+                "VALUES (:group, :reviewer, now()), (:group, :engineer, now())"
+            ),
+            ids,
+        )
+    migrate_database(database)
+    with database.connect() as connection:
+        rows = connection.execute(
+            text(
+                "SELECT u.external_subject, g.name, m.role, m.is_default FROM group_members m "
+                "JOIN users u ON u.id = m.user_id JOIN user_groups g ON g.id = m.group_id"
+            )
+        ).all()
+        design_id = connection.execute(
+            text("SELECT id FROM user_groups WHERE name = 'Design'")
+        ).scalar_one()
+    memberships = {(user, group, role) for user, group, role, _ in rows}
+    assert memberships == {
+        ("legacy-admin", "System Administration", "administrator"),
+        # The old role ladder put administrator above designer and reviewer.
+        ("legacy-admin", "Default Group", "designer"),
+        ("legacy-admin", "Default Group", "reviewer"),
+        ("legacy-engineer", "Default Group", "designer"),
+        ("legacy-reviewer", "Default Group", "reviewer"),
+        ("legacy-dual", "Default Group", "designer"),
+        ("legacy-dual", "Default Group", "reviewer"),
+        # Reviewer groups keep their members who could review.
+        ("legacy-reviewer", "Design", "reviewer"),
+    }
+    defaults = [(user, group) for user, group, _, default in rows if default]
+    assert sorted(defaults) == sorted(
+        (f"legacy-{name}", "Default Group") for name in ("admin", "engineer", "reviewer", "dual")
+    )
+    # Approval history keeps resolving its group.
+    assert design_id == ids["group"]
+
+    with database.begin() as connection:
+        command.downgrade(alembic_config(connection), "0006")
+    with database.connect() as connection:
+        roles = dict(
+            connection.execute(text("SELECT external_subject, role FROM users")).all()
+        )
+    assert roles == {
+        "legacy-admin": "administrator",
+        "legacy-engineer": "engineer",
+        "legacy-reviewer": "reviewer",
+        "legacy-dual": "reviewer",
+    }

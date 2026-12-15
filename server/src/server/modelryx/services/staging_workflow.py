@@ -7,9 +7,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 
-from modelryx.core.auth import Principal
+from modelryx.core.auth import Principal, principal_for_user
 from modelryx.core.config import Settings
-from modelryx.core.roles import effective_role, roles_for_user
 from modelryx.models import StagingFile, StagingSession, User
 
 
@@ -134,14 +133,7 @@ def _request() -> Request:
 
 
 def _principal(user: User) -> Principal:
-    roles = tuple(sorted(roles_for_user(user)))
-    return Principal(
-        subject=user.external_subject,
-        display_name=user.display_name,
-        role=effective_role(roles),
-        auth_version=user.auth_version or 0,
-        roles=roles,
-    )
+    return principal_for_user(user)
 
 
 def process_staging_workflow(db: Session, staging_id: uuid.UUID, settings: Settings) -> None:

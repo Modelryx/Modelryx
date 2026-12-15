@@ -46,6 +46,7 @@ from sqlalchemy.orm import Session
 
 from modelryx.core.auth import Principal, create_access_token
 from modelryx.core.config import Settings, get_settings
+from modelryx.core.roles import ensure_system_group, grant_roles
 from modelryx.engineering_search.evaluation import evaluate_ranking_cases, evaluate_result_cases
 from modelryx.knowledge.service import KNOWLEDGE_INDEX_VERSION
 from modelryx.models import (
@@ -192,12 +193,12 @@ def _eval_user(db: Session) -> User:
         user = User(
             external_subject=EVAL_SUBJECT,
             display_name="Modelryx Evaluation",
-            role="administrator",
             is_active=True,
             auth_version=0,
         )
         db.add(user)
         db.flush()
+        grant_roles(db, user, ensure_system_group(db, user.id), ["administrator"])
     return user
 
 
@@ -610,8 +611,9 @@ def run_assistant_evaluation(
     family_of = {
         item["part_number"]: item.get("family", "") for item in eval_set["dataset"]["items"]
     }
-    principal = Principal(subject=EVAL_SUBJECT, display_name="Modelryx Evaluation",
-                          role="administrator")
+    principal = Principal(
+        subject=EVAL_SUBJECT, display_name="Modelryx Evaluation", roles=("administrator",)
+    )
     headers = {"Authorization": "Bearer " + create_access_token(principal, settings)}
     cases = [
         case

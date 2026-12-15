@@ -37,6 +37,7 @@ function App() {
   return (
     <AppShell
       session={session}
+      onSessionChanged={setSession}
       signOut={() => {
         void signOut().finally(() => setSession(null));
       }}

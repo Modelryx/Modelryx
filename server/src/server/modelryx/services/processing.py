@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session, aliased
 from modelryx.cad.worker_adapter import MissingCADWorkerAdapter
 from modelryx.core.audit import record_audit
 from modelryx.core.config import Settings, get_settings
+from modelryx.core.roles import user_has_permission
 from modelryx.core.worker_credentials import WORKER_KEY_HEADER, outbound_worker_key
 from modelryx.metadata import MetadataService
 from modelryx.models import (
@@ -580,7 +581,7 @@ def duplicate_check_best_effort(db: Session, revision: Revision, settings: Setti
         ).run(
             revision,
             actor_id=revision.created_by,
-            administrator=bool(actor and actor.role == "administrator"),
+            administrator=bool(actor and user_has_permission(actor, "system.administer")),
         )
         db.commit()
         logger.info(

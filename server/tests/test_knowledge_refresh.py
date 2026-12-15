@@ -250,7 +250,7 @@ def test_reconciliation_repairs_a_missed_job_and_deleted_sources_are_not_retriev
         db.commit()
         result = search_knowledge(
             db,
-            Principal("test", "Test", "administrator"),
+            Principal("test", "Test", ("administrator",)),
             settings,
             KnowledgeSearchRequest(
                 query="housing",

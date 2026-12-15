@@ -130,7 +130,7 @@ def test_partial_build_model_switch_and_rollback_preserve_active_results(corpus,
         results = retrieve(
             db,
             "unmatchable",
-            Principal("test", "Test", "administrator"),
+            Principal("test", "Test", ("administrator",)),
             get_settings(),
             item_id=uuid.UUID(corpus[0][0][0]),
         )
@@ -217,7 +217,7 @@ def test_initial_switch_needs_baseline_and_source_writes_are_guarded(corpus):
         patch.setitem(
             app.dependency_overrides,
             current_principal,
-            lambda: Principal("reader", "Reader", "viewer"),
+            lambda: Principal("reader", "Reader", ("reader",)),
         )
         assert client.get(BASE, headers=AUTH).status_code == 403
         assert client.post(BASE, headers=AUTH, json={}).status_code == 403

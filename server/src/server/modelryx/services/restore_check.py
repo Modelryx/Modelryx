@@ -27,10 +27,9 @@ from typing import Any, Protocol
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from modelryx.core.auth import Principal, create_access_token
+from modelryx.core.auth import create_access_token, principal_for_user
 from modelryx.core.config import get_settings
 from modelryx.core.db import SessionLocal
-from modelryx.core.roles import effective_role, roles_for_user
 from modelryx.models import (
     Artifact,
     ArtifactFile,
@@ -99,17 +98,9 @@ def administrator_token(db: Session) -> str | None:
     for user in db.scalars(
         select(User).where(User.is_active.is_(True)).order_by(User.created_at)
     ):
-        roles = tuple(sorted(roles_for_user(user)))
-        if "administrator" in roles:
-            return create_access_token(
-                Principal(
-                    subject=user.external_subject,
-                    display_name=user.display_name,
-                    role=effective_role(roles),
-                    auth_version=user.auth_version or 0,
-                    roles=roles,
-                )
-            )
+        principal = principal_for_user(user)
+        if principal.can("system.administer"):
+            return create_access_token(principal)
     return None
 
 

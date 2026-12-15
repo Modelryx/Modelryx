@@ -6,16 +6,16 @@ from typing import Annotated, Literal, NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from modelryx.api.assemblies import can_read_revision, where_used
 from modelryx.api.items import item_revision_response, readable_item_revision
-from modelryx.api.parts import require_engineer
 from modelryx.comparison.service import create_comparison
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.db import get_db
+from modelryx.core.roles import holds_permission_condition, user_has_permission
 from modelryx.models import (
     EngineeringChange,
     EngineeringChangeRevision,
@@ -121,15 +121,21 @@ def _read_targets(db: Session, change_id: uuid.UUID, principal: Principal):
 
 
 def _can_manage(change: EngineeringChange, principal: Principal, actor: User) -> bool:
-    return principal.has_role("administrator") or actor.id in {change.owner_id, change.created_by}
+    return principal.can("system.administer") or actor.id in {change.owner_id, change.created_by}
 
 
 def _require_manager(change: EngineeringChange, principal: Principal, actor: User) -> None:
-    require_engineer(principal)
+    require_change_participant(principal)
     if not _can_manage(change, principal, actor):
         raise HTTPException(
             status_code=403, detail="Only the change owner or requester can edit it"
         )
+
+
+def require_change_participant(principal: Principal) -> None:
+    """Designers and reviewers take part in engineering changes."""
+    if not (principal.can("item.author") or principal.can("revision.review")):
+        raise HTTPException(status_code=403, detail="Designer or reviewer role required")
 
 
 def _participant(db: Session, user_id: uuid.UUID) -> User:
@@ -137,12 +143,10 @@ def _participant(db: Session, user_id: uuid.UUID) -> User:
     if (
         user is None
         or not user.is_active
-        or user.role
-        not in {
-            "engineer",
-            "reviewer",
-            "administrator",
-        }
+        or not (
+            user_has_permission(user, "item.author")
+            or user_has_permission(user, "revision.review")
+        )
     ):
         raise HTTPException(status_code=422, detail="Select an active engineering user")
     return user
@@ -194,7 +198,7 @@ def _can_review_package(
     change: EngineeringChange, submission: EngineeringChangeSubmission, principal: Principal,
     actor: User,
 ) -> bool:
-    return principal.has_role("reviewer") and actor.id not in {
+    return principal.can("revision.review") and actor.id not in {
         change.created_by, change.owner_id, submission.submitted_by,
     }
 
@@ -248,7 +252,7 @@ def _detail(db: Session, change: EngineeringChange, principal: Principal, actor:
         }
     revisions = []
     targets = _read_targets(db, change.id, principal)
-    can_release = principal.has_role("reviewer") or (
+    can_release = principal.can("revision.review") or (
         _can_manage(change, principal, actor)
         and bool(targets)
         and all(can_release_revision(after, principal, actor.id) for _, _, after in targets)
@@ -332,7 +336,7 @@ def _detail(db: Session, change: EngineeringChange, principal: Principal, actor:
             {
                 **task,
                 "can_complete": str(actor.id) == task["assignee_id"]
-                or principal.has_role("administrator"),
+                or principal.can("system.administer"),
             }
             for task in change.tasks_json
         ],
@@ -408,13 +412,17 @@ def _write_draft(
 
 @router.get("/assignees")
 def assignees(db: Db, principal: Actor) -> list[dict]:
-    require_engineer(principal)
+    require_change_participant(principal)
     return [
         {"id": user.id, "display_name": user.display_name}
         for user in db.scalars(
             select(User)
             .where(
-                User.is_active.is_(True), User.role.in_(["engineer", "reviewer", "administrator"])
+                User.is_active.is_(True),
+                or_(
+                    holds_permission_condition("item.author"),
+                    holds_permission_condition("revision.review"),
+                ),
             )
             .order_by(User.display_name, User.id)
         )
@@ -429,7 +437,7 @@ def list_changes(
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> list[dict]:
-    require_engineer(principal)
+    require_change_participant(principal)
     query = select(EngineeringChange).order_by(
         EngineeringChange.updated_at.desc(), EngineeringChange.id
     )
@@ -449,7 +457,7 @@ def list_changes(
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create_change(payload: ChangeDraft, request: Request, db: Db, principal: Actor) -> dict:
-    require_engineer(principal)
+    require_change_participant(principal)
     actor = user_for_principal(db, principal)
     identifier = uuid.uuid4()
     change = EngineeringChange(
@@ -472,7 +480,7 @@ def create_change(payload: ChangeDraft, request: Request, db: Db, principal: Act
 
 @router.get("/{change_id}")
 def read_change(change_id: uuid.UUID, db: Db, principal: Actor) -> dict:
-    require_engineer(principal)
+    require_change_participant(principal)
     return _detail(db, _load(db, change_id), principal, user_for_principal(db, principal))
 
 
@@ -674,7 +682,7 @@ def submit_change(change_id: uuid.UUID, request: Request, db: Db, principal: Act
 def decide_package(
     change_id: uuid.UUID, payload: PackageDecision, request: Request, db: Db, principal: Actor,
 ) -> dict:
-    require_engineer(principal)
+    require_change_participant(principal)
     change = _load(db, change_id, lock=True)
     actor = user_for_principal(db, principal)
     _read_targets(db, change.id, principal)
@@ -705,7 +713,7 @@ def decide_package(
 def complete_task(
     change_id: uuid.UUID, task_id: uuid.UUID, request: Request, db: Db, principal: Actor
 ) -> dict:
-    require_engineer(principal)
+    require_change_participant(principal)
     change = _load(db, change_id, lock=True)
     actor = user_for_principal(db, principal)
     _read_targets(db, change.id, principal)
@@ -714,7 +722,7 @@ def complete_task(
     task = next((row for row in change.tasks_json if row["id"] == str(task_id)), None)
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
-    if task["assignee_id"] != str(actor.id) and not principal.has_role("administrator"):
+    if task["assignee_id"] != str(actor.id) and not principal.can("system.administer"):
         raise HTTPException(status_code=403, detail="Only the assignee can complete this task")
     if not task["completed_at"]:
         now = datetime.now(UTC)
@@ -730,10 +738,10 @@ def complete_task(
 
 @router.post("/{change_id}/release")
 def release_change(change_id: uuid.UUID, request: Request, db: Db, principal: Actor) -> dict:
-    require_engineer(principal)
+    require_change_participant(principal)
     change = _load(db, change_id, lock=True)
     actor = user_for_principal(db, principal)
-    if not principal.has_role("reviewer"):
+    if not principal.can("revision.review"):
         _require_manager(change, principal, actor)
     if change.status in {"RELEASED", "CLOSED"}:
         return _detail(db, change, principal, actor)

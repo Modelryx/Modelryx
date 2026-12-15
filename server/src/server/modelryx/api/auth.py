@@ -20,7 +20,7 @@ from modelryx.core.login_throttle import (
     is_known_client,
     record_attempt,
 )
-from modelryx.core.roles import assign_roles, effective_role, roles_for_user
+from modelryx.core.roles import ensure_system_group, legacy_role, roles_for_user
 from modelryx.core.sessions import (
     COOKIE_NAME,
     clear_session_cookie,
@@ -31,7 +31,7 @@ from modelryx.core.sessions import (
     session_expiry,
     set_session_cookie,
 )
-from modelryx.models import User
+from modelryx.models import GroupMember, User
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
@@ -53,8 +53,9 @@ class LoginResponse(BaseModel):
     token_type: str = "bearer"
     expires_in: int
     display_name: str
-    role: str
+    role: str  # Deprecated display label for the retiring front-end UI; never authorize on it.
     roles: list[str]
+    permissions: list[str]
 
 
 @router.post(
@@ -89,12 +90,17 @@ def login(
             user = User(
                 external_subject=username,
                 display_name=settings.bootstrap_admin_display_name,
-                role="administrator",
                 password_hash=hash_password(payload.password),
                 password_changed_at=datetime.now(UTC),
             )
             db.add(user)
-            assign_roles(user, ["administrator"])
+            db.flush()
+            group = ensure_system_group(db, user.id)
+            user.memberships.append(
+                GroupMember(
+                    group_id=group.id, role="administrator", is_default=True, group=group
+                )
+            )
         else:
             user.password_hash = hash_password(payload.password)
             user.password_changed_at = datetime.now(UTC)
@@ -224,16 +230,16 @@ def _token_response(
     principal = Principal(
         subject=user.external_subject,
         display_name=user.display_name,
-        role=effective_role(roles),
-        auth_version=user.auth_version or 0,
         roles=roles,
+        auth_version=user.auth_version or 0,
     )
     return LoginResponse(
         access_token=create_access_token(principal, settings, expiry_minutes=expiry_minutes),
         expires_in=expiry_minutes * 60,
         display_name=user.display_name,
-        role=effective_role(roles),
+        role=legacy_role(roles),
         roles=list(roles),
+        permissions=sorted(principal.permissions),
     )
 
 

@@ -739,6 +739,7 @@ class ProjectResponse(BaseModel):
     name: str
     description: str | None
     member_count: int
+    group_count: int = 0
     item_count: int | None = None
     is_member: bool
     created_at: datetime
@@ -753,6 +754,19 @@ class ProjectMemberResponse(BaseModel):
     user_id: uuid.UUID
     username: str
     display_name: str
+    added_at: datetime
+
+
+class ProjectGroupAdd(BaseModel):
+    group_id: uuid.UUID
+
+
+class ProjectGroupResponse(BaseModel):
+    """A group whose members, and members of its subgroups, belong to the project."""
+
+    group_id: uuid.UUID
+    name: str
+    is_active: bool
     added_at: datetime
 
 

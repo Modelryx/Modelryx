@@ -50,7 +50,7 @@ Config = Annotated[Settings, Depends(get_settings)]
 
 
 def _can_control_processing(db: Session, revision: Revision, principal: Principal) -> bool:
-    if principal.role == "administrator":
+    if principal.can("system.administer"):
         return True
     item = db.get(Part, revision.part_id)
     user = user_for_principal(db, principal)
@@ -177,7 +177,7 @@ def list_processing_jobs(
     """List processing work for the global Stages page, scoped to the current owner."""
     user = user_for_principal(db, principal)
     conditions = []
-    if principal.role != "administrator":
+    if not principal.can("system.administer"):
         conditions.append(Part.created_by == user.id)
     elif owner_id is not None:
         conditions.append(Part.created_by == owner_id)
@@ -252,7 +252,7 @@ def reprocess_revision_preview(
     revision = db.get(Revision, revision_id, with_for_update=True)
     if revision is None:
         raise HTTPException(status_code=404, detail="Revision not found")
-    if not principal.has_role("designer", "administrator"):
+    if not principal.can("item.author"):
         raise HTTPException(
             status_code=403, detail="Designer role required to generate metadata and preview"
         )

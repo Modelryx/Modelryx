@@ -547,7 +547,7 @@ def owned_additional_file_stage(
     if stage is None:
         raise HTTPException(status_code=404, detail="Additional File staging session not found")
     user = user_for_principal(db, principal)
-    if stage.created_by != user.id and principal.role != "administrator":
+    if stage.created_by != user.id and not principal.can("system.administer"):
         raise HTTPException(status_code=404, detail="Additional File staging session not found")
     return stage, user
 
@@ -1125,7 +1125,7 @@ def release_new_attachment_checkout(
     user = user_for_principal(db, principal)
     checkout = active_attachment_checkout(db, item_id, None)
     if checkout is not None:
-        if checkout.owner_id != user.id and principal.role != "administrator":
+        if checkout.owner_id != user.id and not principal.can("system.administer"):
             raise HTTPException(status_code=403, detail="Only the owner can release this checkout")
         db.delete(checkout)
         record_audit(
@@ -1153,7 +1153,7 @@ def release_attachment_checkout(
     user = user_for_principal(db, principal)
     checkout = active_attachment_checkout(db, attachment.item_id, attachment.id)
     if checkout is not None:
-        if checkout.owner_id != user.id and principal.role != "administrator":
+        if checkout.owner_id != user.id and not principal.can("system.administer"):
             raise HTTPException(status_code=403, detail="Only the owner can release this checkout")
         db.delete(checkout)
         record_audit(
@@ -1464,7 +1464,7 @@ def list_attachment_task_changes(
     if (
         task is None
         or task.operation not in {"EDIT_ITEM_ATTACHMENT", "EDIT_REVISION_ATTACHMENT"}
-        or (task.created_by != user.id and principal.role != "administrator")
+        or (task.created_by != user.id and not principal.can("system.administer"))
     ):
         raise HTTPException(status_code=404, detail="Attachment edit task not found")
     stages = list(
@@ -2276,7 +2276,7 @@ def _attachment_upload_target(
         raise HTTPException(status_code=409, detail="Attachment version is not accepting uploads")
     _expire_if_past_deadline(db, version)
     user = user_for_principal(db, principal)
-    if version.created_by != user.id and principal.role != "administrator":
+    if version.created_by != user.id and not principal.can("system.administer"):
         raise HTTPException(status_code=404, detail="Attachment version not found")
     attachment = db.get(Attachment, version.attachment_id)
     item = db.get(Item, attachment.item_id)
@@ -2369,7 +2369,7 @@ def inspect_attachment_upload(
     if version is None or version.state != "UPLOADING":
         raise HTTPException(status_code=404, detail="Uploading attachment version not found")
     user = user_for_principal(db, principal)
-    if version.created_by != user.id and principal.role != "administrator":
+    if version.created_by != user.id and not principal.can("system.administer"):
         raise HTTPException(status_code=404, detail="Uploading attachment version not found")
     artifact = db.scalar(select(ArtifactFile).where(ArtifactFile.artifact_id == version.id))
     partial = upload_partial_path(settings, artifact.storage_key)
@@ -2392,7 +2392,7 @@ def _attachment_resume_target(
     if version is None or version.state != "UPLOADING":
         raise HTTPException(status_code=404, detail="Uploading attachment version not found")
     user = user_for_principal(db, principal)
-    if version.created_by != user.id and principal.role != "administrator":
+    if version.created_by != user.id and not principal.can("system.administer"):
         raise HTTPException(status_code=404, detail="Uploading attachment version not found")
     _expire_if_past_deadline(db, version)
     if content_type != "application/offset+octet-stream":
@@ -2464,7 +2464,7 @@ def cancel_attachment_upload(
             status_code=409, detail="A ready attachment version cannot be cancelled"
         )
     user = user_for_principal(db, principal)
-    if version.created_by != user.id and principal.role != "administrator":
+    if version.created_by != user.id and not principal.can("system.administer"):
         raise HTTPException(status_code=404, detail="Attachment version not found")
     attachment = db.get(Attachment, version.attachment_id)
     item = db.get(Item, attachment.item_id)

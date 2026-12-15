@@ -130,7 +130,7 @@ def read(feedback_id: uuid.UUID, db: Db, principal: Actor, settings: Config):
     feedback = db.get(AiSearchFeedback, feedback_id)
     if feedback is None or (
         feedback.created_by != user.id
-        and not (principal.has_role("administrator") and envelope(feedback).get("share_for_review"))
+        and not (principal.can("system.administer") and envelope(feedback).get("share_for_review"))
     ):
         raise HTTPException(404, "Feedback not found")
     result = candidate_view(db, principal, feedback, settings)

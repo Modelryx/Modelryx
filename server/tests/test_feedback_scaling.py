@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from modelryx.api.main import app
 from modelryx.assistant.feature_search import AssemblyFeatureSearch
 from modelryx.assistant.query_feedback import capture_features, evidence_available
+from modelryx.core.auth import Principal
 from modelryx.core.db import SessionLocal
 from modelryx.engineering_search.feedback import source_version
 from modelryx.engineering_search.feedback_sources import source_versions, versions_available
@@ -505,4 +506,4 @@ def test_preloading_keeps_the_existing_bom_inheritance_proof(worker_version, sam
 @pytest.mark.parametrize("value", [None, True, [{"bad": "pointer"}]])
 def test_malformed_version_records_fail_closed(value):
     with SessionLocal() as db:
-        assert not versions_available(db, [SimpleNamespace(role="reader")], value)
+        assert not versions_available(db, [Principal("reader", "Reader", roles=("reader",))], value)

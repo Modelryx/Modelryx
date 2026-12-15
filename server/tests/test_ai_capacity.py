@@ -226,8 +226,8 @@ def test_request_call_cap_deadline_and_cancellation_prevent_new_provider_work(
 
 
 def test_disconnect_monitor_preserves_body_and_binds_the_authenticated_header():
-    first = create_access_token(Principal("first", "First", "administrator"))
-    second = create_access_token(Principal("second", "Second", "administrator"))
+    first = create_access_token(Principal("first", "First", ("administrator",)))
+    second = create_access_token(Principal("second", "Second", ("administrator",)))
 
     async def exercise():
         messages = iter(
@@ -296,7 +296,7 @@ def test_capacity_management_requires_administrator(capacity, monkeypatch):
     assert result.status_code == 200, result.text
     assert client.get("/api/v1/ai/capacity", headers=AUTH).json()["policy"]["concurrency"] == 4
     monkeypatch.setitem(
-        app.dependency_overrides, current_principal, lambda: Principal("reader", "Reader", "viewer")
+        app.dependency_overrides, current_principal, lambda: Principal("reader", "Reader")
     )
     assert client.get("/api/v1/ai/capacity", headers=AUTH).status_code == 403
     assert (

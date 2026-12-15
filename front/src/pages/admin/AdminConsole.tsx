@@ -1,4 +1,13 @@
-import { Activity, Users, Folders, Boxes, Hash, History, MessageSquareText } from 'lucide-react';
+import {
+  Activity,
+  Users,
+  Folders,
+  Boxes,
+  Hash,
+  History,
+  MessageSquareText,
+  Network,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { PageHeader } from '../../components/PageHeader';
 import { api, type Item } from '../../api';
@@ -8,12 +17,13 @@ import { OperationsPanel } from './OperationsPanel';
 import { FeedbackPanel } from './FeedbackPanel';
 import { ProjectsPanel } from './ProjectsPanel';
 import { UsersPanel } from './UsersPanel';
+import { OrganizationPanel, groupPath, groupsLoadError, roleLabel } from './OrganizationPanel';
 import { AuditPanel, ItemsPanel, NumberingPanel } from './DataPanels';
 
 import '../Admin.css';
 
 import {
-  type ApprovalGroup,
+  type UserGroup,
   type AuditEntry,
   type ItemNumberTemplate,
   type ItemPurgeDialog,
@@ -24,13 +34,13 @@ import {
   type UserActivity,
 } from './types';
 
-const roles = ['reader', 'designer', 'reviewer', 'administrator'];
 const formatBytes = (bytes: number) => `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
 const isUserLocked = (user: User) =>
   !!user.locked_until && new Date(user.locked_until).getTime() > Date.now();
 const sections = {
   operations: { label: 'Operations', icon: Activity },
   users: { label: 'Users', icon: Users },
+  organization: { label: 'Organization', icon: Network },
   projects: { label: 'Projects', icon: Folders },
   items: { label: 'Items', icon: Boxes },
   numbering: { label: 'Numbering', icon: Hash },
@@ -53,7 +63,7 @@ export function AdminConsole({
   currentUsername: string;
 }) {
   const [users, setUsers] = useState<User[]>([]);
-  const [approvalGroups, setApprovalGroups] = useState<ApprovalGroup[]>([]);
+  const [userGroups, setUserGroups] = useState<UserGroup[]>([]);
   const [items, setItems] = useState<Item[]>([]);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [numberTemplates, setNumberTemplates] = useState<ItemNumberTemplate[]>([]);
@@ -102,13 +112,17 @@ export function AdminConsole({
     setError('');
     setLoadingUsers(true);
     try {
-      const [userRows, groupRows] = await Promise.all([
+      // Load users and groups separately so a group failure never hides the user list.
+      const [userRows, groupRows] = await Promise.allSettled([
         api<User[]>('/admin/users'),
-        api<ApprovalGroup[]>('/admin/approval-groups'),
+        api<UserGroup[]>('/admin/groups'),
       ]);
-      setUsers(userRows);
-      setApprovalGroups(groupRows);
+      if (userRows.status === 'rejected') throw userRows.reason;
+      // An older server sends no memberships; treat that as none instead of breaking the page.
+      setUsers(userRows.value.map((user) => ({ ...user, memberships: user.memberships ?? [] })));
+      setUserGroups(groupRows.status === 'fulfilled' ? groupRows.value : []);
       setLoadedUsers(true);
+      if (groupRows.status === 'rejected') setError(groupsLoadError(groupRows.reason));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to load users');
     } finally {
@@ -297,11 +311,13 @@ export function AdminConsole({
     setError('');
     setBusy(true);
     try {
+      const membership = String(data.get('membership') ?? '');
+      const [groupId, role] = membership.split('|');
       await api('/admin/users', 'POST', {
         username: String(data.get('username')),
         display_name: String(data.get('displayName')),
-        roles: data.getAll('roles').map(String),
         password: String(data.get('password')),
+        memberships: groupId && role ? [{ group_id: groupId, role }] : [],
       });
       form.reset();
       setShowCreateUser(false);
@@ -367,79 +383,21 @@ export function AdminConsole({
     });
   };
 
-  const createApprovalGroup = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (busy) return;
-    const form = event.currentTarget;
-    const data = new FormData(form);
-    setError('');
-    setBusy(true);
-    setError('');
-    try {
-      await api('/admin/approval-groups', 'POST', {
-        name: String(data.get('groupName')),
-        member_ids: data.getAll('memberIds').map(String),
-      });
-      form.reset();
-      await loadUsers();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to create reviewer group');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const toggleApprovalGroup = async (group: ApprovalGroup) => {
-    setError('');
-    try {
-      await api(`/admin/approval-groups/${group.id}`, 'PATCH', {
-        is_active: !group.is_active,
-      });
-      await loadUsers();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to update reviewer group');
-    }
-  };
-
   const saveUserDetails = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!selectedUser || busy) return;
     const data = new FormData(event.currentTarget);
-    const nextRoles = data.getAll('roles').map(String);
-    if (nextRoles.length === 0) {
-      setError('At least one role is required.');
-      return;
-    }
-    const groupEligible = nextRoles.some((role) => role === 'reviewer' || role === 'administrator');
-    const selectedGroupIds = new Set(
-      groupEligible ? data.getAll('approvalGroups').map(String) : []
-    );
     setBusy(true);
     setError('');
     try {
       await api(`/admin/users/${selectedUser.id}`, 'PATCH', {
         display_name: String(data.get('displayName')),
-        roles: nextRoles,
         is_active: data.get('isActive') === 'on',
       });
-      for (const group of approvalGroups) {
-        const currentlyMember = group.member_ids.includes(selectedUser.id);
-        const shouldBeMember = selectedGroupIds.has(group.id);
-        if (currentlyMember === shouldBeMember) continue;
-        await api(`/admin/approval-groups/${group.id}`, 'PATCH', {
-          member_ids: shouldBeMember
-            ? [...group.member_ids, selectedUser.id]
-            : group.member_ids.filter((id) => id !== selectedUser.id),
-        });
-      }
       setSelectedUser(null);
       await loadUsers();
     } catch (reason) {
-      await loadUsers();
-      setSelectedUser(null);
-      setError(
-        `Some changes may have been saved. Review the refreshed user and group details. ${reason instanceof Error ? reason.message : 'Unable to update user'}`
-      );
+      setError(reason instanceof Error ? reason.message : 'Unable to update user');
     } finally {
       setBusy(false);
     }
@@ -637,18 +595,6 @@ export function AdminConsole({
     : [];
 
   // Columns for DataTables
-  const protectedReason = (user: User): string | undefined => {
-    if (user.username === currentUsername) return 'You cannot remove your own administrator access';
-    if (
-      user.is_active &&
-      user.roles.includes('administrator') &&
-      users.filter((candidate) => candidate.is_active && candidate.roles.includes('administrator'))
-        .length <= 1
-    ) {
-      return 'At least one active administrator must remain';
-    }
-    return undefined;
-  };
   const userColumns = useMemo<ColumnDef<User>[]>(
     () => [
       {
@@ -677,12 +623,10 @@ export function AdminConsole({
       },
       {
         id: 'groups',
-        header: 'Approval groups',
+        header: 'Groups',
         minSize: 150,
         cell: ({ row }) => {
-          const names = approvalGroups
-            .filter((group) => group.member_ids.includes(row.original.id))
-            .map((group) => group.name);
+          const names = [...new Set(row.original.memberships.map((value) => value.group_name))];
           return names.length ? names.join(', ') : '—';
         },
       },
@@ -716,7 +660,7 @@ export function AdminConsole({
         ),
       },
     ],
-    [approvalGroups]
+    []
   );
 
   const filteredUsers = useMemo(() => {
@@ -726,7 +670,7 @@ export function AdminConsole({
         !query ||
         user.username.toLocaleLowerCase().includes(query) ||
         user.display_name.toLocaleLowerCase().includes(query);
-      const matchesRole = !userRoleFilter || user.roles.includes(userRoleFilter);
+      const matchesRole = !userRoleFilter || user.roles.some((role) => role === userRoleFilter);
       const matchesStatus =
         !userStatusFilter ||
         (userStatusFilter === 'active' && user.is_active && !isUserLocked(user)) ||
@@ -734,12 +678,10 @@ export function AdminConsole({
         (userStatusFilter === 'disabled' && !user.is_active);
       const matchesGroup =
         !userGroupFilter ||
-        approvalGroups.some(
-          (group) => group.id === userGroupFilter && group.member_ids.includes(user.id)
-        );
+        user.memberships.some((membership) => membership.group_id === userGroupFilter);
       return matchesSearch && matchesRole && matchesStatus && matchesGroup;
     });
-  }, [approvalGroups, userGroupFilter, userRoleFilter, userSearch, userStatusFilter, users]);
+  }, [userGroupFilter, userRoleFilter, userSearch, userStatusFilter, users]);
 
   const itemColumns = useMemo<ColumnDef<Item>[]>(
     () =>
@@ -900,20 +842,24 @@ export function AdminConsole({
               Display name
               <input name="displayName" required />
             </label>
-            <fieldset className="admin-user-dialog-options">
-              <legend>Roles</legend>
-              {roles.map((role) => (
-                <label key={role}>
-                  <input
-                    type="checkbox"
-                    name="roles"
-                    value={role}
-                    defaultChecked={role === 'reader'}
-                  />{' '}
-                  {role}
-                </label>
-              ))}
-            </fieldset>
+            <label>
+              First membership
+              <select name="membership" defaultValue="">
+                <option value="">None (reader)</option>
+                {userGroups
+                  .filter((group) => group.is_active)
+                  .flatMap((group) =>
+                    group.roles.map((role) => (
+                      <option key={`${group.id}|${role}`} value={`${group.id}|${role}`}>
+                        {groupPath(userGroups, group)} · {roleLabel(role)}
+                      </option>
+                    ))
+                  )}
+              </select>
+              <small className="muted">
+                Roles come from group memberships. Add more in Organization.
+              </small>
+            </label>
             <label>
               Temporary password
               <input
@@ -937,10 +883,7 @@ export function AdminConsole({
       )}
       {selectedUser &&
         (() => {
-          const protection = protectedReason(selectedUser);
-          const groupNames = approvalGroups.filter((group) =>
-            group.member_ids.includes(selectedUser.id)
-          );
+          const isSelf = selectedUser.username === currentUsername;
           return (
             <div
               className="admin-password-panel"
@@ -979,62 +922,47 @@ export function AdminConsole({
                     autoFocus
                   />
                 </label>
-                <fieldset className="admin-user-dialog-options">
-                  <legend>Roles</legend>
-                  {roles.map((role) => {
-                    const locked =
-                      role === 'administrator' && selectedUser.roles.includes(role) && !!protection;
-                    return (
-                      <label key={role} title={locked ? protection : undefined}>
-                        {locked && <input type="hidden" name="roles" value={role} />}
-                        <input
-                          type="checkbox"
-                          name="roles"
-                          value={role}
-                          defaultChecked={selectedUser.roles.includes(role)}
-                          disabled={locked}
-                        />{' '}
-                        {role}
-                      </label>
-                    );
-                  })}
-                </fieldset>
-                <fieldset className="admin-user-dialog-options">
-                  <legend>Approval groups</legend>
-                  {approvalGroups.length > 0 ? (
-                    approvalGroups.map((group) => (
-                      <label key={group.id}>
-                        <input
-                          type="checkbox"
-                          name="approvalGroups"
-                          value={group.id}
-                          defaultChecked={group.member_ids.includes(selectedUser.id)}
-                        />
-                        {group.name}
-                        {!group.is_active && ' (inactive)'}
-                      </label>
-                    ))
+                <section className="admin-user-memberships" aria-labelledby="user-roles-title">
+                  <h3 id="user-roles-title">Roles and groups</h3>
+                  {selectedUser.memberships.length ? (
+                    <ul>
+                      {selectedUser.memberships.map((membership) => (
+                        <li key={`${membership.group_id}|${membership.role}`}>
+                          <strong>{roleLabel(membership.role)}</strong> in {membership.group_name}
+                          {membership.is_default && <span className="muted"> · default</span>}
+                          {membership.is_group_admin && (
+                            <span className="muted"> · group admin</span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
                   ) : (
-                    <p className="muted">No approval groups are configured.</p>
+                    <p className="muted">No memberships. This user can only read.</p>
                   )}
-                  <small>Group membership requires an active Reviewer or Administrator role.</small>
-                </fieldset>
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => {
+                      setSelectedUser(null);
+                      selectTab('organization');
+                    }}
+                  >
+                    Manage memberships in Organization
+                  </button>
+                </section>
                 <label
                   className="admin-user-active-option"
-                  title={selectedUser.is_active ? protection : undefined}
+                  title={isSelf ? 'You cannot deactivate your own account' : undefined}
                 >
-                  {selectedUser.is_active && protection && (
-                    <input type="hidden" name="isActive" value="on" />
-                  )}
+                  {isSelf && <input type="hidden" name="isActive" value="on" />}
                   <input
                     type="checkbox"
                     name="isActive"
                     defaultChecked={selectedUser.is_active}
-                    disabled={selectedUser.is_active && !!protection}
+                    disabled={isSelf}
                   />
                   Account enabled
                 </label>
-                {protection && <p className="maintenance-warning">{protection}</p>}
                 <div className="admin-user-dialog-summary">
                   <span>Status</span>
                   <strong>
@@ -1052,10 +980,8 @@ export function AdminConsole({
                       ? new Date(selectedUser.locked_until!).toLocaleString()
                       : 'Not locked'}
                   </strong>
-                  <span>Approval groups</span>
-                  <strong>
-                    {groupNames.length ? groupNames.map((group) => group.name).join(', ') : 'None'}
-                  </strong>
+                  <span>Roles</span>
+                  <strong>{selectedUser.roles.map(roleLabel).join(', ')}</strong>
                   <span>Last sign-in</span>
                   <strong>
                     {selectedUser.last_login_at
@@ -1516,15 +1442,20 @@ export function AdminConsole({
         <div className="admin-tab-panels">
           {activeTab === 'feedback' && <FeedbackPanel />}
           {activeTab === 'projects' && <ProjectsPanel />}
+          {activeTab === 'organization' && (
+            <OrganizationPanel
+              currentUsername={currentUsername}
+              onChanged={() => setLoadedUsers(false)}
+            />
+          )}
           {activeTab === 'operations' && <OperationsPanel />}
           {activeTab === 'users' && (
             <UsersPanel
               users={users}
               filteredUsers={filteredUsers}
-              approvalGroups={approvalGroups}
+              userGroups={userGroups}
               columns={userColumns}
               loading={loadingUsers}
-              busy={busy}
               search={userSearch}
               roleFilter={userRoleFilter}
               statusFilter={userStatusFilter}
@@ -1536,8 +1467,6 @@ export function AdminConsole({
               setSelectedUser={setSelectedUser}
               setShowCreateUser={setShowCreateUser}
               onRefresh={loadUsers}
-              onCreateGroup={createApprovalGroup}
-              onToggleGroup={toggleApprovalGroup}
             />
           )}
 

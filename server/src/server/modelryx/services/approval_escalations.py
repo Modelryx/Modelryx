@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from modelryx.core.audit import record_audit
+from modelryx.core.roles import holds_permission_condition
 from modelryx.models import (
     Item,
     Revision,
@@ -45,7 +46,7 @@ def create_overdue_approval_escalations(
     administrators = list(
         db.scalars(
             select(User).where(
-                User.is_active.is_(True), User.role == "administrator"
+                User.is_active.is_(True), holds_permission_condition("system.administer")
             )
         )
     )

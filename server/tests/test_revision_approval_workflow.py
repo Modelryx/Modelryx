@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 from artifact_helpers import commit_item
 from auth_helpers import AUTH
+from conftest import LEGACY_TEST_ROLES
 from fastapi.testclient import TestClient
 from modelryx.api.main import app
 from modelryx.core.auth import Principal, create_access_token
@@ -42,7 +43,7 @@ def role_identity(role: str) -> tuple[dict[str, str], uuid.UUID]:
         )
         db.commit()
     token = create_access_token(
-        Principal(subject=subject, display_name=display_name, role=role)
+        Principal(subject=subject, display_name=display_name, roles=LEGACY_TEST_ROLES[role])
     )
     return {"Authorization": f"Bearer {token}"}, user_id
 
@@ -239,7 +240,8 @@ def test_role_matrix_for_submit_decide_and_list() -> None:
     assert len(matching) == 1
     assert matching[0]["snapshot_sequence"] == 1
     assert matching[0]["item_number"].startswith("PF-APPROVAL-")
-    for role in ("reader", "engineer"):
+    # Administrator does not imply reviewer: approving needs the reviewer role.
+    for role in ("reader", "engineer", "administrator-only"):
         rejected = client.post(
             f"/api/v1/approval-requests/{requested['id']}/decision",
             headers=role_auth(role),
@@ -308,7 +310,7 @@ def test_snapshotted_policy_requires_distinct_reviewers(monkeypatch) -> None:
     assert requested.status_code == 201, requested.text
     approval = requested.json()
     assert approval["required_approvals"] == 2
-    assert approval["policy"]["eligible_roles"] == ["reviewer", "administrator"]
+    assert approval["policy"]["eligible_roles"] == ["reviewer"]
 
     first_reviewer = role_auth("reviewer")
     first = client.post(
@@ -381,17 +383,47 @@ def test_request_and_decision_create_deduplicated_notifications() -> None:
         assert decision_notifications[0].details_json["decision"] == "APPROVED"
 
 
+def make_group(name: str, roles: list[str], members=(), parent_id=None) -> dict:
+    created = client.post(
+        "/api/v1/admin/groups",
+        headers=AUTH,
+        json={"name": f"{name} {uuid.uuid4()}", "roles": roles, "parent_id": parent_id},
+    )
+    assert created.status_code == 201, created.text
+    group = created.json()
+    for user_id, role in members:
+        added = client.post(
+            f"/api/v1/admin/groups/{group['id']}/members",
+            headers=AUTH,
+            json={"user_id": str(user_id), "role": role},
+        )
+        assert added.status_code == 201, added.text
+    return group
+
+
+def test_group_rename_conflict_leaves_the_group_unchanged() -> None:
+    taken = make_group("Existing", ["reviewer"])["name"]
+    original = make_group("Original", ["reviewer"])
+    url = f"/api/v1/admin/groups/{original['id']}"
+
+    def read_group():
+        return next(
+            g for g in client.get("/api/v1/admin/groups", headers=AUTH).json()
+            if g["id"] == original["id"]
+        )
+
+    conflict = client.patch(url, headers=AUTH, json={"name": taken, "roles": ["designer"]})
+    assert conflict.status_code == 409
+    assert read_group() == original
+    renamed = f"Renamed {uuid.uuid4()}"
+    assert client.patch(url, headers=AUTH, json={"name": renamed}).status_code == 200
+    assert read_group()["name"] == renamed
+
+
 def test_named_group_snapshots_membership_and_restricts_routing() -> None:
     assigned_headers, assigned_id = role_identity("reviewer")
     unassigned_headers, unassigned_id = role_identity("reviewer")
-    created_group = client.post(
-        "/api/v1/admin/approval-groups",
-        headers=AUTH,
-        json={"name": f"Mechanical Review {uuid.uuid4()}", "member_ids": [str(assigned_id)]},
-    )
-    assert created_group.status_code == 201, created_group.text
-    group = created_group.json()
-    assert group["member_ids"] == [str(assigned_id)]
+    group = make_group("Mechanical Review", ["reviewer"], [(assigned_id, "reviewer")])
 
     committed = ready_item()
     requested = client.post(
@@ -422,12 +454,11 @@ def test_named_group_snapshots_membership_and_restricts_routing() -> None:
     )
     assert forbidden.status_code == 403
 
-    updated_group = client.patch(
-        f"/api/v1/admin/approval-groups/{group['id']}",
-        headers=AUTH,
-        json={"member_ids": [str(unassigned_id)]},
+    # Changing the group afterwards does not change who was assigned the request.
+    removed = client.delete(
+        f"/api/v1/admin/groups/{group['id']}/members/{assigned_id}/reviewer", headers=AUTH
     )
-    assert updated_group.status_code == 200, updated_group.text
+    assert removed.status_code == 204, removed.text
     approved = client.post(
         f"/api/v1/approval-requests/{approval['id']}/decision",
         headers=assigned_headers,
@@ -478,11 +509,7 @@ def test_active_delegation_is_snapshotted_for_group_routing() -> None:
         },
     )
     assert delegation.status_code == 201, delegation.text
-    group = client.post(
-        "/api/v1/admin/approval-groups",
-        headers=AUTH,
-        json={"name": f"Delegated Review {uuid.uuid4()}", "member_ids": [str(grantor_id)]},
-    ).json()
+    group = make_group("Delegated Review", ["reviewer"], [(grantor_id, "reviewer")])
     committed = ready_item()
     requested = client.post(
         f"/api/v1/items/{committed['item_id']}/revisions/"
@@ -583,3 +610,77 @@ def test_expired_emergency_review_cannot_be_approved() -> None:
         headers=AUTH,
     ).json()
     assert history[0]["status"] == "EXPIRED"
+
+
+def test_group_membership_needs_an_offered_role_and_an_administrator() -> None:
+    reader_auth, reader = role_identity("reader")
+    _, designer = role_identity("engineer")
+    denied = client.post(
+        "/api/v1/admin/groups", headers=reader_auth, json={"name": f"Team {uuid.uuid4()}"}
+    )
+    assert denied.status_code == 403
+    group = make_group("Team", ["designer"], [(designer, "designer")])
+    url = f"/api/v1/admin/groups/{group['id']}/members"
+    not_offered = client.post(url, headers=AUTH, json={"user_id": str(reader), "role": "reviewer"})
+    assert not_offered.status_code == 422
+    duplicate = client.post(url, headers=AUTH, json={"user_id": str(designer), "role": "designer"})
+    assert duplicate.status_code == 409
+    # A role cannot be withdrawn from a group while members hold it.
+    held = client.patch(
+        f"/api/v1/admin/groups/{group['id']}", headers=AUTH, json={"roles": ["reviewer"]}
+    )
+    assert held.status_code == 409
+
+
+def test_any_group_routes_reviews_to_its_reviewers_and_subgroups() -> None:
+    _, reviewer = role_identity("reviewer")
+    _, sub_reviewer = role_identity("reviewer")
+    _, designer = role_identity("engineer")
+    parent = make_group(
+        "Engineering", ["designer", "reviewer"], [(reviewer, "reviewer"), (designer, "designer")]
+    )
+    child = make_group(
+        "Chassis", ["reviewer"], [(sub_reviewer, "reviewer")], parent_id=parent["id"]
+    )
+    options = {g["id"]: g for g in client.get("/api/v1/approval-groups", headers=AUTH).json()}
+    assert options[parent["id"]]["eligible_member_count"] == 2
+    assert options[child["id"]]["eligible_member_count"] == 1
+    assert options[child["id"]]["path"] == f"{parent['name']} / {child['name']}"
+
+    item = ready_item()
+    requested = client.post(
+        f"/api/v1/items/{item['item_id']}/revisions/{item['revision_id']}/approval-requests",
+        headers=AUTH,
+        json={"comment": "Route to engineering", "reviewer_group_id": parent["id"]},
+    )
+    assert requested.status_code == 201, requested.text
+    assert set(requested.json()["policy"]["eligible_user_ids"]) == {
+        str(reviewer),
+        str(sub_reviewer),
+    }
+
+    # An inactive group cannot be a routing target.
+    client.patch(
+        f"/api/v1/admin/groups/{child['id']}", headers=AUTH, json={"is_active": False}
+    )
+    other = ready_item()
+    inactive = client.post(
+        f"/api/v1/items/{other['item_id']}/revisions/{other['revision_id']}/approval-requests",
+        headers=AUTH,
+        json={"comment": "Inactive group", "reviewer_group_id": child["id"]},
+    )
+    assert inactive.status_code == 422
+    assert "Reviewer group" in inactive.json()["detail"]
+
+
+def test_group_moves_cannot_create_cycles_and_used_groups_are_kept() -> None:
+    parent = make_group("Parent", [])
+    child = make_group("Child", [], parent_id=parent["id"])
+    cycle = client.patch(
+        f"/api/v1/admin/groups/{parent['id']}", headers=AUTH, json={"parent_id": child["id"]}
+    )
+    assert cycle.status_code == 422
+    has_children = client.delete(f"/api/v1/admin/groups/{parent['id']}", headers=AUTH)
+    assert has_children.status_code == 409
+    assert client.delete(f"/api/v1/admin/groups/{child['id']}", headers=AUTH).status_code == 204
+    assert client.delete(f"/api/v1/admin/groups/{parent['id']}", headers=AUTH).status_code == 204

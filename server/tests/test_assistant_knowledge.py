@@ -30,7 +30,7 @@ def principal():
     data = load_eval_set(EVAL_SET)
     with SessionLocal() as db:
         seed_dataset(db, data["dataset"])
-    return Principal("modelryx-evaluation", "Evaluation", "administrator")
+    return Principal("modelryx-evaluation", "Evaluation", ("administrator",))
 
 
 def settings(**overrides):

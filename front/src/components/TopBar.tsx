@@ -41,8 +41,16 @@ function initials(name: string) {
     (parts[0]?.[0] ?? '?') + (parts.length > 1 ? (parts[parts.length - 1][0] ?? '') : '')
   ).toUpperCase();
 }
-/** The signed-in person: name, open-source licenses and sign out, behind their initials. */
-export function UserMenu({ name, signOut }: { name: string; signOut: () => void }) {
+/** The signed-in person: name, account, open-source licenses and sign out, behind their initials. */
+export function UserMenu({
+  name,
+  signOut,
+  openAccount,
+}: {
+  name: string;
+  signOut: () => void;
+  openAccount: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -75,6 +83,15 @@ export function UserMenu({ name, signOut }: { name: string; signOut: () => void 
       {open && (
         <div className="user-menu-popover">
           <strong>{name}</strong>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              setOpen(false);
+              openAccount();
+            }}
+          >
+            My account
+          </Button>
           <a href={`${import.meta.env.BASE_URL}third-party-licenses.txt`}>Open-source licenses</a>
           <Button variant="secondary" onClick={signOut}>
             Sign out

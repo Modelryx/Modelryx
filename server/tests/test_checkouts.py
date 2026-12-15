@@ -122,7 +122,7 @@ def test_specific_revision_checkout_is_visible_and_exclusive() -> None:
             Principal(
                 subject=other_subject,
                 display_name="Other Engineer",
-                role="engineer",
+                roles=("designer",),
             )
         )
     }

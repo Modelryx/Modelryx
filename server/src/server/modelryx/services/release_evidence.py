@@ -3,6 +3,7 @@
 import hashlib
 import json
 import uuid
+from collections.abc import Iterable
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -161,10 +162,16 @@ def latest_review(db: Session, revision_id: uuid.UUID) -> RevisionApprovalReques
     )
 
 
-def actor_is_eligible(approval: RevisionApprovalRequest, actor_id: uuid.UUID, role: str) -> bool:
+def actor_is_eligible(
+    approval: RevisionApprovalRequest, actor_id: uuid.UUID, roles: Iterable[str]
+) -> bool:
+    """Whether a user holding ``roles`` may decide ``approval``.
+
+    The roles allowed to decide are frozen in the request's policy when it is submitted.
+    """
     policy = approval.policy_json or {}
-    roles = policy.get("eligible_roles", ["reviewer", "administrator"])
-    if role not in roles or actor_id == approval.requested_by:
+    eligible_roles = set(policy.get("eligible_roles", ["reviewer"]))
+    if not eligible_roles.intersection(roles) or actor_id == approval.requested_by:
         return False
     eligible_user_ids = policy.get("eligible_user_ids")
     return eligible_user_ids is None or str(actor_id) in eligible_user_ids

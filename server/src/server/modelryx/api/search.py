@@ -29,7 +29,7 @@ def search_rows(payload: PartSearchRequest | ItemSearchRequest, db: Session, pri
     conditions = [Part.status == "ACTIVE", item_scope_condition(db, principal, Part)]
     if not payload.include_incomplete:
         conditions.append(Revision.state.in_(["READY", "READY_WITH_WARNINGS"]))
-    elif principal.role != "administrator":
+    elif not principal.can("system.administer"):
         user = user_for_principal(db, principal)
         conditions.append(
             or_(

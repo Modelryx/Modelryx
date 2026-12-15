@@ -269,7 +269,7 @@ def _matching_approvals(db, principal, filters, base, conditions):
 
     matches = []
     for revision, approval, version in db.execute(statement):
-        if actor and not actor_is_eligible(approval, actor.id, principal.role):
+        if actor and not actor_is_eligible(approval, actor.id, principal.roles):
             continue
         effective = effective_review_status(db, revision, approval, version)
         if (not actionable or effective == "PENDING") and (not expected or effective == expected):
@@ -300,7 +300,7 @@ def execute_search(
         item_scope_condition(db, principal),
     ]
     current_user = None
-    if principal.role == "administrator":
+    if principal.can("system.administer"):
         conditions.append(Revision.state.in_(["READY", "READY_WITH_WARNINGS"]))
     else:
         current_user = user_for_principal(db, principal)
@@ -697,7 +697,7 @@ def execute_search(
             Item.status == "ACTIVE",
             item_scope_condition(db, principal),
         ]
-        if principal.role == "administrator":
+        if principal.can("system.administer"):
             source_visibility.append(Revision.state.in_(["READY", "READY_WITH_WARNINGS"]))
         else:
             source_visibility.append(
@@ -751,7 +751,7 @@ def execute_search(
             Item.id == relationship.target_item_id,
             Item.status == "ACTIVE",
         ]
-        if principal.role == "administrator":
+        if principal.can("system.administer"):
             target_visibility.append(Revision.state.in_(["READY", "READY_WITH_WARNINGS"]))
         else:
             target_visibility.append(

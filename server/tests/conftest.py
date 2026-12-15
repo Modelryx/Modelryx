@@ -14,7 +14,7 @@ from modelryx.models import (
     User,
     entities,
 )
-from sqlalchemy import select
+from sqlalchemy import event, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
@@ -69,6 +69,81 @@ Session.add = _add_without_retired_fixture
 Session.add_all = _add_all_without_retired_fixture
 
 
+# --- legacy single-role test users -------------------------------------------------------
+# Roles now come from organization memberships. Many tests still describe a user with the
+# former single role (``User(..., role="engineer")``); this test-only shim turns that into
+# memberships of a "Test Roles" group so those tests keep expressing intent in one word.
+# The former role ladder put administrator above designer and reviewer, so a legacy
+# administrator gets all three. Tests of the new model create memberships explicitly.
+LEGACY_TEST_ROLES = {
+    "reader": ("reader",),
+    "engineer": ("designer",),
+    "designer": ("designer",),
+    "reviewer": ("reviewer",),
+    "administrator": ("administrator", "designer", "reviewer"),
+    # Administrator alone, as the new model grants it.
+    "administrator-only": ("administrator",),
+}
+TEST_ROLE_GROUP = "Test Roles"
+_user_init = User.__init__
+
+
+def _user_init_with_legacy_role(self, *args, role=None, **kwargs):
+    _user_init(self, *args, **kwargs)
+    if role is not None:
+        self._legacy_test_roles = LEGACY_TEST_ROLES[role]
+
+
+User.__init__ = _user_init_with_legacy_role
+
+
+def grant_test_roles(connection, user_id, roles) -> None:
+    """Give ``user_id`` ``roles`` in the shared test group, creating it if needed."""
+    connection.execute(
+        text(
+            "INSERT INTO user_groups (id, name, is_active, created_by, created_at) "
+            "VALUES (gen_random_uuid(), :name, true, :user_id, now()) "
+            "ON CONFLICT (name) DO NOTHING"
+        ),
+        {"name": TEST_ROLE_GROUP, "user_id": user_id},
+    )
+    connection.execute(
+        text(
+            "INSERT INTO group_roles (group_id, role) "
+            "SELECT g.id, r.role FROM user_groups g, "
+            "(VALUES ('reader'), ('designer'), ('reviewer'), ('administrator')) AS r(role) "
+            "WHERE g.name = :name ON CONFLICT DO NOTHING"
+        ),
+        {"name": TEST_ROLE_GROUP},
+    )
+    for role in roles:
+        connection.execute(
+            text(
+                "INSERT INTO group_members (group_id, user_id, role, is_default) "
+                "SELECT g.id, :user_id, :role, NOT EXISTS ("
+                "  SELECT 1 FROM group_members d WHERE d.user_id = :user_id AND d.is_default"
+                ") FROM user_groups g WHERE g.name = :name ON CONFLICT DO NOTHING"
+            ),
+            {"name": TEST_ROLE_GROUP, "user_id": user_id, "role": role},
+        )
+
+
+@event.listens_for(Session, "after_flush")
+def _grant_legacy_test_roles(session, flush_context):
+    for instance in list(session.new) + list(session.dirty):
+        roles = getattr(instance, "_legacy_test_roles", None)
+        if isinstance(instance, User) and roles:
+            grant_test_roles(session.connection(), instance.id, roles)
+            del instance._legacy_test_roles
+            session.info.setdefault("legacy_role_users", []).append(instance)
+
+
+@event.listens_for(Session, "after_flush_postexec")
+def _refresh_legacy_test_memberships(session, flush_context):
+    for instance in session.info.pop("legacy_role_users", []):
+        session.expire(instance, ["memberships"])
+
+
 @pytest.fixture(autouse=True)
 def provision_database_test_user(request):
     """Provision the test identity and native worker for database-backed API modules."""
@@ -90,10 +165,10 @@ def provision_database_test_user(request):
             db.add(user)
         else:
             user.display_name = "Local Engineer"
-            user.role = "administrator"
             user.is_active = True
             user.auth_version = 0
         db.flush()
+        grant_test_roles(db.connection(), user.id, LEGACY_TEST_ROLES["administrator"])
         # Native integration fixtures must declare support through a worker, just as
         # production uploads do. Conversion itself is mocked by execution tests.
         if not getattr(request.module, "MANAGES_NATIVE_WORKERS", False):

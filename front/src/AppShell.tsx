@@ -3,6 +3,7 @@ import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-route
 import { api, type Session } from './api';
 import { AssistantLauncher, AssistantPanel } from './assistant/AssistantPanel';
 import { AssistantProvider } from './assistant/AssistantProvider';
+import { AccountDialog } from './components/AccountDialog';
 import { LazyPage, PageErrorBoundary } from './components/PageLoader';
 import { BellIcon, MoonIcon, SunIcon, UserMenu } from './components/TopBar';
 import { GlobalSearch, Navigation } from './components/WorkspaceNavigation';
@@ -101,7 +102,16 @@ function NotFound() {
   );
 }
 
-export function AppShell({ session, signOut }: { session: Session; signOut: () => void }) {
+export function AppShell({
+  session,
+  signOut,
+  onSessionChanged,
+}: {
+  session: Session;
+  signOut: () => void;
+  onSessionChanged: (session: Session) => void;
+}) {
+  const [accountOpen, setAccountOpen] = useState(false);
   const [positions] = useState(() => new Map<string, LibraryPosition>());
   const unread = useUnreadNotifications();
   const { theme, toggle } = useTheme();
@@ -154,9 +164,23 @@ export function AppShell({ session, signOut }: { session: Session; signOut: () =
             >
               {dark ? <SunIcon /> : <MoonIcon />}
             </button>
-            <UserMenu name={session.display_name} signOut={signOut} />
+            <UserMenu
+              name={session.display_name}
+              signOut={signOut}
+              openAccount={() => setAccountOpen(true)}
+            />
           </div>
         </header>
+        {accountOpen && (
+          <AccountDialog
+            onClose={() => setAccountOpen(false)}
+            onProfileSaved={onSessionChanged}
+            onPasswordChanged={() => {
+              setAccountOpen(false);
+              signOut();
+            }}
+          />
+        )}
         <div className="shell">
           <Navigation session={session} />
           <main id="main" className="content">
