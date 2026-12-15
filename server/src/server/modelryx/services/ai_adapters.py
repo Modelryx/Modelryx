@@ -694,7 +694,15 @@ class OpenAIChatAdapter(BaseChatAdapter):
                 )
                 for call in message.get("tool_calls", [])
             ]
-            if bool(calls) != (choice["finish_reason"] == "tool_calls"):
+            finished_with_calls = choice["finish_reason"] == "tool_calls" or (
+                # Some local OpenAI-compatible servers (older Ollama and llama.cpp builds,
+                # some vLLM parsers) finish a tool call turn with "stop". The calls are
+                # still validated below; native OpenAI keeps the strict pairing.
+                calls
+                and choice["finish_reason"] == "stop"
+                and self.settings.ai_chat_provider == "openai_compatible"
+            )
+            if bool(calls) != bool(finished_with_calls):
                 raise invalid_response()
             text = message.get("content") or ""
             if not isinstance(text, str) or (not calls and not text.strip()):

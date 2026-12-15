@@ -128,6 +128,10 @@ previous one. Without generations, change the settings and run
 `POST /api/v1/ai/index-missing?rebuild_embeddings=true` until every revision has a
 vector in the new space; until then those revisions are found by text search only.
 
+For a fully local setup (a local chat server and local embeddings, nothing leaving the
+network), see [on-prem models](on-prem-models.md): supported servers, a compatibility
+probe and the on-prem scorecard.
+
 ## Allowed provider destinations
 
 Set `MODELRYX_AI_CHAT_ALLOWED_ORIGINS` and `MODELRYX_AI_EMBEDDING_ALLOWED_ORIGINS`
