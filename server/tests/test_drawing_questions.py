@@ -1,0 +1,227 @@
+"""Drawing and PMI questions from recorded drawing data (L2)."""
+
+import uuid
+from datetime import UTC, datetime
+
+from auth_helpers import AUTH
+from fastapi.testclient import TestClient
+from modelryx.api.main import app
+from modelryx.assistant.drawing_questions import question_focus, requested_values_mm
+from modelryx.assistant.models import AssistantContext
+from modelryx.assistant.service import UnsupportedQuestion, classify_intent
+from modelryx.assistant.suggestions import CATALOG
+from modelryx.assistant.tools import DrawingArguments, EngineeringToolRegistry
+from modelryx.core.auth import principal_for_user
+from modelryx.core.db import SessionLocal
+from modelryx.models import Item, MetadataExtraction, Revision, RevisionContentSnapshot, User
+from sqlalchemy import select
+
+client = TestClient(app)
+
+DRAWINGS = [
+    {
+        "stable_id": "drawing:bracket.idw",
+        "filename": "bracket.idw",
+        "page_count": 2,
+        "sections": [
+            {"kind": "NOTES", "page": 1, "text": "Break all sharp edges 0.5 x 45°."},
+            {"kind": "TITLE_BLOCK", "page": 1, "text": "Drawn by A. Designer, scale 1:2"},
+        ],
+        "entities": [
+            {
+                "stable_id": "dim-1",
+                "type": "DIMENSION",
+                "page": 1,
+                "value": 8,
+                "unit": "mm",
+                "view": "Front",
+                "tolerance": {"enabled": True, "upper": 0.1, "lower": -0.1},
+            },
+            {"stable_id": "dim-2", "type": "DIMENSION", "page": 1, "value": 120, "unit": "mm"},
+            {
+                "stable_id": "gdt-1",
+                "type": "GDT",
+                "page": 2,
+                "text": "Flatness 0.05",
+                "symbol_kind": "geometric_tolerance",
+            },
+            {"stable_id": "note-1", "type": "ANNOTATION", "page": 2, "text": "Deburr"},
+        ],
+    }
+]
+COMPLETE = {"capabilities": {"drawing_dimensions": "complete", "gdt": "complete"}}
+
+
+def _owner(db) -> User:
+    return db.scalar(select(User).where(User.external_subject == "local-development-user"))
+
+
+def _revision(
+    *, drawings=DRAWINGS, extraction_meta=COMPLETE, status="READY", stale=False, extract=True
+) -> tuple[str, str]:
+    with SessionLocal() as db:
+        owner = _owner(db)
+        item = Item(
+            part_number=f"DRAW-{uuid.uuid4().hex[:10]}",
+            name="Bracket drawing",
+            part_type="PART",
+            created_by=owner.id,
+        )
+        db.add(item)
+        db.flush()
+        revision = Revision(
+            part_id=item.id,
+            revision_code="A",
+            cad_system="Inventor",
+            native_format="IDW",
+            metadata_json={},
+            state="READY",
+            metadata_status="READY",
+            created_by=owner.id,
+        )
+        db.add(revision)
+        db.flush()
+        item.current_revision_id = revision.id
+        snapshot = RevisionContentSnapshot(
+            revision_id=revision.id, sequence=1, commit_id=uuid.uuid4(), created_by=owner.id
+        )
+        db.add(snapshot)
+        db.flush()
+        if extract:
+            extraction = MetadataExtraction(
+                revision_id=revision.id,
+                snapshot_id=snapshot.id,
+                schema_version="1.0",
+                worker_type="test",
+                worker_version="1",
+                source_system="Inventor",
+                status=status,
+                extracted_at=datetime.now(UTC),
+                metadata_json={"extraction": extraction_meta, "drawings": drawings},
+                derived_json={},
+                kind="PART",
+            )
+            db.add(extraction)
+            db.flush()
+            revision.current_metadata_extraction_id = extraction.id
+        if stale:
+            db.add(
+                RevisionContentSnapshot(
+                    revision_id=revision.id,
+                    sequence=2,
+                    commit_id=uuid.uuid4(),
+                    created_by=owner.id,
+                )
+            )
+        db.commit()
+        return str(item.id), str(revision.id)
+
+
+def _ask(ids: tuple[str, str], message: str) -> dict:
+    context = {"item": {"item_id": ids[0], "revision_id": ids[1]}}
+    response = client.post(
+        "/api/v1/ai/assistant/messages",
+        headers=AUTH,
+        json={"message": message, "context": context},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _intent(message: str, context: AssistantContext | None) -> str | None:
+    try:
+        return classify_intent(message, context)
+    except UnsupportedQuestion:
+        return None
+
+
+def test_drawing_questions_route_only_with_an_item() -> None:
+    context = AssistantContext.model_validate(
+        {"item": {"item_id": str(uuid.uuid4()), "revision_id": str(uuid.uuid4())}}
+    )
+    for question in (
+        "What tolerances are on the drawing?",
+        "Show the drawing notes",
+        "Is there an 8 mm dimension?",
+        "What GD&T is called out?",
+        "Which dimensions are on sheet 2?",
+    ):
+        assert classify_intent(question, context) == "DRAWING_QUESTION", question
+    assert _intent("What are the overall dimensions?", context) != "DRAWING_QUESTION"
+    assert _intent("Find drawings with tolerances", context) == "ENGINEERING_SEARCH"
+    assert _intent("What tolerances are on the drawing?", None) != "DRAWING_QUESTION"
+    texts = {phrasing.text for phrasing in CATALOG}
+    assert {"What tolerances are on the drawing?", "Show the drawing notes"} <= texts
+
+
+def test_focus_and_requested_values() -> None:
+    assert question_focus("What tolerances are on the drawing?") == "tolerances"
+    assert question_focus("Show the drawing notes") == "notes"
+    assert question_focus("Who drew it? Show the title block") == "title_block"
+    assert question_focus("Which dimensions are recorded?") == "dimensions"
+    assert requested_values_mm("Is there an 8 mm dimension or Ø12.5?") == [8.0, 12.5]
+    assert requested_values_mm("What is on sheet 2?") == []
+
+
+def test_assistant_lists_tolerances_and_notes() -> None:
+    ids = _revision()
+    body = _ask(ids, "What tolerances are on the drawing?")
+    assert body["intent"] == "DRAWING_QUESTION"
+    answer = body["answer"]
+    assert "2 verified tolerance(s)" in answer
+    assert "dimension 8 mm ±0.1" in answer and '"Flatness 0.05"' in answer
+    assert "120 mm" not in answer
+    assert "PMI inside 3D models" in answer
+    assert body["references"][0]["revision_id"] == ids[1]
+
+    notes = _ask(ids, "Show the drawing notes")["answer"]
+    assert "Break all sharp edges" in notes and "Drawn by" not in notes
+
+
+def test_assistant_checks_a_requested_dimension() -> None:
+    ids = _revision()
+    found = _ask(ids, "Is there an 8 mm dimension?")["answer"]
+    assert "Dimensions matching 8 mm" in found and "view Front" in found
+    missing = _ask(ids, "Is there a 9 mm dimension?")["answer"]
+    assert "No recorded dimension equals 9 mm" in missing
+
+
+def test_tolerance_count_is_unknown_when_coverage_is_partial() -> None:
+    ids = _revision(extraction_meta={"capabilities": {"drawing_dimensions": "partial"}})
+    answer = _ask(ids, "What tolerances are on the drawing?")["answer"]
+    assert "unknown (drawing coverage is incomplete)" in answer
+    assert "dimension 8 mm ±0.1" in answer
+
+
+def test_missing_drawing_data_explains_why() -> None:
+    cases = {
+        "no structured drawing data is recorded for it": _revision(drawings=[]),
+        "no CAD metadata has been extracted for this revision": _revision(extract=False),
+        "its CAD metadata extraction did not succeed": _revision(status="INVALID"),
+        "its metadata describes older content; reprocess the revision": _revision(stale=True),
+    }
+    for reason, ids in cases.items():
+        answer = _ask(ids, "What tolerances are on the drawing?")["answer"]
+        assert reason in answer, answer
+        assert "a PDF alone" in answer
+
+
+def test_drawing_tool_returns_structured_evidence() -> None:
+    ids = _revision()
+    with SessionLocal() as db:
+        registry = EngineeringToolRegistry(db, principal_for_user(_owner(db)))
+        names = [tool.name for tool in registry.definitions]
+        assert names.index("get_drawing_annotations") < names.index("find_similar_shapes")
+        result = registry.get_drawing_annotations(
+            DrawingArguments(item_id=ids[0], revision_id=ids[1], values_mm=[120])
+        )
+        notes = registry.get_drawing_annotations(
+            DrawingArguments(item_id=ids[0], revision_id=ids[1], focus="title_block")
+        )
+    assert [entity["stable_id"] for entity in result.data["entities"]] == ["dim-2"]
+    assert result.data["entity_counts"] == {"DIMENSION": 2, "GDT": 1, "ANNOTATION": 1}
+    assert result.data["verified_tolerance_count"] == 2
+    assert result.data["pmi_in_3d_models"] == "not extracted"
+    assert result.references[0].revision_id == uuid.UUID(ids[1])
+    assert len(result.versions) == 1
+    assert [section["kind"] for section in notes.data["sections"]] == ["TITLE_BLOCK"]

@@ -170,6 +170,7 @@ class AssistantMessageResponse(StrictModel):
         "SELECTED_WHERE_USED",
         "CHANGE_IMPACT",
         "SIMILAR_SHAPE_SEARCH",
+        "DRAWING_QUESTION",
         "ASSEMBLY_IMPACT",
         "DOCUMENT_SEARCH",
     ]

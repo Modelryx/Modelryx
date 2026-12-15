@@ -50,6 +50,8 @@ number. A test runs each one against the assistant, so the list stays accurate.
 | "How many fillets and chamfers are there?" | Each feature counted on its own |
 | "Find similar parts" | Parts with similar recorded metadata (needs the AI index) |
 | "Find parts with a similar shape" | Parts (not assemblies) whose recorded geometry has a similar form at any size, with a shape score; add "and similar size" to keep parts within 25% of its size |
+| "What tolerances are on the drawing?" | Toleranced dimensions and GD&T frames recorded from its Inventor or AutoCAD drawing, with the verified tolerance count; ask "Is there an 8 mm dimension?" to check one value |
+| "Show the drawing notes" | The notes text recorded on its drawing (ask for the title block the same way) |
 | "Why did validation fail?" | The failed stage, recorded errors, source files and what to fix |
 
 ### With an assembly open

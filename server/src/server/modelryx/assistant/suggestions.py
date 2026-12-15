@@ -66,6 +66,16 @@ CATALOG: tuple[Phrasing, ...] = (
         "part",
         "shape shaped geometry form look looks similar same like outline proportion",
     ),
+    _phrasing(
+        "What tolerances are on the drawing?",
+        "item",
+        "drawing tolerance tolerances gdt datum pmi flatness dimension dimensions annotation",
+    ),
+    _phrasing(
+        "Show the drawing notes",
+        "item",
+        "drawing notes note general instructions title block remarks",
+    ),
     _phrasing("Find similar parts", "item", "similar alternative like same replace substitute"),
     _phrasing(
         "Find aluminum parts heavier than 2 kg",

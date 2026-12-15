@@ -505,7 +505,8 @@ export type AssistantMessageResponse = {
     | 'VIEWER_MODIFIED_COMPONENTS'
     | 'SELECTED_WHERE_USED'
     | 'CHANGE_IMPACT'
-    | 'SIMILAR_SHAPE_SEARCH';
+    | 'SIMILAR_SHAPE_SEARCH'
+    | 'DRAWING_QUESTION';
   references: AssistantReference[];
   actions: AssistantAction[];
   warnings: string[];

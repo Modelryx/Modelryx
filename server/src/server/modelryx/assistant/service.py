@@ -36,6 +36,7 @@ from modelryx.services.artifact_content import (
 )
 
 from .change_impact import analyze_change_impact, render_change_impact
+from .drawing_questions import drawing_report, render_drawing_report
 from .feature_search import (
     SUPPORTED_FEATURES as _SUPPORTED_FEATURES,
 )
@@ -73,6 +74,7 @@ AssistantIntent = Literal[
     "SELECTED_WHERE_USED",
     "CHANGE_IMPACT",
     "SIMILAR_SHAPE_SEARCH",
+    "DRAWING_QUESTION",
 ]
 
 WHERE_USED_QUESTION = re.compile(
@@ -84,6 +86,20 @@ CHANGE_IMPACT_QUESTION = re.compile(
     r"\b(?:change impact|impact (?:of|if)|impacted|affected|affects?|"
     r"what (?:would |will |could )?(?:break|happen)s?|ripple|"
     r"if (?:i|we) (?:change|modify|update|revise|edit|redesign))\b",
+    re.I,
+)
+
+DRAWING_QUESTION = re.compile(
+    r"\b(?:drawings?|tolerances?|toleranced|gd&t|gdt|pmi|datums?|title block|"
+    r"(?:drawing|general) notes|annotations?|callouts?|surface finish|welds?|"
+    r"flatness|perpendicularity|runout)\b"
+    r"|\b(?:what|which|list|show|how many|is there|are there|does it have)\b.*\bdimensions?\b"
+    r"|(?:ø|⌀)\s*\d|\b\d+(?:\.\d+)?\s*mm (?:dimension|diameter|radius)\b",
+    re.I,
+)
+NOT_DRAWING_QUESTION = re.compile(
+    r"\b(?:find|search|look for|highlight|isolate|overall|bounding|envelope|size|"
+    r"components?|bom|revision history)\b",
     re.I,
 )
 
@@ -145,6 +161,13 @@ def classify_intent(message: str, context: AssistantContext | None = None) -> As
         and not re.search(r"\b(?:find|search|look for)\b", normalized)
     ):
         return "CHANGE_IMPACT"
+    if (
+        context is not None
+        and context.item is not None
+        and DRAWING_QUESTION.search(normalized)
+        and not NOT_DRAWING_QUESTION.search(normalized)
+    ):
+        return "DRAWING_QUESTION"
     if re.search(r"\b(modified|changed) components?\b", normalized) and re.search(
         r"\b(show|highlight|isolate)\b", normalized
     ):
@@ -286,6 +309,9 @@ class AssistantToolGateway:
         elif intent == "VIEWER_MODIFIED_COMPONENTS":
             tool_name = "highlight_modified_components"
             result = self._viewer_modified_components(item, revision)
+        elif intent == "DRAWING_QUESTION":
+            tool_name = "get_drawing_annotations"
+            result = self._drawing_question(item, revision, message)
         elif intent == "SIMILAR_SHAPE_SEARCH":
             tool_name = "find_similar_shapes"
             result = self._similar_shapes(item, revision, message)
@@ -695,6 +721,15 @@ class AssistantToolGateway:
                 "warnings": result.warnings,
                 "assembly_revision_ids": [str(row.parent_revision.id) for row in result.items],
             },
+        )
+
+    def _drawing_question(self, item: Item, revision: Revision, message: str) -> ToolResult:
+        report = drawing_report(self.db, item, revision, message)
+        return ToolResult(
+            render_drawing_report(report),
+            [self._reference(item, revision, "METADATA")],
+            [self._action(item, revision)],
+            report.data(),
         )
 
     def _similar_shapes(self, item: Item, revision: Revision, message: str) -> ToolResult:
