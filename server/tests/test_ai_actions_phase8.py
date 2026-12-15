@@ -1,7 +1,9 @@
 import uuid
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
+from modelryx.actions.handlers import ActionContext
 from modelryx.actions.models import ProposalConfirm, ProposalCreate, RequestValidationArguments
 from modelryx.actions.registry import TOOL_REGISTRY, tool_for
 from modelryx.actions.service import ActionProposalService, staging_fingerprint
@@ -60,7 +62,9 @@ def test_tool_arguments_and_confirmation_reject_extra_or_false_values() -> None:
         )
 
 
-def test_proposal_creation_persists_exact_arguments_and_does_not_mutate_target() -> None:
+def test_proposal_creation_persists_exact_arguments_and_does_not_mutate_target(
+    monkeypatch,
+) -> None:
     class FakeSession:
         def __init__(self) -> None:
             self.added = []
@@ -72,22 +76,31 @@ def test_proposal_creation_persists_exact_arguments_and_does_not_mutate_target()
             pass
 
     value = staging()
+    monkeypatch.setattr(
+        "modelryx.api.staging._owned_staging", lambda db, staging_id, principal: value
+    )
     original_status = value.status
     original_metadata = value.metadata_json.copy()
     db = FakeSession()
-    proposal = ActionProposalService(db).create(
-        payload=ProposalCreate(
-            tool_name="request_validation", arguments={"staging_id": str(value.id)}
-        ),
-        staging=value,
-        user_id=value.created_by,
-        permissions={"item.author"},
+    ctx = ActionContext(
+        db=db,
+        principal=SimpleNamespace(permissions={"item.author"}),
+        user=SimpleNamespace(id=value.created_by),
+        settings=None,
+        request_id="test",
+        proposal_id=uuid.uuid4(),
+    )
+    proposal = ActionProposalService(db).propose(
+        ProposalCreate(tool_name="request_validation", arguments={"staging_id": str(value.id)}),
+        ctx,
     )
 
     assert db.added == [proposal]
+    assert proposal.id == ctx.proposal_id
     assert proposal.arguments_json == {"staging_id": str(value.id)}
     assert proposal.target_id == value.id
     assert proposal.status == "PENDING"
+    assert proposal.state_fingerprint == staging_fingerprint(value)
     assert proposal.preview_json["persistent_change"]
     assert value.status == original_status
     assert value.metadata_json == original_metadata

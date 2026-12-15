@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from modelryx.actions.handlers import ActionContext
 from modelryx.actions.models import (
     ExecutionResponse,
     ProposalConfirm,
@@ -14,15 +15,13 @@ from modelryx.actions.models import (
     ProposalResponse,
     ToolDescription,
 )
-from modelryx.actions.registry import TOOL_REGISTRY, tool_for
+from modelryx.actions.registry import TOOL_REGISTRY
 from modelryx.actions.service import ActionProposalService
-from modelryx.api.staging import _owned_staging
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
 from modelryx.models import AIActionExecution, AIActionProposal
-from modelryx.validation.service import ValidationService
 
 router = APIRouter(prefix="/api/v1/ai/actions", tags=["ai-actions"])
 Db = Annotated[Session, Depends(get_db)]
@@ -83,37 +82,53 @@ def owned_proposal(
 @router.get("/tools", response_model=list[ToolDescription])
 def list_tools(principal: Actor) -> list[ToolDescription]:
     return [
-        tool.public()
-        for tool in TOOL_REGISTRY.values()
-        if principal.can(tool.required_permission)
+        tool.public() for tool in TOOL_REGISTRY.values() if principal.can(tool.required_permission)
     ]
+
+
+def action_context(
+    db: Session,
+    principal: Principal,
+    settings: Settings,
+    request: Request,
+    proposal_id: uuid.UUID | None = None,
+) -> ActionContext:
+    return ActionContext(
+        db=db,
+        principal=principal,
+        user=user_for_principal(db, principal),
+        settings=settings,
+        request_id=request.state.request_id,
+        proposal_id=proposal_id or uuid.uuid4(),
+    )
+
+
+def propose_action(ctx: ActionContext, payload: ProposalCreate) -> AIActionProposal:
+    """Create a pending proposal and audit it. Shared by the API and the assistant."""
+    proposal = ActionProposalService(ctx.db).propose(payload, ctx)
+    record_audit(
+        ctx.db,
+        actor_id=ctx.user.id,
+        action="ai_action.proposed",
+        entity_type="ai_action_proposal",
+        entity_id=proposal.id,
+        request_id=ctx.request_id,
+        details={"tool": proposal.tool_name, "risk": proposal.risk},
+    )
+    return proposal
 
 
 @router.post("/proposals", response_model=ProposalResponse, status_code=201)
 def create_proposal(
-    payload: ProposalCreate, request: Request, db: Db, principal: Actor
+    payload: ProposalCreate, request: Request, db: Db, principal: Actor, settings: Config
 ) -> ProposalResponse:
-    user = user_for_principal(db, principal)
+    ctx = action_context(db, principal, settings, request)
     try:
-        tool = tool_for(payload.tool_name)
-        arguments = tool.input_model.model_validate(payload.arguments)
-        staging = _owned_staging(db, arguments.staging_id, principal)
-        proposal = ActionProposalService(db).create(
-            payload, staging=staging, user_id=user.id, permissions=principal.permissions
-        )
+        proposal = propose_action(ctx, payload)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except (ValueError, ValidationError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    record_audit(
-        db,
-        actor_id=user.id,
-        action="ai_action.proposed",
-        entity_type="ai_action_proposal",
-        entity_id=proposal.id,
-        request_id=request.state.request_id,
-        details={"tool": proposal.tool_name, "risk": proposal.risk},
-    )
     db.commit()
     return proposal_response(proposal)
 
@@ -157,6 +172,12 @@ def confirm_proposal(
 ) -> ExecutionResponse:
     proposal = owned_proposal(db, proposal_id, principal, lock=True)
     user = user_for_principal(db, principal)
+    if proposal.requested_by != user.id:
+        # Administrators can read and cancel any proposal, but a change runs only on the
+        # confirmation of the person who asked for it.
+        raise HTTPException(
+            status_code=403, detail="Only the person who proposed this action can confirm it"
+        )
     service = ActionProposalService(db)
     existing = service.execution_for_key(payload.idempotency_key)
     if existing is not None:
@@ -165,13 +186,12 @@ def confirm_proposal(
                 status_code=409, detail="Idempotency key belongs to another proposal"
             )
         return execution_response(existing)
-    staging = _owned_staging(db, proposal.target_id, principal)
+    ctx = action_context(db, principal, settings, request, proposal.id)
     try:
-        service.authorize(tool_for(proposal.tool_name), principal.permissions)
-        service.refresh_state(proposal, staging)
+        handler, target, args = service.prepare_confirmation(proposal, ctx)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except ValueError as exc:
+    except (ValueError, ValidationError) as exc:
         db.commit()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     proposal.status = "CONFIRMED"
@@ -198,22 +218,11 @@ def confirm_proposal(
     )
     db.add(execution)
     db.flush()
-    try:
-        run = ValidationService(db, settings).run(staging, user.id)
-        execution.status = "SUCCEEDED"
-        execution.result_json = {
-            "validation_id": str(run.id),
-            "status": run.status,
-            "summary": run.summary_json,
-        }
-        proposal.status = "EXECUTED"
-    except Exception as exc:
-        execution.status = "FAILED"
-        execution.error_json = {
-            "code": "TOOL_EXECUTION_FAILED",
-            "message": str(exc)[:1000] or "The action failed without an error message",
-        }
-        proposal.status = "FAILED"
+    status, result, error = service.execute(handler, target, args, ctx)
+    execution.status = status
+    execution.result_json = result
+    execution.error_json = error
+    proposal.status = "EXECUTED" if status == "SUCCEEDED" else "FAILED"
     execution.completed_at = datetime.now(UTC)
     record_audit(
         db,

@@ -30,7 +30,7 @@ How a question is answered today (December 2026):
 | 3.4 Search integration | Implemented |
 | 3.5 Validation assistant | Implemented |
 | 3.6 Viewer-aware assistant | Implemented |
-| 3.7 Controlled actions | Deferred pending read-only maturity |
+| 3.7 Controlled actions | Action engine and first actions implemented ([controlled actions](controlled-actions.md)); proposals from the assistant are next |
 
 ## Phase 3.1A implementation
 
@@ -66,8 +66,9 @@ becoming the source of engineering truth: facts still come only from tool result
 
 ## Current limitation
 
-The assistant does not execute controlled actions. Action proposals and confirmation are reserved
-for a future phase (3.7, controlled actions); requests to change records get a read-only answer.
+The assistant does not propose actions from a conversation yet; requests to change records get a
+read-only answer. The [controlled actions](controlled-actions.md) engine (typed proposals the user
+confirms) is available through `/api/v1/ai/actions` and is what the assistant will use.
 
 ## Questions outside the supported intents
 
