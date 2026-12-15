@@ -2,6 +2,7 @@ import asyncio
 import json
 import uuid
 from datetime import UTC, datetime
+from time import monotonic
 from typing import Annotated, Literal
 from urllib.parse import urlsplit, urlunsplit
 
@@ -47,6 +48,7 @@ from modelryx.services.checkout_notifications import (
     create_checkout_expiry_notifications,
     record_checkout_notification_run,
 )
+from modelryx.services.external_worker_slots import advertised_slot_limit
 from modelryx.services.external_workers import PREFIX, registered_workers, validate_capabilities
 from modelryx.services.item_purge import (
     cascade_plan,
@@ -212,6 +214,8 @@ class CadWorkerConnectionStatus(BaseModel):
     checked_at: datetime
     detail: str | None = None
     capabilities: dict = Field(default_factory=dict)
+    max_concurrent_jobs: int | None = None
+    probe_ms: int | None = None
     processing_readiness: ProcessingReadiness = "NOT_APPLICABLE"
     readiness_code: str | None = None
     readiness_detail: str | None = None
@@ -327,6 +331,7 @@ async def _probe_cad_worker(
             availability="ONLINE",
             checked_at=checked_at,
             capabilities=capabilities,
+            max_concurrent_jobs=advertised_slot_limit(capabilities),
         )
     except (httpx.HTTPError, ValueError, TypeError) as exc:
         return CadWorkerConnectionStatus(
@@ -364,8 +369,11 @@ async def get_cad_worker_status(
 ) -> CadWorkerStatusResponse:
     require_admin(principal)
     url, source = _cad_worker_configurations(db, settings)["worker_url"]
+    started = monotonic()
     worker = await _probe_cad_worker("worker", url, outbound_worker_key(settings, url))
     changes = {"configuration_source": source}
+    if url:
+        changes["probe_ms"] = round((monotonic() - started) * 1000)
     if url and worker.cad_system_id is None:
         registered_systems = {
             cad_system_identity(row["capabilities"]["cadSystem"])
@@ -462,24 +470,34 @@ async def external_worker_status(db: Db, principal: Actor, settings: Config) -> 
         if not worker_key:
             result["detail"] = "No worker key is configured for this worker."
             return result
+        started = monotonic()
+        check = "Readiness"
         try:
             async with httpx.AsyncClient(timeout=3.0, follow_redirects=False) as client:
                 readiness = await client.get(f"{worker['url']}/ready")
                 readiness.raise_for_status()
+                check = "Capabilities"
                 response = await client.get(
                     f"{worker['url']}/api/v1/capabilities",
                     headers={WORKER_KEY_HEADER: worker_key},
                 )
                 response.raise_for_status()
-                advertised = validate_capabilities(response.json())
+                raw = response.json()
+                advertised = validate_capabilities(raw)
+                result["maxConcurrentJobs"] = advertised_slot_limit(raw)
                 result["capabilities"] = advertised
                 if advertised != worker["capabilities"]:
                     result["availability"] = "CHANGED"
                     result["detail"] = "Worker capabilities changed. Re-register the worker."
                 else:
                     result["availability"] = "ONLINE"
+        except httpx.HTTPStatusError as exc:
+            result["detail"] = f"{check} check returned HTTP {exc.response.status_code}."
+        except httpx.TimeoutException:
+            result["detail"] = f"{check} check timed out."
         except (httpx.HTTPError, ValueError, TypeError):
-            result["detail"] = "Worker readiness or capability check failed."
+            result["detail"] = f"{check} check failed."
+        result["probeMs"] = round((monotonic() - started) * 1000)
         return result
 
     return list(await asyncio.gather(*(probe(worker) for worker in workers)))

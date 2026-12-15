@@ -43,6 +43,7 @@ def test_freecad_probe_checks_readiness_and_authenticated_capabilities(monkeypat
             return {
                 "contractVersion": "1.0",
                 "cadSystem": "freecad",
+                "maxConcurrentJobs": 2,
                 "documentKinds": ["part", "assembly"],
                 "dependencyAnalysis": True,
                 "sourceExtensions": [".custom"],
@@ -68,6 +69,7 @@ def test_freecad_probe_checks_readiness_and_authenticated_capabilities(monkeypat
     monkeypatch.setattr(admin.httpx, "AsyncClient", lambda **_kwargs: Client())
     result = asyncio.run(admin._probe_freecad_worker("freecad", "http://worker", "secret"))
     assert result.availability == "ONLINE"
+    assert result.max_concurrent_jobs == 2
     assert calls[0][0] == "http://worker/ready"
     assert calls[1][1]["headers"]["X-Modelryx-Worker-Key"] == "secret"
 

@@ -2,13 +2,16 @@ import hashlib
 import os
 import time
 import uuid
+from datetime import UTC, datetime, timedelta
 
 from auth_helpers import AUTH
 from fastapi.testclient import TestClient
+from modelryx.api import operations
 from modelryx.api.main import app
 from modelryx.core.config import get_settings
 from modelryx.core.db import SessionLocal
-from modelryx.models import StagingFile
+from modelryx.models import ProcessingJob, StagingFile
+from modelryx.services.external_worker_slots import external_worker_slot
 from modelryx.services.reconcile import reconcile
 
 client = TestClient(app)
@@ -36,6 +39,11 @@ def test_operational_status_reports_capacity_and_queues() -> None:
         assert status["storage_free_bytes"] is None
     assert isinstance(status["bundle_jobs"], dict)
     assert status["queue_depth"] >= 0
+    workload = status["cad_workload"]
+    assert (
+        sum(workload[key]["pending"] for key in ("step", "native", "other"))
+        == status["queue_depth"]
+    )
     assert status["checkout_notification_health"] in {"HEALTHY", "WARNING", "DEGRADED"}
     assert status["checkout_notification_consecutive_failures"] >= 0
     assert status["checkout_notification_last_examined"] >= 0
@@ -208,3 +216,49 @@ def test_embedded_freecad_heartbeat_is_not_an_available_cad_server():
     assert response.status_code == 204
     status = client.get("/api/v1/operations/status", headers=AUTH).json()
     assert all(w["worker_type"] != "FREECAD" for w in status["workers"])
+
+
+def test_workload_counts_reserved_slots_and_completed_native_jobs(monkeypatch):
+    from test_general_worker import make_revision_jobs
+
+    url = f"http://worker-{uuid.uuid4().hex}:8090"
+    peer = url + "-peer"
+    monkeypatch.setattr(operations, "registered_workers", lambda db: [{"url": url}, {"url": peer}])
+    monkeypatch.setattr(operations, "configured_url", lambda *args: url + "/")
+    ids = make_revision_jobs(6, revisions=1)
+    now = datetime.now(UTC)
+    with SessionLocal() as db:
+        before = operations.cad_workload(db, get_settings(), now)
+        for idx, job_id in enumerate(ids):
+            job = db.get(ProcessingJob, job_id)
+            job.type = "EXTERNAL_CAD_TO_MODELRYX"
+            job.state = "SUCCEEDED"
+            job.finished_at = now - timedelta(hours=idx if idx != 2 else 25)
+            job.diagnostics_json = {"remote": {"server": url + "/" if idx != 3 else "removed"}}
+            if idx == 4:
+                job.state = "FAILED"
+            if idx == 5:
+                job.state = "PENDING"
+                job.stage = "WAITING_FOR_WORKER"
+                job.finished_at = None
+        db.flush()
+        with external_worker_slot(url, 3), external_worker_slot(url.upper() + "/", 3):
+            snapshot = operations.cad_workload(db, get_settings(), now)
+            endpoints = {item.url: item for item in snapshot.endpoints}
+            assert len(endpoints) == 2
+            assert endpoints[url].occupied_slots == 2
+            assert endpoints[peer].occupied_slots == 0
+            assert endpoints[url].succeeded_24h == 2
+            assert endpoints[url].last_success_24h == now
+            assert endpoints[peer].succeeded_24h == 0
+            assert snapshot.native.succeeded_24h == before.native.succeeded_24h + 3
+            assert snapshot.native.failed_24h == before.native.failed_24h + 1
+            assert snapshot.native.waiting_for_worker == before.native.waiting_for_worker + 1
+        assert all(
+            item.occupied_slots == 0
+            for item in operations.cad_workload(db, get_settings(), now).endpoints
+        )
+        db.rollback()
+        for job_id in ids:
+            db.delete(db.get(ProcessingJob, job_id))
+        db.commit()

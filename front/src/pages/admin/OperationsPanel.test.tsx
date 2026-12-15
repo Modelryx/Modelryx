@@ -1,8 +1,8 @@
-import { render, screen, within, waitFor } from '@testing-library/react';
+import { act, render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { OperationsPanel } from './OperationsPanel';
-import { serverRows, type ExternalWorkerStatus } from './servers';
+import { needsAttention, serverRows, type ExternalWorkerStatus } from './servers';
 
 const workers = ['inventor-a', 'inventor-b', 'nx-01'].map((id, i) => ({
   id,
@@ -150,4 +150,97 @@ it('keeps one row for a shared default endpoint and discards stale probe results
   expect(rows[0].fallback).toBeDefined();
   expect(rows[0].availability).toBe('UNKNOWN');
   expect(rows[2].availability).toBe('DISABLED');
+});
+
+const emptyQueue = {
+  pending: 0,
+  running: 0,
+  waiting_for_worker: 0,
+  succeeded_24h: 0,
+  failed_24h: 0,
+};
+const workload = {
+  sampled_at: '2026-12-01T12:00Z',
+  native: { pending: 5, running: 2, waiting_for_worker: 3, succeeded_24h: 20, failed_24h: 1 },
+  step: emptyQueue,
+  other: emptyQueue,
+  endpoints: workers.slice(0, 2).map((w, i) => ({
+    url: w.url + '/',
+    occupied_slots: i === 0 ? 2 : 0,
+    succeeded_24h: i === 0 ? 15 : 5,
+    last_success_24h: '2026-12-01T11:30Z',
+  })),
+};
+
+it('compares slots and completions across peers and retains the full share after filtering', async () => {
+  const { user } = setup(false, {
+    '/operations/status': {
+      status: 'ok',
+      workers: [],
+      checkout_notification_health: 'HEALTHY',
+      cad_workload: workload,
+    },
+    '/admin/external-workers/status': probes.map((probe, i) => ({
+      ...probe,
+      maxConcurrentJobs: i === 0 ? 2 : null,
+    })),
+  });
+  const table = within(await screen.findByRole('table', { name: 'CAD servers' }));
+  await table.findByText('2 / 2');
+  expect(table.getByText('75%')).toBeVisible();
+  expect(table.getByText('25%')).toBeVisible();
+  expect(screen.getByText('3 jobs waiting for CAD workers')).toBeVisible();
+  const queue = within(screen.getByRole('table', { name: 'Processing workload' }));
+  expect(queue.getByRole('row', { name: 'Native CAD 5 3 2 20 1' })).toBeVisible();
+  await user.click(table.getByRole('button', { name: /Done/ }));
+  expect(table.getAllByRole('row')[1]).toHaveTextContent('inventor-b');
+  await user.type(screen.getByRole('searchbox'), 'inventor-a');
+  expect(table.getByText('75%')).toBeVisible();
+  await user.click(table.getByRole('button', { name: /inventor-a/ }));
+  expect(screen.getByText('75% of Inventor')).toBeVisible();
+});
+
+it('does not inflate totals for duplicate addresses or count queue heartbeats as reservations', () => {
+  const rows = serverRows(
+    [...workers, { ...workers[0], id: 'alias' }],
+    probes,
+    [],
+    undefined,
+    workload
+  );
+  expect(rows[0].share).toBe(0.75);
+  expect(rows[3].share).toBe(0.75);
+  expect(needsAttention(rows[0])).toBe(true);
+  expect(rows[1].limit).toBeUndefined();
+  expect(rows[2].load).toBeUndefined();
+});
+
+it('refreshes the whole dashboard together and pauses when hidden or switched off', async () => {
+  const { requests, user } = setup();
+  const refresh = await screen.findByRole('button', { name: 'Refresh' });
+  await waitFor(() => expect(refresh).toBeEnabled());
+  const count = () => requests.mock.calls.length;
+  const initial = count();
+  expect(initial).toBe(5);
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  try {
+    await act(() => vi.advanceTimersByTimeAsync(31000));
+    expect(count()).toBe(initial);
+    hidden.mockReturnValue(false);
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(count()).toBe(initial * 2);
+    await act(() => vi.advanceTimersByTimeAsync(31000));
+    expect(count()).toBe(initial * 3);
+  } finally {
+    hidden.mockRestore();
+    vi.useRealTimers();
+  }
+  await user.selectOptions(screen.getByLabelText('Auto-refresh'), '0');
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  expect(count()).toBe(initial * 3);
 });

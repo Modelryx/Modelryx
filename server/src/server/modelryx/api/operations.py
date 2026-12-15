@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from modelryx.core.auth import Principal, current_principal
@@ -25,13 +25,89 @@ from modelryx.models import (
     StagingSession,
     WorkerHeartbeat,
 )
+from modelryx.services.cad_routing import NATIVE_JOB_TYPES, NEUTRAL_JOB_TYPES
+from modelryx.services.cad_worker_settings import CAD_WORKER_KEY, configured_url, worker_default
 from modelryx.services.checkout_notifications import checkout_notification_health
+from modelryx.services.external_worker_slots import occupied_slots
+from modelryx.services.external_workers import registered_workers
 from modelryx.services.storage import get_storage
 
 router = APIRouter(prefix="/api/v1/operations", tags=["operations"])
 Db = Annotated[Session, Depends(get_db)]
 Actor = Annotated[Principal, Depends(current_principal)]
 Config = Annotated[Settings, Depends(get_settings)]
+
+
+class QueueLoad(BaseModel):
+    pending: int = 0
+    running: int = 0
+    waiting_for_worker: int = 0
+    succeeded_24h: int = 0
+    failed_24h: int = 0
+
+
+class EndpointLoad(BaseModel):
+    url: str
+    occupied_slots: int
+    succeeded_24h: int = 0
+    last_success_24h: datetime | None = None
+
+
+class CadWorkload(BaseModel):
+    sampled_at: datetime
+    native: QueueLoad = Field(default_factory=QueueLoad)
+    step: QueueLoad = Field(default_factory=QueueLoad)
+    other: QueueLoad = Field(default_factory=QueueLoad)
+    endpoints: list[EndpointLoad]
+
+
+def cad_workload(db: Session, settings: Settings, now: datetime) -> CadWorkload:
+    """Keep pending work in shared queues. Only completed native jobs identify a server."""
+    urls = {w["url"].rstrip("/") for w in registered_workers(db)}
+    default = configured_url(db, CAD_WORKER_KEY, worker_default(settings))
+    if default:
+        urls.add(default.rstrip("/"))
+    occupied = occupied_slots(db, urls)
+    endpoints = {url: EndpointLoad(url=url, occupied_slots=occupied[url]) for url in sorted(urls)}
+    result = CadWorkload(sampled_at=now, endpoints=list(endpoints.values()))
+    job = ProcessingJob
+    native = job.type.in_(NATIVE_JOB_TYPES)
+    family = case((native, "native"), (job.type.in_(NEUTRAL_JOB_TYPES), "step"), else_="other")
+    server = case(
+        (native & (job.state == "SUCCEEDED"), job.diagnostics_json["remote"]["server"].astext)
+    )
+    rows = db.execute(
+        select(
+            family,
+            server,
+            job.state,
+            func.count(),
+            func.count().filter(job.stage == "WAITING_FOR_WORKER"),
+            func.max(job.finished_at),
+        )
+        .where(
+            job.state.in_(("PENDING", "RUNNING"))
+            | job.finished_at.between(now - timedelta(hours=24), now)
+        )
+        .group_by(family, server, job.state)
+    )
+    for name, url, state, count, waiting, finished in rows:
+        queue = getattr(result, name)
+        if state == "PENDING":
+            queue.pending += count
+            queue.waiting_for_worker += waiting
+        elif state == "RUNNING":
+            queue.running += count
+        elif state == "FAILED":
+            queue.failed_24h += count
+        elif state == "SUCCEEDED":
+            queue.succeeded_24h += count
+            endpoint = endpoints.get(url.rstrip("/")) if url else None
+            if endpoint:
+                endpoint.succeeded_24h += count
+                if not endpoint.last_success_24h or finished > endpoint.last_success_24h:
+                    endpoint.last_success_24h = finished
+    return result
 
 
 class OperationalStatus(BaseModel):
@@ -55,6 +131,7 @@ class OperationalStatus(BaseModel):
     overdue_approval_requests: int
     oldest_pending_approval_age_seconds: int
     workers: list["WorkerStatus"]
+    cad_workload: CadWorkload
 
 
 class WorkerStatus(BaseModel):
@@ -200,6 +277,7 @@ def operational_status(db: Db, principal: Actor, settings: Config) -> Operationa
         overdue_approval_requests=overdue_approvals,
         oldest_pending_approval_age_seconds=oldest_age,
         workers=worker_statuses(db, settings, now),
+        cad_workload=cad_workload(db, settings, now),
     )
 
 

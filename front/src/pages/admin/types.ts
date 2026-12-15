@@ -58,7 +58,32 @@ export type UserGroup = {
   created_at: string;
 };
 
+export type QueueLoad = {
+  pending: number;
+  running: number;
+  waiting_for_worker: number;
+  succeeded_24h: number;
+  failed_24h: number;
+};
+
+export type EndpointLoad = {
+  url: string;
+  occupied_slots: number;
+  succeeded_24h: number;
+  last_success_24h: string | null;
+};
+
+export type CadWorkload = {
+  sampled_at: string;
+  native: QueueLoad;
+  step: QueueLoad;
+  other: QueueLoad;
+  endpoints: EndpointLoad[];
+};
+
 export type Status = {
+  cad_workload?: CadWorkload;
+  overdue_approval_requests?: number;
   status: string;
   queue_depth: number;
   active_staging_sessions: number;
@@ -105,6 +130,8 @@ export type CadWorkerConnectionStatus = {
   checked_at: string;
   detail: string | null;
   capabilities: Record<string, unknown>;
+  max_concurrent_jobs?: number | null;
+  probe_ms?: number | null;
   processing_readiness: 'READY' | 'NOT_READY' | 'UNKNOWN' | 'NOT_APPLICABLE';
   readiness_code: string | null;
   readiness_detail: string | null;

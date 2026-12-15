@@ -1,4 +1,4 @@
-import type { CadWorkerConnectionStatus, WorkerStatus } from './types';
+import type { CadWorkerConnectionStatus, WorkerStatus, CadWorkload, EndpointLoad } from './types';
 
 export type ExternalWorker = {
   id: string;
@@ -23,6 +23,8 @@ export type ExternalWorkerStatus = {
   url: string;
   availability: 'ONLINE' | 'OFFLINE' | 'DISABLED' | 'CHANGED';
   checkedAt: string;
+  maxConcurrentJobs?: number | null;
+  probeMs?: number;
   detail: string | null;
   capabilities?: ExternalWorker['capabilities'];
 };
@@ -41,6 +43,11 @@ export type ServerRow = {
   probe?: ExternalWorkerStatus;
   fallback?: CadWorkerConnectionStatus;
   heartbeat?: WorkerStatus;
+  load?: EndpointLoad;
+  limit?: number;
+  share?: number;
+  duplicate?: boolean;
+  superseded?: boolean;
 };
 
 const endpoint = (url: string) => url.replace(/\/+$/, '');
@@ -48,7 +55,8 @@ export function serverRows(
   registrations: ExternalWorker[],
   probes: ExternalWorkerStatus[],
   queue: WorkerStatus[],
-  fallback?: CadWorkerConnectionStatus
+  fallback?: CadWorkerConnectionStatus,
+  workload?: CadWorkload
 ): ServerRow[] {
   const byId = new Map(probes.map((probe) => [probe.id, probe]));
   const rows: ServerRow[] = registrations.map((registration) => {
@@ -101,6 +109,36 @@ export function serverRows(
       });
     }
   }
+  // Calculate shares before any UI filtering. Multiple aliases of one endpoint
+  // must never inflate its contribution to a CAD system.
+  const byUrl = new Map(workload?.endpoints.map((load) => [endpoint(load.url), load]));
+  const totals = new Map<string, number>();
+  const seen = new Set<string>();
+  const enabled = new Map<string, ServerRow>();
+  for (const row of rows) {
+    if (!row.url) continue;
+    const url = endpoint(row.url);
+    row.load = byUrl.get(url);
+    row.limit = row.probe?.maxConcurrentJobs ?? row.fallback?.max_concurrent_jobs ?? undefined;
+    if (row.registration?.enabled) {
+      const key = url.toLowerCase();
+      const previous = enabled.get(key);
+      if (previous) previous.duplicate = row.duplicate = true;
+      enabled.set(key, row);
+    }
+    if (!row.load || seen.has(url)) continue;
+    seen.add(url);
+    totals.set(row.system, (totals.get(row.system) ?? 0) + row.load.succeeded_24h);
+  }
+  for (const row of rows) {
+    if (row.source === 'Default') {
+      row.superseded = rows.some(
+        (peer) => peer.system === row.system && peer.registration?.enabled
+      );
+    }
+    const total = totals.get(row.system);
+    if (row.load && total) row.share = row.load.succeeded_24h / total;
+  }
   for (const heartbeat of queue) {
     rows.push({
       key: 'queue/' + heartbeat.worker_type,
@@ -122,6 +160,7 @@ export function serverRows(
 }
 export function needsAttention(row: ServerRow) {
   return (
+    !!row.duplicate ||
     ['OFFLINE', 'CHANGED', 'UNKNOWN'].includes(row.availability) ||
     row.heartbeat?.status === 'DEGRADED' ||
     row.heartbeat?.compatibility_state === 'INCOMPATIBLE' ||

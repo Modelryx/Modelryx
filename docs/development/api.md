@@ -95,6 +95,20 @@ the effective `offset`, and `total` and `unread` counts for the search before fi
 state. An offset beyond the end returns the last page. The original list endpoint
 `GET /api/v1/me/notifications` remains available.
 
+## Operations monitoring
+
+`GET /api/v1/operations/status` requires system administration rights. Its `cad_workload`
+field contains a UTC `sampled_at`, queue summaries for `native`, `step` and `other`,
+and an `endpoints` array. Each queue includes `pending`, `running`, `waiting_for_worker`
+(a subset of pending), `succeeded_24h` and `failed_24h`. Each configured native URL appears
+once with `occupied_slots`, `succeeded_24h` and a nullable `last_success_24h`. Only a
+successful job with a recorded server contributes to that server's total.
+
+Use `GET /api/v1/admin/external-workers/status` for each registration's `maxConcurrentJobs`
+and `probeMs`. The default worker at `GET /api/v1/admin/cad-workers/status` reports
+`max_concurrent_jobs` and `probe_ms` on its `worker` object. Missing or null limits mean
+there is no confirmed capacity measurement. See [Operations monitoring](../operations/deployment.md#reading-the-operations-dashboard).
+
 ## Route families
 
 Inspect the OpenAPI tags and modules under `server/src/server/modelryx/api` for exact contracts:

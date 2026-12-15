@@ -80,7 +80,7 @@ def test_external_worker_availability_tracks_registration_and_readiness(monkeypa
                     200, json={"status": "ready"}, request=httpx.Request("GET", url)
                 )
             assert headers["X-Modelryx-Worker-Key"]
-            capabilities = {**CAPABILITIES}
+            capabilities = {**CAPABILITIES, "maxConcurrentJobs": 3}
             if status["changed"]:
                 capabilities["outputRoles"] = [*CAPABILITIES["outputRoles"], "glb"]
             return httpx.Response(200, json=capabilities, request=httpx.Request("GET", url))
@@ -104,6 +104,8 @@ def test_external_worker_availability_tracks_registration_and_readiness(monkeypa
 
     try:
         assert current()["availability"] == "ONLINE"
+        assert current()["maxConcurrentJobs"] == 3
+        assert current()["probeMs"] >= 0
         status["changed"] = True
         assert current()["availability"] == "CHANGED"
         status["offline"] = True

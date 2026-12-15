@@ -19,6 +19,33 @@ function Availability({ value }: { value: string }) {
     </span>
   );
 }
+function Slots({ row }: { row: ServerRow }) {
+  const used = row.load?.occupied_slots;
+  if (used == null || (!used && !row.limit)) return <>—</>;
+  return (
+    <span className="slot-count" data-full={!!row.limit && used >= row.limit}>
+      {used} / {row.limit ?? '—'}
+    </span>
+  );
+}
+
+function Completed({ row }: { row: ServerRow }) {
+  if (!row.load) return <>—</>;
+  return (
+    <div className="server-share">
+      <span>{row.load.succeeded_24h.toLocaleString()}</span>
+      {row.share != null && (
+        <>
+          <span>{Math.round(row.share * 100)}%</span>
+          <div aria-hidden="true">
+            <i style={{ width: row.share * 100 + '%' }} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function list(values: unknown) {
   return Array.isArray(values) && values.length ? values.join(', ') : '—';
 }
@@ -31,6 +58,7 @@ type DetailProps = {
 };
 function Details({ row, manage, canEdit, canEditDefault }: DetailProps) {
   const { heartbeat, registration, probe, fallback } = row;
+  const probeMs = probe?.probeMs ?? fallback?.probe_ms;
   const capabilities = probe?.capabilities ?? registration?.capabilities;
   return (
     <>
@@ -82,6 +110,17 @@ function Details({ row, manage, canEdit, canEditDefault }: DetailProps) {
           )}
         </div>
       )}
+      {row.superseded && (
+        <p className="server-note">
+          Enabled {row.system} registrations take precedence. Register this address too if it should
+          share the workload.
+        </p>
+      )}
+      {row.duplicate && (
+        <p className="server-note">
+          Multiple enabled registrations use this address. Disable the duplicate to restore routing.
+        </p>
+      )}
       {row.detail && <p className="server-note">{row.detail}</p>}
       <dl className="server-facts">
         <div>
@@ -96,6 +135,42 @@ function Details({ row, manage, canEdit, canEditDefault }: DetailProps) {
           <dt>Worker version</dt>
           <dd>{row.version || '—'}</dd>
         </div>
+        {probeMs != null && (
+          <div>
+            <dt>Check duration</dt>
+            <dd>{probeMs.toLocaleString()} ms</dd>
+          </div>
+        )}
+        {row.load && (
+          <>
+            <div>
+              <dt>Slots in use</dt>
+              <dd>
+                {!row.limit && !row.load.occupied_slots ? (
+                  'Limit not reported'
+                ) : (
+                  <Slots row={row} />
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt>Completed · 24h</dt>
+              <dd>{row.load.succeeded_24h.toLocaleString()}</dd>
+            </div>
+            <div>
+              <dt>System share</dt>
+              <dd>
+                {row.share != null
+                  ? Math.round(row.share * 100) + '% of ' + row.system
+                  : 'No completions'}
+              </dd>
+            </div>
+            <div>
+              <dt>Last success · 24h</dt>
+              <dd>{row.load.last_success_24h ? shortDate(row.load.last_success_24h) : '—'}</dd>
+            </div>
+          </>
+        )}
         {heartbeat && (
           <>
             <div>
@@ -210,6 +285,8 @@ const columns = {
   url: 'Server address',
   system: 'CAD system',
   availability: 'Availability',
+  slots: 'Slots',
+  completed: 'Done · 24h',
   version: 'Version',
   checked: 'Last seen',
 };
@@ -274,6 +351,18 @@ export function ServerList({
           : matches
   ).sort((a, b) => {
     const key = sort.key;
+    if (key === 'slots' || key === 'completed') {
+      const metric = (row: ServerRow) =>
+        key === 'completed'
+          ? row.load?.succeeded_24h
+          : row.limit || row.load?.occupied_slots
+            ? row.load?.occupied_slots
+            : undefined;
+      const left = metric(a);
+      const right = metric(b);
+      if (left == null || right == null) return Number(left == null) - Number(right == null);
+      return (left - right) * (sort.asc ? 1 : -1) || a.name.localeCompare(b.name);
+    }
     const diff =
       key === 'checked'
         ? (a.checked ? Date.parse(a.checked) : 0) - (b.checked ? Date.parse(b.checked) : 0)
@@ -408,6 +497,12 @@ export function ServerList({
                             <TriangleAlert aria-label="Needs attention" size={14} />
                           )}
                         {row.heartbeat?.status && <small>{readable(row.heartbeat.status)}</small>}
+                      </td>
+                      <td data-col="slots">
+                        <Slots row={row} />
+                      </td>
+                      <td data-col="completed">
+                        <Completed row={row} />
                       </td>
                       <td data-col="version" title={row.version ?? ''}>
                         {row.version || '—'}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   Layers,
@@ -16,8 +16,19 @@ import { useResource } from '../../components/ResourceState';
 import { readable, shortDate } from '../../components/ListTools';
 import { ServerDialog, type ServerAction } from './ExternalWorkers';
 import { ServerList } from './ServerList';
-import { serverRows, type ExternalWorker, type ExternalWorkerStatus } from './servers';
-import type { CadWorkerSettings, CadWorkerStatus, CheckoutNotificationRun, Status } from './types';
+import {
+  needsAttention,
+  serverRows,
+  type ExternalWorker,
+  type ExternalWorkerStatus,
+} from './servers';
+import type {
+  CadWorkload,
+  CadWorkerSettings,
+  CadWorkerStatus,
+  CheckoutNotificationRun,
+  Status,
+} from './types';
 import './Operations.css';
 
 function bytes(amount?: number | null) {
@@ -27,13 +38,19 @@ function bytes(amount?: number | null) {
     : (amount / 1024 ** 2).toFixed(1) + ' MB';
 }
 
-function SystemMetrics({ status }: { status?: Status }) {
+function SystemMetrics({ status, attention }: { status?: Status; attention: boolean }) {
   const metrics = [
     {
       icon: Activity,
       label: 'System',
       value:
-        status?.status === 'ok' ? 'Healthy' : status?.status ? readable(status.status) : undefined,
+        status?.status === 'ok'
+          ? attention
+            ? 'Attention'
+            : 'Healthy'
+          : status?.status
+            ? readable(status.status)
+            : undefined,
     },
     { icon: Layers, label: 'Queue depth', value: status?.queue_depth },
     { icon: Package, label: 'Active staging', value: status?.active_staging_sessions },
@@ -48,10 +65,57 @@ function SystemMetrics({ status }: { status?: Status }) {
             <Icon size={15} />
             {label}
           </dt>
-          <dd>{value ?? '—'}</dd>
+          <dd data-alert={value === 'Attention'}>{value ?? '—'}</dd>
         </div>
       ))}
     </dl>
+  );
+}
+
+function QueueOverview({ workload }: { workload: CadWorkload }) {
+  const queues = [
+    ['Native CAD', workload.native],
+    ['STEP', workload.step],
+    ['Other jobs', workload.other],
+  ] as const;
+  return (
+    <section className="admin-section queue-overview" aria-labelledby="queue-title">
+      <div className="admin-panel-heading">
+        <div>
+          <h2 id="queue-title">Processing workload</h2>
+          <p>
+            Waiting jobs are part of the pending queue. Native CAD jobs rotate among eligible
+            servers with available capacity.
+          </p>
+        </div>
+      </div>
+      <div className="queue-scroll">
+        <table aria-label="Processing workload">
+          <thead>
+            <tr>
+              <th scope="col">Queue</th>
+              <th scope="col">Pending</th>
+              <th scope="col">Waiting for worker</th>
+              <th scope="col">Running</th>
+              <th scope="col">Completed · 24h</th>
+              <th scope="col">Failed · 24h</th>
+            </tr>
+          </thead>
+          <tbody>
+            {queues.map(([label, queue]) => (
+              <tr key={label}>
+                <th scope="row">{label}</th>
+                <td>{queue.pending}</td>
+                <td data-waiting={queue.waiting_for_worker > 0}>{queue.waiting_for_worker}</td>
+                <td>{queue.running}</td>
+                <td>{queue.succeeded_24h.toLocaleString()}</td>
+                <td data-failed={queue.failed_24h > 0}>{queue.failed_24h.toLocaleString()}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
 
@@ -154,35 +218,97 @@ export function OperationsPanel() {
     { label: 'Registrations', resource: registrations },
     { label: 'Availability checks', resource: probes },
   ];
-  const { retry: checkDefault, loading: checking } = fallback;
+  const [interval, setIntervalSeconds] = useState(30);
+  const loading = resources.some(({ resource }) => resource.loading);
+  const failed = resources.some(({ resource }) => resource.error);
+  const { retry: reloadStatus } = status;
+  const { retry: reloadConfig } = config;
+  const { retry: checkDefault } = fallback;
+  const { retry: reloadRegistrations } = registrations;
+  const { retry: checkServers } = probes;
+  const reload = useCallback(() => {
+    reloadStatus();
+    reloadConfig();
+    checkDefault();
+    reloadRegistrations();
+    checkServers();
+  }, [reloadStatus, reloadConfig, checkDefault, reloadRegistrations, checkServers]);
   useEffect(() => {
-    if (checking) return;
-    const timer = window.setInterval(() => {
-      if (!document.hidden) checkDefault();
-    }, 15000);
-    return () => window.clearInterval(timer);
-  }, [checkDefault, checking]);
+    if (!interval || loading || action) return;
+    const tick = () => {
+      if (!document.hidden) reload();
+    };
+    const timer = window.setInterval(tick, interval * 1000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, [interval, loading, action, reload]);
   const refresh = () => {
     setMessage('');
-    for (const { resource } of resources) resource.retry();
+    reload();
   };
-  const loading = resources.some(({ resource }) => resource.loading);
+  const workload = status.error ? undefined : status.data?.cad_workload;
   const canEdit = !!registrations.data && !registrations.loading && !registrations.error;
   const canEditDefault = !!config.data && !config.loading && !config.error;
   const rows = serverRows(
     registrations.data ?? [],
     probes.error ? [] : (probes.data ?? []),
     status.data?.workers ?? [],
-    fallback.data?.worker
+    fallback.data?.worker,
+    workload
   );
+  const waiting = workload?.native.waiting_for_worker ?? 0;
+  const attention = failed || rows.some(needsAttention) || waiting > 0;
+  const overdue = status.data?.overdue_approval_requests ?? 0;
+  const failedJobs = status.data?.processing_jobs?.FAILED ?? 0;
+  const failedRevisions = status.data?.revisions?.FAILED ?? 0;
+  const issues = [
+    waiting &&
+      (waiting === 1
+        ? '1 job waiting for a CAD worker'
+        : waiting + ' jobs waiting for CAD workers'),
+    failedJobs && (failedJobs === 1 ? '1 failed job' : failedJobs + ' failed jobs'),
+    failedRevisions &&
+      (failedRevisions === 1 ? '1 failed revision' : failedRevisions + ' failed revisions'),
+    overdue && (overdue === 1 ? '1 overdue approval' : overdue + ' overdue approvals'),
+  ].filter(Boolean);
   return (
     <div className="admin-tab-panel operations-panel">
-      <SystemMetrics status={status.data} />
+      <div>
+        <SystemMetrics status={status.data} attention={attention} />
+        {issues.length > 0 && <p className="operations-issues">{issues.join(' · ')}</p>}
+      </div>
       <section className="server-section" aria-labelledby="worker-health-title">
         <div className="admin-panel-heading">
           <div>
             <h2 id="worker-health-title">CAD server availability</h2>
-            <p>Select a server to inspect its connection, capabilities and settings.</p>
+            <div className="monitor-controls">
+              <label>
+                Auto-refresh
+                <select
+                  value={interval}
+                  onChange={(event) => setIntervalSeconds(Number(event.target.value))}
+                >
+                  <option value="0">Off</option>
+                  {[15, 30, 60].map((seconds) => (
+                    <option key={seconds} value={seconds}>
+                      {seconds}s
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {workload && (
+                <span>
+                  Sampled{' '}
+                  <time dateTime={workload.sampled_at}>
+                    {new Date(workload.sampled_at).toLocaleTimeString()}
+                  </time>
+                </span>
+              )}
+              {loading && <span>Updating…</span>}
+            </div>
           </div>
           <div className="admin-actions">
             <Button variant="secondary" disabled={loading} onClick={refresh}>
@@ -232,10 +358,13 @@ export function OperationsPanel() {
           manage={setAction}
         />
         <p className="list-hint server-caption">
-          Last seen shows the latest heartbeat for each queue type and the latest direct check for
-          registered and default workers.
+          {workload
+            ? 'Slots show active reservations against the reported limit. Done shows successful jobs and each endpoint’s share of its CAD system over 24 hours.'
+            : 'Select a server for connection and capability details.'}{' '}
+          Queue rows use the latest heartbeat per worker type.
         </p>
       </section>
+      {workload && <QueueOverview workload={workload} />}
       <CheckoutNotifications status={status.data} refresh={status.retry} />
       {action && (
         <ServerDialog
@@ -245,6 +374,7 @@ export function OperationsPanel() {
           onSaved={(text, key) => {
             setAction(undefined);
             setMessage(text);
+            reloadStatus();
             if (action.kind === 'default') {
               config.retry();
               fallback.retry();

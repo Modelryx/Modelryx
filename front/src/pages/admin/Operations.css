@@ -41,6 +41,73 @@
   font-weight: 640;
   letter-spacing: -0.03em;
 }
+.system-metrics dd[data-alert='true'],
+.queue-overview td[data-waiting='true'],
+.operations-issues,
+.slot-count[data-full='true'] {
+  color: var(--warning);
+  font-weight: 620;
+}
+.operations-issues {
+  font-size: 13px;
+  margin: 9px 0 0;
+}
+.monitor-controls,
+.monitor-controls label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+.monitor-controls {
+  flex-wrap: wrap;
+  margin-top: 5px;
+  gap: 12px;
+}
+.monitor-controls select {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  padding: 3px 5px;
+  border-radius: 5px;
+  font: inherit;
+  width: auto;
+}
+.queue-overview {
+  min-width: 0;
+}
+.queue-scroll {
+  overflow-x: auto;
+}
+.queue-overview table {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.queue-overview :is(th, td) {
+  text-align: right;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.queue-overview thead th {
+  color: var(--muted);
+  background: var(--soft);
+  font-size: 12px;
+  font-weight: 550;
+}
+.queue-overview th:first-child {
+  text-align: left;
+}
+.queue-overview td[data-failed='true'] {
+  color: var(--danger);
+  font-weight: 640;
+}
+.queue-overview tbody tr:last-child > * {
+  border: 0;
+}
 .server-section {
   min-width: 0;
 }
@@ -132,6 +199,36 @@
 .server-table [data-col='availability'] {
   width: 145px;
 }
+.server-table [data-col='slots'] {
+  width: 73px;
+  font-variant-numeric: tabular-nums;
+}
+.server-table [data-col='completed'] {
+  width: 112px;
+}
+.server-share {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+  align-items: baseline;
+}
+.server-share span + span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.server-share > div {
+  height: 4px;
+  grid-column: 1 / -1;
+  border-radius: 4px;
+  background: var(--border);
+  overflow: hidden;
+}
+.server-share i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
 .server-table [data-col='version'] {
   width: 100px;
 }
@@ -186,7 +283,7 @@
 .compact-system {
   display: none;
 }
-@container server-list (max-width:980px) {
+@container server-list (max-width:1120px) {
   .server-table [data-col='version'] {
     width: 80px;
   }
@@ -206,7 +303,7 @@
     width: 110px;
   }
 }
-@container server-list (max-width:635px) {
+@container server-list (max-width:740px) {
   .server-table [data-col='system'] {
     display: none;
   }
@@ -217,13 +314,23 @@
     display: inline;
   }
 }
-@container server-list (max-width:565px) {
+@container server-list (max-width:950px) {
   .server-table [data-col='version'] {
     display: none;
   }
 }
-@container server-list (max-width:470px) {
+@container server-list (max-width:810px) {
   .server-table [data-col='checked'] {
+    display: none;
+  }
+}
+@container server-list (max-width:560px) {
+  .server-table [data-col='slots'] {
+    display: none;
+  }
+}
+@container server-list (max-width:470px) {
+  .server-table [data-col='completed'] {
     display: none;
   }
   .server-table [data-col='name'] {

@@ -45,7 +45,7 @@ each client; all extraction runs on the worker server.
 
 ## Multiple servers for one CAD system
 
-In **External CAD Workers**, register each server with its own ID, reachable URL and worker
+In **Administration → Operations**, register each server with its own ID, reachable URL and worker
 key. For example, enable `inventor-01` and `inventor-02` at distinct addresses. Register every
 server you want to share work, including any previously configured as the default. Enabled
 registrations take precedence over the default URL for that CAD system.
@@ -57,6 +57,27 @@ capabilities and occupied slots before uploading. PostgreSQL enforces each serve
 If all slots are occupied, the job waits without using a retry. Once an upload starts, that
 attempt stays on the selected server. Check `external_cad_dispatch` in the general-worker log
 for the job ID and worker ID. STEP and STP files continue to use the built-in STEP route.
+
+### Reading the Operations dashboard
+
+The dashboard refreshes every 30 seconds by default. Choose 15, 30 or 60 seconds, or turn
+auto-refresh off. Checks pause while the page is hidden or a server configuration dialog
+is open. Select a server to see its last check, check duration and advertised capabilities.
+
+- **Slots** shows active Modelryx reservations across replicas against the worker's advertised
+  limit. A dash means the measurement or limit is unavailable. A full worker can still be online.
+- **Done · 24h** counts successful native conversions by endpoint in the preceding 24 hours.
+  The percentage compares each address with all current addresses for that CAD system,
+  including disabled registrations. Filtering the list leaves the percentages unchanged.
+  A default URL shared with a registration counts once. The job mix, duration, supported formats
+  and downtime can all affect shares.
+- **Processing workload** shows pending and running jobs by queue. Waiting jobs are already
+  included in pending. Completed and failed counts cover the preceding 24 hours and include
+  jobs whose endpoint has since been removed. Queue rows in the server list report the
+  latest heartbeat per worker type.
+- The top summary includes all current failed job and revision records, overdue approvals
+  and native jobs waiting for workers. Check **Needs attention** to find failed probes,
+  changed capabilities, conflicting server addresses or degraded heartbeats.
 
 ## General worker concurrency
 
