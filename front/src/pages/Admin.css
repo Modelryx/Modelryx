@@ -661,8 +661,7 @@
   font-weight: 600;
 }
 .organization-field :is(input, select),
-.organization-create > :is(input, select),
-.organization-add-member select {
+.organization-create > :is(input, select) {
   width: 100%;
   min-width: 0;
   padding: 9px 12px;
@@ -687,44 +686,6 @@
   flex-wrap: wrap;
   gap: 10px;
   padding-top: 4px;
-}
-.organization-add-member {
-  display: grid;
-  grid-template-columns: minmax(160px, 2fr) minmax(120px, 1fr) auto auto;
-  align-items: center;
-  gap: 10px;
-  margin: 12px 0;
-}
-@media (max-width: 720px) {
-  .organization-add-member {
-    grid-template-columns: 1fr;
-    justify-items: start;
-  }
-}
-.organization-member {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px 16px;
-  padding: 12px 4px;
-}
-.organization-member-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-}
-.organization-add-member .organization-check,
-.organization-add-member button {
-  white-space: nowrap;
-}
-@media (max-width: 1100px) {
-  .organization-member {
-    grid-template-columns: 1fr;
-  }
-  .organization-member-actions {
-    justify-content: flex-start;
-  }
 }
 .organization-roles {
   display: flex;
@@ -950,4 +911,137 @@
   background: var(--soft);
   color: var(--text);
   font-size: 0.875rem;
+}
+
+.project-layout.organization-layout {
+  grid-template-columns: minmax(250px, 0.85fr) minmax(0, 1.65fr);
+}
+.organization-tree li[role='treeitem'] {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  align-items: stretch;
+  overflow-wrap: anywhere;
+}
+.tree-toggle {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+.tree-toggle:hover {
+  color: var(--accent);
+  background: var(--soft);
+}
+.tree-actions {
+  margin-bottom: 8px;
+}
+.organization-layout .admin-section {
+  min-width: 0;
+}
+.organization-layout .organization-group-form {
+  max-width: none;
+}
+.group-dependencies,
+.group-history,
+.member-picker,
+.effective-members {
+  border: 1px solid var(--border);
+  background: var(--soft);
+  border-radius: 8px;
+  padding: 12px;
+  margin: 12px 0;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.group-members {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.member-picker {
+  display: grid;
+  gap: 10px;
+}
+.member-options,
+.member-grid-scroll,
+.group-history {
+  max-height: 360px;
+  overflow: auto;
+}
+.member-options {
+  max-height: 200px;
+  background: var(--surface);
+  border-radius: 6px;
+}
+.member-options label {
+  display: flex;
+  gap: 8px;
+  padding: 9px;
+  cursor: pointer;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.member-options label:has(:checked) {
+  background: var(--tint);
+}
+.member-options small,
+.member-grid small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.member-grid {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 10px;
+  font-size: 13px;
+  text-align: start;
+  background: var(--surface);
+}
+.member-grid caption {
+  font-weight: 600;
+  padding: 10px 0;
+  text-align: start;
+}
+.member-grid :is(th, td) {
+  padding: 9px 7px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.member-grid th {
+  background: var(--soft);
+  font-weight: 600;
+}
+.member-grid th button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.member-grid summary,
+.effective-members summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-weight: 600;
+}
+.member-grid details button {
+  display: block;
+  margin: 5px 0;
+}
+.group-members .list-search,
+.effective-members .list-search {
+  width: 100%;
+  margin-top: 10px;
+}
+@media (max-width: 1000px) {
+  .project-layout.organization-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

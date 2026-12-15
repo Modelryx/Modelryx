@@ -191,6 +191,7 @@ class SessionResponse(BaseModel):
     role: str  # Deprecated display label for the retiring front-end UI; never authorize on it.
     roles: list[str]
     permissions: list[str]
+    can_manage_groups: bool
 
 
 @app.get("/health/live", response_model=HealthResponse, tags=["health"])
@@ -251,4 +252,5 @@ def session(principal: Annotated[Principal, Depends(current_principal)]) -> Sess
         role=legacy_role(principal.roles),
         roles=list(principal.roles),
         permissions=sorted(principal.permissions),
+        can_manage_groups=principal.can("system.administer") or principal.can_manage_groups,
     )

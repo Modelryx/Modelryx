@@ -90,6 +90,9 @@ export function Navigation({ session }: { session: Session }) {
       <NavigationItem to="/stages" icon={Activity} label="Processing" />
       <div className="sidebar-label">Tools</div>
       <NavigationItem to="/ai" icon={Sparkles} label="Ask Modelryx" />
+      {!isAdmin && session.can_manage_groups && (
+        <NavigationItem to="/admin" icon={Settings2} label="Organization" />
+      )}
       {isAdmin && <NavigationItem to="/admin" icon={Settings2} label="Administration" />}
       <button
         type="button"

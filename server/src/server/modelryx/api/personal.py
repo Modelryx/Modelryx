@@ -1,6 +1,6 @@
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
@@ -185,6 +185,56 @@ def notification_response(row: UserNotification) -> NotificationResponse:
         details=row.details_json,
         created_at=row.created_at,
         read_at=row.read_at,
+    )
+
+
+class NotificationPage(BaseModel):
+    rows: list[NotificationResponse]
+    total: int
+    unread: int
+    offset: int
+
+
+@router.get("/notifications/page")
+def notification_page(
+    db: Db,
+    principal: Actor,
+    state: Literal["all", "unread", "read"] = "all",
+    q: Annotated[str, Query(max_length=200)] = "",
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> NotificationPage:
+    user = user_for_principal(db, principal)
+    table = UserNotification
+    filters = [table.user_id == user.id]
+    for word in q.split():
+        filters.append(
+            table.title.icontains(word, autoescape=True)
+            | table.message.icontains(word, autoescape=True)
+            | table.kind.icontains(word, autoescape=True)
+        )
+    total, unread = db.execute(
+        select(func.count(), func.count().filter(table.read_at.is_(None)))
+        .select_from(table)
+        .where(*filters)
+    ).one()
+    count = total
+    if state == "unread":
+        filters.append(table.read_at.is_(None))
+        count = unread
+    elif state == "read":
+        filters.append(table.read_at.is_not(None))
+        count = total - unread
+    offset = min(offset, max(count - 1, 0) // limit * limit)
+    rows = db.scalars(
+        select(table)
+        .where(*filters)
+        .order_by(table.created_at.desc(), table.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    return NotificationPage(
+        rows=[notification_response(row) for row in rows], total=total, unread=unread, offset=offset
     )
 
 

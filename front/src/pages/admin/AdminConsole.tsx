@@ -57,9 +57,11 @@ function tabFromHash(): AdminTab {
 
 export function AdminConsole({
   isAdmin,
+  canManageGroups,
   currentUsername,
 }: {
   isAdmin: boolean;
+  canManageGroups?: boolean;
   currentUsername: string;
 }) {
   const [users, setUsers] = useState<User[]>([]);
@@ -748,6 +750,14 @@ export function AdminConsole({
     []
   );
 
+  if (!isAdmin && canManageGroups) {
+    return (
+      <section className="page admin-page">
+        <OrganizationPanel currentUsername={currentUsername} delegated />
+      </section>
+    );
+  }
+
   if (!isAdmin) {
     return (
       <section className="page">
@@ -924,6 +934,7 @@ export function AdminConsole({
                 </label>
                 <section className="admin-user-memberships" aria-labelledby="user-roles-title">
                   <h3 id="user-roles-title">Roles and groups</h3>
+                  <EffectivePermissions user={selectedUser} groups={userGroups} />
                   {selectedUser.memberships.length ? (
                     <ul>
                       {selectedUser.memberships.map((membership) => (
@@ -1521,5 +1532,42 @@ export function AdminConsole({
         </div>
       </div>
     </section>
+  );
+}
+
+function EffectivePermissions({ user, groups }: { user: User; groups: UserGroup[] }) {
+  const rights = [
+    ['designer', 'Author items'],
+    ['reviewer', 'Review revisions'],
+    ['administrator', 'Administer system'],
+  ] as const;
+  return (
+    <table className="member-grid">
+      <caption>Effective permissions</caption>
+      <thead>
+        <tr>
+          <th>Action</th>
+          <th>Granted through</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rights.map(([role, label]) => {
+          const paths = user.memberships
+            .filter((m) => m.role === role)
+            .map((m) => groups.find((g) => g.id === m.group_id))
+            .filter((g): g is UserGroup => !!g?.is_active)
+            .map((g) => groupPath(groups, g));
+          const active = user.is_active && user.roles.includes(role);
+          return (
+            <tr key={role}>
+              <td>{label}</td>
+              <td>{paths.join(', ') || '—'}</td>
+              <td>{active ? 'Granted' : user.is_active ? 'Not granted' : 'Disabled'}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }

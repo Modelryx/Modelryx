@@ -331,7 +331,11 @@ export function AppShell({
                   path="/admin"
                   element={
                     <LazyPage label="Loading administration…">
-                      <AdminConsole isAdmin={isAdmin} currentUsername={session.subject} />
+                      <AdminConsole
+                        isAdmin={isAdmin}
+                        canManageGroups={session.can_manage_groups}
+                        currentUsername={session.subject}
+                      />
                     </LazyPage>
                   }
                 />

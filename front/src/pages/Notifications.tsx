@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowUpRight,
@@ -11,13 +11,7 @@ import {
 } from 'lucide-react';
 import { Button } from '../components/Button';
 import { PageHeader } from '../components/PageHeader';
-import {
-  ListSearch,
-  matchesQuery,
-  readable,
-  shortDate,
-  ViewOptions,
-} from '../components/ListTools';
+import { ListSearch, shortDate, ViewOptions } from '../components/ListTools';
 import { api, type UserNotification } from '../workflow-api';
 
 function notificationTarget(row: UserNotification) {
@@ -30,30 +24,53 @@ function notificationTarget(row: UserNotification) {
 }
 
 export function Notifications() {
-  const [rows, setRows] = useState<UserNotification[]>([]);
+  const pageSize = 50;
+  const [offset, setOffset] = useState(0);
+  const [page, setPage] = useState<{
+    rows: UserNotification[];
+    total: number;
+    unread: number;
+    offset: number;
+  }>({ rows: [], total: 0, unread: 0, offset: 0 });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [filter, setFilter] = useState('all');
   const [query, setQuery] = useState('');
-  const latest = useRef(0);
-  const load = useCallback(async () => {
-    const id = ++latest.current;
-    setError('');
-    setLoading(true);
-    try {
-      const result = await api<UserNotification[]>('/me/notifications?limit=100');
-      if (id === latest.current) setRows(result);
-    } catch (reason) {
-      if (id === latest.current)
-        setError(reason instanceof Error ? reason.message : 'Unable to load notifications.');
-    } finally {
-      if (id === latest.current) setLoading(false);
-    }
-  }, []);
+  const [revision, setRevision] = useState(0);
+  const refresh = () => setRevision((value) => value + 1);
   useEffect(() => {
-    void load();
-  }, [load]);
+    let cancelled = false;
+    setLoading(true);
+    setError('');
+    const timer = window.setTimeout(
+      async () => {
+        try {
+          const params = new URLSearchParams({
+            limit: String(pageSize),
+            offset: String(offset),
+            state: filter,
+            q: query.trim(),
+          });
+          const result = await api<typeof page>('/me/notifications/page?' + params);
+          if (!cancelled) {
+            setPage(result);
+            if (offset !== result.offset) setOffset(result.offset);
+          }
+        } catch (reason) {
+          if (!cancelled)
+            setError(reason instanceof Error ? reason.message : 'Unable to load notifications.');
+        } finally {
+          if (!cancelled) setLoading(false);
+        }
+      },
+      query ? 200 : 0
+    );
+    return () => {
+      window.clearTimeout(timer);
+      cancelled = true;
+    };
+  }, [offset, filter, query, revision]);
 
   const markRead = async (row?: UserNotification) => {
     if (row?.read_at || saving) return;
@@ -63,30 +80,30 @@ export function Notifications() {
       if (row) await api('/me/notifications/' + encodeURIComponent(row.id) + '/read', 'POST', {});
       else await api('/me/notifications/read-all', 'POST', {});
       window.dispatchEvent(new Event('modelryx-notifications-changed'));
-      await load();
+      refresh();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to update notifications.');
     } finally {
       setSaving(false);
     }
   };
-  const unread = rows.filter((row) => !row.read_at).length;
-  const visible = rows.filter(
-    (row) =>
-      (filter === 'all' || (filter === 'unread' ? !row.read_at : !!row.read_at)) &&
-      matchesQuery(query, row.title, row.message, readable(row.kind))
-  );
+  const { rows: visible, total, unread } = page;
+  const count = filter === 'unread' ? unread : filter === 'read' ? total - unread : total;
   return (
     <section className="notifications-page">
       <PageHeader
         title="Notifications"
         actions={
           <>
-            <Button variant="secondary" disabled={loading || saving} onClick={() => void load()}>
+            <Button variant="secondary" disabled={loading || saving} onClick={refresh}>
               <RefreshCw size={15} />
               Refresh
             </Button>
-            <Button disabled={!unread || loading || saving} onClick={() => void markRead()}>
+            <Button
+              disabled={!unread || loading || saving || !!query.trim()}
+              title={query.trim() ? 'Clear search to mark all notifications read' : undefined}
+              onClick={() => void markRead()}
+            >
               <CheckCheck size={16} />
               Mark all read
             </Button>
@@ -97,24 +114,30 @@ export function Notifications() {
         <ViewOptions
           label="Notification status"
           options={[
-            { key: 'all', label: 'All', count: rows.length },
+            { key: 'all', label: 'All', count: total },
             { key: 'unread', label: 'Unread', count: unread },
-            { key: 'read', label: 'Read', count: rows.length - unread },
+            { key: 'read', label: 'Read', count: total - unread },
           ]}
           value={filter}
-          onChange={setFilter}
+          onChange={(value) => {
+            setFilter(value);
+            setOffset(0);
+          }}
         />
         <ListSearch
           label="Search notifications"
           value={query}
-          onChange={setQuery}
+          onChange={(value) => {
+            setQuery(value.slice(0, 200));
+            setOffset(0);
+          }}
           placeholder="Search notifications"
         />
       </div>
       {error && (
         <div className="section-error" role="alert">
           {error}
-          <Button variant="secondary" onClick={() => void load()}>
+          <Button variant="secondary" onClick={refresh}>
             Reload
           </Button>
         </div>
@@ -137,7 +160,7 @@ export function Notifications() {
           </p>
         </div>
       )}
-      {visible.length > 0 && (
+      {!error && !loading && visible.length > 0 && (
         <div className="notice-feed" aria-busy={loading || saving}>
           {visible.map((row) => {
             const target = notificationTarget(row);
@@ -195,7 +218,27 @@ export function Notifications() {
           })}
         </div>
       )}
-      {rows.length === 100 && <p className="list-hint">Showing the latest 100 notifications.</p>}
+      {!error && count > pageSize && (
+        <nav className="dialog-actions" aria-label="Notification pages">
+          <Button
+            variant="secondary"
+            disabled={loading || saving || !offset}
+            onClick={() => setOffset(offset - pageSize)}
+          >
+            Previous
+          </Button>
+          <span>
+            {offset + 1}–{Math.min(offset + pageSize, count)} of {count}
+          </span>
+          <Button
+            variant="secondary"
+            disabled={loading || saving || offset + pageSize >= count}
+            onClick={() => setOffset(offset + pageSize)}
+          >
+            Next
+          </Button>
+        </nav>
+      )}
     </section>
   );
 }

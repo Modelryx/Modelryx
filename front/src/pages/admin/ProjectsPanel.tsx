@@ -5,7 +5,7 @@ import { ListSearch, matchesQuery } from '../../components/ListTools';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, type Item } from '../../api';
 import type { User, UserGroup } from './types';
-import { groupPath, groupTree } from './OrganizationPanel';
+import { groupPath, groupTree, projectAccess } from './groupModel';
 
 export type Project = {
   id: string;
@@ -301,6 +301,16 @@ export function ProjectsPanel() {
             {selected ? (
               <>
                 <h2>Members of {selected.key}</h2>
+                {memberState.data && groupState.data && !memberState.error && !groupState.error && (
+                  <EffectiveMembers
+                    key={selected.id}
+                    users={users}
+                    groups={groups}
+                    linked={projectGroupIds}
+                    members={members}
+                  />
+                )}
+                <h3>Direct members</h3>
                 <ResourceState state={memberState} />
                 <form key={selected.id} className="admin-create-user" onSubmit={addMember}>
                   <select name="userId" required aria-label="User to add">
@@ -460,5 +470,66 @@ export function ProjectsPanel() {
         </section>
       </div>
     </div>
+  );
+}
+
+function EffectiveMembers({
+  users,
+  groups,
+  linked,
+  members,
+}: {
+  users: User[];
+  groups: UserGroup[];
+  linked: Set<string>;
+  members: ProjectMember[];
+}) {
+  const [query, setQuery] = useState('');
+  const access = projectAccess(
+    groups,
+    linked,
+    members.map((member) => member.user_id)
+  );
+  const active = users.filter(
+    (user) => user.is_active && (access.has(user.id) || user.roles.includes('administrator'))
+  );
+  const filtered = active.filter((user) => matchesQuery(query, user.username, user.display_name));
+  return (
+    <details className="effective-members">
+      <summary>Effective read access ({active.length})</summary>
+      <ListSearch
+        label="Find project users"
+        placeholder="Name or username"
+        value={query}
+        onChange={setQuery}
+      />
+      <div className="member-grid-scroll">
+        <table className="member-grid">
+          <thead>
+            <tr>
+              <th>User</th>
+              <th>Access through</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.map((user) => (
+              <tr key={user.id}>
+                <td>
+                  {user.display_name}
+                  <small>@{user.username}</small>
+                </td>
+                <td>
+                  {[
+                    ...(access.get(user.id) ?? []),
+                    ...(user.roles.includes('administrator') ? ['System administrator'] : []),
+                  ].join(', ')}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {!filtered.length && <p className="muted">No matching users.</p>}
+      </div>
+    </details>
   );
 }

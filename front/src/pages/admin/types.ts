@@ -52,6 +52,8 @@ export type UserGroup = {
   roles: Role[];
   members: Membership[];
   can_manage_members: boolean;
+  linked_projects?: string[];
+  approval_count?: number;
   created_by: string;
   created_at: string;
 };

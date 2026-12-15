@@ -109,6 +109,9 @@ def test_group_administrator_manages_members_of_their_group_only() -> None:
         creator = _user(db)
         team = ensure_group(db, f"Team {uuid.uuid4()}", ["designer", "reviewer"], creator.id)
         other = ensure_group(db, f"Other {uuid.uuid4()}", ["designer"], creator.id)
+        parent = ensure_group(db, f"Parent {uuid.uuid4()}", ["reader"], creator.id)
+        team.parent_id = parent.id
+        _user(db, group=parent, roles=["reader"])
         lead = _user(db, group=team, roles=["designer"])
         for membership in lead.memberships:
             membership.is_group_admin = True
@@ -135,5 +138,100 @@ def test_group_administrator_manages_members_of_their_group_only() -> None:
         f"/api/v1/admin/groups/{ids['team']}", headers=headers, json={"name": "Renamed"}
     )
     assert renamed.status_code == 403
-    visible = {group["id"] for group in client.get("/api/v1/admin/groups", headers=headers).json()}
+    visible = {
+        group["id"]: group for group in client.get("/api/v1/admin/groups", headers=headers).json()
+    }
+    assert visible[str(parent.id)]["members"] == []
+    assert not visible[str(parent.id)]["can_manage_members"]
+    assert visible[str(team.id)]["can_manage_members"]
     assert str(ids["team"]) in visible and str(ids["other"]) not in visible
+
+    assert client.get("/api/v1/session", headers=headers).json()["can_manage_groups"]
+    options = client.get("/api/v1/admin/groups/member-options", headers=headers).json()
+    assert any(row["id"] == str(ids["newcomer"]) for row in options)
+    assert set(options[0]) == {"id", "username", "display_name"}
+    assert client.get("/api/v1/admin/users", headers=headers).status_code == 403
+    assert (
+        client.get(f"/api/v1/admin/groups/{team.id}/activity", headers=headers).status_code == 403
+    )
+
+
+def test_defaults_and_bulk_memberships_are_preserved_by_group_transitions():
+    base = "/api/v1/admin/groups"
+    with SessionLocal() as db:
+        a, b = _user(db), _user(db)
+        db.commit()
+        users = [str(a.id), str(b.id)]
+    groups = []
+    for _ in range(3):
+        result = client.post(base, headers=AUTH, json={"name": str(uuid.uuid4()), "roles": []})
+        assert result.status_code == 201, result.text
+        assert result.json()["roles"] == ["reader"]
+        groups.append(result.json()["id"])
+    first, second, third = groups
+
+    def membership_url(group_id):
+        return f"{base}/{group_id}/members"
+
+    def home():
+        current = client.get(base, headers=AUTH).json()
+        return [
+            row["id"]
+            for row in current
+            for m in row["members"]
+            if m["user_id"] == users[0] and m["is_default"]
+        ]
+
+    def activate(group_id, active):
+        response = client.patch(f"{base}/{group_id}", headers=AUTH, json={"is_active": active})
+        assert response.status_code == 200, response.text
+
+    for group_id in groups:
+        response = client.post(
+            membership_url(group_id) + "/batch",
+            headers=AUTH,
+            json={"role": "reader", "user_ids": users},
+        )
+        assert response.status_code == 201, response.text
+        assert len(response.json()) == 2
+    assert home() == [first]
+    assert client.delete(f"{base}/{first}", headers=AUTH).status_code == 409
+    assert home() == [first]
+    activate(first, False)
+    assert home() == [second]
+    assert (
+        client.delete(f"{membership_url(second)}/{users[0]}/reader", headers=AUTH).status_code
+        == 204
+    )
+    assert home() == [third]
+    activate(third, False)
+    assert home() == []
+    activate(first, True)
+    assert home() == [first]
+    response = client.post(
+        membership_url(second) + "/batch", headers=AUTH, json={"role": "reader", "user_ids": users}
+    )
+    assert response.status_code == 409
+    activity = client.get(f"{base}/{second}/activity", headers=AUTH).json()
+    assert [row["action"] for row in activity].count("group.member_added") == 2
+    assert (
+        client.delete(f"{membership_url(second)}/{users[0]}/reader", headers=AUTH).status_code
+        == 404
+    )
+
+
+def test_empty_group_linked_to_project_cannot_be_deleted():
+    with SessionLocal() as db:
+        creator = _user(db)
+        group = ensure_group(db, str(uuid.uuid4()), ["reader"], creator.id)
+        project = Project(key=f"ORG{uuid.uuid4().hex[:6]}", name="Linked")
+        db.add(project)
+        db.commit()
+    path = f"/api/v1/projects/{project.id}/groups"
+    assert client.post(path, headers=AUTH, json={"group_id": str(group.id)}).status_code == 201
+    groups = client.get("/api/v1/admin/groups", headers=AUTH).json()
+    linked = next(row for row in groups if row["id"] == str(group.id))
+    assert linked["linked_projects"] == [project.key]
+    response = client.delete(f"/api/v1/admin/groups/{group.id}", headers=AUTH)
+    assert response.status_code == 409
+    assert client.get(path, headers=AUTH).json()[0]["group_id"] == str(group.id)

@@ -14,7 +14,6 @@ from sqlalchemy.orm import Session
 
 from modelryx.api.organization import (
     MembershipResponse,
-    administered_group_ids,
     ensure_administrator_remains,
     lock_access_changes,
     membership_response,
@@ -661,8 +660,7 @@ def user_response(user: User) -> UserResponse:
 
 @router.get("/users", response_model=list[UserResponse])
 def list_users(db: Db, principal: Actor) -> list[UserResponse]:
-    if not principal.can("system.administer") and not administered_group_ids(db, principal):
-        raise HTTPException(status_code=403, detail="Administrator role required")
+    require_admin(principal)
     users = db.scalars(select(User).order_by(User.display_name, User.external_subject))
     return [user_response(user) for user in users]
 
@@ -695,6 +693,8 @@ def create_user(payload: UserCreate, request: Request, db: Db, principal: Actor)
         group = db.get(UserGroup, value.group_id)
         if group is None:
             raise HTTPException(status_code=404, detail="Group not found")
+        if not group.is_active:
+            raise HTTPException(status_code=422, detail="Choose an active group")
         if db.get(GroupRole, {"group_id": group.id, "role": value.role}) is None:
             raise HTTPException(
                 status_code=422, detail=f"{group.name} does not offer the {value.role} role"

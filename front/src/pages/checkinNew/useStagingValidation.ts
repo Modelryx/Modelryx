@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   api,
   type AIActionExecution,
@@ -23,8 +23,13 @@ export function useStagingValidation(stagingId: string | null) {
   const [actionExecution, setActionExecution] = useState<AIActionExecution | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
 
+  const generation = useRef({});
+
   /** Forget everything about the previous staging session. */
   const resetValidation = useCallback(() => {
+    generation.current = {};
+    setValidationBusy(false);
+    setActionBusy(false);
     setValidation(null);
     setValidationHistory([]);
     setAnalysis(null);
@@ -33,99 +38,106 @@ export function useStagingValidation(stagingId: string | null) {
     setActionExecution(null);
   }, []);
 
+  useLayoutEffect(() => {
+    resetValidation();
+    return () => {
+      generation.current = {};
+    };
+  }, [stagingId, resetValidation]);
+
+  // A stage can be replaced while a validation, acknowledgement or AI action is in flight.
+  async function run(
+    setBusy: (busy: boolean) => void,
+    work: (current: () => boolean) => Promise<void>
+  ) {
+    const started = generation.current;
+    const current = () => started === generation.current;
+    setBusy(true);
+    setValidationError(null);
+    try {
+      await work(current);
+    } catch (error) {
+      if (current()) setValidationError((error as Error).message);
+    } finally {
+      if (current()) setBusy(false);
+    }
+  }
+
+  async function loadHistory(current: () => boolean) {
+    const history = await api<ValidationReport[]>(
+      `/staging/${stagingId}/validation/history?limit=20`
+    );
+    if (current()) setValidationHistory(history);
+  }
+
   const runValidation = async () => {
     if (!stagingId) return;
-    setValidationBusy(true);
-    setValidationError(null);
     setAnalysis(null);
-    try {
+    await run(setValidationBusy, async (current) => {
       const report = await api<ValidationReport>(`/staging/${stagingId}/validate`, 'POST');
+      if (!current()) return;
       setValidation(report);
-      setValidationHistory(
-        await api<ValidationReport[]>(`/staging/${stagingId}/validation/history?limit=20`)
-      );
-    } catch (error) {
-      setValidationError((error as Error).message);
-    } finally {
-      setValidationBusy(false);
-    }
+      await loadHistory(current);
+    });
   };
 
   const proposeValidation = async () => {
     if (!stagingId) return;
-    setActionBusy(true);
-    setValidationError(null);
     setActionExecution(null);
-    try {
-      setActionProposal(
-        await api<AIActionProposal>('/ai/actions/proposals', 'POST', {
-          tool_name: 'request_validation',
-          arguments: { staging_id: stagingId },
-        })
-      );
-    } catch (error) {
-      setValidationError((error as Error).message);
-    } finally {
-      setActionBusy(false);
-    }
+    await run(setActionBusy, async (current) => {
+      const proposal = await api<AIActionProposal>('/ai/actions/proposals', 'POST', {
+        tool_name: 'request_validation',
+        arguments: { staging_id: stagingId },
+      });
+      if (current()) setActionProposal(proposal);
+    });
   };
 
   const decideProposal = async (confirm: boolean) => {
     if (!actionProposal || !stagingId) return;
-    setActionBusy(true);
-    setValidationError(null);
-    try {
+    const path = `/ai/actions/proposals/${actionProposal.id}`;
+    await run(setActionBusy, async (current) => {
       if (!confirm) {
-        setActionProposal(
-          await api<AIActionProposal>(`/ai/actions/proposals/${actionProposal.id}/cancel`, 'POST')
-        );
+        const cancelled = await api<AIActionProposal>(path + '/cancel', 'POST');
+        if (current()) setActionProposal(cancelled);
         return;
       }
-      const execution = await api<AIActionExecution>(
-        `/ai/actions/proposals/${actionProposal.id}/confirm`,
-        'POST',
-        { confirmed: true, idempotency_key: randomUUID() }
-      );
+      const execution = await api<AIActionExecution>(path + '/confirm', 'POST', {
+        confirmed: true,
+        idempotency_key: randomUUID(),
+      });
+      if (!current()) return;
       setActionExecution(execution);
-      setActionProposal(await api<AIActionProposal>(`/ai/actions/proposals/${actionProposal.id}`));
+      const latest = await api<AIActionProposal>(path);
+      if (!current()) return;
+      setActionProposal(latest);
       if (execution.status === 'SUCCEEDED') {
-        setValidation(await api<ValidationReport>(`/staging/${stagingId}/validation`));
-        setValidationHistory(
-          await api<ValidationReport[]>(`/staging/${stagingId}/validation/history?limit=20`)
-        );
+        const report = await api<ValidationReport>(`/staging/${stagingId}/validation`);
+        if (!current()) return;
+        setValidation(report);
+        await loadHistory(current);
       }
-    } catch (error) {
-      setValidationError((error as Error).message);
-    } finally {
-      setActionBusy(false);
-    }
+    });
   };
 
   const explainValidation = async () => {
     if (!stagingId || !validation) return;
-    setValidationBusy(true);
-    setValidationError(null);
-    try {
-      setAnalysis(await api<ValidationAnalysis>(`/staging/${stagingId}/validation/ai-analysis`));
-    } catch (error) {
-      setValidationError((error as Error).message);
-    } finally {
-      setValidationBusy(false);
-    }
+    await run(setValidationBusy, async (current) => {
+      const analysis = await api<ValidationAnalysis>(
+        `/staging/${stagingId}/validation/ai-analysis`
+      );
+      if (current()) setAnalysis(analysis);
+    });
   };
 
   const acknowledgeWarning = async (findingId: string) => {
     if (!stagingId || !validation) return;
-    setValidationBusy(true);
-    setValidationError(null);
-    try {
+    await run(setValidationBusy, async (current) => {
       await api(`/staging/${stagingId}/validation/findings/${findingId}/acknowledge`, 'POST', {});
-      setValidation(await api<ValidationReport>(`/staging/${stagingId}/validation`));
-    } catch (error) {
-      setValidationError((error as Error).message);
-    } finally {
-      setValidationBusy(false);
-    }
+      if (!current()) return;
+      const report = await api<ValidationReport>(`/staging/${stagingId}/validation`);
+      if (current()) setValidation(report);
+    });
   };
 
   return {

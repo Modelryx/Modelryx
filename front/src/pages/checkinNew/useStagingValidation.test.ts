@@ -45,6 +45,34 @@ describe('useStagingValidation', () => {
     expect(result.current.validation).toBeNull();
   });
 
+  it('ignores validation responses after switching to another staging session', async () => {
+    let resolve!: (value: Response) => void;
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((done) => {
+          resolve = done;
+        })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const { result, rerender } = renderHook((id) => useStagingValidation(id), {
+      initialProps: 'first',
+    });
+    let pending!: Promise<void>;
+    act(() => {
+      pending = result.current.runValidation();
+    });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    rerender('second');
+    expect(result.current.validationBusy).toBe(false);
+    await act(async () => {
+      resolve(Response.json({ status: 'PASSED' }));
+      await pending;
+    });
+    expect(result.current.validation).toBeNull();
+    expect(result.current.validationHistory).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it('does nothing without a staging session', async () => {
     const fetchMock = serve(() => ({}));
     const { result } = renderHook(() => useStagingValidation(null));

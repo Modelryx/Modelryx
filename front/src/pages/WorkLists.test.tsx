@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { it, expect } from 'vitest';
+import { it, expect, vi } from 'vitest';
 import type { Item } from '../api';
 import { mockFetch } from '../test/fetch';
 import { Workspace } from './PersonalWork';
@@ -91,10 +91,21 @@ it('combines read status with notification search', async () => {
   const user = userEvent.setup();
   const details = { item_id: 'i', revision_id: 'r' };
   const row = { kind: 'APPROVAL_REQUESTED', created_at: '2026-01-01', details };
-  mockFetch(200, [
-    { ...row, id: 'a', title: 'Review bracket' },
+  const data = [
+    { ...row, id: 'a', title: 'Review bracket', read_at: null },
     { ...row, id: 'b', title: 'Review motor', read_at: '2026-02-01' },
-  ]);
+  ];
+  vi.stubGlobal('fetch', async (url: string) => {
+    const params = new URL(url, 'http://localhost').searchParams;
+    const matches = data.filter((row) => row.title.toLowerCase().includes(params.get('q') ?? ''));
+    const unread = matches.filter((row) => !row.read_at);
+    return Response.json({
+      rows: params.get('state') === 'unread' ? unread : matches,
+      total: matches.length,
+      unread: unread.length,
+      offset: 0,
+    });
+  });
   render(
     <MemoryRouter>
       <Notifications />
@@ -102,13 +113,49 @@ it('combines read status with notification search', async () => {
   );
   await screen.findByText('Review bracket');
   await user.click(screen.getByRole('button', { name: /^Unread/ }));
+  await screen.findByText('Review bracket');
   expect(screen.queryByText('Review motor')).toBeNull();
   expect(screen.getByRole('link', { name: 'Open revision' })).toHaveAttribute(
     'href',
     '/items/i/revisions/r'
   );
   await user.type(screen.getByRole('searchbox'), 'motor');
-  expect(screen.getByText('No matching notifications')).toBeVisible();
+  expect(await screen.findByText('No matching notifications')).toBeVisible();
+});
+
+it('reaches older notifications and resets the page on a filter change', async () => {
+  const user = userEvent.setup();
+  vi.stubGlobal('fetch', async (url: string) => {
+    const params = new URL(url, 'http://localhost').searchParams;
+    const offset = Number(params.get('offset'));
+    return Response.json({
+      rows: [
+        {
+          id: String(offset),
+          title: params.get('state') + ' page ' + offset,
+          created_at: '2026-01-01',
+          details: {},
+        },
+      ],
+      total: 101,
+      unread: 1,
+      offset,
+    });
+  });
+  render(
+    <MemoryRouter>
+      <Notifications />
+    </MemoryRouter>
+  );
+  await screen.findByText('all page 0');
+  await user.click(screen.getByRole('button', { name: 'Next' }));
+  await screen.findByText('all page 50');
+  await user.click(screen.getByRole('button', { name: 'Next' }));
+  await screen.findByText('all page 100');
+  expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: /^Unread/ }));
+  expect(await screen.findByText('unread page 0')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Next' })).toBeNull();
 });
 
 it('opens the exact model submitted for review and blocks stale decisions', async () => {

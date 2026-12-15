@@ -10,6 +10,7 @@ export type Session = {
   roles: string[];
   /** Sent by newer servers; see permissions.ts. */
   permissions?: string[] | null;
+  can_manage_groups?: boolean;
 };
 export type Item = {
   id: string;

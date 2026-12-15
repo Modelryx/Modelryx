@@ -26,8 +26,10 @@ from modelryx.core.roles import (
     holds_permission_condition,
 )
 from modelryx.models import (
+    AuditLog,
     GroupMember,
     GroupRole,
+    Project,
     ProjectGroup,
     RevisionApprovalRequest,
     User,
@@ -45,7 +47,7 @@ class GroupCreate(BaseModel, extra="forbid"):
     name: str = Field(min_length=1, max_length=100)
     description: str | None = Field(default=None, max_length=2000)
     parent_id: uuid.UUID | None = None
-    roles: list[Role] = Field(default_factory=list, max_length=4)
+    roles: list[Role] = Field(default_factory=lambda: ["reader"], max_length=4)
 
 
 class GroupUpdate(BaseModel, extra="forbid"):
@@ -61,6 +63,12 @@ class MembershipCreate(BaseModel, extra="forbid"):
     role: Role
     is_group_admin: bool = False
     is_default: bool = False
+
+
+class MemberBatch(BaseModel, extra="forbid"):
+    user_ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
+    role: Role
+    is_group_admin: bool = False
 
 
 class MembershipUpdate(BaseModel, extra="forbid"):
@@ -91,6 +99,8 @@ class GroupResponse(BaseModel):
     roles: list[Role]
     members: list[MembershipResponse]
     can_manage_members: bool
+    linked_projects: list[str]
+    approval_count: int
     created_by: uuid.UUID
     created_at: datetime
 
@@ -184,9 +194,26 @@ def membership_response(membership: GroupMember, user: User) -> MembershipRespon
 
 
 def group_responses(
-    db: Session, groups: list[UserGroup], managed: set[uuid.UUID]
+    db: Session, groups: list[UserGroup], managed: set[uuid.UUID], *, delegated: bool = False
 ) -> list[GroupResponse]:
     ids = [group.id for group in groups]
+    linked_projects: dict[uuid.UUID, list[str]] = {}
+    approval_counts: dict[uuid.UUID, int] = {}
+    if not delegated:
+        for group_id, key in db.execute(
+            select(ProjectGroup.group_id, Project.key)
+            .join(Project, Project.id == ProjectGroup.project_id)
+            .where(ProjectGroup.group_id.in_(ids))
+            .order_by(Project.key)
+        ):
+            linked_projects.setdefault(group_id, []).append(key)
+        approval_counts = dict(
+            db.execute(
+                select(RevisionApprovalRequest.reviewer_group_id, func.count())
+                .where(RevisionApprovalRequest.reviewer_group_id.in_(ids))
+                .group_by(RevisionApprovalRequest.reviewer_group_id)
+            ).all()
+        )
     roles: dict[uuid.UUID, list[str]] = {}
     for group_id, role in db.execute(
         select(GroupRole.group_id, GroupRole.role).where(GroupRole.group_id.in_(ids))
@@ -196,7 +223,7 @@ def group_responses(
     for membership, user in db.execute(
         select(GroupMember, User)
         .join(User, User.id == GroupMember.user_id)
-        .where(GroupMember.group_id.in_(ids))
+        .where(GroupMember.group_id.in_(managed.intersection(ids)))
         .order_by(User.display_name, GroupMember.role)
     ):
         members.setdefault(membership.group_id, []).append(membership_response(membership, user))
@@ -211,6 +238,8 @@ def group_responses(
             roles=sorted(roles.get(group.id, []), key=_role_order),
             members=members.get(group.id, []),
             can_manage_members=group.id in managed,
+            linked_projects=linked_projects.get(group.id, []),
+            approval_count=approval_counts.get(group.id, 0),
             created_by=group.created_by,
             created_at=group.created_at,
         )
@@ -338,7 +367,51 @@ def list_groups(db: Db, principal: Actor) -> list[GroupResponse]:
     query = select(UserGroup).order_by(UserGroup.name)
     if not principal.can("system.administer"):
         query = query.where(UserGroup.id.in_(group_ancestor_ids(db, managed)))
-    return group_responses(db, list(db.scalars(query)), managed)
+    return group_responses(
+        db, list(db.scalars(query)), managed, delegated=not principal.can("system.administer")
+    )
+
+
+class MemberOption(BaseModel):
+    id: uuid.UUID
+    display_name: str
+    username: str
+
+
+@router.get("/admin/groups/member-options")
+def member_options(db: Db, principal: Actor) -> list[MemberOption]:
+    """Provide a limited active directory without account or unrelated membership data."""
+    if not principal.can("system.administer") and not administered_group_ids(db, principal):
+        raise HTTPException(403, "Group administrator required")
+    return [
+        MemberOption(id=uid, display_name=name, username=subject)
+        for uid, name, subject in db.execute(
+            select(User.id, User.display_name, User.external_subject)
+            .where(User.is_active.is_(True))
+            .order_by(User.display_name, User.external_subject)
+        )
+    ]
+
+
+@router.get("/admin/groups/{group_id}/activity")
+def group_activity(group_id: uuid.UUID, db: Db, principal: Actor) -> list[dict]:
+    require_admin(principal)
+    group_or_404(db, group_id)
+    return [
+        {
+            "action": entry.action,
+            "actor": actor,
+            "occurred_at": entry.occurred_at,
+            "details": entry.details_json,
+        }
+        for entry, actor in db.execute(
+            select(AuditLog, User.display_name)
+            .outerjoin(User, User.id == AuditLog.actor_id)
+            .where(AuditLog.entity_type == "user_group", AuditLog.entity_id == group_id)
+            .order_by(AuditLog.occurred_at.desc())
+            .limit(25)
+        )
+    ]
 
 
 @router.post("/admin/groups", response_model=GroupResponse, status_code=status.HTTP_201_CREATED)
@@ -358,8 +431,9 @@ def create_group(payload: GroupCreate, request: Request, db: Db, principal: Acto
     db.add(group)
     try:
         db.flush()
-        _set_roles(db, group, payload.roles)
-        _audit(db, request, actor, "group.created", group, roles=sorted(payload.roles))
+        roles = payload.roles or ["reader"]
+        _set_roles(db, group, roles)
+        _audit(db, request, actor, "group.created", group, roles=sorted(roles))
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -385,13 +459,19 @@ def update_group(
             raise HTTPException(status_code=422, detail="Group name cannot be blank")
     if "description" in changed:
         group.description = (payload.description or "").strip() or None
-    if "parent_id" in changed:
-        _set_parent(db, group, payload.parent_id)
-    if payload.is_active is not None:
-        group.is_active = payload.is_active
     try:
+        if "parent_id" in changed:
+            _set_parent(db, group, payload.parent_id)
         if payload.roles is not None:
+            if not payload.roles:
+                raise HTTPException(422, "Choose at least one role")
             _set_roles(db, group, payload.roles)
+        if payload.is_active is not None and group.is_active != payload.is_active:
+            group.is_active = payload.is_active
+            db.flush()
+            _repair_defaults(
+                db, select(GroupMember.user_id).where(GroupMember.group_id == group_id)
+            )
         ensure_administrator_remains(db)
         _audit(db, request, actor, "group.updated", group, fields=sorted(changed))
         db.commit()
@@ -416,9 +496,11 @@ def delete_group(group_id: uuid.UUID, request: Request, db: Db, principal: Actor
             status_code=409,
             detail="Approval history refers to this group; deactivate it instead",
         )
+    if db.scalar(select(exists().where(GroupMember.group_id == group.id))):
+        raise HTTPException(409, "Remove all group memberships before deleting the group")
+    if db.scalar(select(exists().where(ProjectGroup.group_id == group.id))):
+        raise HTTPException(409, "Unlink the group from its projects before deleting it")
     actor = user_for_principal(db, principal)
-    db.execute(ProjectGroup.__table__.delete().where(ProjectGroup.group_id == group.id))
-    db.execute(GroupMember.__table__.delete().where(GroupMember.group_id == group.id))
     db.execute(GroupRole.__table__.delete().where(GroupRole.group_id == group.id))
     _audit(db, request, actor, "group.deleted", group)
     db.delete(group)
@@ -435,7 +517,42 @@ def _require_member_manager(db: Session, principal: Principal, group: UserGroup)
         raise HTTPException(status_code=403, detail="Administrator or group administrator required")
 
 
+def _repair_defaults(db: Session, user_ids) -> None:
+    """Keep a valid home membership, otherwise choose the oldest active one per user."""
+    choices: dict[uuid.UUID, GroupMember] = {}
+    for member in db.scalars(
+        select(GroupMember)
+        .join(UserGroup, GroupMember.group_id == UserGroup.id)
+        .where(GroupMember.user_id.in_(user_ids), UserGroup.is_active.is_(True))
+        .order_by(
+            GroupMember.user_id,
+            GroupMember.is_default.desc(),
+            GroupMember.added_at,
+            GroupMember.group_id,
+            GroupMember.role,
+        )
+    ):
+        choices.setdefault(member.user_id, member)
+    inactive = select(UserGroup.id).where(UserGroup.is_active.is_(False))
+    db.execute(
+        GroupMember.__table__.update()
+        .where(
+            GroupMember.user_id.in_(user_ids),
+            GroupMember.is_default.is_(True),
+            GroupMember.group_id.in_(inactive),
+        )
+        .values(is_default=False)
+    )
+    for membership in choices.values():
+        membership.is_default = True
+    db.flush()
+
+
 def _set_default(db: Session, membership: GroupMember) -> None:
+    if not membership.group.is_active:
+        raise HTTPException(409, "Choose an active group as the default")
+    if membership.is_default:
+        return
     db.execute(
         GroupMember.__table__.update()
         .where(GroupMember.user_id == membership.user_id, GroupMember.is_default.is_(True))
@@ -452,38 +569,77 @@ def _set_default(db: Session, membership: GroupMember) -> None:
 def add_member(
     group_id: uuid.UUID, payload: MembershipCreate, request: Request, db: Db, principal: Actor
 ) -> MembershipResponse:
+    batch = MemberBatch(
+        user_ids=[payload.user_id], role=payload.role, is_group_admin=payload.is_group_admin
+    )
+    return _add_members(db, principal, request, group_id, batch, payload.is_default)[0]
+
+
+@router.post("/admin/groups/{group_id}/members/batch", status_code=201)
+def add_members(
+    group_id: uuid.UUID, payload: MemberBatch, request: Request, db: Db, principal: Actor
+) -> list[MembershipResponse]:
+    return _add_members(db, principal, request, group_id, payload, False)
+
+
+def _add_members(
+    db: Session,
+    principal: Principal,
+    request: Request,
+    group_id: uuid.UUID,
+    payload: MemberBatch,
+    make_default: bool,
+) -> list[MembershipResponse]:
+    lock_access_changes(db)
     group = group_or_404(db, group_id)
     _require_member_manager(db, principal, group)
+    if not group.is_active:
+        raise HTTPException(409, "Activate this group before adding members")
     if payload.role == "administrator" and not principal.can("system.administer"):
         raise HTTPException(status_code=403, detail="Only administrators grant administrator")
     if db.get(GroupRole, {"group_id": group.id, "role": payload.role}) is None:
         raise HTTPException(status_code=422, detail="The group does not offer that role")
-    user = db.get(User, payload.user_id)
-    if user is None:
-        raise HTTPException(status_code=404, detail="User not found")
-    key = {"group_id": group.id, "user_id": user.id, "role": payload.role}
-    if db.get(GroupMember, key) is not None:
-        raise HTTPException(status_code=409, detail="The user already holds that role here")
+    ids = set(payload.user_ids)
+    users = list(db.scalars(select(User).where(User.id.in_(ids))))
+    if len(users) != len(ids):
+        raise HTTPException(404, "User not found")
+    if any(not user.is_active for user in users):
+        raise HTTPException(422, "Choose active users")
+    if db.scalar(
+        select(
+            exists().where(
+                GroupMember.group_id == group_id,
+                GroupMember.user_id.in_(ids),
+                GroupMember.role == payload.role,
+            )
+        )
+    ):
+        raise HTTPException(409, "A selected user already holds that role here")
     actor = user_for_principal(db, principal)
-    first = not db.scalar(select(exists().where(GroupMember.user_id == user.id)))
-    membership = GroupMember(**key, is_group_admin=payload.is_group_admin, group=group)
-    db.add(membership)
-    if payload.is_default or first:
-        _set_default(db, membership)
+    memberships = []
+    for user in users:
+        membership = GroupMember(
+            group=group, user_id=user.id, role=payload.role, is_group_admin=payload.is_group_admin
+        )
+        db.add(membership)
+        memberships.append(membership)
+        _audit(
+            db,
+            request,
+            actor,
+            "group.member_added",
+            group,
+            user_id=str(user.id),
+            role=payload.role,
+            is_group_admin=payload.is_group_admin,
+        )
     db.flush()
-    _audit(
-        db,
-        request,
-        actor,
-        "group.member_added",
-        group,
-        user_id=str(user.id),
-        role=payload.role,
-        is_group_admin=payload.is_group_admin,
-    )
+    if make_default:
+        _set_default(db, memberships[0])
+    else:
+        _repair_defaults(db, ids)
     db.commit()
-    db.refresh(membership)
-    return membership_response(membership, user)
+    return [membership_response(m, u) for m, u in zip(memberships, users, strict=True)]
 
 
 @router.patch(
@@ -498,8 +654,11 @@ def update_member(
     db: Db,
     principal: Actor,
 ) -> MembershipResponse:
+    lock_access_changes(db)
     group = group_or_404(db, group_id)
     _require_member_manager(db, principal, group)
+    if role == "administrator" and not principal.can("system.administer"):
+        raise HTTPException(403, "Only administrators can change administrator memberships")
     membership = db.get(GroupMember, {"group_id": group.id, "user_id": user_id, "role": role})
     if membership is None:
         raise HTTPException(status_code=404, detail="Membership not found")
@@ -508,8 +667,8 @@ def update_member(
         membership.is_group_admin = payload.is_group_admin
     if payload.is_default:
         _set_default(db, membership)
-    elif payload.is_default is False:
-        membership.is_default = False
+    elif payload.is_default is False and membership.is_default:
+        raise HTTPException(409, "Choose a replacement default membership instead")
     db.flush()
     _audit(
         db,
@@ -550,18 +709,9 @@ def remove_member(
         raise HTTPException(
             status_code=409, detail="You cannot remove your own administrator access"
         )
-    was_default = membership.is_default
     db.delete(membership)
     db.flush()
-    if was_default:
-        replacement = db.scalar(
-            select(GroupMember)
-            .where(GroupMember.user_id == user_id)
-            .order_by(GroupMember.added_at)
-            .limit(1)
-        )
-        if replacement is not None:
-            replacement.is_default = True
+    _repair_defaults(db, [user_id])
     ensure_administrator_remains(db)
     _audit(db, request, actor, "group.member_removed", group, user_id=str(user_id), role=role)
     db.commit()

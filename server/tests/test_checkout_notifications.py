@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from auth_helpers import AUTH
 from fastapi.testclient import TestClient
 from modelryx.api.main import app
+from modelryx.core.auth import create_access_token, principal_for_user
 from modelryx.core.db import SessionLocal
 from modelryx.models import AuditLog, Checkout, Item, Revision, User, UserNotification
 from modelryx.services.checkout_notifications import (
@@ -151,3 +152,35 @@ def test_user_cannot_read_another_users_notification() -> None:
         client.post(f"/api/v1/me/notifications/{notification_id}/read", headers=AUTH).status_code
         == 404
     )
+
+
+def test_notification_page_finds_old_unread_records_and_clamps_page():
+    tag = uuid.uuid4().hex
+    now = datetime.now(UTC)
+    with SessionLocal() as db:
+        actor = User(external_subject=f"inbox-{tag}", display_name="Inbox owner", is_active=True)
+        db.add(actor)
+        db.flush()
+        headers = {"Authorization": "Bearer " + create_access_token(principal_for_user(actor))}
+        db.add_all(
+            UserNotification(
+                user_id=actor.id,
+                kind="CHECKOUT_EXPIRING",
+                dedupe_key=f"{tag}:{n}",
+                title=f"{tag} warning {n}",
+                message="Reminder",
+                entity_type="revision",
+                created_at=now - timedelta(minutes=n),
+                read_at=now if n < 101 else None,
+            )
+            for n in range(102)
+        )
+        db.commit()
+    url = f"/api/v1/me/notifications/page?q={tag}"
+    assert client.get(url, headers=AUTH).json()["total"] == 0
+    page = client.get(url + "&state=unread", headers=headers).json()
+    assert (page["total"], page["unread"]) == (102, 1)
+    assert [row["title"] for row in page["rows"]] == [f"{tag} warning 101"]
+    page = client.get(url + "&state=read&offset=150", headers=headers).json()
+    assert page["offset"] == 100
+    assert [row["title"] for row in page["rows"]] == [f"{tag} warning 100"]

@@ -33,6 +33,7 @@ class Principal:
     display_name: str
     roles: tuple[str, ...] = ("reader",)
     auth_version: int = 0
+    can_manage_groups: bool = False
 
     @property
     def permissions(self) -> frozenset[str]:
@@ -50,6 +51,7 @@ def principal_for_user(user: User) -> Principal:
         display_name=user.display_name,
         roles=tuple(sorted(roles_for_user(user))),
         auth_version=user.auth_version or 0,
+        can_manage_groups=any(m.is_group_admin and m.group.is_active for m in user.memberships),
     )
 
 

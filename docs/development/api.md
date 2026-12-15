@@ -54,22 +54,46 @@ also has `reader`). Roles map to permissions:
 | Action | API |
 | --- | --- |
 | List groups (admins: all; group admins: their subtree) | `GET /api/v1/admin/groups` |
+| List active membership candidates | `GET /api/v1/admin/groups/member-options` |
+| Get the 25 most recent changes (admin) | `GET /api/v1/admin/groups/{id}/activity` |
 | Create a group (admin) | `POST /api/v1/admin/groups` `{name, description?, parent_id?, roles}` |
 | Rename, move, (de)activate or change offered roles (admin) | `PATCH /api/v1/admin/groups/{id}` |
 | Delete an empty, unreferenced group (admin) | `DELETE /api/v1/admin/groups/{id}` |
 | Add a membership (admin or group admin) | `POST /api/v1/admin/groups/{id}/members` `{user_id, role, is_group_admin?, is_default?}` |
+| Add up to 100 users in one transaction | `POST /api/v1/admin/groups/{id}/members/batch` `{user_ids, role, is_group_admin?}` |
 | Change admin/default flags | `PATCH /api/v1/admin/groups/{id}/members/{user_id}/{role}` |
 | Remove a membership | `DELETE /api/v1/admin/groups/{id}/members/{user_id}/{role}` |
 | Approval routing targets | `GET /api/v1/approval-groups` |
 
-The built-in **System Administration** group holds the `administrator` role and cannot be deleted.
-The server refuses changes that would leave no active administrator (`409`). A group with
-children, or one referenced by approval history, cannot be deleted; deactivate it instead.
-A role cannot be removed from a group while members hold it.
+The session response includes `can_manage_groups` for system administrators and delegated
+group administrators. Delegates can manage memberships in their own subtrees. Ancestors
+appear for context without their member lists. The candidate directory contains only
+`id`, `username` and `display_name`. Full account records at `GET /api/v1/admin/users`,
+group settings, activity and administrator role changes require system administration rights.
+
+New groups default to `reader` when roles are omitted or empty. Group updates must retain
+at least one role and cannot drop a role in use. Only active users can join active groups.
+The first active membership becomes the default. To switch, set `is_default` on the new
+membership. Removing or deactivating the current default selects the oldest remaining
+active membership, if any.
+
+The built-in **System Administration** group cannot be deleted. The server refuses changes
+that would leave no active administrator (`409`). Groups with children, direct memberships,
+project links or approval history cannot be deleted. Admin responses include
+`linked_projects` and `approval_count` to explain these restrictions.
 
 Approval requests can target a group. Eligible approvers are the members holding `reviewer`
 in that group or any active subgroup. `GET /api/v1/approval-groups` returns each active group
 with its `path` and `eligible_member_count`.
+
+## Notification pages
+
+`GET /api/v1/me/notifications/page` accepts `state` (all, unread or read), `q` (up to
+200 characters), `limit` (1 to 100, default 50) and `offset`. Search matches all terms
+across the title, message and kind. The response includes `rows` in newest-first order,
+the effective `offset`, and `total` and `unread` counts for the search before filtering by
+state. An offset beyond the end returns the last page. The original list endpoint
+`GET /api/v1/me/notifications` remains available.
 
 ## Route families
 
