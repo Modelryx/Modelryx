@@ -1,0 +1,148 @@
+import { useEffect, useState } from 'react';
+import { api, type AssistantProposal } from '../api';
+import { Button } from '../components/Button';
+import { randomUUID } from '../uuid';
+import type { AIActionExecution, AIActionProposal } from '../workflow-api';
+
+const FIELD_LABELS: Record<string, string> = {
+  name: 'Name',
+  description: 'Description',
+  category: 'Category',
+};
+
+function shown(value: unknown): string {
+  return value === null || value === undefined || value === '' ? '(empty)' : String(value);
+}
+
+function outcome(status: string, execution: AIActionExecution | null): string | null {
+  if (execution?.status === 'SUCCEEDED') {
+    const number = (execution.result as { number?: string }).number;
+    return number ? `Applied. Draft change ${number} was created.` : 'Applied.';
+  }
+  if (execution?.status === 'FAILED') {
+    return `Not applied: ${execution.error.message ?? 'the change failed'}.`;
+  }
+  switch (status) {
+    case 'EXECUTED':
+      return 'Applied.';
+    case 'CANCELLED':
+      return 'Cancelled. Nothing was changed.';
+    case 'EXPIRED':
+      return 'Expired. Nothing was changed; ask again to prepare a new proposal.';
+    case 'STALE':
+      return 'The record changed since this was prepared. Nothing was changed; ask again.';
+    case 'FAILED':
+      return 'Not applied: the change failed.';
+    default:
+      return null;
+  }
+}
+
+/** A prepared change with Confirm and Cancel. Only Confirm applies it. */
+export function ActionProposalCard({ proposal }: { proposal: AssistantProposal }) {
+  const [status, setStatus] = useState(proposal.status);
+  const [execution, setExecution] = useState<AIActionExecution | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const { preview } = proposal;
+
+  useEffect(() => {
+    // A reopened conversation shows the proposal's current state, not the stored one.
+    let active = true;
+    api<AIActionProposal>(`/ai/actions/proposals/${proposal.id}`)
+      .then((current) => {
+        if (active) setStatus(current.status);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [proposal.id]);
+
+  const decide = async (confirm: boolean) => {
+    setBusy(true);
+    setError('');
+    try {
+      if (confirm) {
+        const result = await api<AIActionExecution>(
+          `/ai/actions/proposals/${proposal.id}/confirm`,
+          'POST',
+          { confirmed: true, idempotency_key: randomUUID() }
+        );
+        setExecution(result);
+        setStatus(result.status === 'SUCCEEDED' ? 'EXECUTED' : 'FAILED');
+      } else {
+        const result = await api<AIActionProposal>(
+          `/ai/actions/proposals/${proposal.id}/cancel`,
+          'POST'
+        );
+        setStatus(result.status);
+      }
+    } catch (failure) {
+      setError((failure as Error).message);
+      api<AIActionProposal>(`/ai/actions/proposals/${proposal.id}`)
+        .then((current) => setStatus(current.status))
+        .catch(() => undefined);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const result = outcome(status, execution);
+  return (
+    <section className="assistant-proposal" aria-label={preview.title ?? 'Prepared change'}>
+      <header>
+        <strong>{preview.title ?? 'Prepared change'}</strong>
+        <span className="assistant-proposal-badge">
+          {status === 'PENDING' ? 'Needs your confirmation' : 'Prepared change'}
+        </span>
+      </header>
+      {preview.summary && <p>{preview.summary}</p>}
+      {preview.changes && (
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Field</th>
+              <th scope="col">Now</th>
+              <th scope="col">After</th>
+            </tr>
+          </thead>
+          <tbody>
+            {Object.entries(preview.changes).map(([field, change]) => (
+              <tr key={field}>
+                <th scope="row">{FIELD_LABELS[field] ?? field}</th>
+                <td>{shown(change.before)}</td>
+                <td>{shown(change.after)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {preview.reason && <p>Reason: {preview.reason}</p>}
+      {(preview.affected?.length ?? 0) > 0 && (
+        <ul>
+          {preview.affected?.map((row) => (
+            <li key={`${row.item_number}-${row.revision}`}>
+              {row.item_number} revision {row.revision}: {row.impact}
+            </li>
+          ))}
+        </ul>
+      )}
+      {preview.persistent_change && (
+        <p className="assistant-follow-up">{preview.persistent_change}</p>
+      )}
+      {status === 'PENDING' && (
+        <div className="assistant-proposal-actions">
+          <Button type="button" disabled={busy} onClick={() => decide(true)}>
+            Confirm
+          </Button>
+          <Button type="button" variant="secondary" disabled={busy} onClick={() => decide(false)}>
+            Cancel
+          </Button>
+        </div>
+      )}
+      {result && <p role="status">{result}</p>}
+      {error && <p className="assistant-error">{error}</p>}
+    </section>
+  );
+}

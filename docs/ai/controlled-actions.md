@@ -54,9 +54,26 @@ never confirmed, was confirmed by another user, or was confirmed after the write
 1 on any finding; the L4 release gate is zero findings. Per-action acceptance tests are in
 `server/tests/test_ai_controlled_actions.py`.
 
-## Next
+## In Ask Modelryx
 
-Ask Modelryx proposes these actions from a conversation ("set the category of PRB-100 to
-Brackets", "open a change request for the cracked web") and shows the preview with
-**Confirm** and **Cancel**. CAD editing beyond FreeCAD builds on the deferred CAD session
-track.
+With a chat provider and tools on, Ask Modelryx offers the model two proposal tools, for users
+with the designer role only: `propose_item_update` (an item's name, description or category) and
+`propose_change_request` (a draft engineering change). An edit request such as "Set the category
+of PRB-100 to Brackets" or "Open a change request for the cracked web" goes to the model, which
+reads the item through the read-only tools first and then calls a proposal tool. The tool
+creates a `PENDING` proposal exactly as `POST /api/v1/ai/actions/proposals` does (same checks,
+same `ai_action.proposed` audit row) and returns it as evidence; the answer cites it and the
+response lists it under `proposals` (id, evidence ID, tool, risk, status, preview, expiry).
+
+The panel shows each proposal as a card with the preview and **Confirm** and **Cancel**, which
+call the confirm and cancel endpoints. The model can never confirm: confirmation is a separate
+request the user makes, with the checks above. A reopened conversation shows each proposal's
+current state.
+
+- `MODELRYX_AI_ASSISTANT_ACTIONS_ENABLED=false` keeps Ask Modelryx strictly read-only (the
+  `/api/v1/ai/actions` API stays available).
+- The [MCP server](mcp-server.md), evaluations and every other tool registry never offer
+  proposal tools.
+- Without a provider the deterministic assistant answers edit requests read-only, as before.
+
+CAD editing beyond FreeCAD builds on the deferred CAD session track.

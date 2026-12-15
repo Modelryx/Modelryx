@@ -172,6 +172,23 @@ def is_change_request(message: str) -> bool:
     return bool(_WRITE_START.search(message))
 
 
+# Requests the L4 proposal tools can prepare: an item's name, description or category, or a
+# draft change request.
+_ACTION_REQUEST = re.compile(
+    r"^\s*(?:please\s+|can you\s+|could you\s+)?(?:"
+    r"(?:set|change|update|fix|correct|rename|edit)\b.*\b(?:name|description|category)\b"
+    r"|rename\b"
+    r"|(?:open|create|raise|file|start|draft)\s+(?:a\s+|an\s+|the\s+)?(?:new\s+|draft\s+)?"
+    r"(?:engineering\s+)?(?:change(?:\s+request|\s+order)?|eco|ecr)\b)",
+    re.I,
+)
+
+
+def is_action_request(message: str) -> bool:
+    """True for a request the assistant can prepare as a controlled action (L4)."""
+    return bool(_ACTION_REQUEST.search(message))
+
+
 def _tokens(message: str) -> set[str]:
     words = re.findall(r"[a-z0-9]+", message.casefold())
     return {_SYNONYMS.get(word, word) for word in words} - _STOP_WORDS

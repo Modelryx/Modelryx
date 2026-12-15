@@ -99,6 +99,21 @@ combine steps or are worded freely, for example:
 
 The model reads data only through the same read-only tools, with your permissions.
 
+## Preparing changes (designers)
+
+With an AI provider, designers can ask Ask Modelryx to **prepare** two kinds of change:
+
+- An item's name, description or category: "Set the category of this part to Brackets",
+  "Fix the description of PRB-100".
+- A draft engineering change: "Open a change request to thicken the web of this bracket".
+
+The answer shows a card with exactly what will change (the current and new values, or the
+change's title, reason and affected revisions) and **Confirm** and **Cancel** buttons. Nothing
+changes until you press **Confirm**. If the record changes in the meantime, or 15 minutes
+pass, the card says so and nothing is applied: ask again. A draft change is created but not
+submitted; submit it from the Engineering Changes page when it is ready. Every confirmed change
+is recorded in the audit log with the proposal it came from.
+
 ## Reading an answer
 
 - **Progress.** While an answer is worked out, the panel says what Modelryx is doing ("Searching
@@ -127,7 +142,8 @@ The model reads data only through the same read-only tools, with your permission
 
 ## What it can't do
 
-- Change anything: no edits, releases, approvals, deletes, exports or CAD operations.
+- Change anything on its own. It can only prepare the changes above for you to confirm; releases,
+  approvals, lifecycle changes, deletes, exports and CAD operations stay manual.
 - Guess: missing material, missing feature data and unrecorded change reasons are reported as
   missing.
 - Show records you cannot open elsewhere in Modelryx.

@@ -141,6 +141,24 @@ export type AssistantViewerAction = {
 export type AssistantViewerCommand = AssistantViewerAction & { id: string };
 export type AssistantAction =
   AssistantNavigationAction | AssistantComparisonAction | AssistantViewerAction;
+/** A change Ask Modelryx prepared (L4). Nothing changes until the user confirms it. */
+export type AssistantProposal = {
+  id: string;
+  evidence_id: string | null;
+  tool_name: string;
+  risk: string;
+  status: string;
+  preview: {
+    title?: string;
+    summary?: string;
+    target?: string;
+    reason?: string;
+    changes?: Record<string, { before: unknown; after: unknown }>;
+    affected?: { item_number: string; revision: string; impact: string }[];
+    persistent_change?: string;
+  };
+  expires_at: string;
+};
 export type AssistantMessageResponse = {
   conversation_id: string;
   message_id: string;
@@ -157,6 +175,8 @@ export type AssistantMessageResponse = {
   follow_up?: string | null;
   /** Knowledge passages the answer cites. */
   sources?: AssistantSource[];
+  /** Changes prepared for the user to confirm or cancel. */
+  proposals?: AssistantProposal[];
   trace_id: string;
 };
 export type AssemblyImpactRevision = {
