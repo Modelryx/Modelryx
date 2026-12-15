@@ -55,10 +55,10 @@ In compatible mode, chat-specific URL/key settings override their legacy gateway
 equivalents. A custom compatible endpoint can omit a key for a local deployment.
 Without an explicit compatible URL, no chat request is sent.
 
-Embeddings remain independently configured through `MODELRYX_AI_GATEWAY_*` and
-`MODELRYX_AI_EMBEDDING_*`. This change adds native **chat** adapters; it does not
-add native Claude or Gemini embedding adapters or alter stored vector spaces.
-For example, Claude chat can coexist with an OpenAI-compatible embedding service.
+Embeddings are configured independently of chat through `MODELRYX_AI_EMBEDDING_*`
+(see [embedding providers](#embedding-providers-ai-09)). By default they use the
+OpenAI-compatible gateway (`MODELRYX_AI_GATEWAY_*`). For example, Claude chat can
+coexist with Voyage, Gemini or a local Ollama embedding model.
 Leave the embedding model empty for structured/lexical operation without vectors.
 Vector compatibility is bound to the gateway endpoint, model, dimensions,
 preprocessing/chunking versions and `MODELRYX_AI_EMBEDDING_SPACE_VERSION` (default
@@ -79,8 +79,54 @@ support staged builds, explicit atomic activation and validated rollback for a
 bounded ready-revision corpus. Once a generation is active, use its management API
 to switch models/space versions. Ordinary backfill updates the live projections
 under that active configuration; it is not a replacement for a retained generation.
-The database still requires 1536-dimensional embeddings; changing chat providers
-does not require reindexing or changing embedding configuration.
+Changing chat providers does not require reindexing or changing embedding configuration.
+
+## Embedding providers (AI-09)
+
+`MODELRYX_AI_EMBEDDING_PROVIDER` selects where embeddings come from:
+
+| Provider | Endpoint (default) | Key | Notes |
+| --- | --- | --- | --- |
+| `openai_compatible` (default) | `MODELRYX_AI_GATEWAY_BASE_URL`, `POST /embeddings` | gateway key | OpenAI, Azure-style gateways, vLLM, LM Studio, llama.cpp and other `/embeddings` servers |
+| `voyage` | `https://api.voyageai.com/v1`, `POST /embeddings` | required | Sends `input_type` `document` or `query` and `output_dimension` (voyage-4/3.5 models offer 256, 512, 1024, 2048) |
+| `gemini` | `https://generativelanguage.googleapis.com/v1beta`, `:batchEmbedContents` | required (`x-goog-api-key`) | Sends `taskType` `RETRIEVAL_DOCUMENT` or `RETRIEVAL_QUERY` and `outputDimensionality` (for example `gemini-embedding-001` at 768, 1536 or 3072) |
+| `ollama` | `http://localhost:11434`, `POST /api/embed` | none | Local, on-premises models such as `embeddinggemma` or `nomic-embed-text`; nothing leaves the network |
+
+```dotenv
+MODELRYX_AI_EMBEDDING_PROVIDER=ollama
+MODELRYX_AI_EMBEDDING_BASE_URL=http://embeddings-host:11434
+MODELRYX_AI_EMBEDDING_MODEL=embeddinggemma
+MODELRYX_AI_EMBEDDING_DIMENSIONS=768
+MODELRYX_AI_EMBEDDING_ALLOWED_ORIGINS=["http://embeddings-host:11434"]
+```
+
+`MODELRYX_AI_EMBEDDING_BASE_URL` and `MODELRYX_AI_EMBEDDING_API_KEY` override the
+defaults. The gateway key is only ever sent to the gateway URL; any other provider or
+URL needs its own key. Set `MODELRYX_AI_EMBEDDING_SEND_DIMENSIONS=false` for an
+OpenAI-compatible or Ollama server that rejects the `dimensions` field; its vectors
+must still have the configured size or they are rejected.
+
+**Any dimension.** `MODELRYX_AI_EMBEDDING_DIMENSIONS` accepts 16 to 4,000. The vector
+columns have no fixed size (migration 0008), and every search compares only vectors of
+the active embedding space and its size. Migrations create the HNSW index for 1,536;
+for another size run, once:
+
+```bash
+python -m modelryx.vector_indexes ensure --dimensions 768
+python -m modelryx.vector_indexes list
+```
+
+Search works without that index too (it scans the rows of that size), so the index
+can be built before or after the vectors. Sizes above 2,000 are indexed as `halfvec`.
+
+**Switching providers or sizes.** Provider, endpoint, model, dimensions and space
+version together identify the embedding space; vectors from another space are never
+compared. To switch without downtime, build a new [index generation](index-generations.md)
+with the new settings (`POST /api/v1/ai/index-generations` accepts `model`,
+`space_version` and `dimensions`), check it, then activate it; rollback reactivates the
+previous one. Without generations, change the settings and run
+`POST /api/v1/ai/index-missing?rebuild_embeddings=true` until every revision has a
+vector in the new space; until then those revisions are found by text search only.
 
 ## Allowed provider destinations
 

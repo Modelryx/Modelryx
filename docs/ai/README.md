@@ -1,6 +1,6 @@
 # AI Documentation
 
-Modelryx's AI subsystem is a set of bounded consumers of authoritative engineering data. Structured search, comparisons, validation, and BOM analysis work without a model provider. Optional OpenAI, Anthropic Claude, Gemini, or compatible chat providers add interpretation, read-only tool calling and generated answers; an independently configured OpenAI-compatible embedding gateway enables vector retrieval.
+Modelryx's AI subsystem is a set of bounded consumers of authoritative engineering data. Structured search, comparisons, validation, and BOM analysis work without a model provider. Optional OpenAI, Anthropic Claude, Gemini, or compatible chat providers add interpretation, read-only tool calling and generated answers; an independently configured embedding provider (an OpenAI-compatible gateway, Voyage AI, Gemini or a local Ollama model, at any vector size) enables vector retrieval.
 
 ## Core Documentation
 

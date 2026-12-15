@@ -257,10 +257,23 @@ class Settings(BaseSettings):
     # S10 / M9: Ask Modelryx shows a Preview label until every pilot release gate passes
     # (scripts/check_ai_pilot_gates.py reports the stage to use). Set general only then.
     ai_release_stage: Literal["preview", "general"] = "preview"
+    # AI-09: embeddings come from an OpenAI-compatible endpoint (the AI gateway by default),
+    # Voyage AI, the Gemini API or a local Ollama server, at any dimension the model offers.
+    # Changing provider, endpoint, model or dimensions starts a new embedding space: build
+    # and activate a new index generation, and create the vector index for a new dimension
+    # (python -m modelryx.vector_indexes ensure --dimensions N).
+    ai_embedding_provider: Literal["openai_compatible", "voyage", "gemini", "ollama"] = (
+        "openai_compatible"
+    )
+    ai_embedding_base_url: str | None = None
+    ai_embedding_api_key: str | None = None
     ai_embedding_model: str = ""
     ai_embedding_allowed_origins: list[str] | None = None
     ai_embedding_space_version: str = Field(default="1", min_length=1, max_length=100)
-    ai_embedding_dimensions: int = 1536
+    ai_embedding_dimensions: int = Field(default=1536, ge=16, le=4000)
+    # Some OpenAI-compatible servers (older local servers, fixed-size models) reject the
+    # "dimensions" request field; the returned vectors must still have the configured size.
+    ai_embedding_send_dimensions: bool = True
     ai_request_timeout_seconds: int = Field(default=60, ge=1)
     ai_provider_limits_enabled: bool = True
     ai_provider_max_calls_per_request: int = Field(default=12, ge=1, le=100)
@@ -367,8 +380,6 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def secure_production_authentication(self) -> "Settings":
-        if self.ai_embedding_dimensions != 1536:
-            raise ValueError("AI embedding dimensions must be 1536 for the current vector schema")
         if not 1 <= self.ai_search_history_retention_days <= 3650:
             raise ValueError("AI search history retention must be between 1 and 3650 days")
         if not 1 <= self.approval_required_count <= 5:

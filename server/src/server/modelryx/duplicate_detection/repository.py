@@ -27,6 +27,7 @@ from modelryx.models import (
     StagingSession,
 )
 from modelryx.services.artifact_content import current_artifact_files
+from modelryx.services.vectors import cosine_distance, same_size
 
 from .models import Classification, DuplicateResult, ScoreBreakdown
 from .reasoner import DuplicateReasoner
@@ -235,7 +236,8 @@ class DuplicateDetectionRepository:
             )
         embedding = source_document.embedding if source_document is not None else source_embedding
         if embedding is not None:
-            distance = AiDocument.embedding.cosine_distance(embedding)
+            size = len(embedding)
+            distance = cosine_distance(AiDocument.embedding, list(embedding), size)
             vector_rows = self.db.execute(
                 select(AiDocument.revision_id, distance.label("distance"))
                 .join(Revision, Revision.id == AiDocument.revision_id)
@@ -244,6 +246,7 @@ class DuplicateDetectionRepository:
                     AiDocument.revision_id != source_revision_id,
                     AiDocument.chunk_key == "part-metadata-v1",
                     AiDocument.embedding.is_not(None),
+                    same_size(AiDocument.embedding, size),
                     compatible_space,
                     AiDocument.metadata_json["refreshPending"].astext.is_distinct_from("true"),
                     Item.status == "ACTIVE",
@@ -252,9 +255,9 @@ class DuplicateDetectionRepository:
                 .order_by(distance)
                 .limit(50)
             ).all()
-            for revision_id, cosine_distance in vector_rows:
+            for revision_id, row_distance in vector_rows:
                 candidate_ids.add(revision_id)
-                embedding_scores[revision_id] = max(0.0, 1.0 - float(cosine_distance))
+                embedding_scores[revision_id] = max(0.0, 1.0 - float(row_distance))
         vector_duration_ms = (perf_counter() - vector_started) * 1000
         rows = metadata_rows
         missing_ids = candidate_ids - {revision.id for revision, _, _ in metadata_rows}

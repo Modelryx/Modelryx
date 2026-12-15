@@ -1,6 +1,7 @@
 """PostgreSQL expression, partial, and compound indexes for the current schema."""
 
-from sqlalchemy import Index, text
+from pgvector.sqlalchemy import VECTOR
+from sqlalchemy import Index, cast, text
 
 from modelryx.core.db import Base
 
@@ -15,6 +16,22 @@ def _index(name: str, table_name: str, *expressions: str, **options) -> None:
     )
 
 
+def _vector_index(table_name: str, dimensions: int = 1536) -> None:
+    """HNSW index for one embedding size (AI-09): the column has no fixed size, so the index
+    is on the column cast to that size, for the rows of that size. ``modelryx.vector_indexes``
+    creates the same index for other sizes."""
+    table = Base.metadata.tables[table_name]
+    sized = cast(table.c.embedding, VECTOR(dimensions)).label("embedding_sized")
+    Index(
+        f"ix_{table_name}_embedding_{dimensions}_hnsw",
+        sized,
+        _table=table,
+        postgresql_using="hnsw",
+        postgresql_ops={"embedding_sized": "vector_cosine_ops"},
+        postgresql_where=text(f"(vector_dims(embedding) = {dimensions})"),
+    )
+
+
 _index(
     "ix_ai_documents_content_fts",
     "ai_documents",
@@ -22,13 +39,7 @@ _index(
     postgresql_using="gin",
 )
 
-_index(
-    "ix_ai_documents_embedding_hnsw",
-    "ai_documents",
-    "embedding",
-    postgresql_ops={"embedding": "vector_cosine_ops"},
-    postgresql_using="hnsw",
-)
+_vector_index("ai_documents")
 
 _index(
     "ix_artifacts_filename_search_en",
@@ -88,13 +99,7 @@ _index(
     postgresql_using="gin",
 )
 
-_index(
-    "ix_knowledge_chunks_embedding_hnsw",
-    "knowledge_chunks",
-    "embedding",
-    postgresql_ops={"embedding": "vector_cosine_ops"},
-    postgresql_using="hnsw",
-)
+_vector_index("knowledge_chunks")
 
 _index(
     "ix_metadata_extractions_chamfer_count",

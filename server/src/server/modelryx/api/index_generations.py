@@ -32,6 +32,9 @@ class GenerationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model: str | None = Field(default=None, max_length=255)
     space_version: str | None = Field(default=None, min_length=1, max_length=100)
+    # AI-09: a generation can use another vector size than the current one, for example
+    # when moving to a model with fewer dimensions.
+    dimensions: int | None = Field(default=None, ge=16, le=4000)
 
 
 def response(row):
@@ -45,6 +48,8 @@ def response(row):
         "embedding_model": metadata["config"]["model"],
         "embedding_space": metadata["config"]["space"],
         "space_version": metadata["config"]["version"],
+        "embedding_provider": metadata["config"].get("provider", "openai_compatible"),
+        "dimensions": metadata["config"].get("dimensions", 1536),
         "created_at": row.created_at,
     }
 
@@ -68,7 +73,13 @@ def create(
     payload: GenerationRequest, request: Request, db: Db, principal: Actor, settings: Config
 ):
     require_admin(principal)
-    row = create_generation(db, settings, model=payload.model, version=payload.space_version)
+    row = create_generation(
+        db,
+        settings,
+        model=payload.model,
+        version=payload.space_version,
+        dimensions=payload.dimensions,
+    )
     audit(db, principal, request, row, "ai.index_generation.created")
     db.commit()
     return response(row)

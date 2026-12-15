@@ -65,6 +65,8 @@ from modelryx.services.release_evidence import (
     actor_is_eligible,
     effective_review_status,
 )
+from modelryx.services.vectors import cosine_distance as vector_distance
+from modelryx.services.vectors import same_size
 
 
 def _numeric_conditions(column, predicate: NumericPredicate):
@@ -732,9 +734,17 @@ def execute_search(
                 candidate_document.revision_id == Revision.id,
                 candidate_document.chunk_key == "part-metadata-v1",
                 candidate_document.embedding.is_not(None),
+                # Only vectors from the source's embedding space are comparable (AI-09).
+                candidate_document.metadata_json["embeddingSpace"].astext
+                == (source_document.metadata_json or {}).get("embeddingSpace"),
+                same_size(candidate_document.embedding, len(source_document.embedding)),
             ),
         )
-        cosine_distance = candidate_document.embedding.cosine_distance(source_document.embedding)
+        cosine_distance = vector_distance(
+            candidate_document.embedding,
+            list(source_document.embedding),
+            len(source_document.embedding),
+        )
         vector_score = func.least(1.0, func.greatest(0.0, 1.0 - cosine_distance))
         conditions.extend(
             [

@@ -22,6 +22,7 @@ from modelryx.models import (
     Revision,
 )
 from modelryx.services.ai import AiGateway, build_revision_documents, embedding_space
+from modelryx.services.vectors import cosine_distance, same_size
 
 from .models import (
     EvidenceBundle,
@@ -311,15 +312,16 @@ def search_knowledge(
     gateway = AiGateway(settings)
     if gateway.embeddings_enabled:
         try:
-            vector = gateway.embed([request.query])[0]
+            vector = gateway.embed_query(request.query)
             rows = db.execute(
                 base.where(
                     KnowledgeChunk.embedding.is_not(None),
+                    same_size(KnowledgeChunk.embedding, len(vector)),
                     KnowledgeChunk.embedding_model == settings.ai_embedding_model,
                     KnowledgeChunk.metadata_json["embeddingSpace"].astext
                     == embedding_space(settings),
                 )
-                .order_by(KnowledgeChunk.embedding.cosine_distance(vector))
+                .order_by(cosine_distance(KnowledgeChunk.embedding, vector, len(vector)))
                 .limit(request.limit * 4)
             ).all()
             for rank, (chunk, source) in enumerate(rows, 1):
