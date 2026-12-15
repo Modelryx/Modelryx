@@ -45,6 +45,7 @@ EXPECTED_TABLES = {
     "knowledge_relations",
     "knowledge_sources",
     "login_attempts",
+    "mcp_tokens",
     "metadata_extractions",
     "parts",
     "projects",

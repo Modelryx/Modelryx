@@ -35,6 +35,8 @@ from modelryx.api.index_generations import router as index_generations_router
 from modelryx.api.item_number_templates import router as item_number_templates_router
 from modelryx.api.items import router as items_router
 from modelryx.api.knowledge import router as knowledge_router
+from modelryx.api.mcp import router as mcp_router
+from modelryx.api.mcp import tokens_router as mcp_tokens_router
 from modelryx.api.metadata import router as metadata_router
 from modelryx.api.operations import router as operations_router
 from modelryx.api.organization import router as organization_router
@@ -103,6 +105,8 @@ app.include_router(artifact_commits_router)
 app.include_router(items_router)
 app.include_router(item_number_templates_router)
 app.include_router(knowledge_router)
+app.include_router(mcp_router)
+app.include_router(mcp_tokens_router)
 app.include_router(metadata_router)
 app.include_router(attachments_router)
 app.include_router(parts_router)

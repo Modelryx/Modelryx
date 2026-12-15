@@ -96,3 +96,30 @@ class AuthSession(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     client_ip: Mapped[str | None] = mapped_column(String(64))
     user: Mapped[User] = relationship(lazy="joined", innerjoin=True)
+
+
+class McpToken(Base):
+    """A personal access token for the Modelryx MCP server (L3).
+
+    MCP clients (Claude Desktop, IDEs, agents) send it as a bearer token. It is accepted only on
+    the MCP endpoint, which exposes read-only tools under the owner's own permissions. Only the
+    SHA-256 hash is stored; the token is shown once when created. Changing the owner's
+    ``auth_version`` (password change, sign out everywhere, deactivation) invalidates it.
+    """
+
+    __tablename__ = "mcp_tokens"
+    __table_args__ = (Index("ix_mcp_tokens_user_id", "user_id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE")
+    )
+    name: Mapped[str] = mapped_column(String(100))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    token_prefix: Mapped[str] = mapped_column(String(16))
+    auth_version: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    user: Mapped[User] = relationship(lazy="joined", innerjoin=True)

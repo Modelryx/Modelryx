@@ -151,6 +151,12 @@ class Settings(BaseSettings):
     bootstrap_admin_password: str = "change-this-admin-password"
     bootstrap_admin_display_name: str = "Modelryx Administrator"
     cors_origins: list[str] = ["http://localhost:5173"]
+    # Modelryx MCP server (L3): read-only tools for MCP clients under each user's permissions,
+    # at /api/v1/mcp with personal MCP tokens. Off until an administrator turns it on.
+    mcp_enabled: bool = False
+    mcp_token_default_days: int = Field(default=90, ge=1, le=365)
+    mcp_token_max_days: int = Field(default=365, ge=1, le=3650)
+    mcp_max_tokens_per_user: int = Field(default=10, ge=1, le=100)
     # Reverse proxies (IP addresses or CIDR ranges) whose X-Forwarded-For header is trusted
     # to name the real client. Empty means the TCP peer address is the client.
     trusted_proxies: list[str] = Field(default_factory=list)
