@@ -115,6 +115,8 @@ EDIT_OPERATIONS = frozenset(
     {
         "sketch.constraint.set_value",
         "feature.parameter.set_value",
+        # A named model or user parameter (Inventor parameters, AutoCAD user parameters).
+        "parameter.set_value",
         "material.set",
         "sketch.create",
         "feature.create_pad",

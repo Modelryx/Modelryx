@@ -150,6 +150,48 @@ def _sketch_parameters(native: Mapping[str, Any], name: str) -> list[CADParamete
     return result[:500]
 
 
+PARAMETERS_TARGET = "parameters"
+
+
+def _named_parameters(native: Mapping[str, Any]) -> CADFeature | None:
+    """Named model/user parameters (Inventor's Parameters dialog) as one addressable target.
+
+    Workers mark each parameter ``editable`` and give ``edit_value`` in ``edit_unit`` (mm or
+    deg); only parameters set by a plain number are editable, never relations or tables.
+    """
+    values = native.get("parameters")
+    if not isinstance(values, list):
+        return None
+    parameters = []
+    for raw in values[:500]:
+        if not isinstance(raw, Mapping) or not isinstance(raw.get("name"), str):
+            continue
+        name, value, unit = raw["name"].strip(), raw.get("edit_value"), raw.get("edit_unit")
+        if (
+            not name
+            or len(name) > 255
+            or unit not in {"mm", "deg"}
+            or not isinstance(value, int | float)
+            or isinstance(value, bool)
+            or not math.isfinite(value)
+        ):
+            continue
+        parameters.append(
+            CADParameter(
+                name=name,
+                label=name,
+                value=float(value),
+                unit=unit,
+                editable=raw.get("editable") is True,
+            )
+        )
+    if not parameters:
+        return None
+    return CADFeature(
+        id=PARAMETERS_TARGET, name="Parameters", type="PARAMETERS", parameters=parameters
+    )
+
+
 def _material_name(value: Any) -> str | None:
     if isinstance(value, Mapping):
         value = value.get("name")
@@ -195,7 +237,10 @@ def inspect_metadata_snapshot(
                 native_type=_native_type(_mapping(raw.get("properties"))),
             )
         )
-    if len(features) < len(list(feature_section.get("items", []))):
+    named = _named_parameters(native)
+    if named is not None and not any(feature.id == PARAMETERS_TARGET for feature in features):
+        features.append(named)
+    if len(features) - (named is not None) < len(list(feature_section.get("items", []))):
         warnings.append("Features without worker-supplied persistent IDs are not addressable.")
     mutation_ready = source_sha256 is not None
     if mutation_ready:

@@ -37,6 +37,19 @@ def run_remote_edit(worker, plan, source, package, settings, job, check_cancelle
     )
 
 
+def _native_preview(result_dir: Path) -> tuple[Path | None, Path, dict]:
+    from modelryx.services.processing import is_valid_glb2, validate_model_preview
+
+    preview_path = result_dir / "model-preview.json"
+    validate_model_preview(json.loads(preview_path.read_text(encoding="utf-8")))
+    glb_path = result_dir / "model.glb"
+    if not glb_path.is_file():
+        return None, preview_path, {"glb": "not produced"}
+    if not is_valid_glb2(glb_path):
+        raise RuntimeError("The CAD worker returned an invalid GLB for the edited part")
+    return glb_path, preview_path, {}
+
+
 def _workspace(session: CADSession) -> str:
     try:
         return validate_workspace_key(session.workspace_key)
@@ -95,15 +108,15 @@ def validate_native_report(report: dict, output_sha256: str) -> None:
     geometry = report.get("geometry", {})
     solid_count = geometry.get("solid_count") if isinstance(geometry, dict) else None
     if (
-        not isinstance(geometry, dict) or geometry.get("all_shapes_valid") is not True
-        or type(solid_count) is not int or solid_count < 1
+        not isinstance(geometry, dict)
+        or geometry.get("all_shapes_valid") is not True
+        or type(solid_count) is not int
+        or solid_count < 1
     ):
         raise RuntimeError("CAD result geometry verification failed")
 
 
-def fail_cad_execution(
-    db: Session, job: ProcessingJob, *, cancelled: bool = False
-) -> None:
+def fail_cad_execution(db: Session, job: ProcessingJob, *, cancelled: bool = False) -> None:
     """Close the isolated edit workflow without changing the authoritative revision."""
     execution = db.scalar(select(CADExecution).where(CADExecution.processing_job_id == job.id))
     plan = db.get(CADOperationPlan, execution.plan_id) if execution else None
@@ -155,7 +168,7 @@ def process_cad_execution(db: Session, job: ProcessingJob, settings: Settings) -
     sources = [
         stored.key
         for stored in storage.iter_objects(workspace_key + "/")
-        if "/" not in stored.key[len(workspace_key) + 1:]
+        if "/" not in stored.key[len(workspace_key) + 1 :]
         and key_name(stored.key).startswith("source.")
     ]
     if len(sources) != 1:
@@ -220,7 +233,11 @@ def _execute(
                 "expected_value": plan.expected_value_json["value"],
                 "new_value": plan.new_value_json["value"],
                 "source_sha256": session.source_sha256,
-                **({"unit": plan.unit} if plan.operation == "sketch.constraint.set_value" else {}),
+                **(
+                    {"unit": plan.unit}
+                    if plan.operation in {"sketch.constraint.set_value", "parameter.set_value"}
+                    else {}
+                ),
             },
             sort_keys=True,
         ),
@@ -253,7 +270,14 @@ def _execute(
     session.status = "VERIFYING"
     db.commit()
     update_stage(db, job, "CAD_VERIFYING", 75)
-    glb_path, preview_path, _, diagnostics = read_converter_package(package, result_dir, settings)
+    if package.is_file() or not (result_dir / "model-preview.json").is_file():
+        glb_path, preview_path, _, diagnostics = read_converter_package(
+            package, result_dir, settings
+        )
+    else:
+        # Native-contract workers (Inventor, AutoCAD) return the preview as separate outputs,
+        # and the GLB only when they could convert the geometry.
+        glb_path, preview_path, diagnostics = _native_preview(result_dir)
     _, part_metadata = read_worker_metadata_sidecars(package)
     report = json.loads(report_path.read_text(encoding="utf-8"))
     validate_native_report(report, sha256_file(output))
@@ -267,7 +291,8 @@ def _execute(
     source_revision = db.get(Revision, session.revision_id)
     before = (
         (source_revision.derived_metadata_json or {}).get("partMetadata", {})
-        if source_revision else {}
+        if source_revision
+        else {}
     )
     comparison = _comparison(before, part_metadata)
     # Publish results to the shared session workspace before the execution is
@@ -287,7 +312,9 @@ def _execute(
         "output_sha256": report["output_sha256"],
         "artifacts": {
             "native": str(output.relative_to(workspace)).replace("\\", "/"),
-            "glb": str(glb_path.relative_to(workspace)).replace("\\", "/"),
+            **(
+                {"glb": str(glb_path.relative_to(workspace)).replace("\\", "/")} if glb_path else {}
+            ),
             "preview": str(preview_path.relative_to(workspace)).replace("\\", "/"),
             "raw_metadata": str(
                 package.with_suffix(".cad-raw-metadata.json").relative_to(workspace)
@@ -298,7 +325,7 @@ def _execute(
         },
         "artifact_sha256": {
             "native": sha256_file(output),
-            "glb": sha256_file(glb_path),
+            **({"glb": sha256_file(glb_path)} if glb_path else {}),
             "preview": sha256_file(preview_path),
             "raw_metadata": sha256_file(package.with_suffix(".cad-raw-metadata.json")),
             "part_metadata": sha256_file(package.with_suffix(".part-metadata.json")),

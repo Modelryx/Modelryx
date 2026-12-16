@@ -22,6 +22,7 @@ CADReadCapability = Literal[
 CADMutationCapability = Literal[
     "sketch.constraint.set_value",
     "feature.parameter.set_value",
+    "parameter.set_value",
     "material.set",
     "sketch.create",
     "feature.create_pad",
