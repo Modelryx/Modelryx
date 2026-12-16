@@ -135,8 +135,8 @@ Start it with `workers/freecad/scripts/start-freecad-server.ps1`; for Docker Des
 On another host use a reachable private/TLS URL. See [FreeCAD](workers/freecad/README.md).
 
 Extraction, metadata, geometry and previews run on the external server. Without a registration
-or configured external URL, FreeCAD processing is unavailable. Controlled CAD editing sessions
-are disabled in both UI and API for this release. Open CAD File requires the separately installed
+or configured external URL, FreeCAD processing is unavailable. Controlled CAD editing of
+FreeCAD parts is off by default ([Controlled CAD editing](docs/workers/cad-editing.md)). Open CAD File requires the separately installed
 local preprocessor; it only resolves references, rebases copies and packages source documents.
 
 ## Host Python API

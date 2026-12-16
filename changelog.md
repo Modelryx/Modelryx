@@ -9,6 +9,16 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- Controlled CAD editing of FreeCAD parts (L4). Designers change a dimension (named sketch
+  dimensions, pad length, pocket depth, hole diameter, fillet radius) or the material from
+  **More > Edit CAD dimensions** on a working revision, or by asking Ask Modelryx ("Change the
+  pad length to 12 mm"). The FreeCAD worker applies the change to a working copy and checks the
+  rebuild after the first confirmation; the result becomes a new version or revision only after
+  the designer reviews it and confirms again. Failures explain which features broke. Edit
+  contract version 1 adds an optional `editPlan` and the `edited-source` and `edit-report`
+  outputs to the external worker job. New settings `MODELRYX_CAD_EDITING_ENABLED` (server,
+  default false) and `MODELRYX_FREECAD_EDITING_ENABLED` (FreeCAD worker, default false). Other
+  CAD workers stay conversion-only. See docs/workers/cad-editing.md.
 - Controlled actions (L4, assistant phase 3.7). Ask Modelryx can prepare an item name,
   description or category fix and a draft engineering change for designers. Each proposal shows
   exactly what will change with **Confirm** and **Cancel**; nothing changes until the requester

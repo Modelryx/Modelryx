@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api, type AssistantProposal } from '../api';
 import { Button } from '../components/Button';
 import { randomUUID } from '../uuid';
@@ -16,8 +17,14 @@ function shown(value: unknown): string {
 
 function outcome(status: string, execution: AIActionExecution | null): string | null {
   if (execution?.status === 'SUCCEEDED') {
-    const result = execution.result as { number?: string; approval_id?: string };
+    const result = execution.result as {
+      number?: string;
+      approval_id?: string;
+      follow_path?: string;
+    };
     if (result.number) return `Applied. Draft change ${result.number} was created.`;
+    if (result.follow_path)
+      return 'The CAD system is applying the change to a working copy. Review the result and save it from the revision page.';
     if (result.approval_id) return 'Applied. The review was requested and reviewers notified.';
     return 'Applied.';
   }
@@ -91,6 +98,10 @@ export function ActionProposalCard({ proposal }: { proposal: AssistantProposal }
   };
 
   const result = outcome(status, execution);
+  const followPath =
+    execution?.status === 'SUCCEEDED'
+      ? (execution.result as { follow_path?: string }).follow_path
+      : undefined;
   return (
     <section className="assistant-proposal" aria-label={preview.title ?? 'Prepared change'}>
       <header>
@@ -163,6 +174,11 @@ export function ActionProposalCard({ proposal }: { proposal: AssistantProposal }
         </div>
       )}
       {result && <p role="status">{result}</p>}
+      {followPath && (
+        <p>
+          <Link to={followPath}>Follow the CAD change</Link>
+        </p>
+      )}
       {error && <p className="assistant-error">{error}</p>}
     </section>
   );

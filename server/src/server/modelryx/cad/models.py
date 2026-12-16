@@ -67,6 +67,8 @@ class CADParameter(StrictModel):
     unit: str | None = Field(default=None, max_length=32)
     editable: bool = False
     native_constraint_type: str | None = Field(default=None, max_length=100)
+    # Human-readable name (sketch constraint name or friendly feature parameter).
+    label: str | None = Field(default=None, max_length=255)
 
 
 class CADFeature(StrictModel):

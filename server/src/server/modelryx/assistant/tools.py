@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from modelryx.actions.models import (
     CreateChangeRequestArguments,
+    EditCADArguments,
     RequestReviewArguments,
     UpdateItemPropertiesArguments,
 )
@@ -165,7 +166,12 @@ class RegisteredTool:
 
 # L4 proposal tools: they prepare a change for the user to confirm and never apply it.
 PROPOSAL_TOOLS = frozenset(
-    {"propose_item_update", "propose_change_request", "propose_review_request"}
+    {
+        "propose_item_update",
+        "propose_change_request",
+        "propose_review_request",
+        "propose_cad_edit",
+    }
 )
 
 
@@ -406,6 +412,33 @@ class EngineeringToolRegistry:
             RequestReviewArguments,
             lambda arguments: self._propose("request_review", arguments),
         )
+        if self.settings.cad_editing_enabled:
+            self.tools["get_cad_parameters"] = RegisteredTool(
+                ToolDefinition(
+                    "get_cad_parameters",
+                    "List the dimensions and material of a working CAD part revision that can "
+                    "be edited (feature ID, parameter name, label, current value and unit), "
+                    "and whether a CAD editing worker is available. Call it before "
+                    "propose_cad_edit to get the exact target_id and parameter.",
+                    RevisionArguments.model_json_schema(),
+                ),
+                RevisionArguments,
+                self.get_cad_parameters,
+            )
+            self.tools["propose_cad_edit"] = RegisteredTool(
+                ToolDefinition(
+                    "propose_cad_edit",
+                    "Prepare (never apply) a change to one dimension or the material of a CAD "
+                    "part when the user explicitly asks to change, increase, reduce or set it. "
+                    "Use target_id and parameter exactly as get_cad_parameters returned them, "
+                    "the new value in the parameter's unit, or material alone. After the user "
+                    "presses Confirm the CAD worker applies it to a working copy; the user "
+                    "then reviews the result and saves it as a new version or revision.",
+                    EditCADArguments.model_json_schema(),
+                ),
+                EditCADArguments,
+                lambda arguments: self._propose("edit_cad_parameter", arguments),
+            )
 
     @property
     def definitions(self) -> list[ToolDefinition]:
@@ -479,7 +512,7 @@ class EngineeringToolRegistry:
                 revision = self.db.get(Revision, item.current_revision_id)
                 if revision is not None:
                     references.append(self._reference(item, revision, "ITEM"))
-        elif tool_name == "request_review":
+        elif tool_name in {"request_review", "edit_cad_parameter"}:
             revision = self.db.get(Revision, proposal.target_id)
             item = self.db.get(Item, revision.part_id) if revision is not None else None
             if item is not None:
@@ -763,6 +796,69 @@ class EngineeringToolRegistry:
                 (ref.item_id, ref.revision_id, latest_content_snapshot_id(self.db, ref.revision_id))
                 for ref in references
             ],
+        )
+
+    def get_cad_parameters(self, arguments: RevisionArguments) -> EvidenceResult:
+        from modelryx.api.cad import _revision_inspection
+        from modelryx.cad.registry import editing_workers
+
+        revision = readable_item_revision(
+            self.db, arguments.item_id, arguments.revision_id, self.principal
+        )
+        item = self.db.get(Item, arguments.item_id)
+        worker = any(
+            w["capabilities"]["cadSystem"].casefold() == str(revision.cad_system).casefold()
+            for w in editing_workers(self.db, self.settings)
+        )
+        parameters = []
+        material = None
+        if revision.lifecycle_state == "WORKING":
+            inspection = _revision_inspection(self.db, revision)
+            material = inspection.material
+            for feature in inspection.features:
+                for parameter in feature.parameters:
+                    if parameter.editable and isinstance(parameter.value, int | float):
+                        parameters.append(
+                            {
+                                "target_id": feature.id,
+                                "feature": feature.name or feature.id,
+                                "parameter": parameter.name,
+                                "label": parameter.label or parameter.name,
+                                "value": parameter.value,
+                                "unit": parameter.unit,
+                            }
+                        )
+        data = {
+            "item_number": item.part_number,
+            "revision_code": revision.revision_code,
+            "cad_system": revision.cad_system,
+            "lifecycle_state": revision.lifecycle_state,
+            "editing_worker_available": worker,
+            "editable_parameters": parameters[:200],
+            "material": material,
+        }
+        if revision.lifecycle_state != "WORKING":
+            data["note"] = "Only a working revision can be edited."
+        lines = [
+            f"{row['feature']} {row['label']}: {row['value']} {row['unit'] or ''}".strip()
+            for row in parameters[:20]
+        ]
+        reference = self._reference(item, revision)
+        return EvidenceResult(
+            data=data,
+            summary=(
+                f"Editable CAD values of {item.part_number} rev {revision.revision_code}: "
+                + ("; ".join(lines) if lines else "none")
+            ),
+            references=[reference],
+            actions=[
+                AssistantAction(
+                    type="OPEN_REVISION",
+                    item_id=reference.item_id,
+                    revision_id=reference.revision_id,
+                )
+            ],
+            versions=[(item.id, revision.id, latest_content_snapshot_id(self.db, revision.id))],
         )
 
     def search_items(self, arguments: SearchArguments) -> EvidenceResult:

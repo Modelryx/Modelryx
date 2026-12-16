@@ -17,7 +17,14 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from .conversion import DOCUMENT_KINDS, MAX_SOURCE_BYTES, OUTPUTS, PACKAGE_TYPES, ConversionRequest
+from .conversion import (
+    ALL_OUTPUTS,
+    DOCUMENT_KINDS,
+    MAX_SOURCE_BYTES,
+    OUTPUTS,
+    PACKAGE_TYPES,
+    ConversionRequest,
+)
 from .jobs import JobConflict, JobStore, QueueFull
 
 MAX_REQUEST_BYTES = 64 * 1024
@@ -92,6 +99,7 @@ def create_app(*, adapter=None, root: Path | None = None, worker_key: str | None
             "sourceExtensions": [".fcstd"],
             "outputRoles": list(OUTPUTS),
             "dependencyAnalysis": True,
+            **editing_capabilities(store(request).adapter),
         }
 
     @app.post("/api/v1/jobs", status_code=202, dependencies=[Depends(authenticate)])
@@ -180,7 +188,7 @@ def create_app(*, adapter=None, root: Path | None = None, worker_key: str | None
             )
             if manifest is None:
                 raise HTTPException(404, "Output not found")
-            file = (jobs.root / str(job_id) / OUTPUTS[role][0]).open("rb")
+            file = (jobs.root / str(job_id) / ALL_OUTPUTS[role][0]).open("rb")
 
         def chunks():
             with file:
@@ -195,6 +203,37 @@ def create_app(*, adapter=None, root: Path | None = None, worker_key: str | None
         )
 
     return app
+
+
+# Operations the server may put in an edit plan; saving, recompute and export are implicit.
+EDIT_OPERATIONS = (
+    "sketch.constraint.set_value",
+    "feature.parameter.set_value",
+    "material.set",
+    "sketch.create",
+    "feature.create_pad",
+    "feature.create_pocket",
+    "feature.create_hole",
+    "feature.create_fillet",
+)
+
+
+def editing_capabilities(adapter) -> dict:
+    """Advertise controlled edits only when this worker opts in (MODELRYX_FREECAD_EDITING_ENABLED).
+
+    Off by default: a registered worker's capabilities must not change under its registration.
+    """
+    if os.environ.get("MODELRYX_FREECAD_EDITING_ENABLED", "").strip().casefold() not in {
+        "1", "true", "yes"
+    }:
+        return {}
+    if adapter.compatibility()[0] != "COMPATIBLE" or not hasattr(adapter, "execute_plan"):
+        return {}
+    supported = set(getattr(adapter, "capabilities", dict)().get("mutate", EDIT_OPERATIONS))
+    operations = [operation for operation in EDIT_OPERATIONS if operation in supported]
+    if not operations:
+        return {}
+    return {"editing": {"version": "1", "documentKinds": ["part"], "operations": operations}}
 
 
 async def bounded_body(request: Request):

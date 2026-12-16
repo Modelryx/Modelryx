@@ -4,7 +4,6 @@ import hashlib
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 
 import pytest
 from artifact_helpers import commit_item
@@ -91,23 +90,26 @@ def test_cad_execution_cancellation_closes_workflow_and_preserves_source(monkeyp
         response = client.post(f"/api/v1/processing-jobs/{job_id}/cancel", headers=AUTH)
         assert response.status_code == 200, response.text
 
-    def mutate(plan, native, output, report, *, timeout_seconds, cancellation_callback):
+    def edit(worker, plan, native, package, settings, job, check_cancelled):
+        # The worker edits, then converts the edited document (edit contract version 1).
+        assert worker["id"] == "freecad-controlled"
+        assert plan["target_id"] == "Pad" and plan["new_value"] == 12
+        assert [path.name for path in native.parent.iterdir()] == [native.name]
         phases.append("mutation")
         if cancel_at == "mutation":
             cancel()
-        cancellation_callback()
-        output.write_bytes(b"edited native result")
-        report.write_text(json.dumps({
-            "output_sha256": hashlib.sha256(output.read_bytes()).hexdigest(),
+        check_cancelled()
+        edited = package.parent / "edited-source.native"
+        edited.write_bytes(b"edited native result")
+        (package.parent / "edit-report.json").write_text(json.dumps({
+            "output_sha256": hashlib.sha256(edited.read_bytes()).hexdigest(),
             "requested_postconditions_passed": True, "feature_errors": [],
             "geometry": {"all_shapes_valid": True, "solid_count": 1},
         }))
-
-    def convert(native, package, settings, *, cancellation_callback):
         phases.append("conversion")
         if cancel_at == "conversion":
             cancel()
-        cancellation_callback()
+        check_cancelled()
         package.with_suffix(".cad-raw-metadata.json").write_text("{}")
         package.with_suffix(".part-metadata.json").write_text("{}")
 
@@ -122,10 +124,11 @@ def test_cad_execution_cancellation_closes_workflow_and_preserves_source(monkeyp
             cancel()
         return {}, {"geometry": {"shape": {"volume_mm3": 12}}}
 
-    monkeypatch.setattr(service, "load_worker_adapter", lambda: SimpleNamespace(
-        worker_id="freecad-controlled", execute_plan=mutate,
-    ))
-    monkeypatch.setattr(processing, "run_converter", convert)
+    monkeypatch.setattr(service, "run_remote_edit", edit)
+    monkeypatch.setattr(
+        "modelryx.cad.registry.editing_worker",
+        lambda db, settings, worker_id: {"id": worker_id, "url": "http://worker.invalid"},
+    )
     monkeypatch.setattr(processing, "read_converter_package", read_package)
     monkeypatch.setattr(processing, "read_worker_metadata_sidecars", metadata)
     if cancel_at == "pending":

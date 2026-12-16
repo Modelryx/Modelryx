@@ -181,7 +181,10 @@ _ACTION_REQUEST = re.compile(
     r"|(?:open|create|raise|file|start|draft)\s+(?:a\s+|an\s+|the\s+)?(?:new\s+|draft\s+)?"
     r"(?:engineering\s+)?(?:change(?:\s+request|\s+order)?|eco|ecr)\b"
     r"|(?:submit|send|put)\b.*\bfor\s+(?:a\s+)?(?:review|approval)\b"
-    r"|request\s+(?:a\s+|an\s+)?(?:review|approval)\b)",
+    r"|request\s+(?:a\s+|an\s+)?(?:review|approval)\b"
+    # CAD edits (L4): "Change the pad length to 12 mm", "make the hole diameter 12".
+    r"|(?:set|change|make|increase|decrease|reduce|enlarge|resize|edit|update|widen|lengthen)"
+    r"\b.*\b(?:length|depth|width|height|diameter|radius|thickness|dimension|material)\b)",
     re.I,
 )
 

@@ -61,6 +61,9 @@ const Assistant = lazy(() =>
 const Comparison = lazy(() =>
   import('./pages/Comparison').then((module) => ({ default: module.ComparisonPage }))
 );
+const CADReview = lazy(() =>
+  import('./pages/CADReview').then((module) => ({ default: module.CADReviewPage }))
+);
 const AttachmentEditor = lazy(() =>
   import('./pages/EditItemAttachment').then((module) => ({
     default: module.EditItemAttachmentPage,
@@ -1564,6 +1567,14 @@ function Shell({ session, signOut }: { session: Session; signOut: () => void }) 
                       ['designer', 'engineer', 'reviewer', 'administrator'].includes(role)
                     )}
                   />
+                }
+              />
+              <Route
+                path="/items/:itemId/revisions/:revisionId/cad-sessions/:sessionId"
+                element={
+                  <Suspense fallback={<p role="status">Loading CAD result…</p>}>
+                    <CADReview />
+                  </Suspense>
                 }
               />
               <Route

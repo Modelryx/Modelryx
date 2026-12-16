@@ -283,3 +283,132 @@ def test_techdraw_document_kind_is_advertised_and_accepted():
     from standalone.conversion import DOCUMENT_KINDS
 
     assert "drawing" in DOCUMENT_KINDS
+
+
+class Editor(Converter):
+    """Applies a plan by appending to the source, so the test can see what was converted."""
+
+    def __init__(self, fail=None):
+        super().__init__()
+        self.fail = fail
+        self.plans = []
+
+    def execute_plan(self, plan, source, output, report, **_kwargs):
+        import json
+
+        self.plans.append(json.loads(plan.read_text()))
+        if self.fail:
+            raise RuntimeError(f"Traceback (most recent call last):\nValueError: {self.fail}\n")
+        output.write_bytes(source.read_bytes() + b"-edited")
+        report.write_text('{"observed_before": 8.0, "observed_after": 12.0}')
+
+    def convert(self, source, preview, *, cancellation_callback, **_kwargs):
+        self.sources.append(source.read_bytes())
+        with ZipFile(preview, "w") as package:
+            package.writestr("model-preview.json", '{"schemaVersion":1,"items":[]}')
+            package.writestr("model.glb", b"glTF" + (2).to_bytes(4,"little") + (12).to_bytes(4,"little"))
+            package.writestr("diagnostics.json", '{"warnings":[]}')
+        for role, (name, _, _) in OUTPUTS.items():
+            if role not in {"modelryx-preview", "model-preview", "glb", "drawing-pdf"}:
+                (preview.parent / name).write_text("{}", encoding="utf-8")
+
+
+def edit_request(source, **plan):
+    digest = hashlib.sha256(source).hexdigest()
+    return ConversionRequest(
+        contractVersion="1.0",
+        jobId=str(uuid4()),
+        attempt=1,
+        cadSystem="freecad",
+        documentKind="part",
+        source={"snapshotId": str(uuid4()), "rootPath": "Plate.FCStd", "size": len(source),
+                "sha256": digest},
+        requiredOutputs=["native-snapshot", "part-metadata", "model-preview",
+                         "edited-source", "edit-report"],
+        expiresAt=datetime.now(UTC) + timedelta(minutes=1),
+        editPlan={"operation": "feature.parameter.set_value", "target_id": "Pad",
+                  "parameter": "length_mm", "expected_value": 8, "new_value": 12,
+                  "source_sha256": digest, **plan},
+    )
+
+
+def submit_edit(client, job, source):
+    return client.post(
+        "/api/v1/jobs",
+        files={
+            "request": ("request.json", job.model_dump_json(), "application/json"),
+            "source": ("Plate.FCStd", source, "application/octet-stream"),
+        },
+        headers=KEY,
+    )
+
+
+def test_edit_job_converts_the_edited_document_and_publishes_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("MODELRYX_FREECAD_EDITING_ENABLED", "true")
+    editor = Editor()
+    app = create_app(adapter=editor, root=tmp_path, worker_key="test-key")
+    source = b"native-plate"
+    job = edit_request(source)
+    with TestClient(app) as client:
+        editing = client.get("/api/v1/capabilities", headers=KEY).json()["editing"]
+        assert editing["documentKinds"] == ["part"]
+        assert "feature.parameter.set_value" in editing["operations"]
+        assert submit_edit(client, job, source).status_code == 202
+        status = wait_for_terminal(app.state.store, job.jobId)
+        assert status["state"] == "ReadyToPublish", status
+        assert editor.plans == [job.editPlan]
+        assert editor.sources == [b"native-plate-edited"]
+        outputs = {item["role"]: item for item in status["result"]["outputs"]}
+        edited = client.get(outputs["edited-source"]["downloadUrl"], headers=KEY)
+        assert edited.content == b"native-plate-edited"
+        report = client.get(outputs["edit-report"]["downloadUrl"], headers=KEY).json()
+        assert report["observed_after"] == 12.0
+
+
+def test_failed_edit_reports_freecads_reason(tmp_path):
+    app = create_app(
+        adapter=Editor(fail="Native parameter precondition failed"),
+        root=tmp_path,
+        worker_key="test-key",
+    )
+    source = b"native-plate"
+    job = edit_request(source)
+    with TestClient(app) as client:
+        assert submit_edit(client, job, source).status_code == 202
+        status = wait_for_terminal(app.state.store, job.jobId)
+    assert status["state"] == "Failed"
+    assert status["error"]["code"] == "EDIT_FAILED"
+    assert status["error"]["message"] == (
+        "FreeCAD could not apply the edit: Native parameter precondition failed"
+    )
+    assert "result" not in status
+
+
+def test_editing_is_not_advertised_unless_enabled(tmp_path, monkeypatch):
+    monkeypatch.delenv("MODELRYX_FREECAD_EDITING_ENABLED", raising=False)
+    app = create_app(adapter=Editor(), root=tmp_path, worker_key="test-key")
+    with TestClient(app) as client:
+        assert "editing" not in client.get("/api/v1/capabilities", headers=KEY).json()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"documentKind": "assembly"},
+        {"requiredOutputs": ["native-snapshot", "part-metadata", "model-preview"]},
+        {"editPlan": {"operation": "x", "target_id": "Pad", "source_sha256": "0" * 64}},
+        {"editPlan": {"operation": "x", "target_id": "Pad", "script": "import os"}},
+    ],
+)
+def test_edit_requests_are_strict(change):
+    source = b"native-plate"
+    job = edit_request(source).model_copy(update=change)
+    with pytest.raises(ValueError):
+        job.check_profile()
+
+
+def test_edit_outputs_need_an_edit_plan():
+    source = b"native-plate"
+    job = edit_request(source).model_copy(update={"editPlan": None})
+    with pytest.raises(ValueError):
+        job.check_profile()

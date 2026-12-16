@@ -69,4 +69,37 @@ describe('Revision actions', () => {
     expect(onLifecycleAction).toHaveBeenLastCalledWith('release');
     expect(screen.queryByRole('link', { name: 'Release revision' })).not.toBeInTheDocument();
   });
+
+  it('offers Edit CAD dimensions only when CAD editing is available', async () => {
+    stubLifecycleFetch();
+    const availability = {
+      is_creator: false,
+      can_review: false,
+      can_release: false,
+      release_blocker: null,
+      can_generate: false,
+      worker_configured: false,
+    };
+    const view = (canEditCad: boolean) => (
+      <MemoryRouter>
+        <RevisionStatusAndActions
+          itemId="i1"
+          revision={{ ...revision, cad_system: 'FreeCAD' }}
+          basePath="/items/i1/revisions/r1"
+          availability={{ ...availability, can_edit_cad: canEditCad }}
+          canEdit
+          canReview={false}
+          activeSection="overview"
+        />
+      </MemoryRouter>
+    );
+    const { rerender } = render(view(true));
+    await userEvent.click(await screen.findByRole('button', { name: /More/ }));
+    expect(screen.getByRole('menuitem', { name: 'Edit CAD dimensions' })).toHaveAttribute(
+      'href',
+      '/items/i1/revisions/r1?section=cad-edit'
+    );
+    rerender(view(false));
+    expect(screen.queryByRole('menuitem', { name: 'Edit CAD dimensions' })).not.toBeInTheDocument();
+  });
 });

@@ -1,11 +1,12 @@
 """Validate and materialize the standalone FreeCAD conversion inputs."""
 
+import json
 import re
 import stat
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
-from typing import BinaryIO
+from typing import Any, BinaryIO
 from uuid import UUID
 from zipfile import ZipFile
 
@@ -23,6 +24,17 @@ OUTPUTS = {
     "part-metadata": ("preview.part-metadata.json", "application/json", 64 * 1024**2),
     "native-snapshot": ("preview.cad-raw-metadata.json", "application/json", 64 * 1024**2),
 }
+# Controlled edits (CAD editing, server setting MODELRYX_CAD_EDITING_ENABLED): the job applies one
+# server-authored plan to the source, then converts the edited document. Only with an edit plan.
+EDIT_OUTPUTS = {
+    "edited-source": ("edited-source.FCStd", "application/octet-stream", MAX_SOURCE_BYTES),
+    "edit-report": ("edit-report.json", "application/json", 8 * 1024**2),
+}
+ALL_OUTPUTS = {**OUTPUTS, **EDIT_OUTPUTS}
+EDIT_PLAN_FIELDS = frozenset(
+    {"operation", "target_id", "parameter", "expected_value", "new_value", "source_sha256", "unit"}
+)
+MAX_EDIT_PLAN_BYTES = 16 * 1024
 PACKAGE_TYPES = {"application/zip", "application/octet-stream"}
 
 
@@ -70,6 +82,7 @@ class ConversionRequest(BaseModel):
     requiredOutputs: list[str] = Field(min_length=1)
     preferredOutputs: list[str] = Field(default_factory=list)
     expiresAt: datetime
+    editPlan: dict[str, Any] | None = None
 
     def check_profile(self) -> None:
         if str(UUID(self.jobId)) != self.jobId:
@@ -78,8 +91,26 @@ class ConversionRequest(BaseModel):
             raise ValueError("Unsupported worker contract or CAD system")
         if self.documentKind not in DOCUMENT_KINDS:
             raise ValueError("Unsupported document kind")
-        if not set(self.requiredOutputs).issubset(OUTPUTS):
+        roles = set(self.requiredOutputs) | set(self.preferredOutputs)
+        if not set(self.requiredOutputs).issubset(ALL_OUTPUTS):
             raise ValueError("Unsupported required output role")
+        if self.editPlan is None:
+            if roles & set(EDIT_OUTPUTS):
+                raise ValueError("Edit outputs require an edit plan")
+        else:
+            if self.documentKind != "part":
+                raise ValueError("Only part documents can be edited")
+            if not set(EDIT_OUTPUTS).issubset(self.requiredOutputs):
+                raise ValueError("An edit job must require the edited source and its report")
+            plan = self.editPlan
+            if (
+                not set(plan).issubset(EDIT_PLAN_FIELDS)
+                or not {"operation", "target_id", "source_sha256"}.issubset(plan)
+                or len(json.dumps(plan)) > MAX_EDIT_PLAN_BYTES
+            ):
+                raise ValueError("Unsupported edit plan")
+            if str(plan["source_sha256"]).lower() != self.source.sha256.lower():
+                raise ValueError("The edit plan must target the submitted source")
         if self.expiresAt.tzinfo is None:
             raise ValueError("expiresAt must include a timezone")
 

@@ -116,6 +116,12 @@ pass, the card says so and nothing is applied: ask again. A draft change is crea
 submitted; submit it from the Engineering Changes page when it is ready. Every confirmed change
 is recorded in the audit log with the proposal it came from.
 
+When your administrator has switched on [controlled CAD editing](../workers/cad-editing.md),
+you can also ask for a FreeCAD part change with the part open: "Change the pad length to 12 mm",
+"Make the hole diameter 12", "Set the material to Steel". **Confirm** lets FreeCAD apply it to a
+working copy; **Follow the CAD change** opens the revision's edit panel, where you review the
+result and save it as a new version or revision.
+
 ## Reading an answer
 
 - **Progress.** While an answer is worked out, the panel says what Modelryx is doing ("Searching

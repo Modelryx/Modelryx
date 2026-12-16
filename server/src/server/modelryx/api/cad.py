@@ -39,12 +39,13 @@ from modelryx.cad.models import (
     CADWorkerSummary,
 )
 from modelryx.cad.plans import (
+    describe_change,
     refresh_plan_state,
     resolve_feature_creation,
     resolve_parameter_change,
     state_token,
 )
-from modelryx.cad.registry import worker_capabilities, worker_summaries
+from modelryx.cad.registry import editing_worker_capabilities, editing_worker_summaries
 from modelryx.cad.sessions import (
     ACTIVE_SESSION_STATES,
     copy_verified_source,
@@ -71,7 +72,6 @@ from modelryx.models import (
     ProcessingJob,
     Revision,
     StagingSession,
-    WorkerHeartbeat,
 )
 from modelryx.services.artifact_content import current_artifact_files, latest_content_snapshot_id
 from modelryx.services.cad_worker_settings import CAD_ANALYZER_KEY, analyzer_default, configured_url
@@ -86,8 +86,22 @@ from modelryx.services.external_workers import (
 from modelryx.services.storage import get_storage
 
 router = APIRouter(prefix="/api/v1", tags=["cad-workers"])
-# Reserved for a future external editing contract; never mounted in this release.
-editing_router = APIRouter(prefix="/api/v1", tags=["cad-editing-disabled"])
+
+
+def require_cad_editing(settings: Annotated[Settings, Depends(get_settings)]) -> None:
+    """Controlled CAD editing answers only when MODELRYX_CAD_EDITING_ENABLED is true."""
+    if not settings.cad_editing_enabled:
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+# Controlled CAD editing (FreeCAD through its standalone worker, edit contract version 1).
+# Off unless MODELRYX_CAD_EDITING_ENABLED; hidden from the published API schema either way.
+editing_router = APIRouter(
+    prefix="/api/v1",
+    tags=["cad-editing"],
+    dependencies=[Depends(require_cad_editing)],
+    include_in_schema=False,
+)
 Db = Annotated[Session, Depends(get_db)]
 Actor = Annotated[Principal, Depends(current_principal)]
 Config = Annotated[Settings, Depends(get_settings)]
@@ -364,7 +378,7 @@ def owned_session(
 
 @editing_router.get("/cad/workers", response_model=list[CADWorkerSummary])
 def list_cad_workers(db: Db, _: Actor, settings: Config) -> list[CADWorkerSummary]:
-    return worker_summaries(db.scalars(select(WorkerHeartbeat)), cutoff=_worker_cutoff(settings))
+    return editing_worker_summaries(db, settings)
 
 
 @editing_router.get("/cad/workers/{worker_id}/capabilities", response_model=CADWorkerCapabilities)
@@ -372,11 +386,7 @@ def get_cad_worker_capabilities(
     worker_id: str, db: Db, _: Actor, settings: Config
 ) -> CADWorkerCapabilities:
     try:
-        return worker_capabilities(
-            worker_id,
-            db.scalars(select(WorkerHeartbeat)),
-            cutoff=_worker_cutoff(settings),
-        )
+        return editing_worker_capabilities(db, settings, worker_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -407,13 +417,31 @@ def create_cad_session(
     principal: Actor,
     settings: Config,
 ) -> CADSessionResponse:
+    value = open_cad_session(
+        db, settings, principal, revision_id, payload.worker_id, request.state.request_id
+    )
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        remove_workspace(get_storage(settings), value.workspace_key)
+        raise
+    return session_response(value)
+
+
+def open_cad_session(
+    db: Session,
+    settings: Settings,
+    principal: Principal,
+    revision_id: uuid.UUID,
+    worker_id: str,
+    request_id: str | None,
+    audit_details: dict | None = None,
+) -> CADSession:
+    """Check out the revision and copy its native file into an isolated workspace (no commit)."""
     _require_cad_editor(principal)
     try:
-        capabilities = worker_capabilities(
-            payload.worker_id,
-            db.scalars(select(WorkerHeartbeat)),
-            cutoff=_worker_cutoff(settings),
-        )
+        capabilities = editing_worker_capabilities(db, settings, worker_id)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if not capabilities.mutate:
@@ -481,7 +509,7 @@ def create_cad_session(
         revision_id=revision.id,
         source_artifact_id=native.id,
         owner_id=user.id,
-        worker_id=payload.worker_id,
+        worker_id=worker_id,
         status="OPENING",
         source_sha256=native.sha256,
         workspace_key=workspace_key,
@@ -507,20 +535,15 @@ def create_cad_session(
         action="cad_session.created" if value.status == "READY" else "cad_session.failed",
         entity_type="cad_session",
         entity_id=value.id,
-        request_id=request.state.request_id,
+        request_id=request_id,
         details={
             "revision_id": str(revision.id),
             "worker_id": value.worker_id,
             "status": value.status,
+            **(audit_details or {}),
         },
     )
-    try:
-        db.commit()
-    except Exception:
-        db.rollback()
-        remove_workspace(storage, value.workspace_key)
-        raise
-    return session_response(value)
+    return value
 
 
 @editing_router.get("/cad-sessions/{session_id}", response_model=CADSessionResponse)
@@ -614,6 +637,21 @@ def create_cad_plan(
 ) -> CADPlanResponse:
     _require_cad_editor(principal)
     session = owned_session(db, session_id, principal, lock=True)
+    value = build_cad_plan(db, settings, principal, session, payload, request.state.request_id)
+    db.commit()
+    return plan_response(value)
+
+
+def build_cad_plan(
+    db: Session,
+    settings: Settings,
+    principal: Principal,
+    session: CADSession,
+    payload: CADParameterChangeRequest | CADMaterialChangeRequest | CADFeatureCreateRequest,
+    request_id: str | None,
+    audit_details: dict | None = None,
+) -> CADOperationPlan:
+    """Resolve a requested change against the inspection into a pending plan (no commit)."""
     if session.status != "READY":
         raise HTTPException(status_code=409, detail=f"CAD session is {session.status.lower()}")
     revision = db.get(Revision, session.revision_id)
@@ -652,11 +690,7 @@ def create_cad_plan(
         unit = "mm"
         operation = payload.operation
     try:
-        capabilities = worker_capabilities(
-            session.worker_id,
-            db.scalars(select(WorkerHeartbeat)),
-            cutoff=_worker_cutoff(settings),
-        )
+        capabilities = editing_worker_capabilities(db, settings, session.worker_id)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if operation not in capabilities.mutate:
@@ -672,9 +706,7 @@ def create_cad_plan(
         unit=unit,
         preview_json={
             "operation": "NEW_REVISION",
-            "summary": (
-                f"Set {target_id}.{parameter} from {expected} to {new_value} {unit or ''}"
-            ).strip(),
+            "summary": describe_change(inspection, target_id, parameter, expected, new_value, unit),
             "feature_type": feature_type,
             "recompute_required": True,
             "source_sha256": session.source_sha256,
@@ -691,11 +723,14 @@ def create_cad_plan(
         action="cad_plan.proposed",
         entity_type="cad_operation_plan",
         entity_id=value.id,
-        request_id=request.state.request_id,
-        details={"session_id": str(session.id), "operation": operation},
+        request_id=request_id,
+        details={
+            "session_id": str(session.id),
+            "operation": operation,
+            **(audit_details or {}),
+        },
     )
-    db.commit()
-    return plan_response(value)
+    return value
 
 
 @editing_router.get("/cad-plans/{plan_id}", response_model=CADPlanResponse)
@@ -760,6 +795,39 @@ def confirm_cad_plan(
     except ValueError as exc:
         db.commit()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    try:
+        execution = start_cad_execution(
+            db,
+            principal,
+            plan,
+            session,
+            revision,
+            payload.idempotency_key,
+            request.state.request_id,
+        )
+    except IntegrityError as exc:
+        db.rollback()
+        winner = db.scalar(
+            select(CADExecution).where(CADExecution.idempotency_key == payload.idempotency_key)
+        )
+        if winner is not None and winner.plan_id == plan_id:
+            return execution_response(winner)
+        raise HTTPException(status_code=409, detail="Idempotency key is already in use") from exc
+    db.commit()
+    return execution_response(execution)
+
+
+def start_cad_execution(
+    db: Session,
+    principal: Principal,
+    plan: CADOperationPlan,
+    session: CADSession,
+    revision: Revision,
+    idempotency_key: str,
+    request_id: str | None,
+    audit_details: dict | None = None,
+) -> CADExecution:
+    """Mark a checked plan confirmed and queue the CAD worker job (no commit)."""
     user = user_for_principal(db, principal)
     now = datetime.now(UTC)
     plan.status = "CONFIRMED"
@@ -770,19 +838,10 @@ def confirm_cad_plan(
     execution = CADExecution(
         plan_id=plan.id,
         status="QUEUED",
-        idempotency_key=payload.idempotency_key,
+        idempotency_key=idempotency_key,
     )
     db.add(execution)
-    try:
-        db.flush()
-    except IntegrityError as exc:
-        db.rollback()
-        winner = db.scalar(
-            select(CADExecution).where(CADExecution.idempotency_key == payload.idempotency_key)
-        )
-        if winner is not None and winner.plan_id == plan_id:
-            return execution_response(winner)
-        raise HTTPException(status_code=409, detail="Idempotency key is already in use") from exc
+    db.flush()
     job = ProcessingJob(
         revision_id=session.revision_id,
         snapshot_id=latest_content_snapshot_id(db, revision.id),
@@ -798,11 +857,14 @@ def confirm_cad_plan(
         action="cad_plan.confirmed",
         entity_type="cad_operation_plan",
         entity_id=plan.id,
-        request_id=request.state.request_id,
-        details={"session_id": str(session.id), "execution_id": str(execution.id)},
+        request_id=request_id,
+        details={
+            "session_id": str(session.id),
+            "execution_id": str(execution.id),
+            **(audit_details or {}),
+        },
     )
-    db.commit()
-    return execution_response(execution)
+    return execution
 
 
 @editing_router.get("/cad-executions/{execution_id}", response_model=CADExecutionResponse)

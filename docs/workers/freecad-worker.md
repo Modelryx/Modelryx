@@ -11,8 +11,9 @@ or object-volume access. STEP uses its separate geometry service.
 | Neither | FreeCAD processing unavailable |
 
 Multiple matching registrations are an error. A failed external job does not run locally.
-Controlled CAD editing sessions are disabled in both the UI and API for this release.
-Future editing support will belong to external workers.
+Controlled CAD editing (dimensions and material of a part) runs on this worker when
+`MODELRYX_FREECAD_EDITING_ENABLED=true` and the server sets `MODELRYX_CAD_EDITING_ENABLED=true`.
+See [Controlled CAD editing](cad-editing.md).
 
 Open CAD File requires the generic Local CAD Agent and an independently installed FreeCAD
 preprocessor on each client. The preprocessor resolves references, rebases copies, verifies

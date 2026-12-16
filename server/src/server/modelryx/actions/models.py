@@ -69,6 +69,42 @@ class RequestReviewArguments(BaseModel):
     reviewer_group_id: uuid.UUID | None = None
 
 
+class EditCADArguments(BaseModel):
+    """Change one dimension (or the material) of a native CAD part through the CAD worker.
+
+    The worker applies it to a working copy; saving the result as a version or revision is a
+    second confirmation on the CAD review page.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    item_id: uuid.UUID
+    revision_id: uuid.UUID
+    target_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=255,
+        description="Feature ID from get_cad_parameters (omit for a material change)",
+    )
+    parameter: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+        description="Parameter name from get_cad_parameters, e.g. length_mm or Constraints[9]",
+    )
+    value: float | None = Field(default=None, ge=-1_000_000_000, le=1_000_000_000)
+    unit: Literal["mm", "deg"] | None = None
+    material: str | None = Field(
+        default=None, min_length=1, max_length=255, pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._+()/-]*$"
+    )
+
+    @model_validator(mode="after")
+    def one_change(self) -> "EditCADArguments":
+        dimension = self.target_id is not None and self.parameter is not None
+        if dimension == (self.material is not None) or (dimension and self.value is None):
+            raise ValueError("give either target_id, parameter and value, or material (not both)")
+        return self
+
+
 class ProposalCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tool_name: str = Field(min_length=1, max_length=100)

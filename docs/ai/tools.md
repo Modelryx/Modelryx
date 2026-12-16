@@ -245,6 +245,10 @@ Ask Modelryx also offers `propose_item_update`, `propose_change_request` and
 [controlled action](controlled-actions.md) proposal and return it as evidence; they never apply
 it. The user confirms or cancels it in the panel. The MCP server and evaluations never offer them.
 
+When [controlled CAD editing](../workers/cad-editing.md) is on (`MODELRYX_CAD_EDITING_ENABLED`),
+designers also get `get_cad_parameters` (the editable dimensions and material of a working part
+revision) and `propose_cad_edit` (prepares the `edit_cad_parameter` action).
+
 ## Extending the catalog
 
 Add a strict argument model, description, and handler to

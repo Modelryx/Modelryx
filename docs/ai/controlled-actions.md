@@ -87,4 +87,8 @@ current state.
   proposal tools.
 - Without a provider the deterministic assistant answers edit requests read-only, as before.
 
-CAD editing beyond FreeCAD builds on the deferred CAD session track.
+With controlled CAD editing on (`MODELRYX_CAD_EDITING_ENABLED`), Ask Modelryx can also prepare
+`edit_cad_parameter`: one dimension or the material of a FreeCAD part. Confirming starts the CAD
+worker on a working copy; the designer then reviews the result and saves it as a new version or
+revision, a second confirmation. See [Controlled CAD editing](../workers/cad-editing.md). CAD
+editing for the other CAD systems is a future enhancement.

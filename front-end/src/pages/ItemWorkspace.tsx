@@ -49,6 +49,9 @@ const Comparison = lazy(() =>
 const CheckinWorkflow = lazy(() =>
   import('./checkinNew/CheckinWorkflow').then((module) => ({ default: module.CheckinWorkflow }))
 );
+const CADEditPanel = lazy(() =>
+  import('./CADEditPanel').then((module) => ({ default: module.CADEditPanel }))
+);
 const ReviewInbox = lazy(() =>
   import('./ReviewInbox').then((module) => ({ default: module.ReviewInbox }))
 );
@@ -681,6 +684,7 @@ type RevisionActionAvailability = {
   release_blocker: RevisionReleaseBlocker | null;
   can_generate: boolean;
   worker_configured: boolean;
+  can_edit_cad?: boolean;
 };
 export function ItemWorkspace({
   canEdit,
@@ -772,6 +776,7 @@ export function ItemWorkspace({
         { id: 'history', label: 'History', group: 'Activity' },
         { id: 'compare', label: 'Compare revisions', group: 'Actions' },
         { id: 'edit', label: 'Edit revision', group: 'Actions' },
+        { id: 'cad-edit', label: 'Edit CAD dimensions', group: 'Actions' },
         { id: 'generate', label: 'Generate metadata & preview', group: 'Actions' },
         { id: 'review', label: 'Review', group: 'Actions' },
         { id: 'approval', label: 'Request approval', group: 'Actions' },
@@ -794,7 +799,7 @@ export function ItemWorkspace({
   }, [revisionId, historicalSnapshotId]);
   // Longer tasks open in a side panel over the Overview instead of replacing the page.
   const panelTask =
-    revisionId && (['edit', 'generate', 'compare'] as string[]).includes(activeSection)
+    revisionId && (['edit', 'cad-edit', 'generate', 'compare'] as string[]).includes(activeSection)
       ? activeSection
       : undefined;
   const pageSection = panelTask ? 'overview' : activeSection;
@@ -1005,6 +1010,24 @@ export function ItemWorkspace({
                     <p className="empty-panel">
                       Generating is unavailable for this revision or no matching CAD worker is
                       configured.
+                    </p>
+                  )
+                ))}
+              {activeSection === 'cad-edit' &&
+                (actionAvailability.data?.can_edit_cad &&
+                revision.data.checkout_status !== 'CHECKED_OUT_BY_OTHER' ? (
+                  <Suspense fallback={<p role="status">Loading CAD editing…</p>}>
+                    <CADEditPanel
+                      key={revisionId}
+                      itemId={itemId}
+                      revisionId={revisionId}
+                      cadSystem={revision.data.cad_system}
+                    />
+                  </Suspense>
+                ) : (
+                  !actionAvailability.loading && (
+                    <p className="empty-panel">
+                      CAD editing is unavailable for this revision, your role, or this CAD system.
                     </p>
                   )
                 ))}
