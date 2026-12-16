@@ -9,6 +9,13 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- Controlled actions (L4, assistant phase 3.7). Ask Modelryx can prepare an item name,
+  description or category fix and a draft engineering change for designers. Each proposal shows
+  exactly what will change with **Confirm** and **Cancel**; nothing changes until the requester
+  confirms, a proposal goes stale if the record changed and expires after 15 minutes, and every
+  write is audited with its proposal (`python -m modelryx.actions.audit_check` reports any
+  unconfirmed write). The MCP server and evaluations stay read-only. New setting
+  `MODELRYX_AI_ASSISTANT_ACTIONS_ENABLED` (default true).
 - Streamed Ask Modelryx answers (S8, AI-10). The panel shows what the assistant is doing
   ("Searching parts", "Checking assembly usage (2 of 12)") and, with a provider, the answer as
   the model writes it; the checked answer replaces the draft when it is saved. **Stop** cancels

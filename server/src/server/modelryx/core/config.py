@@ -292,6 +292,11 @@ class Settings(BaseSettings):
     # Earlier turns (validated requests and evidence, not answer text) a follow-up question
     # can build on, such as "now only the released ones". 0 turns follow-ups off.
     ai_assistant_follow_up_turns: int = Field(default=5, ge=0, le=10)
+    # L4: with a chat provider, Ask Modelryx may prepare controlled actions (fix an item's
+    # name, description or category; open a draft engineering change) for designers. Nothing
+    # is applied until the user confirms the proposal. Set false to keep the assistant
+    # strictly read-only.
+    ai_assistant_actions_enabled: bool = True
     require_release_approval: bool = False
     approval_required_count: int = 1
     approval_assembly_required_count: int = 1

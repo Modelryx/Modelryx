@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -87,6 +87,19 @@ class AssistantSource(StrictModel):
     lifecycle_state: str | None = Field(default=None, max_length=64)
     item_id: uuid.UUID | None = None
     revision_id: uuid.UUID | None = None
+
+
+class AssistantProposal(StrictModel):
+    """A change the assistant prepared (L4). Nothing is applied until the user confirms it
+    through /api/v1/ai/actions/proposals/{id}/confirm."""
+
+    id: uuid.UUID
+    evidence_id: str | None = Field(default=None, max_length=16)
+    tool_name: str = Field(max_length=100)
+    risk: str = Field(max_length=16)
+    status: str = Field(max_length=16)
+    preview: dict[str, Any]
+    expires_at: datetime
 
 
 class AssistantAction(StrictModel):
@@ -185,6 +198,8 @@ class AssistantMessageResponse(StrictModel):
     assembly_impact: AssistantAssemblyImpact | None = None
     # Knowledge passages the answer cites (L1).
     sources: list[AssistantSource] = Field(default_factory=list, max_length=20)
+    # Changes the assistant prepared for the user to confirm or cancel (L4).
+    proposals: list[AssistantProposal] = Field(default_factory=list, max_length=5)
     # How a follow-up question was read against the previous turn (AI-06), when it was.
     follow_up: str | None = None
     trace_id: str

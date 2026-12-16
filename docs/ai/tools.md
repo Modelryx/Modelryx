@@ -237,6 +237,13 @@ than three seconds of the tool deadline remain, and a provider error, timeout or
 reply leaves the answer unflagged (`unavailable`). It uses one provider call per model answer
 that has claims to check; `MODELRYX_AI_CLAIM_VERIFIER_ENABLED=false` turns it off.
 
+## Proposal tools (L4)
+
+Ask Modelryx also offers `propose_item_update` and `propose_change_request` to designers when
+`MODELRYX_AI_ASSISTANT_ACTIONS_ENABLED` is true (default). They create a pending
+[controlled action](controlled-actions.md) proposal and return it as evidence; they never apply
+it. The user confirms or cancels it in the panel. The MCP server and evaluations never offer them.
+
 ## Extending the catalog
 
 Add a strict argument model, description, and handler to

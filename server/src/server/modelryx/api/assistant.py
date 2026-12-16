@@ -46,13 +46,18 @@ from modelryx.assistant.service import (
     UnsupportedQuestion,
     classify_intent,
 )
-from modelryx.assistant.suggestions import guidance_result, is_change_request
+from modelryx.assistant.suggestions import (
+    guidance_result,
+    is_action_request,
+    is_change_request,
+)
 from modelryx.assistant.tool_loop import ToolExecution, run_tool_loop
 from modelryx.assistant.tools import EngineeringToolRegistry
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
+from modelryx.core.roles import AUTHOR
 from modelryx.engineering_search.feedback import expire_feedback
 from modelryx.engineering_search.models import SearchFeedbackResponse
 from modelryx.models import AiConversation, AiMessage, AiToolExecution
@@ -250,6 +255,16 @@ def answer_assistant_message(
             intent = "TOOL_ASSISTED" if tools_enabled else "GUIDANCE"
     if (
         preset is None
+        and tools_enabled
+        and settings.ai_assistant_actions_enabled
+        and principal.can(AUTHOR)
+        and is_action_request(payload.message)
+    ):
+        # L4: "Set the category of PRB-100 to Brackets", "Open a change request for ...":
+        # the model reads the item and prepares a proposal the user confirms.
+        intent = "TOOL_ASSISTED"
+    if (
+        preset is None
         and not tools_enabled
         and intent in NAMED_PART_INTENTS
         and payload.context.item is None
@@ -273,6 +288,7 @@ def answer_assistant_message(
 
     def run_tools():
         registry = EngineeringToolRegistry(db, principal, settings)
+        registry.enable_proposals(trace_id)
         context = registry.validate_context(payload.context)
         return run_tool_loop(
             gateway.chat_adapter,
@@ -414,6 +430,7 @@ def answer_assistant_message(
         suggestions=getattr(tool_result, "suggestions", []),
         assembly_impact=getattr(tool_result, "assembly_impact", None),
         sources=getattr(tool_result, "sources", []),
+        proposals=getattr(tool_result, "proposals", []),
         follow_up=follow_up.note if follow_up is not None else None,
         trace_id=trace_id,
     )

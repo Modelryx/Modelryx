@@ -1,4 +1,5 @@
-"""Bounded, read-only model/tool execution. No dynamic dispatch or writes."""
+"""Bounded model/tool execution. No dynamic dispatch; the only writes are L4 proposals,
+which change nothing until the user confirms them."""
 
 import json
 import re
@@ -12,7 +13,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from modelryx.api.assemblies import WhereUsedScope
 from modelryx.assistant.citation_check import UNSUPPORTED_WARNING, check_citations
 from modelryx.assistant.claim_verifier import verify_claims
-from modelryx.assistant.models import AssistantAction, AssistantReference, AssistantSource
+from modelryx.assistant.models import (
+    AssistantAction,
+    AssistantProposal,
+    AssistantReference,
+    AssistantSource,
+)
 from modelryx.assistant.progress import (
     CHECKING_SOURCES,
     READING_QUESTION,
@@ -22,6 +28,7 @@ from modelryx.assistant.progress import (
 )
 from modelryx.assistant.suggestions import is_change_request
 from modelryx.assistant.tools import (
+    PROPOSAL_TOOLS,
     EngineeringToolRegistry,
     EvidenceResult,
     WhereUsedArguments,
@@ -56,6 +63,17 @@ Cite engineering claims using the exact server-issued evidence IDs [T1], [T2], e
 Disclose applied filters, revision scope, unknown values, empty results and truncated coverage.
 Only summarize successful tool evidence; tool errors are not evidence of an item's existence.
 You cannot modify records or execute CAD operations. If unsupported, explain the limitation.
+"""
+
+# Added only when the registry offers the L4 proposal tools (Ask Modelryx, designers).
+ACTIONS_SYSTEM = """
+You may prepare two kinds of change, which the user then confirms or cancels: propose_item_update
+(an item's name, description or category) and propose_change_request (a draft engineering change).
+Call them only when the user explicitly asks to change, fix, set or open something. First read the
+item through tools so you use its exact UUID and current values. One proposal per requested change.
+A proposal is not applied: say it is prepared and waiting for the user to press Confirm, cite its
+evidence ID, and never say the change was made. Any other change (lifecycle, release, approval,
+deletion, BOM, files, CAD geometry) stays unsupported; explain that it must be done in Modelryx.
 """
 
 # Shown when no tool evidence backs an answer. The model's own text is never shown without
@@ -104,6 +122,8 @@ class ToolRun:
     citation_check: dict | None = None
     # L1: knowledge passages behind the answer.
     sources: list[AssistantSource] = field(default_factory=list)
+    # L4: changes prepared for the user to confirm (never applied by the loop).
+    proposals: list[AssistantProposal] = field(default_factory=list)
 
 
 def run_tool_loop(
@@ -125,10 +145,13 @@ def run_tool_loop(
         prompt["previous_turns"] = previous_turns
     system = SYSTEM
     definitions = registry.definitions
+    if PROPOSAL_TOOLS & set(registry.tools):
+        system += ACTIONS_SYSTEM
     if assembly_scope is not None:
         require_where_used = True
         prompt["assembly_scope"] = assembly_scope
-        system += ASSEMBLY_IMPACT_SYSTEM
+        # Assembly impact only searches and checks usage: no proposal tools or their prompt.
+        system = SYSTEM + ASSEMBLY_IMPACT_SYSTEM
         definitions = [
             tool for tool in definitions if tool.name in {"search_items", "get_where_used"}
         ]
@@ -229,6 +252,11 @@ def run_tool_loop(
                 continue
             for source in result.sources:
                 sources.setdefault(source.chunk_id, source.model_copy(update={"evidence_id": key}))
+        proposals = [
+            proposal.model_copy(update={"evidence_id": key})
+            for key, result in zip(citations_in_order, evidence, strict=True)
+            for proposal in result.proposals
+        ][:5]
         return ToolRun(
             answer,
             list(dict.fromkeys(warnings)),
@@ -239,6 +267,7 @@ def run_tool_loop(
             list(zip(citations_in_order, evidence, strict=True)),
             citation_check,
             list(sources.values())[:20],
+            proposals,
         )
 
     citations_in_order: list[str] = []

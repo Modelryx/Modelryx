@@ -1,4 +1,5 @@
-"""Read-only domain tools; model arguments never carry a principal or SQL."""
+"""Read-only domain tools, plus L4 proposal tools that only prepare changes for the user to
+confirm. Model arguments never carry a principal or SQL."""
 
 import hashlib
 import json
@@ -14,6 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from modelryx.actions.models import CreateChangeRequestArguments, UpdateItemPropertiesArguments
 from modelryx.api.assemblies import WhereUsedScope, find_where_used, read_bom
 from modelryx.api.items import readable_item_revision
 from modelryx.assistant.change_impact import analyze_change_impact, render_change_impact
@@ -28,6 +30,7 @@ from modelryx.assistant.knowledge import (
 from modelryx.assistant.models import (
     AssistantAction,
     AssistantContext,
+    AssistantProposal,
     AssistantReference,
     AssistantSource,
 )
@@ -35,6 +38,7 @@ from modelryx.assistant.service import AssistantToolGateway, ToolResult
 from modelryx.assistant.shape_similarity import find_similar_shapes, render_shape_search
 from modelryx.core.auth import Principal
 from modelryx.core.config import Settings
+from modelryx.core.roles import AUTHOR
 from modelryx.engineering_search.models import SearchRequest
 from modelryx.engineering_search.service import execute_search
 from modelryx.knowledge.models import KnowledgeSourceType
@@ -144,6 +148,8 @@ class EvidenceResult:
     # Knowledge passages (L1): shown as sources, and (source ID, content hash) rechecked.
     sources: list[AssistantSource] = field(default_factory=list)
     knowledge_versions: list[tuple[uuid.UUID, str]] = field(default_factory=list)
+    # L4: proposals the tool prepared; shown with Confirm and Cancel, never applied here.
+    proposals: list[AssistantProposal] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -153,11 +159,16 @@ class RegisteredTool:
     handler: Callable[[BaseModel], EvidenceResult]
 
 
+# L4 proposal tools: they prepare a change for the user to confirm and never apply it.
+PROPOSAL_TOOLS = frozenset({"propose_item_update", "propose_change_request"})
+
+
 class EngineeringToolRegistry:
     def __init__(self, db: Session, principal: Principal, settings: Settings | None = None):
         self.db = db
         self.principal = principal
         self.settings = settings
+        self.action_request_id: str | None = None
         self.tools = {
             "search_items": RegisteredTool(
                 ToolDefinition(
@@ -338,6 +349,43 @@ class EngineeringToolRegistry:
                 self.search_knowledge,
             )
 
+    def enable_proposals(self, request_id: str) -> None:
+        """Offer the L4 proposal tools (Ask Modelryx only). Registries that never call this,
+        such as the MCP server's and evaluations', stay strictly read-only."""
+        if not (
+            self.settings is not None
+            and self.settings.ai_assistant_actions_enabled
+            and self.principal.can(AUTHOR)
+        ):
+            return
+        self.action_request_id = request_id
+        self.tools["propose_item_update"] = RegisteredTool(
+            ToolDefinition(
+                "propose_item_update",
+                "Prepare (never apply) a change to an item's name, description and/or "
+                "category when the user explicitly asks to change, fix or set them. Use "
+                "the item UUID from the workspace or a tool result. Returns a proposal "
+                "with before and after values; the user must press Confirm in Ask "
+                "Modelryx before anything changes.",
+                UpdateItemPropertiesArguments.model_json_schema(),
+            ),
+            UpdateItemPropertiesArguments,
+            lambda arguments: self._propose("update_item_properties", arguments),
+        )
+        self.tools["propose_change_request"] = RegisteredTool(
+            ToolDefinition(
+                "propose_change_request",
+                "Prepare (never apply) a draft engineering change (ECO) when the user "
+                "explicitly asks to open or create a change request: a title, the reason, "
+                "a priority, and optionally the working revisions it affects (item UUID, "
+                "revision UUID from tools, and the impact on each). The draft is created "
+                "only after the user presses Confirm, and it is never submitted.",
+                CreateChangeRequestArguments.model_json_schema(),
+            ),
+            CreateChangeRequestArguments,
+            lambda arguments: self._propose("create_change_request", arguments),
+        )
+
     @property
     def definitions(self) -> list[ToolDefinition]:
         return [tool.definition for tool in self.tools.values()]
@@ -376,6 +424,66 @@ class EngineeringToolRegistry:
                     "timeout": prior_timeout,
                 },
             )
+
+    def _propose(self, tool_name: str, arguments: BaseModel) -> EvidenceResult:
+        """Create a pending proposal (L4). The target is not changed."""
+        from modelryx.actions.handlers import ActionContext
+        from modelryx.actions.models import ProposalCreate
+        from modelryx.api.actions import propose_action
+        from modelryx.core.audit import user_for_principal
+
+        ctx = ActionContext(
+            db=self.db,
+            principal=self.principal,
+            user=user_for_principal(self.db, self.principal),
+            settings=self.settings,
+            request_id=self.action_request_id,
+            proposal_id=uuid.uuid4(),
+        )
+        try:
+            proposal = propose_action(
+                ctx,
+                ProposalCreate(
+                    tool_name=tool_name,
+                    arguments=arguments.model_dump(mode="json", exclude_unset=True),
+                ),
+            )
+        except PermissionError as error:
+            raise HTTPException(403, str(error)) from None
+        preview = proposal.preview_json
+        references = []
+        if tool_name == "update_item_properties":
+            item = self.db.get(Item, proposal.target_id)
+            if item is not None and item.current_revision_id is not None:
+                revision = self.db.get(Revision, item.current_revision_id)
+                if revision is not None:
+                    references.append(self._reference(item, revision, "ITEM"))
+        return EvidenceResult(
+            data={
+                "proposal_id": str(proposal.id),
+                "status": "awaiting_user_confirmation",
+                "applied": False,
+                "preview": preview,
+                "expires_at": proposal.expires_at.isoformat(),
+                "note": (
+                    "Nothing has changed. The user must press Confirm in Ask Modelryx to apply "
+                    "this; say that it is prepared and waiting for their confirmation."
+                ),
+            },
+            summary=f"Prepared, not applied: {preview.get('title', tool_name)}. "
+            "Confirm or cancel it below.",
+            references=references,
+            proposals=[
+                AssistantProposal(
+                    id=proposal.id,
+                    tool_name=proposal.tool_name,
+                    risk=proposal.risk,
+                    status=proposal.status,
+                    preview=preview,
+                    expires_at=proposal.expires_at,
+                )
+            ],
+        )
 
     def execute(self, name: str, arguments: BaseModel, remaining: float) -> EvidenceResult:
         with self._statement_timeout(remaining):
