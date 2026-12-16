@@ -2,6 +2,8 @@
 
 **An open-source, AI-powered engineering data management platform** that brings together product data management (PDM), multi-CAD integration, intelligent search, automated CAD processing, and interactive 3D visualization—helping engineering teams manage models, assemblies, revisions, and related information in one collaborative environment.
 
+**Website:** [modelryx.vercel.app](https://modelryx.vercel.app/)
+
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Contributions Welcome](https://img.shields.io/badge/contributions-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
