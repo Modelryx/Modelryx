@@ -2,6 +2,8 @@
 
 This standalone frontend uses the Modelryx API for sign-in, Home, Library, engineering search, Recent, Favorites, Workspace, Item and revision workspaces, staging, engineering editing, reviews, comparison, notifications, CAD review, AI, and administration. Revision sections include versions, scoped attachments, artifacts, properties, structure, relationships, history, and 3D/2D previews. Library views are account-backed; administrators can publish views for all users. Existing browser-local views remain available until saved to the server.
 
+For a step-by-step guide to using the app, with screenshots, see the [user guide](../docs/user-guide/README.md).
+
 ## Local development
 
 Use Node.js 22.15.0 or a later 22.x release and a running Modelryx API. This directory contains the complete client, package lock and license notices. It can be copied to a separate checkout.

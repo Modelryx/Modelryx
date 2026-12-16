@@ -6,6 +6,7 @@ Welcome to the Modelryx documentation. Modelryx is an open-source engineering da
 
 | Goal | Guide |
 | --- | --- |
+| Use the web app | [User guide](user-guide/README.md) |
 | Run the platform | [Quick start](../README.md#quick-start) |
 | Develop locally | [Development setup](../DEVELOPMENT.md) |
 | Enable native file selection | [Local CAD Agent](../local_cad_agent/README.md) |
@@ -15,6 +16,9 @@ Welcome to the Modelryx documentation. Modelryx is an open-source engineering da
 | Integrate a CAD system | [Worker guide](workers/new-cad-worker-guide.md) |
 
 ## Contents
+
+### [User guide](./user-guide/)
+Step-by-step guide to the web app, with screenshots: sign in, find items, check in CAD files, review, release, engineering changes and administration.
 
 ### [Architecture](./architecture/)
 Core platform architecture and data model documentation.
