@@ -418,8 +418,9 @@ class EngineeringToolRegistry:
                     "get_cad_parameters",
                     "List the dimensions and material of a working CAD part revision that can "
                     "be edited (feature ID, parameter name, label, current value and unit), "
-                    "and whether a CAD editing worker is available. Call it before "
-                    "propose_cad_edit to get the exact target_id and parameter.",
+                    "the title block values of a drawing, and whether a CAD editing worker is "
+                    "available. Call it before propose_cad_edit to get the exact target_id and "
+                    "parameter.",
                     RevisionArguments.model_json_schema(),
                 ),
                 RevisionArguments,
@@ -429,9 +430,10 @@ class EngineeringToolRegistry:
                 ToolDefinition(
                     "propose_cad_edit",
                     "Prepare (never apply) a change to one dimension or the material of a CAD "
-                    "part when the user explicitly asks to change, increase, reduce or set it. "
-                    "Use target_id and parameter exactly as get_cad_parameters returned them, "
-                    "the new value in the parameter's unit, or material alone. After the user "
+                    "part, or one title block value of a drawing, when the user explicitly asks "
+                    "to change, increase, reduce or set it. Use target_id and parameter exactly "
+                    "as get_cad_parameters returned them, the new value in the parameter's unit, "
+                    "material alone, or text for a title block value. After the user "
                     "presses Confirm the CAD worker applies it to a working copy; the user "
                     "then reviews the result and saves it as a new version or revision.",
                     EditCADArguments.model_json_schema(),
@@ -811,13 +813,22 @@ class EngineeringToolRegistry:
             for w in editing_workers(self.db, self.settings)
         )
         parameters = []
+        title_block = []
         material = None
         if revision.lifecycle_state == "WORKING":
             inspection = _revision_inspection(self.db, revision)
             material = inspection.material
             for feature in inspection.features:
                 for parameter in feature.parameters:
-                    if parameter.editable and isinstance(parameter.value, int | float):
+                    if feature.type == "TITLE_BLOCK" and parameter.editable:
+                        title_block.append(
+                            {
+                                "target_id": feature.id,
+                                "parameter": parameter.name,
+                                "text": parameter.value,
+                            }
+                        )
+                    elif parameter.editable and isinstance(parameter.value, int | float):
                         parameters.append(
                             {
                                 "target_id": feature.id,
@@ -837,12 +848,14 @@ class EngineeringToolRegistry:
             "editable_parameters": parameters[:200],
             "material": material,
         }
+        if title_block:
+            data["title_block"] = title_block[:200]
         if revision.lifecycle_state != "WORKING":
             data["note"] = "Only a working revision can be edited."
         lines = [
             f"{row['feature']} {row['label']}: {row['value']} {row['unit'] or ''}".strip()
             for row in parameters[:20]
-        ]
+        ] + [f"Title block {row['parameter']}: {row['text']}" for row in title_block[:20]]
         reference = self._reference(item, revision)
         return EvidenceResult(
             data=data,

@@ -80,9 +80,11 @@ review, deletion, BOM, files) stays unsupported; explain that it must be done in
 # Added when controlled CAD editing is switched on as well.
 CAD_ACTIONS_SYSTEM = """
 You may also prepare a CAD model change with propose_cad_edit: one dimension (a named sketch
-dimension, a pad length, a pocket depth, a hole diameter, a fillet radius) or the material of a
-working part revision. Call get_cad_parameters first and use its target_id and parameter exactly;
-if the requested dimension is not listed, say it cannot be edited safely and list what can. Convert
+dimension, a pad length, a pocket depth, a hole diameter, a fillet radius, a named parameter) or
+the material of a working part revision, or one title block value of a drawing (target_id
+title-block, parameter = the tag, text = the new value). Call get_cad_parameters first and use
+its target_id and parameter exactly; if the requested dimension is not listed, say it cannot be
+edited safely and list what can. Convert
 the user's value to the parameter's unit. After Confirm the CAD system applies it to a working copy
 and checks the rebuild; the user then reviews the result and saves it as a new version or revision.
 Never say the model was changed. Creating new features is not supported from Ask Modelryx.

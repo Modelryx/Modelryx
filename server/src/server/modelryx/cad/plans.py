@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from modelryx.cad.inspection import EDITABLE_PARAMETERS, edit_key
 from modelryx.cad.models import (
+    CADAttributeChangeRequest,
     CADDocumentInspection,
     CADFeatureCreateRequest,
     CADFilletCreateRequest,
@@ -121,6 +122,30 @@ def _format(value, unit: str | None) -> str:
     return f"{value} {unit}".strip() if unit else str(value)
 
 
+def _quoted(value) -> str:
+    return "(empty)" if value in (None, "") else f'"{value}"'
+
+
+def resolve_attribute_change(
+    request: CADAttributeChangeRequest, inspection: CADDocumentInspection
+) -> tuple[str, str]:
+    """The tag as the drawing spells it and its current text, after checking the change."""
+    matches = [feature for feature in inspection.features if feature.id == request.target_id]
+    if len(matches) != 1 or matches[0].type != "TITLE_BLOCK":
+        raise ValueError("The drawing has no title block attributes to edit")
+    attributes = [
+        value
+        for value in matches[0].parameters
+        if value.name.casefold() == request.attribute.casefold()
+    ]
+    if len(attributes) != 1 or not attributes[0].editable:
+        raise ValueError(f"The title block has no attribute named {request.attribute}")
+    current = attributes[0].value if isinstance(attributes[0].value, str) else ""
+    if current.strip() == request.text.strip():
+        raise ValueError(f"Title block {attributes[0].name} already reads {_quoted(current)}")
+    return attributes[0].name, current
+
+
 def parameter_label(inspection: CADDocumentInspection, target_id: str, parameter: str) -> str:
     """ "Pad Length", "BaseSketch Width" or "Material" for a plan target."""
     if parameter == "material":
@@ -128,6 +153,8 @@ def parameter_label(inspection: CADDocumentInspection, target_id: str, parameter
     features = [feature for feature in inspection.features if feature.id == target_id]
     if len(features) == 1 and features[0].type == "PARAMETERS":
         return f"Parameter {parameter}"
+    if len(features) == 1 and features[0].type == "TITLE_BLOCK":
+        return f"Title block {parameter}"
     if len(features) != 1:
         return f"{target_id} {parameter}"
     matches = [value for value in features[0].parameters if value.name == parameter]
@@ -152,6 +179,8 @@ def describe_change(
             f"Change parameter {parameter} from {_format(expected, unit)}"
             f" to {_format(new_value, unit)}"
         )
+    if len(features) == 1 and features[0].type == "TITLE_BLOCK":
+        return f"Change title block {parameter} from {_quoted(expected)} to {_quoted(new_value)}"
     if len(features) == 1 and not isinstance(new_value, dict):
         matches = [value for value in features[0].parameters if value.name == parameter]
         label = matches[0].label if len(matches) == 1 and matches[0].label else parameter

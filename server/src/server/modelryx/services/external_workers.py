@@ -117,6 +117,8 @@ EDIT_OPERATIONS = frozenset(
         "feature.parameter.set_value",
         # A named model or user parameter (Inventor parameters, AutoCAD user parameters).
         "parameter.set_value",
+        # A title block attribute of an AutoCAD drawing, by tag.
+        "attribute.set_value",
         "material.set",
         "sketch.create",
         "feature.create_pad",
@@ -134,16 +136,22 @@ def validate_editing_capabilities(value: object, kinds: list[str]) -> dict:
     if value["version"] != "1":
         raise ValueError("Worker editing version is unsupported")
     edit_kinds, operations = value["documentKinds"], value["operations"]
+    # Parts, and drawings for workers whose documents are drawings (AutoCAD title blocks).
     if (
         not isinstance(edit_kinds, list)
-        or edit_kinds != ["part"]
-        or "part" not in kinds
+        or not edit_kinds
+        or len(set(edit_kinds)) != len(edit_kinds)
+        or any(kind not in {"part", "drawing"} or kind not in kinds for kind in edit_kinds)
         or not isinstance(operations, list)
         or not 1 <= len(operations) <= 32
         or any(operation not in EDIT_OPERATIONS for operation in operations)
     ):
         raise ValueError("Worker editing advertises unsupported document kinds or operations")
-    return {"version": "1", "documentKinds": ["part"], "operations": sorted(set(operations))}
+    return {
+        "version": "1",
+        "documentKinds": sorted(edit_kinds, key=["part", "drawing"].index),
+        "operations": sorted(set(operations)),
+    }
 
 
 def supports_model_state(filename: str, worker: dict | None) -> bool:

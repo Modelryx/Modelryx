@@ -1,4 +1,5 @@
 import json
+import re
 import shutil
 import tempfile
 from datetime import UTC, datetime
@@ -23,18 +24,33 @@ from modelryx.services.storage import StorageProvider, get_storage, key_name
 
 def run_remote_edit(worker, plan, source, package, settings, job, check_cancelled) -> None:
     """Edit and convert on the worker that owns the session (edit contract version 1)."""
+    # AutoCAD DWG files are drawings to the worker (title blocks, parameters); the rest are parts.
+    edit_kinds = (worker["capabilities"].get("editing") or {}).get("documentKinds") or ["part"]
+    is_drawing = source.suffix.casefold() == ".dwg" or "part" not in edit_kinds
+    document_kind = "drawing" if "drawing" in edit_kinds and is_drawing else "part"
     convert_remote(
         source,
         source.parent,
         package,
         settings,
         job,
-        "part",
+        document_kind,
         check_cancelled,
         lambda *_progress: check_cancelled(),
         endpoint=worker["url"],
         edit_plan=plan,
     )
+
+
+def _upload_name(original_filename: str, source: Path) -> str:
+    name = Path(original_filename.replace("\\", "/")).name
+    if (
+        not re.fullmatch(r"[^/\\:*?\"<>|\x00-\x1f]{1,200}", name)
+        or name.strip(". ") != name
+        or Path(name).suffix.casefold() != source.suffix.casefold()
+    ):
+        return source.name
+    return name
 
 
 def _native_preview(result_dir: Path) -> tuple[Path | None, Path, dict]:
@@ -107,11 +123,14 @@ def validate_native_report(report: dict, output_sha256: str) -> None:
         raise RuntimeError("CAD requested-value postconditions were not verified")
     geometry = report.get("geometry", {})
     solid_count = geometry.get("solid_count") if isinstance(geometry, dict) else None
+    # A 2D drawing (AutoCAD title block or parameter edit) has no solids; the worker checked that
+    # the edit kept the number of solids it had before.
+    minimum = 0 if report.get("document_kind") == "drawing" else 1
     if (
         not isinstance(geometry, dict)
         or geometry.get("all_shapes_valid") is not True
         or type(solid_count) is not int
-        or solid_count < 1
+        or solid_count < minimum
     ):
         raise RuntimeError("CAD result geometry verification failed")
 
@@ -250,7 +269,8 @@ def _execute(
     # Upload only the native source: everything in the upload folder goes to the worker.
     upload_dir = workspace / "upload"
     upload_dir.mkdir(exist_ok=True)
-    upload = upload_dir / source.name
+    # Under its own file name: AutoCAD and Inventor name the document (and its metadata) after it.
+    upload = upload_dir / _upload_name(artifact.original_filename, source)
     shutil.copyfile(source, upload)
     run_remote_edit(
         worker,

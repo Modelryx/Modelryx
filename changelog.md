@@ -9,6 +9,14 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- Controlled CAD editing of AutoCAD drawings. With the AutoCAD worker's
+  `ContractWorker__Editing__Enabled=true`, designers can change a title block attribute value
+  (every copy of the tag) or a Parameters Manager variable set by a plain number, from the edit
+  panel or Ask Modelryx. New plan operation `attribute.set_value` (target `title-block`); edit
+  workers may now advertise the `drawing` document kind, and drawing edit reports may have no
+  solids. Revisions whose own file is a DWG drawing can be edited; the result stays a drawing.
+  The edit panel hides Material when the worker cannot change it. Edit jobs upload the source
+  under its own file name.
 - Controlled CAD editing of Inventor parts. With the Inventor worker's
   `Worker__Editing__Enabled=true`, designers can change a model or user parameter set by a plain
   number (length in mm or angle in deg) or the part material, from the edit panel or Ask

@@ -191,6 +191,14 @@ def commit_verified_result(
     artifacts = execution.result_json.get("artifacts", {})
     hashes = execution.result_json.get("artifact_sha256", {})
     native_filename = Path(source_artifact.original_filename).name
+    # An edited AutoCAD drawing stays a drawing; parts and assemblies stay CAD models.
+    source_container = db.get(Artifact, source_artifact.artifact_id)
+    native_artifact_type = (
+        source_container.artifact_type
+        if source_container is not None
+        and source_container.artifact_type in {"DRAWING", "CAD_DRAWING"}
+        else "CAD_MODEL"
+    )
     if not native_filename or not Path(native_filename).suffix:
         raise ValueError("CAD session source artifact has an invalid native filename")
     specifications = (
@@ -255,7 +263,7 @@ def commit_verified_result(
             created_keys.append(storage_key)
             container = Artifact(
                 artifact_type={
-                    "NATIVE": "CAD_MODEL",
+                    "NATIVE": native_artifact_type,
                     "GLB": "GLB",
                     "METADATA": "METADATA",
                     "OTHER": "METADATA",
