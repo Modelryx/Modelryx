@@ -87,6 +87,7 @@ class CADOperationPlan(Base):
         CheckConstraint("risk IN ('MEDIUM')", name="ck_cad_operation_plans_risk"),
         CheckConstraint(
             "operation IN ('feature.parameter.set_value', 'sketch.constraint.set_value', "
+            "'parameter.set_value', 'attribute.set_value', "
             "'material.set', 'sketch.create', 'feature.create_pad', "
             "'feature.create_pocket', 'feature.create_hole', 'feature.create_fillet')",
             name="ck_cad_operation_plans_operation",

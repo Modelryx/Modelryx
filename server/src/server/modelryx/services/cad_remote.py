@@ -27,6 +27,19 @@ EDIT_OUTPUTS = {
     "edit-report": ("edit-report.json", "application/json"),
 }
 EDIT_REPORT_MAX_BYTES = 8 * 1024 * 1024
+# Workers on the native contract (Inventor, AutoCAD) return the conversion outputs as separate
+# roles instead of a Modelryx preview package; an edit job lands them under these names.
+NATIVE_OUTPUTS = {
+    "native-snapshot": OUTPUTS["native-snapshot"],
+    "part-metadata": OUTPUTS["part-metadata"],
+    "model-preview": ("model-preview.json", "application/json"),
+}
+NATIVE_PREFERRED_OUTPUTS = {"glb": ("model.glb", "model/gltf-binary")}
+
+
+def uses_preview_package(capabilities: dict) -> bool:
+    """FreeCAD-style workers return one modelryx-preview package; others return separate roles."""
+    return "modelryx-preview" in (capabilities.get("outputRoles") or [])
 
 
 def convert_remote(
@@ -100,14 +113,21 @@ def convert_remote(
             capabilities = client.get(f"{base}/api/v1/capabilities", headers=headers)
             capabilities.raise_for_status()
             advertised = capabilities.json()
+            roles = advertised.get("outputRoles", [])
+            package = uses_preview_package(advertised)
             if (
                 advertised.get("contractVersion") != "1.0"
                 or not isinstance(advertised.get("cadSystem"), str)
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}", advertised["cadSystem"])
                 or document_kind not in advertised.get("documentKinds", [])
-                or not set(OUTPUTS).issubset(advertised.get("outputRoles", []))
+                or not set(OUTPUTS if package else NATIVE_OUTPUTS).issubset(roles)
             ):
                 raise RuntimeError("Standalone CAD worker lacks required capabilities")
+            if not package:
+                if edit_plan is None:
+                    raise RuntimeError("This CAD worker converts through the external worker job")
+                request["requiredOutputs"] = list(NATIVE_OUTPUTS) + list(EDIT_OUTPUTS)
+                request["preferredOutputs"] = [r for r in NATIVE_PREFERRED_OUTPUTS if r in roles]
             if edit_plan is not None and edit_plan["operation"] not in (
                 (advertised.get("editing") or {}).get("operations", [])
             ):
@@ -159,7 +179,7 @@ def convert_remote(
                 time.sleep(1)
             result = record.get("result")
             validate_result(request, result, state, settings, advertised.get("adapterVersion"))
-            names = {**OUTPUTS, **EDIT_OUTPUTS}
+            names = {**OUTPUTS, **NATIVE_OUTPUTS, **NATIVE_PREFERRED_OUTPUTS, **EDIT_OUTPUTS}
             for manifest in result["outputs"]:
                 role = manifest["role"]
                 path = output.parent / names[role][0]
@@ -194,6 +214,8 @@ def validate_result(request, result, state, settings, expected_adapter_version=N
         )
         for role, (_, media_type) in OUTPUTS.items()
     }
+    limits["model-preview"] = (NATIVE_OUTPUTS["model-preview"][1], settings.max_preview_bom_bytes)
+    limits["glb"] = (NATIVE_PREFERRED_OUTPUTS["glb"][1], settings.max_preview_glb_bytes)
     limits["edited-source"] = (EDIT_OUTPUTS["edited-source"][1], settings.cad_session_max_bytes)
     limits["edit-report"] = (EDIT_OUTPUTS["edit-report"][1], EDIT_REPORT_MAX_BYTES)
     try:

@@ -126,6 +126,8 @@ def parameter_label(inspection: CADDocumentInspection, target_id: str, parameter
     if parameter == "material":
         return "Material"
     features = [feature for feature in inspection.features if feature.id == target_id]
+    if len(features) == 1 and features[0].type == "PARAMETERS":
+        return f"Parameter {parameter}"
     if len(features) != 1:
         return f"{target_id} {parameter}"
     matches = [value for value in features[0].parameters if value.name == parameter]
@@ -145,6 +147,11 @@ def describe_change(
     if parameter == "material":
         return f"Change material from {_format(expected, None)} to {_format(new_value, None)}"
     features = [feature for feature in inspection.features if feature.id == target_id]
+    if len(features) == 1 and features[0].type == "PARAMETERS":
+        return (
+            f"Change parameter {parameter} from {_format(expected, unit)}"
+            f" to {_format(new_value, unit)}"
+        )
     if len(features) == 1 and not isinstance(new_value, dict):
         matches = [value for value in features[0].parameters if value.name == parameter]
         label = matches[0].label if len(matches) == 1 and matches[0].label else parameter
@@ -163,17 +170,41 @@ def resolve_parameter_change(
     if len(matches) != 1:
         raise ValueError("CAD target does not resolve uniquely in the authoritative inspection")
     feature = matches[0]
+    if feature.type == "PARAMETERS":
+        parameters = [value for value in feature.parameters if value.name == request.parameter]
+        if len(parameters) != 1:
+            raise ValueError(f"The model has no parameter named {request.parameter}")
+        if (
+            not parameters[0].editable
+            or isinstance(parameters[0].value, bool)
+            or not isinstance(parameters[0].value, int | float)
+        ):
+            raise ValueError(
+                f"Parameter {request.parameter} is set by a relation, a table or a reference"
+                " dimension, so it cannot be changed here"
+            )
+        if request.unit and request.unit != parameters[0].unit:
+            raise ValueError("Parameter unit does not match the native unit")
+        expected = float(parameters[0].value)
+        if abs(request.value - expected) <= 1e-12:
+            raise ValueError("Requested parameter value is already current")
+        return feature.type, expected, parameters[0].unit, "parameter.set_value"
     if feature.type.upper() == "SKETCH" and re.fullmatch(r"Constraints\[\d+\]", request.parameter):
         parameters = [value for value in feature.parameters if value.name == request.parameter]
-        if (len(parameters) != 1 or not parameters[0].editable
-                or parameters[0].unit not in {"mm", "deg"}
-                or isinstance(parameters[0].value, bool)
-                or not isinstance(parameters[0].value, int | float)):
+        if (
+            len(parameters) != 1
+            or not parameters[0].editable
+            or parameters[0].unit not in {"mm", "deg"}
+            or isinstance(parameters[0].value, bool)
+            or not isinstance(parameters[0].value, int | float)
+        ):
             raise ValueError("Sketch constraint is unavailable or not editable")
         if request.unit and request.unit != parameters[0].unit:
             raise ValueError("Sketch constraint unit does not match the native unit")
-        if (parameters[0].native_constraint_type in {"Radius", "Diameter", "Distance"}
-                and request.value <= 0):
+        if (
+            parameters[0].native_constraint_type in {"Radius", "Diameter", "Distance"}
+            and request.value <= 0
+        ):
             raise ValueError("Sketch constraint value must be greater than zero")
         expected = float(parameters[0].value)
         if abs(request.value - expected) <= 1e-12:

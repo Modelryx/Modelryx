@@ -9,6 +9,14 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- Controlled CAD editing of Inventor parts. With the Inventor worker's
+  `Worker__Editing__Enabled=true`, designers can change a model or user parameter set by a plain
+  number (length in mm or angle in deg) or the part material, from the edit panel or Ask
+  Modelryx, with the same two confirmations as FreeCAD. Parameters set by relations, tables or
+  reference dimensions are listed but not offered. Edit contract version 1 now also accepts
+  workers that return separate conversion outputs (no preview package); the GLB is optional for
+  an edit result. Migration 0011 allows the `parameter.set_value` and `attribute.set_value`
+  plan operations. See docs/workers/cad-editing.md.
 - Controlled CAD editing of FreeCAD parts (L4). Designers change a dimension (named sketch
   dimensions, pad length, pocket depth, hole diameter, fillet radius) or the material from
   **More > Edit CAD dimensions** on a working revision, or by asking Ask Modelryx ("Change the

@@ -1,0 +1,5 @@
+
+[conformance]
+httpx<1,>=0.28
+jsonschema[format]<5,>=4.23
+PyYAML<7,>=6

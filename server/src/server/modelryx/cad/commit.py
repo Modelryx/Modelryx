@@ -168,9 +168,7 @@ def commit_verified_result(
         or checkout.base_snapshot_id != latest_snapshot_id
     ):
         raise ValueError("An owned checkout at the source content snapshot is required")
-    if commit_plan.state_token != commit_state_token(
-        db, session, execution, source_revision, item
-    ):
+    if commit_plan.state_token != commit_state_token(db, session, execution, source_revision, item):
         commit_plan.status = "STALE"
         commit_plan.decided_at = now
         raise StaleCADCommitError("CAD commit proposal is stale")
@@ -201,6 +199,10 @@ def commit_verified_result(
         ("preview", "METADATA", "model-preview.json", "application/json", False),
         ("raw_metadata", "OTHER", "cad-raw-metadata.json", "application/json", False),
         ("part_metadata", "OTHER", "part-metadata.json", "application/json", False),
+    )
+    # Native-contract workers return a GLB only when they could convert the edited geometry.
+    specifications = tuple(
+        spec for spec in specifications if spec[0] != "glb" or "glb" in artifacts
     )
     resolved = {}
     for key, *_ in specifications:
