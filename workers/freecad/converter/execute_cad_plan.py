@@ -108,6 +108,28 @@ def feature_errors(document: Any) -> list[dict[str, str]]:
     return errors
 
 
+def broken_features_message(document: Any, errors: list[dict[str, str]]) -> str:
+    """Explain a failed rebuild in terms a designer can act on."""
+    names = []
+    for error in errors[:5]:
+        obj = document.getObject(error["object"])
+        label = getattr(obj, "Label", "") or error["object"]
+        names.append(f"{label} ({error['state']})")
+    message = "The change made these features fail to rebuild: " + ", ".join(names)
+    if len(errors) > 5:
+        message += f" and {len(errors) - 5} more"
+    if any(
+        getattr(document.getObject(error["object"]), "TypeId", "")
+        in {"PartDesign::Fillet", "PartDesign::Chamfer", "PartDesign::Draft"}
+        for error in errors
+    ):
+        message += (
+            ". Fillets and chamfers point at specific edges, and the change renamed or removed"
+            " them; try a smaller change or fix the fillet in FreeCAD"
+        )
+    return message
+
+
 def shape_report(document: Any) -> dict[str, Any]:
     shapes = [
         obj.Shape
@@ -354,6 +376,11 @@ def execute(plan_path: Path, source: Path, output: Path, report_path: Path) -> N
             property_name = PROPERTY_MAP.get(feature_type or "", {}).get(plan["parameter"])
             if property_name is None or property_name not in obj.PropertiesList:
                 raise ValueError("Confirmed parameter is not supported by the native target")
+            if (property_name == "Length" and "Type" in obj.PropertiesList
+                    and str(obj.Type) != "Length"):
+                raise ValueError(
+                    f"{obj.Label} uses {obj.Type}; its length does not drive the shape"
+                )
             observed_before = numeric(getattr(obj, property_name))
             if abs(observed_before - float(plan["expected_value"])) > 1e-7:
                 raise ValueError("Native parameter precondition failed")
@@ -415,7 +442,7 @@ def execute(plan_path: Path, source: Path, output: Path, report_path: Path) -> N
             if geometry == geometry_before or geometry["solid_count"] < 1 or before_solids < 1:
                 raise ValueError("Feature creation did not produce an observable solid change")
         if errors:
-            raise ValueError(f"FreeCAD recompute reported feature errors: {errors}")
+            raise ValueError(broken_features_message(document, errors))
         if not geometry["all_shapes_valid"] or geometry["solid_count"] < 1:
             raise ValueError("FreeCAD result has no valid solid")
         document.saveAs(str(output))

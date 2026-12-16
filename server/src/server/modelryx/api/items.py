@@ -1033,7 +1033,24 @@ def revision_action_availability(
         and principal.can("item.author"),
         "worker_configured": worker_configured,
         "model_state_selection": model_state_selection,
+        "can_edit_cad": _can_edit_cad(db, settings, revision, principal),
     }
+
+
+def _can_edit_cad(db, settings, revision, principal) -> bool:
+    """Controlled CAD editing is on and a worker for this revision's CAD system offers it."""
+    if (
+        not settings.cad_editing_enabled
+        or revision.lifecycle_state != "WORKING"
+        or not principal.can("item.author")
+    ):
+        return False
+    from modelryx.cad.registry import editing_workers
+
+    return any(
+        worker["capabilities"]["cadSystem"].casefold() == str(revision.cad_system).casefold()
+        for worker in editing_workers(db, settings)
+    )
 
 
 @router.get(

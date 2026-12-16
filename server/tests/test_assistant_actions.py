@@ -224,7 +224,8 @@ def test_mcp_and_plain_registries_never_offer_proposal_tools():
         assert not PROPOSAL_TOOLS & set(plain.tools)
         offered = EngineeringToolRegistry(db, principal, get_settings())
         offered.enable_proposals("r")
-        assert PROPOSAL_TOOLS <= set(offered.tools)
+        # propose_cad_edit also needs controlled CAD editing (test_ai_cad_edit_action.py).
+        assert PROPOSAL_TOOLS - {"propose_cad_edit"} <= set(offered.tools)
         reader = EngineeringToolRegistry(db, Principal("r", "r", ("reader",)), get_settings())
         reader.enable_proposals("r")
         assert not PROPOSAL_TOOLS & set(reader.tools)
@@ -242,6 +243,10 @@ def test_mcp_and_plain_registries_never_offer_proposal_tools():
         ("Show the change history", False),
         ("Which change requests are open?", False),
         ("Submit this revision for review", True),
+        ("Change the pad length to 12 mm", True),
+        ("please make the hole diameter 12", True),
+        ("Set the material to Steel", True),
+        ("What is the pad length?", False),
         ("please send PRB-100 for approval", True),
         ("Request a review of this part", True),
         ("Who reviewed this revision?", False),

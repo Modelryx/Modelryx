@@ -305,8 +305,9 @@ questions remain restricted by the current revision-based context contract.
   the current synchronous tool deadline is cooperative.
 - Integrate confirmed proposals through the existing action engine only as a
   separately gated increment with fresh authorization, state preconditions,
-  idempotency, and audit. Controlled CAD editing remains disabled until its external
-  worker contract is independently qualified.
+  idempotency, and audit. Controlled CAD editing is available for FreeCAD
+  behind `MODELRYX_CAD_EDITING_ENABLED` (edit contract version 1); other CAD workers are
+  a future enhancement.
 
 Acceptance: equivalent domain and tool requests return the same authorized
 evidence, historical questions cite the exact snapshot, follow-ups do not inherit

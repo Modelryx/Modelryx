@@ -610,9 +610,10 @@ def claim_job(db: Session) -> ProcessingJob | None:
     of the same revision at the same moment.
     """
     now = datetime.now(UTC)
-    eligible = ProcessingJob.type.in_(
-        NATIVE_JOB_TYPES | NEUTRAL_JOB_TYPES | {"ASSEMBLY_SOURCE_BUNDLE"}
-    )
+    job_types = NATIVE_JOB_TYPES | NEUTRAL_JOB_TYPES | {"ASSEMBLY_SOURCE_BUNDLE"}
+    if get_settings().cad_editing_enabled:
+        job_types = job_types | {"CAD_SESSION_EXECUTE"}
+    eligible = ProcessingJob.type.in_(job_types)
     due = (
         ProcessingJob.state == "PENDING",
         ProcessingJob.available_at <= now,
@@ -2311,7 +2312,12 @@ def process_job(db: Session, job: ProcessingJob, settings: Settings) -> None:
     from modelryx.services.cad_routing import NATIVE_JOB_TYPES
 
     if job.type == "CAD_SESSION_EXECUTE":
-        raise RuntimeError("Controlled CAD editing is disabled in this release")
+        if not settings.cad_editing_enabled:
+            raise RuntimeError("Controlled CAD editing is disabled in this release")
+        from modelryx.cad.execution import process_cad_execution
+
+        process_cad_execution(db, job, settings)
+        return
     if job.type == "ASSEMBLY_SOURCE_BUNDLE":
         from modelryx.api.bundles import process_bundle_job
 

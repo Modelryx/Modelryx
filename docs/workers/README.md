@@ -8,6 +8,7 @@ This section documents CAD worker APIs and integration points for the Modelryx p
 
 - **[new-cad-worker-guide.md](./new-cad-worker-guide.md)** — Design guide for custom CAD workers, HTTP contract, and deployment patterns
 - **[freecad-worker.md](./freecad-worker.md)** — Native FreeCAD worker deployment and configuration
+- **[cad-editing.md](./cad-editing.md)** — Controlled CAD editing of FreeCAD parts (dimensions, material)
 - **[step-worker.md](./step-worker.md)** — STEP and geometry processing service reference implementation
 
 The Modelryx platform includes the FreeCAD and STEP workers as reference implementations. The FreeCAD worker handles native CAD extraction with rich assembly semantics; the STEP worker provides neutral geometry processing. Use the worker guide to design compatible custom workers for additional CAD formats or proprietary systems.

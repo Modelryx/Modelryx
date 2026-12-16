@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from modelryx.actions.models import (
     CreateChangeRequestArguments,
+    EditCADArguments,
     RequestReviewArguments,
     RequestValidationArguments,
     UpdateItemPropertiesArguments,
@@ -372,9 +373,202 @@ class RequestReview:
         }
 
 
+class EditCADParameter:
+    """Apply one dimension or material change to a CAD part's working copy (first confirmation).
+
+    Confirming opens a CAD session, records the same plan the edit panel would, and queues the
+    CAD worker. Nothing reaches the revision until the user reviews the verified result and
+    saves it (second confirmation on the CAD review page).
+    """
+
+    @staticmethod
+    def _change(args: EditCADArguments):
+        from modelryx.cad.models import CADMaterialChangeRequest, CADParameterChangeRequest
+
+        if args.material is not None:
+            return CADMaterialChangeRequest(material=args.material)
+        return CADParameterChangeRequest(
+            target_id=args.target_id, parameter=args.parameter, value=args.value, unit=args.unit
+        )
+
+    def load(self, ctx: ActionContext, args: EditCADArguments) -> Target:
+        from sqlalchemy import select
+
+        from modelryx.api.cad import _current_native_file, _revision_inspection
+        from modelryx.api.items import readable_item_revision
+        from modelryx.cad.models import CADMaterialChangeRequest
+        from modelryx.cad.plans import (
+            describe_change,
+            parameter_label,
+            resolve_parameter_change,
+        )
+        from modelryx.cad.registry import editing_workers
+        from modelryx.cad.sessions import ACTIVE_SESSION_STATES
+        from modelryx.models import CADSession, Checkout
+
+        if not ctx.settings.cad_editing_enabled:
+            raise HTTPException(422, "CAD editing is turned off on this server")
+        revision = readable_item_revision(ctx.db, args.item_id, args.revision_id, ctx.principal)
+        if revision.lifecycle_state != "WORKING":
+            raise HTTPException(422, "Only a working revision can be edited")
+        worker = next(
+            (
+                w
+                for w in editing_workers(ctx.db, ctx.settings)
+                if w["capabilities"]["cadSystem"].casefold() == str(revision.cad_system).casefold()
+            ),
+            None,
+        )
+        if worker is None:
+            raise HTTPException(422, f"No {revision.cad_system} editing worker is available")
+        native = _current_native_file(ctx.db, revision)
+        if native is None:
+            raise HTTPException(409, "The revision has no verified native CAD file")
+        inspection = _revision_inspection(ctx.db, revision)
+        change = self._change(args)
+        if isinstance(change, CADMaterialChangeRequest):
+            current = inspection.material
+            if current is not None and current.casefold() == change.material.casefold():
+                raise HTTPException(422, "Requested material is already current")
+            target_id, parameter, expected, new_value, unit = (
+                "document",
+                "material",
+                current,
+                change.material,
+                None,
+            )
+        else:
+            try:
+                _, expected, unit, _ = resolve_parameter_change(change, inspection)
+            except ValueError as error:
+                raise HTTPException(422, str(error)) from None
+            target_id, parameter, new_value = change.target_id, change.parameter, change.value
+        active = ctx.db.scalar(
+            select(CADSession).where(
+                CADSession.revision_id == revision.id,
+                CADSession.status.in_(ACTIVE_SESSION_STATES),
+            )
+        )
+        if active is not None:
+            raise HTTPException(409, "The revision already has an open CAD edit")
+        if ctx.db.scalar(select(Checkout).where(Checkout.revision_id == revision.id)):
+            raise HTTPException(409, "The revision is checked out")
+        return Target(
+            "revision",
+            revision.id,
+            {
+                "revision": revision,
+                "worker_id": worker["id"],
+                "native_sha256": native.sha256,
+                "change": change,
+                "expected": expected,
+                "summary": describe_change(
+                    inspection, target_id, parameter, expected, new_value, unit
+                ),
+                "label": parameter_label(inspection, target_id, parameter),
+                "new_value": new_value,
+                "unit": unit,
+            },
+        )
+
+    def fingerprint(self, ctx, target, args) -> str:
+        value = target.value
+        return fingerprint(
+            {
+                "revision": target.id,
+                "lifecycle": value["revision"].lifecycle_state,
+                "native": value["native_sha256"],
+                "expected": value["expected"],
+            }
+        )
+
+    def preview(self, ctx, target, args) -> dict[str, Any]:
+        value = target.value
+        revision = value["revision"]
+        item = ctx.db.get(Item, revision.part_id)
+        label = f"{item.part_number} rev {revision.revision_code}"
+        unit = value["unit"]
+
+        def shown(number):
+            if number is None:
+                return None
+            if isinstance(number, float) and number.is_integer():
+                number = int(number)
+            return f"{number} {unit}" if unit else number
+
+        return {
+            "title": f"Edit CAD model of {label}",
+            "summary": f"{value['summary']} on {label} ({item.name}).",
+            "target": label,
+            "changes": {
+                value["label"]: {
+                    "before": shown(value["expected"]),
+                    "after": shown(value["new_value"]),
+                }
+            },
+            "persistent_change": (
+                f"{revision.cad_system} applies the change to a working copy and checks that the "
+                "part rebuilds. Nothing is saved to the revision until you review the result and "
+                "save it as a new version or revision."
+            ),
+            "confirmation_reason": "The CAD worker changes the model geometry.",
+        }
+
+    def execute(self, ctx, target, args) -> dict[str, Any]:
+        from modelryx.api.cad import build_cad_plan, open_cad_session, start_cad_execution
+        from modelryx.cad.sessions import remove_workspace
+        from modelryx.services.storage import get_storage
+
+        value = target.value
+        revision = value["revision"]
+        audit = {"ai_action_proposal_id": str(ctx.proposal_id)}
+        session = open_cad_session(
+            ctx.db,
+            ctx.settings,
+            ctx.principal,
+            revision.id,
+            value["worker_id"],
+            ctx.request_id,
+            audit_details=audit,
+        )
+        try:
+            if session.status != "READY":
+                raise HTTPException(409, "The CAD working copy could not be prepared")
+            plan = build_cad_plan(
+                ctx.db,
+                ctx.settings,
+                ctx.principal,
+                session,
+                value["change"],
+                ctx.request_id,
+                audit_details=audit,
+            )
+            execution = start_cad_execution(
+                ctx.db,
+                ctx.principal,
+                plan,
+                session,
+                revision,
+                f"ai-action-{ctx.proposal_id}",
+                ctx.request_id,
+                audit_details=audit,
+            )
+        except Exception:
+            remove_workspace(get_storage(ctx.settings), session.workspace_key)
+            raise
+        return {
+            "status": "APPLYING",
+            "session_id": str(session.id),
+            "execution_id": str(execution.id),
+            "summary": value["summary"],
+            "follow_path": (f"/items/{revision.part_id}/revisions/{revision.id}?section=cad-edit"),
+        }
+
+
 HANDLERS: dict[str, ActionHandler] = {
     "request_validation": RequestValidation(),
     "update_item_properties": UpdateItemProperties(),
     "create_change_request": CreateChangeRequest(),
     "request_review": RequestReview(),
+    "edit_cad_parameter": EditCADParameter(),
 }

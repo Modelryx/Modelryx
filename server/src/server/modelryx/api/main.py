@@ -26,6 +26,7 @@ from modelryx.api.attachments import router as attachments_router
 from modelryx.api.auth import router as auth_router
 from modelryx.api.bom_analysis import router as bom_analysis_router
 from modelryx.api.bundles import router as bundles_router
+from modelryx.api.cad import editing_router as cad_editing_router
 from modelryx.api.cad import router as cad_router
 from modelryx.api.checkouts import router as checkouts_router
 from modelryx.api.duplicate_checks import router as duplicate_checks_router
@@ -124,6 +125,7 @@ app.include_router(relationships_router)
 app.include_router(revision_comparisons_router)
 app.include_router(bundles_router)
 app.include_router(cad_router)
+app.include_router(cad_editing_router)
 app.include_router(search_router)
 app.include_router(staging_router)
 app.include_router(staging_workflows_router)

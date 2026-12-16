@@ -16,6 +16,38 @@ EDITABLE_PARAMETERS = {
     "HOLE": {"diameter_mm", "diameter", "radius_mm", "radius"},
     "FILLET": {"radius_mm", "radius"},
 }
+# Workers report generic types (a FreeCAD Pad is EXTRUSION); the native type
+# decides which parameters the controlled worker can edit.
+NATIVE_EDIT_KEYS = {
+    "PartDesign::Pad": "PAD",
+    "PartDesign::Pocket": "POCKET",
+    "PartDesign::Hole": "HOLE",
+    "PartDesign::Fillet": "FILLET",
+}
+LENGTH_PARAMETERS = {"length_mm", "length", "depth_mm", "depth"}
+PARAMETER_LABELS = {
+    "length_mm": "Length",
+    "length": "Length",
+    "depth_mm": "Depth",
+    "depth": "Depth",
+    "diameter_mm": "Diameter",
+    "diameter": "Diameter",
+    "radius_mm": "Radius",
+    "radius": "Radius",
+}
+CONSTRAINT_LABELS = {
+    "Distance": "Distance",
+    "DistanceX": "Horizontal distance",
+    "DistanceY": "Vertical distance",
+    "Radius": "Radius",
+    "Diameter": "Diameter",
+    "Angle": "Angle",
+}
+
+
+def edit_key(feature_type: str, native_type: str | None) -> str:
+    """Key into EDITABLE_PARAMETERS for a feature, preferring its native type."""
+    return NATIVE_EDIT_KEYS.get(native_type or "") or feature_type.upper()
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:
@@ -26,12 +58,22 @@ def _number(value: Any) -> float | None:
     return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
 
 
+def _native_type(properties: Mapping[str, Any]) -> str | None:
+    value = properties.get("native_type", properties.get("sourceType"))
+    return str(value)[:255] if value is not None else None
+
+
 def _parameters(value: Any, feature_type: str) -> list[CADParameter]:
     raw = _mapping(value)
-    editable_names = EDITABLE_PARAMETERS.get(feature_type.upper(), set())
+    editable_names = set(EDITABLE_PARAMETERS.get(edit_key(feature_type, _native_type(raw)), set()))
+    termination = raw.get("termination", raw.get("Type"))
+    if termination is not None and str(termination) != "Length":
+        # Through all / up to face: the stored length does not drive the shape.
+        editable_names -= LENGTH_PARAMETERS
     return [
         CADParameter(
             name=str(name)[:255],
+            label=PARAMETER_LABELS.get(str(name)) if str(name) in editable_names else None,
             value=item if isinstance(item, str | int | float | bool) or item is None else str(item),
             unit="deg"
             if "angle" in str(name).casefold()
@@ -46,6 +88,15 @@ def _parameters(value: Any, feature_type: str) -> list[CADParameter]:
         )
         for name, item in sorted(raw.items())[:500]
     ]
+
+
+def _constraint_label(constraint: Mapping[str, Any]) -> str:
+    name = constraint.get("name")
+    if isinstance(name, str) and name.strip():
+        return name.strip()[:255]
+    kind = str(constraint.get("type") or "Value")
+    kind = CONSTRAINT_LABELS.get(kind, kind)
+    return f"{kind} #{constraint.get('index')}"[:255]
 
 
 def _sketch_parameters(native: Mapping[str, Any], name: str) -> list[CADParameter]:
@@ -64,6 +115,7 @@ def _sketch_parameters(native: Mapping[str, Any], name: str) -> list[CADParamete
         return [
             CADParameter(name=str(c.get("name") or f"Constraints[{c.get('index')}]")[:255],
                          value=float(c["value"]), unit=c["unit"], editable=False,
+                         label=_constraint_label(c),
                          native_constraint_type=str(c.get("type") or "Unknown"))
             for c in constraints[:500]
             if isinstance(c, Mapping) and isinstance(c.get("value"), int | float)
@@ -92,6 +144,7 @@ def _sketch_parameters(native: Mapping[str, Any], name: str) -> list[CADParamete
         result.append(
             CADParameter(name=f"Constraints[{index}]", value=value, unit=unit,
                          editable=constraint.get("editing_supported") is not False,
+                         label=_constraint_label(constraint),
                          native_constraint_type=constraint["type"])
         )
     return result[:500]
@@ -139,8 +192,7 @@ def inspect_metadata_snapshot(
                     if feature_type.upper() == "SKETCH" and isinstance(native.get("sketches"), list)
                     else _parameters(raw.get("properties"), feature_type)
                 ),
-                native_type=str(_mapping(raw.get("properties"))["native_type"])[:255]
-                if _mapping(raw.get("properties")).get("native_type") is not None else None,
+                native_type=_native_type(_mapping(raw.get("properties"))),
             )
         )
     if len(features) < len(list(feature_section.get("items", []))):

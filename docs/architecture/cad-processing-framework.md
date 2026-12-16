@@ -8,7 +8,8 @@ installation, and troubleshooting belong in each worker's integration guide.
 Modelryx uses independent HTTP services for CAD processing. STEP ships in the main Compose stack;
 FreeCAD and other CAD workers are deployed separately. The browser's Local CAD Agent invokes
 separately installed native preprocessors only for dependency resolution and source packaging.
-Controlled CAD editing sessions are disabled in the first release.
+Controlled CAD editing runs on the external FreeCAD worker and is off by default
+([Controlled CAD editing](../workers/cad-editing.md)).
 
 The governing boundary is:
 

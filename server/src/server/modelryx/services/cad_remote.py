@@ -20,9 +20,32 @@ OUTPUTS = {
 }
 
 
+# Edit jobs (controlled CAD editing) also return the edited native document and the worker's
+# report of what it changed and checked.
+EDIT_OUTPUTS = {
+    "edited-source": ("edited-source.native", "application/octet-stream"),
+    "edit-report": ("edit-report.json", "application/json"),
+}
+EDIT_REPORT_MAX_BYTES = 8 * 1024 * 1024
+
+
 def convert_remote(
-    source, workspace, output, settings, job, document_kind, check_cancelled, report
+    source,
+    workspace,
+    output,
+    settings,
+    job,
+    document_kind,
+    check_cancelled,
+    report,
+    *,
+    endpoint=None,
+    edit_plan=None,
 ):
+    """Convert ``source`` on a standalone worker; with ``edit_plan``, edit it first.
+
+    Outputs land beside ``output`` under their contract names (``EDIT_OUTPUTS`` too for edits).
+    """
     root_path = source.relative_to(workspace).as_posix()
     dependencies = [path for path in workspace.rglob("*") if path.is_file()]
     if len(dependencies) == 1:
@@ -53,15 +76,17 @@ def convert_remote(
             "rootPath": root_path,
         },
         "configuration": None,
-        "requiredOutputs": list(OUTPUTS),
+        "requiredOutputs": list(OUTPUTS) + (list(EDIT_OUTPUTS) if edit_plan is not None else []),
         "preferredOutputs": [],
         "expiresAt": (
             datetime.now(UTC) + timedelta(seconds=settings.converter_timeout_seconds)
         ).isoformat(),
     }
+    if edit_plan is not None:
+        request["editPlan"] = edit_plan
     from modelryx.services.cad_worker_settings import worker_default
 
-    endpoint = worker_default(settings)
+    endpoint = endpoint or worker_default(settings)
     if not endpoint:
         raise RuntimeError("The external CAD endpoint is not configured")
     base = endpoint.rstrip("/")
@@ -83,6 +108,10 @@ def convert_remote(
                 or not set(OUTPUTS).issubset(advertised.get("outputRoles", []))
             ):
                 raise RuntimeError("Standalone CAD worker lacks required capabilities")
+            if edit_plan is not None and edit_plan["operation"] not in (
+                (advertised.get("editing") or {}).get("operations", [])
+            ):
+                raise RuntimeError("The CAD worker does not offer this edit; check its settings")
             request["cadSystem"] = advertised["cadSystem"]
             with upload.open("rb") as stream:
                 response = client.post(
@@ -114,6 +143,11 @@ def convert_remote(
                 if state in {"ReadyToPublish", "Partial"}:
                     break
                 if state in {"Failed", "Cancelled", "Expired"}:
+                    error = record.get("error") if isinstance(record.get("error"), dict) else {}
+                    message = error.get("message")
+                    if state == "Failed" and isinstance(message, str) and message.strip():
+                        # The worker's own reason, such as why FreeCAD refused an edit.
+                        raise RuntimeError(message.strip()[:500])
                     raise RuntimeError(f"Standalone CAD job ended in {state}")
                 if state not in {"Queued", "Reconstructing", "Extracting", "Validating"}:
                     raise RuntimeError("Standalone CAD worker returned an invalid state")
@@ -125,9 +159,10 @@ def convert_remote(
                 time.sleep(1)
             result = record.get("result")
             validate_result(request, result, state, settings, advertised.get("adapterVersion"))
+            names = {**OUTPUTS, **EDIT_OUTPUTS}
             for manifest in result["outputs"]:
                 role = manifest["role"]
-                path = output.parent / OUTPUTS[role][0]
+                path = output.parent / names[role][0]
                 digest = hashlib.sha256()
                 size = 0
                 with client.stream(
@@ -159,6 +194,8 @@ def validate_result(request, result, state, settings, expected_adapter_version=N
         )
         for role, (_, media_type) in OUTPUTS.items()
     }
+    limits["edited-source"] = (EDIT_OUTPUTS["edited-source"][1], settings.cad_session_max_bytes)
+    limits["edit-report"] = (EDIT_OUTPUTS["edit-report"][1], EDIT_REPORT_MAX_BYTES)
     try:
         validate_worker_result(request, result, allowed_outputs=limits)
     except (TypeError, ValueError) as error:

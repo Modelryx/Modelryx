@@ -5,6 +5,7 @@ from pydantic import BaseModel
 
 from modelryx.actions.models import (
     CreateChangeRequestArguments,
+    EditCADArguments,
     RequestReviewArguments,
     RequestValidationArguments,
     ToolDescription,
@@ -93,6 +94,21 @@ TOOL_REGISTRY: dict[str, ToolDefinition] = {
         requires_confirmation=True,
         required_permission=AUTHOR,
         input_model=RequestReviewArguments,
+    ),
+    "edit_cad_parameter": ToolDefinition(
+        name="edit_cad_parameter",
+        version="1.0",
+        description=(
+            "Change one dimension or the material of a native CAD part. After confirmation the "
+            "CAD worker applies it to a working copy and checks the rebuild; the user then "
+            "reviews the result and saves it as a new version or revision."
+        ),
+        category="cad",
+        mode="PROPOSE",
+        risk="MEDIUM",
+        requires_confirmation=True,
+        required_permission=AUTHOR,
+        input_model=EditCADArguments,
     ),
 }
 

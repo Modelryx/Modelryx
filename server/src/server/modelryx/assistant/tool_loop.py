@@ -74,8 +74,18 @@ user explicitly asks to change, fix, set, open or submit something. First read t
 tools so you use its exact UUIDs and current values. One proposal per requested change. A proposal
 is not applied: say it is prepared and waiting for the user to press Confirm, cite its evidence ID,
 and never say the change was made. Any other change (lifecycle, release, approving or rejecting a
-review, deletion, BOM, files, CAD geometry) stays unsupported; explain that it must be done in
-Modelryx.
+review, deletion, BOM, files) stays unsupported; explain that it must be done in Modelryx.
+"""
+
+# Added when controlled CAD editing is switched on as well.
+CAD_ACTIONS_SYSTEM = """
+You may also prepare a CAD model change with propose_cad_edit: one dimension (a named sketch
+dimension, a pad length, a pocket depth, a hole diameter, a fillet radius) or the material of a
+working part revision. Call get_cad_parameters first and use its target_id and parameter exactly;
+if the requested dimension is not listed, say it cannot be edited safely and list what can. Convert
+the user's value to the parameter's unit. After Confirm the CAD system applies it to a working copy
+and checks the rebuild; the user then reviews the result and saves it as a new version or revision.
+Never say the model was changed. Creating new features is not supported from Ask Modelryx.
 """
 
 # Shown when no tool evidence backs an answer. The model's own text is never shown without
@@ -149,6 +159,8 @@ def run_tool_loop(
     definitions = registry.definitions
     if PROPOSAL_TOOLS & set(registry.tools):
         system += ACTIONS_SYSTEM
+    if "propose_cad_edit" in registry.tools:
+        system += CAD_ACTIONS_SYSTEM
     if assembly_scope is not None:
         require_where_used = True
         prompt["assembly_scope"] = assembly_scope

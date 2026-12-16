@@ -87,6 +87,8 @@ def validate_capabilities(value: object) -> dict:
         "outputRoles": outputs,
         "dependencyAnalysis": dependency_analysis,
     }
+    if "editing" in value:
+        capabilities["editing"] = validate_editing_capabilities(value["editing"], kinds)
     if "processingProfile" in value:
         capabilities["processingProfile"] = validate_processing_profile(
             value["processingProfile"], kinds, outputs
@@ -107,6 +109,39 @@ def validate_capabilities(value: object) -> dict:
             )
         capabilities["modelStateSourceExtensions"] = sorted(model_state_extensions)
     return capabilities
+
+
+EDIT_OPERATIONS = frozenset(
+    {
+        "sketch.constraint.set_value",
+        "feature.parameter.set_value",
+        "material.set",
+        "sketch.create",
+        "feature.create_pad",
+        "feature.create_pocket",
+        "feature.create_hole",
+        "feature.create_fillet",
+    }
+)
+
+
+def validate_editing_capabilities(value: object, kinds: list[str]) -> dict:
+    """Controlled CAD edits a worker accepts in an edit job (edit contract version 1)."""
+    if not isinstance(value, dict) or set(value) != {"version", "documentKinds", "operations"}:
+        raise ValueError("Worker editing must declare version, documentKinds and operations")
+    if value["version"] != "1":
+        raise ValueError("Worker editing version is unsupported")
+    edit_kinds, operations = value["documentKinds"], value["operations"]
+    if (
+        not isinstance(edit_kinds, list)
+        or edit_kinds != ["part"]
+        or "part" not in kinds
+        or not isinstance(operations, list)
+        or not 1 <= len(operations) <= 32
+        or any(operation not in EDIT_OPERATIONS for operation in operations)
+    ):
+        raise ValueError("Worker editing advertises unsupported document kinds or operations")
+    return {"version": "1", "documentKinds": ["part"], "operations": sorted(set(operations))}
 
 
 def supports_model_state(filename: str, worker: dict | None) -> bool:

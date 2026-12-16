@@ -3,6 +3,7 @@ import json
 import re
 from datetime import UTC, datetime
 
+from modelryx.cad.inspection import EDITABLE_PARAMETERS, edit_key
 from modelryx.cad.models import (
     CADDocumentInspection,
     CADFeatureCreateRequest,
@@ -15,12 +16,6 @@ from modelryx.cad.models import (
 )
 from modelryx.models import CADOperationPlan, CADSession
 
-EDITABLE_PARAMETERS = {
-    "PAD": {"length_mm", "length"},
-    "POCKET": {"depth_mm", "depth", "length_mm", "length"},
-    "HOLE": {"diameter_mm", "diameter", "radius_mm", "radius"},
-    "FILLET": {"radius_mm", "radius"},
-}
 POSITIVE_PARAMETERS = {
     "length_mm",
     "length",
@@ -118,6 +113,48 @@ def state_token(session: CADSession, inspection: CADDocumentInspection) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def _format(value, unit: str | None) -> str:
+    if value is None:
+        return "none"
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return f"{value} {unit}".strip() if unit else str(value)
+
+
+def parameter_label(inspection: CADDocumentInspection, target_id: str, parameter: str) -> str:
+    """ "Pad Length", "BaseSketch Width" or "Material" for a plan target."""
+    if parameter == "material":
+        return "Material"
+    features = [feature for feature in inspection.features if feature.id == target_id]
+    if len(features) != 1:
+        return f"{target_id} {parameter}"
+    matches = [value for value in features[0].parameters if value.name == parameter]
+    label = matches[0].label if len(matches) == 1 and matches[0].label else parameter
+    return f"{features[0].name or target_id} {label}"
+
+
+def describe_change(
+    inspection: CADDocumentInspection,
+    target_id: str,
+    parameter: str | None,
+    expected,
+    new_value,
+    unit: str | None,
+) -> str:
+    """One readable line for the plan preview, e.g. "Change Pad Length from 8 mm to 12 mm"."""
+    if parameter == "material":
+        return f"Change material from {_format(expected, None)} to {_format(new_value, None)}"
+    features = [feature for feature in inspection.features if feature.id == target_id]
+    if len(features) == 1 and not isinstance(new_value, dict):
+        matches = [value for value in features[0].parameters if value.name == parameter]
+        label = matches[0].label if len(matches) == 1 and matches[0].label else parameter
+        return (
+            f"Change {features[0].name or target_id} {label} from {_format(expected, unit)}"
+            f" to {_format(new_value, unit)}"
+        )
+    return f"Set {target_id}.{parameter} from {expected} to {new_value} {unit or ''}".strip()
+
+
 def resolve_parameter_change(
     request: CADParameterChangeRequest,
     inspection: CADDocumentInspection,
@@ -142,10 +179,15 @@ def resolve_parameter_change(
         if abs(request.value - expected) <= 1e-12:
             raise ValueError("Requested parameter value is already current")
         return feature.type, expected, parameters[0].unit, "sketch.constraint.set_value"
-    allowed = EDITABLE_PARAMETERS.get(feature.type.upper(), set())
+    allowed = EDITABLE_PARAMETERS.get(edit_key(feature.type, feature.native_type), set())
     if request.parameter not in allowed:
         raise ValueError(f"Parameter {request.parameter} is not editable for {feature.type}")
     parameters = [value for value in feature.parameters if value.name == request.parameter]
+    if len(parameters) == 1 and not parameters[0].editable:
+        raise ValueError(
+            f"Parameter {request.parameter} does not drive {feature.name or feature.id}"
+            " (for example a pocket set to Through all)"
+        )
     if (
         len(parameters) != 1
         or isinstance(parameters[0].value, bool)

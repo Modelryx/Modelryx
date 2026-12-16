@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 from datetime import UTC, datetime
@@ -15,7 +16,7 @@ from zipfile import ZipFile
 from modelryx_worker_sdk import describe_output, validate_result
 from worker_io import atomic_write_json
 
-from .conversion import OUTPUTS, ConversionRequest, expired, materialize_source
+from .conversion import ALL_OUTPUTS, OUTPUTS, ConversionRequest, expired, materialize_source
 
 
 def export_preview_members(package: ZipFile, workspace: Path, requested: set[str]) -> None:
@@ -45,6 +46,16 @@ def export_preview_members(package: ZipFile, workspace: Path, requested: set[str
 
 LOGGER = logging.getLogger(__name__)
 ACTIVE = {"Queued", "Reconstructing", "Extracting", "Validating"}
+
+
+_NATIVE_ERROR = re.compile(r"^(?:ValueError|RuntimeError): (.+)$", re.MULTILINE)
+
+
+def edit_failure_message(error: Exception) -> str:
+    """The reason FreeCAD gave for refusing the edit, without the traceback."""
+    reasons = _NATIVE_ERROR.findall(str(error))
+    reason = reasons[-1].strip() if reasons else "see the worker log"
+    return f"FreeCAD could not apply the edit: {reason}"[:500]
 
 
 class JobInterrupted(Exception):
@@ -173,6 +184,30 @@ class JobStore:
             else:
                 self.stop.wait(1)
 
+    def edit(self, request: ConversionRequest, workspace: Path, source: Path, report, check):
+        """Apply the confirmed plan to a private copy; the edited document is then converted."""
+        report("editing", 10, "")
+        plan = workspace / "plan.json"
+        atomic_write_json(plan, request.editPlan)
+        edited = workspace / ALL_OUTPUTS["edited-source"][0]
+        self.adapter.execute_plan(
+            plan,
+            source,
+            edited,
+            workspace / ALL_OUTPUTS["edit-report"][0],
+            timeout_seconds=min(
+                1800, max(1, (request.expiresAt - datetime.now(UTC)).total_seconds())
+            ),
+            cancellation_callback=check,
+        )
+        if not edited.is_file() or not (workspace / ALL_OUTPUTS["edit-report"][0]).is_file():
+            raise RuntimeError("FreeCAD did not produce the edited document and its report")
+        # Convert a copy, so the published edited source is byte for byte what FreeCAD saved.
+        converted = workspace / "edited" / source.name
+        converted.parent.mkdir()
+        shutil.copyfile(edited, converted)
+        return converted
+
     def process(self, record: dict):
         request = ConversionRequest.model_validate(record["request"])
         directory = self.root / request.jobId
@@ -212,6 +247,8 @@ class JobStore:
                 check_interrupted,
             )
             preview = workspace / "preview.pfg"
+            if request.editPlan is not None:
+                source = self.edit(request, workspace, source, report, check_interrupted)
             report("extracting", 10, "")
             self.adapter.convert(
                 source,
@@ -267,7 +304,7 @@ class JobStore:
                     if "FreeCAD could not export the drawing PDF." not in warnings:
                         warnings.append("FreeCAD document contains no exportable drawing pages.")
             outputs = []
-            for role, (name, media_type, limit) in OUTPUTS.items():
+            for role, (name, media_type, limit) in ALL_OUTPUTS.items():
                 if role in requested:
                     check_interrupted()
                     file = workspace / name
@@ -308,7 +345,8 @@ class JobStore:
                 record["request"],
                 result,
                 allowed_outputs={
-                    role: (media_type, limit) for role, (_, media_type, limit) in OUTPUTS.items()
+                    role: (media_type, limit)
+                    for role, (_, media_type, limit) in ALL_OUTPUTS.items()
                 },
             )
             with self.lock:
@@ -334,14 +372,20 @@ class JobStore:
                     LOGGER.exception("FreeCAD conversion failed for %s", request.jobId)
                     timed_out = isinstance(error, subprocess.TimeoutExpired)
                     invalid_package = record["state"] == "Reconstructing"
+                    editing = record["stage"] == "editing"
                     message = "FreeCAD could not convert the document. See the worker log."
                     if invalid_package:
                         message = "The FreeCAD dependency package is invalid or exceeds its limits."
+                    elif editing and not timed_out:
+                        message = edit_failure_message(error)
+                    code = "TIMEOUT" if timed_out else "EDIT_FAILED" if editing else (
+                        "CONVERSION_FAILED"
+                    )
                     self.write(
                         record,
                         state="Failed",
                         error={
-                            "code": "TIMEOUT" if timed_out else "CONVERSION_FAILED",
+                            "code": code,
                             "message": message,
                             "retryable": timed_out,
                             "stage": record["stage"],
@@ -352,5 +396,5 @@ class JobStore:
             if record["state"] not in ACTIVE:
                 (directory / "source").unlink(missing_ok=True)
             if record["state"] not in {"Partial", "ReadyToPublish"}:
-                for name, _, _ in OUTPUTS.values():
+                for name, _, _ in ALL_OUTPUTS.values():
                     (directory / name).unlink(missing_ok=True)

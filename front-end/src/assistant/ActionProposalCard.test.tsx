@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AssistantProposal } from '../api';
 import { ActionProposalCard } from './ActionProposalCard';
@@ -129,5 +130,44 @@ describe('Prepared change card', () => {
     expect(screen.getByText(/older content version becomes stale/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     expect(await screen.findByRole('status')).toHaveTextContent('review was requested');
+  });
+
+  it('points to the revision after a confirmed CAD edit starts', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        init?.method === 'POST'
+          ? json({
+              status: 'SUCCEEDED',
+              result: {
+                status: 'APPLYING',
+                follow_path: '/items/i1/revisions/r1?section=cad-edit',
+              },
+              error: {},
+            })
+          : json({ ...proposal, status: 'PENDING' })
+      )
+    );
+    render(
+      <MemoryRouter>
+        <ActionProposalCard
+          proposal={{
+            ...proposal,
+            tool_name: 'edit_cad_parameter',
+            preview: {
+              title: 'Edit CAD model of PLATE-1 rev A',
+              summary: 'Change Pad Length from 8 mm to 12 mm on PLATE-1 rev A.',
+              changes: { length_mm: { before: '8 mm', after: '12 mm' } },
+            },
+          }}
+        />
+      </MemoryRouter>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('applying the change');
+    expect(screen.getByRole('link', { name: 'Follow the CAD change' })).toHaveAttribute(
+      'href',
+      '/items/i1/revisions/r1?section=cad-edit'
+    );
   });
 });

@@ -35,6 +35,7 @@ AI-assisted capabilities, from deterministic search to optional model-enhanced f
 CAD worker APIs and integration guidance for the open-source platform.
 
 - **[freecad-worker.md](./workers/freecad-worker.md)** - FreeCAD integration and usage
+- **[cad-editing.md](./workers/cad-editing.md)** - Controlled CAD editing of FreeCAD parts
 - **[step-worker.md](./workers/step-worker.md)** - Shared STEP and geometry processing service
 - **[new-cad-worker-guide.md](./workers/new-cad-worker-guide.md)** - Guide for implementing custom CAD workers
 

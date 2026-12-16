@@ -1,4 +1,5 @@
 import json
+import shutil
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -7,7 +8,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from modelryx.cad.sessions import validate_workspace_key, workspace_object_key
-from modelryx.cad.worker_adapter import load_worker_adapter
 from modelryx.core.audit import record_audit
 from modelryx.core.config import Settings
 from modelryx.models import (
@@ -17,7 +17,24 @@ from modelryx.models import (
     CADSession,
     ProcessingJob,
 )
+from modelryx.services.cad_remote import EDIT_OUTPUTS, convert_remote
 from modelryx.services.storage import StorageProvider, get_storage, key_name
+
+
+def run_remote_edit(worker, plan, source, package, settings, job, check_cancelled) -> None:
+    """Edit and convert on the worker that owns the session (edit contract version 1)."""
+    convert_remote(
+        source,
+        source.parent,
+        package,
+        settings,
+        job,
+        "part",
+        check_cancelled,
+        lambda *_progress: check_cancelled(),
+        endpoint=worker["url"],
+        edit_plan=plan,
+    )
 
 
 def _workspace(session: CADSession) -> str:
@@ -171,7 +188,6 @@ def _execute(
         check_processing_cancelled,
         read_converter_package,
         read_worker_metadata_sidecars,
-        run_converter,
         sha256_file,
         update_stage,
     )
@@ -193,7 +209,8 @@ def _execute(
     plan_path = result_dir / "plan.json"
     output = result_dir / f"result{source.suffix}"
     report_path = result_dir / "native-report.json"
-    package = result_dir / "result.pfg"
+    # Contract output names (services/cad_remote.py OUTPUTS): preview.pfg and its sidecars.
+    package = result_dir / "preview.pfg"
     plan_path.write_text(
         json.dumps(
             {
@@ -210,30 +227,31 @@ def _execute(
         encoding="utf-8",
     )
     update_stage(db, job, "CAD_MUTATING", 20)
-    adapter = load_worker_adapter()
-    if adapter.worker_id != session.worker_id:
-        raise RuntimeError(
-            f"CAD session targets worker {session.worker_id!r}, not {adapter.worker_id!r}"
-        )
-    adapter.execute_plan(
-        plan_path,
-        source,
-        output,
-        report_path,
-        timeout_seconds=settings.converter_timeout_seconds,
-        cancellation_callback=lambda: check_processing_cancelled(db, job),
+    from modelryx.cad.registry import editing_worker
+
+    worker = editing_worker(db, settings, session.worker_id)
+    # Upload only the native source: everything in the upload folder goes to the worker.
+    upload_dir = workspace / "upload"
+    upload_dir.mkdir(exist_ok=True)
+    upload = upload_dir / source.name
+    shutil.copyfile(source, upload)
+    run_remote_edit(
+        worker,
+        json.loads(plan_path.read_text(encoding="utf-8")),
+        upload,
+        package,
+        settings,
+        job,
+        lambda: check_processing_cancelled(db, job),
     )
     check_processing_cancelled(db, job)
-    if not output.is_file() or output.stat().st_size > settings.cad_session_max_bytes:
+    edited = package.parent / EDIT_OUTPUTS["edited-source"][0]
+    if not edited.is_file() or edited.stat().st_size > settings.cad_session_max_bytes:
         raise RuntimeError("CAD result is missing or exceeds the configured size limit")
+    edited.replace(output)
+    (package.parent / EDIT_OUTPUTS["edit-report"][0]).replace(report_path)
     session.status = "VERIFYING"
     db.commit()
-    update_stage(db, job, "CAD_CONVERTING", 50)
-    run_converter(
-        output, package, settings,
-        cancellation_callback=lambda: check_processing_cancelled(db, job),
-    )
-    check_processing_cancelled(db, job)
     update_stage(db, job, "CAD_VERIFYING", 75)
     glb_path, preview_path, _, diagnostics = read_converter_package(package, result_dir, settings)
     _, part_metadata = read_worker_metadata_sidecars(package)
