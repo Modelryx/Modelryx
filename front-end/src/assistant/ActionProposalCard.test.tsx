@@ -95,4 +95,39 @@ describe('Prepared change card', () => {
     expect(screen.getByText('Reason: Cracks reported')).toBeInTheDocument();
     expect(screen.getByText('PRB-100 revision A: Web 3 mm to 4 mm')).toBeInTheDocument();
   });
+
+  it('shows the review details and the outcome of a review request', async () => {
+    const review: AssistantProposal = {
+      ...proposal,
+      id: 'p2',
+      tool_name: 'request_review',
+      preview: {
+        title: 'Request review of PRB-100 rev A',
+        summary: 'Submit PRB-100 rev A (Bracket) for review.',
+        review: {
+          required_approvals: 2,
+          reviewers: 'Mechanical reviewers',
+          due_in_hours: 72,
+          content_version: 3,
+          comment: 'Ready for release',
+        },
+        replaces: 'The pending review of an older content version becomes stale.',
+      },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        init?.method === 'POST'
+          ? json({ status: 'SUCCEEDED', result: { approval_id: 'a1' }, error: {} })
+          : json({ ...review, status: 'PENDING' })
+      )
+    );
+    render(<ActionProposalCard proposal={review} />);
+    expect(screen.getByText('Mechanical reviewers')).toBeInTheDocument();
+    expect(screen.getByText('Ready for release')).toBeInTheDocument();
+    expect(screen.getByText('within 72 hours')).toBeInTheDocument();
+    expect(screen.getByText(/older content version becomes stale/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('review was requested');
+  });
 });

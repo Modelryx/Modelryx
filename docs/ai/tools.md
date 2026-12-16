@@ -239,7 +239,8 @@ that has claims to check; `MODELRYX_AI_CLAIM_VERIFIER_ENABLED=false` turns it of
 
 ## Proposal tools (L4)
 
-Ask Modelryx also offers `propose_item_update` and `propose_change_request` to designers when
+Ask Modelryx also offers `propose_item_update`, `propose_change_request` and
+`propose_review_request` to designers when
 `MODELRYX_AI_ASSISTANT_ACTIONS_ENABLED` is true (default). They create a pending
 [controlled action](controlled-actions.md) proposal and return it as evidence; they never apply
 it. The user confirms or cancels it in the panel. The MCP server and evaluations never offer them.

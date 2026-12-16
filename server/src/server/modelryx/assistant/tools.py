@@ -15,7 +15,11 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from modelryx.actions.models import CreateChangeRequestArguments, UpdateItemPropertiesArguments
+from modelryx.actions.models import (
+    CreateChangeRequestArguments,
+    RequestReviewArguments,
+    UpdateItemPropertiesArguments,
+)
 from modelryx.api.assemblies import WhereUsedScope, find_where_used, read_bom
 from modelryx.api.items import readable_item_revision
 from modelryx.assistant.change_impact import analyze_change_impact, render_change_impact
@@ -160,7 +164,9 @@ class RegisteredTool:
 
 
 # L4 proposal tools: they prepare a change for the user to confirm and never apply it.
-PROPOSAL_TOOLS = frozenset({"propose_item_update", "propose_change_request"})
+PROPOSAL_TOOLS = frozenset(
+    {"propose_item_update", "propose_change_request", "propose_review_request"}
+)
 
 
 class EngineeringToolRegistry:
@@ -385,6 +391,21 @@ class EngineeringToolRegistry:
             CreateChangeRequestArguments,
             lambda arguments: self._propose("create_change_request", arguments),
         )
+        self.tools["propose_review_request"] = RegisteredTool(
+            ToolDefinition(
+                "propose_review_request",
+                "Prepare (never apply) a review request for an item's current working "
+                "revision when the user explicitly asks to submit it, send it for review or "
+                "approval, or request a review. Use the item and revision UUIDs from the "
+                "workspace or a tool result, and an optional comment for reviewers. Only the "
+                "revision's creator can request review, and processing must have finished. "
+                "The request is created and reviewers notified only after the user presses "
+                "Confirm.",
+                RequestReviewArguments.model_json_schema(),
+            ),
+            RequestReviewArguments,
+            lambda arguments: self._propose("request_review", arguments),
+        )
 
     @property
     def definitions(self) -> list[ToolDefinition]:
@@ -458,6 +479,11 @@ class EngineeringToolRegistry:
                 revision = self.db.get(Revision, item.current_revision_id)
                 if revision is not None:
                     references.append(self._reference(item, revision, "ITEM"))
+        elif tool_name == "request_review":
+            revision = self.db.get(Revision, proposal.target_id)
+            item = self.db.get(Item, revision.part_id) if revision is not None else None
+            if item is not None:
+                references.append(self._reference(item, revision, "REVISION"))
         return EvidenceResult(
             data={
                 "proposal_id": str(proposal.id),

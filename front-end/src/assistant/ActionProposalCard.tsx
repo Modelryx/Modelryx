@@ -16,8 +16,10 @@ function shown(value: unknown): string {
 
 function outcome(status: string, execution: AIActionExecution | null): string | null {
   if (execution?.status === 'SUCCEEDED') {
-    const number = (execution.result as { number?: string }).number;
-    return number ? `Applied. Draft change ${number} was created.` : 'Applied.';
+    const result = execution.result as { number?: string; approval_id?: string };
+    if (result.number) return `Applied. Draft change ${result.number} was created.`;
+    if (result.approval_id) return 'Applied. The review was requested and reviewers notified.';
+    return 'Applied.';
   }
   if (execution?.status === 'FAILED') {
     return `Not applied: ${execution.error.message ?? 'the change failed'}.`;
@@ -128,6 +130,25 @@ export function ActionProposalCard({ proposal }: { proposal: AssistantProposal }
           ))}
         </ul>
       )}
+      {preview.review && (
+        <dl className="assistant-proposal-review">
+          <dt>Reviewers</dt>
+          <dd>{preview.review.reviewers}</dd>
+          <dt>Approvals needed</dt>
+          <dd>{preview.review.required_approvals}</dd>
+          <dt>Due</dt>
+          <dd>within {preview.review.due_in_hours} hours</dd>
+          <dt>Content version</dt>
+          <dd>{preview.review.content_version}</dd>
+          {preview.review.comment && (
+            <>
+              <dt>Comment</dt>
+              <dd>{preview.review.comment}</dd>
+            </>
+          )}
+        </dl>
+      )}
+      {preview.replaces && <p>{preview.replaces}</p>}
       {preview.persistent_change && (
         <p className="assistant-follow-up">{preview.persistent_change}</p>
       )}

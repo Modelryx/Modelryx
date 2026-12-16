@@ -155,6 +155,14 @@ export type AssistantProposal = {
     reason?: string;
     changes?: Record<string, { before: unknown; after: unknown }>;
     affected?: { item_number: string; revision: string; impact: string }[];
+    review?: {
+      required_approvals: number;
+      reviewers: string;
+      due_in_hours: number;
+      content_version: number;
+      comment?: string;
+    };
+    replaces?: string;
     persistent_change?: string;
   };
   expires_at: string;

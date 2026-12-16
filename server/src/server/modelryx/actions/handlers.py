@@ -22,13 +22,14 @@ from sqlalchemy.orm import Session
 
 from modelryx.actions.models import (
     CreateChangeRequestArguments,
+    RequestReviewArguments,
     RequestValidationArguments,
     UpdateItemPropertiesArguments,
 )
 from modelryx.core.audit import record_audit
 from modelryx.core.auth import Principal
 from modelryx.core.config import Settings
-from modelryx.models import EngineeringChange, Item, StagingSession, User
+from modelryx.models import EngineeringChange, Item, StagingSession, User, UserGroup
 
 
 @dataclass
@@ -267,8 +268,113 @@ class CreateChangeRequest:
         return {"change_id": str(change.id), "number": change.number, "status": change.status}
 
 
+class RequestReview:
+    """Submit the current working revision for review, as the revision page does.
+
+    The rules (revision creator, working and processed revision, current revision, committed
+    content snapshot, no identical pending review) live in api/revision_approvals.py and are
+    checked again at confirmation; a newer snapshot or another pending review makes the
+    proposal stale.
+    """
+
+    @staticmethod
+    def _payload(args: RequestReviewArguments):
+        from modelryx.api.revision_approvals import ApprovalRequestCreate
+
+        return ApprovalRequestCreate(comment=args.comment, reviewer_group_id=args.reviewer_group_id)
+
+    def load(self, ctx: ActionContext, args: RequestReviewArguments) -> Target:
+        from modelryx.api.items import readable_item_revision
+        from modelryx.api.revision_approvals import check_review_submission
+
+        readable_item_revision(ctx.db, args.item_id, args.revision_id, ctx.principal)
+        checked = check_review_submission(
+            ctx.db, ctx.principal, args.item_id, args.revision_id, self._payload(args)
+        )
+        if args.reviewer_group_id is not None:
+            group = ctx.db.get(UserGroup, args.reviewer_group_id)
+            if group is None or not group.is_active:
+                raise HTTPException(422, "Reviewer group is not active or does not exist")
+        return Target("revision", checked.revision.id, checked)
+
+    def fingerprint(self, ctx, target, args) -> str:
+        checked = target.value
+        revision = checked.revision
+        return fingerprint(
+            {
+                "revision": revision.id,
+                "state": revision.state,
+                "lifecycle": revision.lifecycle_state,
+                "current_revision": checked.item.current_revision_id,
+                "snapshot": checked.snapshot.id,
+                "pending": checked.pending.id if checked.pending is not None else None,
+            }
+        )
+
+    def preview(self, ctx, target, args) -> dict[str, Any]:
+        checked = target.value
+        item, revision = checked.item, checked.revision
+        required = (
+            ctx.settings.approval_assembly_required_count
+            if item.part_type == "ASSEMBLY"
+            else ctx.settings.approval_required_count
+        )
+        group = (
+            ctx.db.get(UserGroup, args.reviewer_group_id)
+            if args.reviewer_group_id is not None
+            else None
+        )
+        label = f"{item.part_number} rev {revision.revision_code}"
+        review = {
+            "required_approvals": required,
+            "reviewers": group.name if group is not None else "Any eligible reviewer",
+            "due_in_hours": ctx.settings.approval_due_hours,
+            "content_version": checked.snapshot.sequence,
+        }
+        if args.comment:
+            review["comment"] = args.comment
+        preview: dict[str, Any] = {
+            "title": f"Request review of {label}",
+            "summary": f"Submit {label} ({item.name}) for review.",
+            "target": label,
+            "review": review,
+            "persistent_change": "A review request is created and reviewers are notified.",
+            "confirmation_reason": "Review requests notify people and start the approval clock.",
+        }
+        if checked.pending is not None:
+            preview["replaces"] = "The pending review of an older content version becomes stale."
+        return preview
+
+    def execute(self, ctx, target, args) -> dict[str, Any]:
+        from sqlalchemy.exc import IntegrityError
+
+        from modelryx.api.revision_approvals import create_approval_request
+
+        revision = target.value.revision
+        try:
+            approval = create_approval_request(
+                ctx.db,
+                ctx.principal,
+                ctx.settings,
+                args.item_id,
+                revision.id,
+                self._payload(args),
+                ctx.request_id,
+                audit_details={"ai_action_proposal_id": str(ctx.proposal_id)},
+            )
+        except IntegrityError as exc:
+            raise HTTPException(409, "Revision already has a pending review") from exc
+        return {
+            "approval_id": str(approval.id),
+            "status": approval.status,
+            "required_approvals": approval.required_approvals,
+            "due_at": approval.due_at.isoformat(),
+        }
+
+
 HANDLERS: dict[str, ActionHandler] = {
     "request_validation": RequestValidation(),
     "update_item_properties": UpdateItemProperties(),
     "create_change_request": CreateChangeRequest(),
+    "request_review": RequestReview(),
 }
