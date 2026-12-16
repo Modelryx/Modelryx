@@ -173,13 +173,15 @@ def is_change_request(message: str) -> bool:
 
 
 # Requests the L4 proposal tools can prepare: an item's name, description or category, or a
-# draft change request.
+# draft change request, or a review request.
 _ACTION_REQUEST = re.compile(
     r"^\s*(?:please\s+|can you\s+|could you\s+)?(?:"
     r"(?:set|change|update|fix|correct|rename|edit)\b.*\b(?:name|description|category)\b"
     r"|rename\b"
     r"|(?:open|create|raise|file|start|draft)\s+(?:a\s+|an\s+|the\s+)?(?:new\s+|draft\s+)?"
-    r"(?:engineering\s+)?(?:change(?:\s+request|\s+order)?|eco|ecr)\b)",
+    r"(?:engineering\s+)?(?:change(?:\s+request|\s+order)?|eco|ecr)\b"
+    r"|(?:submit|send|put)\b.*\bfor\s+(?:a\s+)?(?:review|approval)\b"
+    r"|request\s+(?:a\s+|an\s+)?(?:review|approval)\b)",
     re.I,
 )
 

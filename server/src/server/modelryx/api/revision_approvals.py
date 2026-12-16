@@ -1,4 +1,5 @@
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
@@ -153,8 +154,9 @@ def mark_stale(
     db: Session,
     approval: RevisionApprovalRequest,
     snapshot: RevisionContentSnapshot,
-    request: Request,
+    request_id: str | None,
     actor_id: uuid.UUID,
+    audit_details: dict | None = None,
 ) -> None:
     approval.status = "STALE"
     record_audit(
@@ -163,8 +165,9 @@ def mark_stale(
         action="revision.approval_stale",
         entity_type="revision_approval_request",
         entity_id=approval.id,
-        request_id=request.state.request_id,
+        request_id=request_id,
         details={
+            **(audit_details or {}),
             "revision_id": str(approval.revision_id),
             "approved_snapshot_id": str(approval.snapshot_id),
             "current_snapshot_id": str(snapshot.id),
@@ -172,20 +175,32 @@ def mark_stale(
     )
 
 
-@router.post(
-    "/items/{item_id}/revisions/{revision_id}/approval-requests",
-    response_model=ApprovalResponse,
-    status_code=status.HTTP_201_CREATED,
-)
-def submit_approval_request(
+@dataclass
+class ReviewSubmission:
+    """What a review request would be made against; ``pending`` gets marked stale."""
+
+    actor: User
+    item: Item
+    revision: Revision
+    snapshot: RevisionContentSnapshot
+    evidence: dict
+    pending: RevisionApprovalRequest | None
+
+
+def check_review_submission(
+    db: Session,
+    principal: Principal,
     item_id: uuid.UUID,
     revision_id: uuid.UUID,
     payload: ApprovalRequestCreate,
-    request: Request,
-    db: Db,
-    principal: Actor,
-    settings: Config,
-) -> ApprovalResponse:
+    *,
+    lock: bool = False,
+) -> ReviewSubmission:
+    """Every rule a review request must pass, without writing anything.
+
+    Shared by the approval-request route and the ``request_review`` controlled action, so the
+    assistant can never submit a revision the regular page would refuse.
+    """
     if payload.emergency and not principal.can("system.administer"):
         raise HTTPException(status_code=403, detail="Emergency review requires administrator role")
     if not payload.emergency:
@@ -199,7 +214,7 @@ def submit_approval_request(
         raise HTTPException(status_code=422, detail="Emergency review requires a justification")
     if payload.emergency and payload.reviewer_group_id is not None:
         raise HTTPException(status_code=422, detail="Emergency review cannot use a reviewer group")
-    revision = revision_for_item(db, item_id, revision_id, lock=True)
+    revision = revision_for_item(db, item_id, revision_id, lock=lock)
     actor = user_for_principal(db, principal)
     if not payload.emergency and revision.created_by != actor.id:
         raise HTTPException(
@@ -218,18 +233,46 @@ def submit_approval_request(
     if payload.expected_snapshot_id is not None and payload.expected_snapshot_id != snapshot.id:
         raise HTTPException(status_code=409, detail="The content version changed before submission")
     review_evidence = capture_evidence(db, revision, snapshot)
-    pending = db.scalar(
-        select(RevisionApprovalRequest)
-        .where(
-            RevisionApprovalRequest.revision_id == revision.id,
-            RevisionApprovalRequest.status == "PENDING",
-        )
-        .with_for_update()
+    pending_query = select(RevisionApprovalRequest).where(
+        RevisionApprovalRequest.revision_id == revision.id,
+        RevisionApprovalRequest.status == "PENDING",
     )
-    if pending is not None:
-        if pending.snapshot_id == snapshot.id and review_evidence_matches(pending, review_evidence):
-            raise HTTPException(status_code=409, detail="Revision already has a pending review")
-        mark_stale(db, pending, snapshot, request, actor.id)
+    pending = db.scalar(pending_query.with_for_update() if lock else pending_query)
+    if (
+        pending is not None
+        and pending.snapshot_id == snapshot.id
+        and review_evidence_matches(pending, review_evidence)
+    ):
+        raise HTTPException(status_code=409, detail="Revision already has a pending review")
+    return ReviewSubmission(actor, item, revision, snapshot, review_evidence, pending)
+
+
+def create_approval_request(
+    db: Session,
+    principal: Principal,
+    settings: Settings,
+    item_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    payload: ApprovalRequestCreate,
+    request_id: str | None,
+    *,
+    audit_details: dict | None = None,
+) -> RevisionApprovalRequest:
+    """Submit a revision for review. Flushes but never commits; the caller owns the commit.
+
+    A concurrent pending review surfaces as IntegrityError from the flush.
+    """
+    checked = check_review_submission(db, principal, item_id, revision_id, payload, lock=True)
+    actor, item, revision, snapshot = (
+        checked.actor,
+        checked.item,
+        checked.revision,
+        checked.snapshot,
+    )
+    review_evidence = checked.evidence
+    incident_reference = (payload.incident_reference or "").strip()
+    if checked.pending is not None:
+        mark_stale(db, checked.pending, snapshot, request_id, actor.id, audit_details)
     required_approvals = 1 if payload.emergency else (
         settings.approval_assembly_required_count
         if item.part_type == "ASSEMBLY"
@@ -337,13 +380,7 @@ def submit_approval_request(
         },
     )
     db.add(approval)
-    try:
-        db.flush()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=409, detail="Revision already has a pending review"
-        ) from exc
+    db.flush()
     record_audit(
         db,
         actor_id=actor.id,
@@ -354,8 +391,9 @@ def submit_approval_request(
         ),
         entity_type="revision_approval_request",
         entity_id=approval.id,
-        request_id=request.state.request_id,
+        request_id=request_id,
         details={
+            **(audit_details or {}),
             "revision_id": str(revision.id),
             "snapshot_id": str(snapshot.id),
             "notified_reviewers": notify_reviewers(
@@ -367,6 +405,32 @@ def submit_approval_request(
             ),
         },
     )
+    return approval
+
+
+@router.post(
+    "/items/{item_id}/revisions/{revision_id}/approval-requests",
+    response_model=ApprovalResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def submit_approval_request(
+    item_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    payload: ApprovalRequestCreate,
+    request: Request,
+    db: Db,
+    principal: Actor,
+    settings: Config,
+) -> ApprovalResponse:
+    try:
+        approval = create_approval_request(
+            db, principal, settings, item_id, revision_id, payload, request.state.request_id
+        )
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409, detail="Revision already has a pending review"
+        ) from exc
     db.commit()
     db.refresh(approval)
     return approval_response(approval)
@@ -532,7 +596,7 @@ def decide_approval_request(
         raise HTTPException(status_code=409, detail="Reviewer already decided this request")
     current_snapshot = latest_snapshot(db, approval.revision_id)
     if effective_review_status(db, revision, approval, current_snapshot) == "STALE":
-        mark_stale(db, approval, current_snapshot, request, actor.id)
+        mark_stale(db, approval, current_snapshot, request.state.request_id, actor.id)
         db.commit()
         raise HTTPException(
             status_code=409,

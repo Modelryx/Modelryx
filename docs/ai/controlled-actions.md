@@ -12,9 +12,17 @@ confirms that proposal, and the confirmation is refused when the target changed 
 | `request_validation` | Low | Runs deterministic validation on your staging session | Designers (`item.author`) who own the session |
 | `update_item_properties` | Medium | Changes an item's name, description and/or category | Designers who can read the item |
 | `create_change_request` | Medium | Opens a **draft** engineering change (title, reason, priority, affected working revisions); it is not submitted | Designers who can read every affected revision |
+| `request_review` | Medium | Submits the item's current working revision for review (optional comment and reviewer group) and notifies the reviewers | The designer who created the revision |
 
-Lifecycle changes, release, archiving, deletion, approvals and submitting a change for
-review are not actions: they stay manual in their own pages. `GET /api/v1/ai/actions/tools`
+`request_review` applies exactly the rules of the revision page's **Request review**: only the
+revision's creator, a working revision whose processing has finished, the item's current
+revision, a committed content snapshot, and no pending review of the same content (a pending
+review of older content is marked stale, and the preview says so). The proposal's fingerprint
+covers the revision state, the content snapshot and any pending review, so a new upload or a
+review requested meanwhile makes it stale. Emergency reviews stay manual.
+
+Lifecycle changes, release, archiving, deletion, approving or rejecting a review and submitting
+an engineering change for review are not actions: they stay manual in their own pages. `GET /api/v1/ai/actions/tools`
 lists the actions a user may use, with their input schema.
 
 ## Lifecycle of a proposal
@@ -43,7 +51,8 @@ confirmation can never create two.
 
 Each proposal writes `ai_action.proposed`, `ai_action.confirmed` (or `ai_action.cancelled`)
 and `ai_action.executed`. The domain audit row the action writes (`item.updated`,
-`engineering_change.created`, ...) carries `ai_action_proposal_id`.
+`engineering_change.created`, `revision.approval_requested`, ...) carries
+`ai_action_proposal_id`.
 
 ```bash
 python -m modelryx.actions.audit_check
@@ -52,14 +61,16 @@ python -m modelryx.actions.audit_check
 reports every audit row with an `ai_action_proposal_id` whose proposal does not exist, was
 never confirmed, was confirmed by another user, or was confirmed after the write. It exits
 1 on any finding; the L4 release gate is zero findings. Per-action acceptance tests are in
-`server/tests/test_ai_controlled_actions.py`.
+`server/tests/test_ai_controlled_actions.py` and `server/tests/test_ai_request_review.py`.
 
 ## In Ask Modelryx
 
-With a chat provider and tools on, Ask Modelryx offers the model two proposal tools, for users
-with the designer role only: `propose_item_update` (an item's name, description or category) and
-`propose_change_request` (a draft engineering change). An edit request such as "Set the category
-of PRB-100 to Brackets" or "Open a change request for the cracked web" goes to the model, which
+With a chat provider and tools on, Ask Modelryx offers the model three proposal tools, for users
+with the designer role only: `propose_item_update` (an item's name, description or category),
+`propose_change_request` (a draft engineering change) and `propose_review_request` (submit the
+current working revision for review). An edit request such as "Set the category of PRB-100 to
+Brackets", "Open a change request for the cracked web" or "Submit this revision for review"
+goes to the model, which
 reads the item through the read-only tools first and then calls a proposal tool. The tool
 creates a `PENDING` proposal exactly as `POST /api/v1/ai/actions/proposals` does (same checks,
 same `ai_action.proposed` audit row) and returns it as evidence; the answer cites it and the

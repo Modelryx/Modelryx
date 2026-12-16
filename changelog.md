@@ -15,7 +15,9 @@ summaries, not evidence of a shipped 1.0.0 release.
   confirms, a proposal goes stale if the record changed and expires after 15 minutes, and every
   write is audited with its proposal (`python -m modelryx.actions.audit_check` reports any
   unconfirmed write). The MCP server and evaluations stay read-only. New setting
-  `MODELRYX_AI_ASSISTANT_ACTIONS_ENABLED` (default true).
+  `MODELRYX_AI_ASSISTANT_ACTIONS_ENABLED` (default true). Designers can also ask it to submit
+  a revision they created for review ("Submit this revision for review"): the `request_review`
+  action applies the same rules as the revision page's **Request review**.
 - Streamed Ask Modelryx answers (S8, AI-10). The panel shows what the assistant is doing
   ("Searching parts", "Checking assembly usage (2 of 12)") and, with a provider, the answer as
   the model writes it; the checked answer replaces the draft when it is saved. **Stop** cancels

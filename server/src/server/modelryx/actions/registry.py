@@ -5,6 +5,7 @@ from pydantic import BaseModel
 
 from modelryx.actions.models import (
     CreateChangeRequestArguments,
+    RequestReviewArguments,
     RequestValidationArguments,
     ToolDescription,
     UpdateItemPropertiesArguments,
@@ -77,6 +78,21 @@ TOOL_REGISTRY: dict[str, ToolDefinition] = {
         requires_confirmation=True,
         required_permission=AUTHOR,
         input_model=CreateChangeRequestArguments,
+    ),
+    "request_review": ToolDefinition(
+        name="request_review",
+        version="1.0",
+        description=(
+            "Submit the current working revision for review, with an optional comment and "
+            "reviewer group. Uses the same rules as the revision page; emergency reviews stay "
+            "manual."
+        ),
+        category="review",
+        mode="PROPOSE",
+        risk="MEDIUM",
+        requires_confirmation=True,
+        required_permission=AUTHOR,
+        input_model=RequestReviewArguments,
     ),
 }
 

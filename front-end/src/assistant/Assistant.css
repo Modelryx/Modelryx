@@ -192,6 +192,19 @@
   text-align: left;
   border-bottom: 1px solid var(--border);
 }
+.assistant-proposal-review {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 12px;
+  margin: 6px 0;
+  font-size: 13px;
+}
+.assistant-proposal-review dt {
+  color: var(--muted);
+}
+.assistant-proposal-review dd {
+  margin: 0;
+}
 .assistant-proposal-actions {
   display: flex;
   gap: 8px;

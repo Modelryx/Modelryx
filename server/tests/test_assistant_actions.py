@@ -10,9 +10,10 @@ from modelryx.assistant.tools import PROPOSAL_TOOLS, EngineeringToolRegistry
 from modelryx.core.auth import Principal
 from modelryx.core.config import get_settings
 from modelryx.core.db import SessionLocal
-from modelryx.models import AIActionProposal, Item
+from modelryx.models import AIActionProposal, Item, RevisionApprovalRequest
 from modelryx.services.ai import AiGateway
 from modelryx.services.ai_tool_protocol import ToolCall, ToolTurn
+from sqlalchemy import select
 from test_revision_approval_workflow import client, ready_item, role_auth
 
 
@@ -139,6 +140,46 @@ def test_assistant_prepares_a_draft_change_request(model):
         assert stored.status == "PENDING"
 
 
+def test_assistant_prepares_a_review_request(model):
+    committed = ready_item()
+    adapter = model(
+        [
+            (
+                "propose_review_request",
+                {
+                    "item_id": committed["item_id"],
+                    "revision_id": committed["revision_id"],
+                    "comment": "Ready for release",
+                },
+            )
+        ],
+        "The review request is prepared; press Confirm to submit it [T1].",
+    )
+    pointer = {"item_id": committed["item_id"], "revision_id": committed["revision_id"]}
+    body = ask("Submit this revision for review", context={"item": pointer})
+    assert body["intent"] == "TOOL_ASSISTED"
+    assert "propose_review_request" in adapter.tools[0]
+    [proposal] = body["proposals"]
+    assert proposal["tool_name"] == "request_review"
+    assert proposal["preview"]["review"]["comment"] == "Ready for release"
+    assert any(ref["revision_id"] == committed["revision_id"] for ref in body["references"])
+    with SessionLocal() as db:
+        assert (
+            db.scalar(
+                select(RevisionApprovalRequest).where(
+                    RevisionApprovalRequest.revision_id == uuid.UUID(committed["revision_id"])
+                )
+            )
+            is None
+        )
+    confirmed = client.post(
+        f"/api/v1/ai/actions/proposals/{proposal['id']}/confirm",
+        headers=AUTH,
+        json={"confirmed": True, "idempotency_key": f"chat-{proposal['id']}"},
+    )
+    assert confirmed.json()["status"] == "SUCCEEDED", confirmed.text
+
+
 def test_an_unconfirmed_proposal_from_chat_is_never_applied(model):
     committed = ready_item()
     model(
@@ -200,6 +241,12 @@ def test_mcp_and_plain_registries_never_offer_proposal_tools():
         ("What is the category of PRB-100?", False),
         ("Show the change history", False),
         ("Which change requests are open?", False),
+        ("Submit this revision for review", True),
+        ("please send PRB-100 for approval", True),
+        ("Request a review of this part", True),
+        ("Who reviewed this revision?", False),
+        ("Why was it sent for review?", False),
+        ("Show the approval history", False),
     ],
 )
 def test_action_requests_are_recognized(message, expected):

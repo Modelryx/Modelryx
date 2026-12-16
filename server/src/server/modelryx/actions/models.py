@@ -59,6 +59,16 @@ class CreateChangeRequestArguments(BaseModel):
     revisions: list[ChangeRequestRevision] = Field(default_factory=list, max_length=32)
 
 
+class RequestReviewArguments(BaseModel):
+    """Submit the current working revision for review. Emergency reviews stay manual."""
+
+    model_config = ConfigDict(extra="forbid")
+    item_id: uuid.UUID
+    revision_id: uuid.UUID
+    comment: str | None = Field(default=None, max_length=2000)
+    reviewer_group_id: uuid.UUID | None = None
+
+
 class ProposalCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tool_name: str = Field(min_length=1, max_length=100)

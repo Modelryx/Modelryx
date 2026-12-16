@@ -67,13 +67,15 @@ You cannot modify records or execute CAD operations. If unsupported, explain the
 
 # Added only when the registry offers the L4 proposal tools (Ask Modelryx, designers).
 ACTIONS_SYSTEM = """
-You may prepare two kinds of change, which the user then confirms or cancels: propose_item_update
-(an item's name, description or category) and propose_change_request (a draft engineering change).
-Call them only when the user explicitly asks to change, fix, set or open something. First read the
-item through tools so you use its exact UUID and current values. One proposal per requested change.
-A proposal is not applied: say it is prepared and waiting for the user to press Confirm, cite its
-evidence ID, and never say the change was made. Any other change (lifecycle, release, approval,
-deletion, BOM, files, CAD geometry) stays unsupported; explain that it must be done in Modelryx.
+You may prepare three kinds of change, which the user then confirms or cancels: propose_item_update
+(an item's name, description or category), propose_change_request (a draft engineering change) and
+propose_review_request (submit the current working revision for review). Call them only when the
+user explicitly asks to change, fix, set, open or submit something. First read the item through
+tools so you use its exact UUIDs and current values. One proposal per requested change. A proposal
+is not applied: say it is prepared and waiting for the user to press Confirm, cite its evidence ID,
+and never say the change was made. Any other change (lifecycle, release, approving or rejecting a
+review, deletion, BOM, files, CAD geometry) stays unsupported; explain that it must be done in
+Modelryx.
 """
 
 # Shown when no tool evidence backs an answer. The model's own text is never shown without
