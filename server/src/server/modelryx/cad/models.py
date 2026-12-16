@@ -23,6 +23,7 @@ CADMutationCapability = Literal[
     "sketch.constraint.set_value",
     "feature.parameter.set_value",
     "parameter.set_value",
+    "attribute.set_value",
     "material.set",
     "sketch.create",
     "feature.create_pad",
@@ -60,6 +61,8 @@ class CADWorkerSummary(StrictModel):
     protocol_version: str
     available: bool
     mutation_enabled: bool
+    # Edits the worker offers (edit contract operations), e.g. material.set.
+    operations: list[str] = Field(default_factory=list)
 
 
 class CADParameter(StrictModel):
@@ -128,6 +131,14 @@ class CADParameterChangeRequest(StrictModel):
     parameter: str = Field(min_length=1, max_length=100)
     value: float = Field(ge=-1_000_000_000, le=1_000_000_000)
     unit: Literal["mm", "deg"] | None = None
+
+
+class CADAttributeChangeRequest(StrictModel):
+    """Set one title block attribute of a drawing (AutoCAD), by tag, to new text."""
+
+    target_id: Literal["title-block"] = "title-block"
+    attribute: str = Field(min_length=1, max_length=255, pattern=r"^[A-Za-z0-9_.-]+$")
+    text: str = Field(max_length=255, pattern=r"^[^\x00-\x1f\x7f]*$")
 
 
 class CADMaterialChangeRequest(StrictModel):

@@ -1,4 +1,5 @@
 import math
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -151,6 +152,8 @@ def _sketch_parameters(native: Mapping[str, Any], name: str) -> list[CADParamete
 
 
 PARAMETERS_TARGET = "parameters"
+# Title block attributes of a drawing, edited by tag (attribute.set_value).
+TITLE_BLOCK_TARGET = "title-block"
 
 
 def _named_parameters(native: Mapping[str, Any]) -> CADFeature | None:
@@ -158,6 +161,7 @@ def _named_parameters(native: Mapping[str, Any]) -> CADFeature | None:
 
     Workers mark each parameter ``editable`` and give ``edit_value`` in ``edit_unit`` (mm or
     deg); only parameters set by a plain number are editable, never relations or tables.
+    AutoCAD parameters have no unit (``edit_unit`` null): their values are in drawing units.
     """
     values = native.get("parameters")
     if not isinstance(values, list):
@@ -170,7 +174,7 @@ def _named_parameters(native: Mapping[str, Any]) -> CADFeature | None:
         if (
             not name
             or len(name) > 255
-            or unit not in {"mm", "deg"}
+            or unit not in {"mm", "deg", None}
             or not isinstance(value, int | float)
             or isinstance(value, bool)
             or not math.isfinite(value)
@@ -189,6 +193,27 @@ def _named_parameters(native: Mapping[str, Any]) -> CADFeature | None:
         return None
     return CADFeature(
         id=PARAMETERS_TARGET, name="Parameters", type="PARAMETERS", parameters=parameters
+    )
+
+
+def _title_block(native: Mapping[str, Any]) -> CADFeature | None:
+    """Title block attributes of a drawing (AutoCAD ``native.title_block``: tag -> text)."""
+    values = native.get("title_block")
+    if not isinstance(values, Mapping):
+        return None
+    attributes = [
+        CADParameter(name=tag, label=tag, value=text, editable=True)
+        for tag, text in list(values.items())[:200]
+        if isinstance(tag, str)
+        and re.fullmatch(r"[A-Za-z0-9_.-]{1,255}", tag)
+        and isinstance(text, str)
+        and len(text) <= 255
+        and not any(ord(char) < 32 or ord(char) == 127 for char in text)
+    ]
+    if not attributes:
+        return None
+    return CADFeature(
+        id=TITLE_BLOCK_TARGET, name="Title block", type="TITLE_BLOCK", parameters=attributes
     )
 
 
@@ -240,7 +265,13 @@ def inspect_metadata_snapshot(
     named = _named_parameters(native)
     if named is not None and not any(feature.id == PARAMETERS_TARGET for feature in features):
         features.append(named)
-    if len(features) - (named is not None) < len(list(feature_section.get("items", []))):
+    title_block = _title_block(native)
+    if title_block is not None and not any(
+        feature.id == TITLE_BLOCK_TARGET for feature in features
+    ):
+        features.append(title_block)
+    added = (named is not None) + (title_block is not None)
+    if len(features) - added < len(list(feature_section.get("items", []))):
         warnings.append("Features without worker-supplied persistent IDs are not addressable.")
     mutation_ready = source_sha256 is not None
     if mutation_ready:

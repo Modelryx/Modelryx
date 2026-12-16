@@ -169,7 +169,13 @@ def convert_remote(
                         # The worker's own reason, such as why FreeCAD refused an edit.
                         raise RuntimeError(message.strip()[:500])
                     raise RuntimeError(f"Standalone CAD job ended in {state}")
-                if state not in {"Queued", "Reconstructing", "Extracting", "Validating"}:
+                if state not in {
+                    "Queued",
+                    "Reconstructing",
+                    "Extracting",
+                    "Converting",
+                    "Validating",
+                }:
                     raise RuntimeError("Standalone CAD worker returned an invalid state")
                 report(
                     str(record.get("stage") or "CONVERTING")[:32],

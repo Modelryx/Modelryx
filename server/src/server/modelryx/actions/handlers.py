@@ -374,7 +374,9 @@ class RequestReview:
 
 
 class EditCADParameter:
-    """Apply one dimension or material change to a CAD part's working copy (first confirmation).
+    """Apply one dimension, material or title block change to a CAD working copy.
+
+    This is the first confirmation.
 
     Confirming opens a CAD session, records the same plan the edit panel would, and queues the
     CAD worker. Nothing reaches the revision until the user reviews the verified result and
@@ -383,10 +385,16 @@ class EditCADParameter:
 
     @staticmethod
     def _change(args: EditCADArguments):
-        from modelryx.cad.models import CADMaterialChangeRequest, CADParameterChangeRequest
+        from modelryx.cad.models import (
+            CADAttributeChangeRequest,
+            CADMaterialChangeRequest,
+            CADParameterChangeRequest,
+        )
 
         if args.material is not None:
             return CADMaterialChangeRequest(material=args.material)
+        if args.text is not None:
+            return CADAttributeChangeRequest(attribute=args.parameter, text=args.text)
         return CADParameterChangeRequest(
             target_id=args.target_id, parameter=args.parameter, value=args.value, unit=args.unit
         )
@@ -396,10 +404,11 @@ class EditCADParameter:
 
         from modelryx.api.cad import _current_native_file, _revision_inspection
         from modelryx.api.items import readable_item_revision
-        from modelryx.cad.models import CADMaterialChangeRequest
+        from modelryx.cad.models import CADAttributeChangeRequest, CADMaterialChangeRequest
         from modelryx.cad.plans import (
             describe_change,
             parameter_label,
+            resolve_attribute_change,
             resolve_parameter_change,
         )
         from modelryx.cad.registry import editing_workers
@@ -437,6 +446,12 @@ class EditCADParameter:
                 change.material,
                 None,
             )
+        elif isinstance(change, CADAttributeChangeRequest):
+            try:
+                parameter, expected = resolve_attribute_change(change, inspection)
+            except ValueError as error:
+                raise HTTPException(422, str(error)) from None
+            target_id, new_value, unit = change.target_id, change.text, None
         else:
             try:
                 _, expected, unit, _ = resolve_parameter_change(change, inspection)

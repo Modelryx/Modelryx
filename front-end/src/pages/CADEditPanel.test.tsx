@@ -72,10 +72,10 @@ function stubServer(
   return calls;
 }
 
-function renderPanel() {
+function renderPanel(cadSystem = 'FreeCAD') {
   render(
     <MemoryRouter>
-      <CADEditPanel itemId="item-1" revisionId="rev-1" cadSystem="FreeCAD" pollMs={5} />
+      <CADEditPanel itemId="item-1" revisionId="rev-1" cadSystem={cadSystem} pollMs={5} />
     </MemoryRouter>
   );
 }
@@ -151,6 +151,72 @@ describe('Edit CAD dimensions', () => {
       calls.some((call) => call.method === 'POST' && call.url.endsWith('/session-1/discard'))
     ).toBe(true);
     expect(screen.getByRole('button', { name: 'Check the change' })).toBeInTheDocument();
+  });
+
+  it('edits an AutoCAD title block value and unitless parameters, without material', async () => {
+    const drawing = {
+      features: [
+        {
+          id: 'parameters',
+          name: 'Parameters',
+          type: 'PARAMETERS',
+          parameters: [{ name: 'Width', label: 'Width', value: 50, unit: null, editable: true }],
+        },
+        {
+          id: 'title-block',
+          name: 'Title block',
+          type: 'TITLE_BLOCK',
+          parameters: [
+            { name: 'REVISION', label: 'REVISION', value: 'A', unit: null, editable: true },
+          ],
+        },
+      ],
+      material: null,
+      mutation_ready: true,
+    };
+    const titlePlan = {
+      ...plan,
+      expected_value: 'A',
+      new_value: 'B',
+      unit: null,
+      preview: { summary: 'Change title block REVISION from "A" to "B"' },
+    };
+    const calls = stubServer(
+      (url, init) =>
+        url.endsWith('/cad-inspection')
+          ? json(drawing)
+          : url.endsWith('/session-1/plans') && init?.method === 'POST'
+            ? json(titlePlan, 201)
+            : undefined,
+      [
+        {
+          worker_id: 'autocad',
+          cad_system: 'autocad',
+          available: true,
+          operations: ['attribute.set_value', 'parameter.set_value'],
+        } as never,
+      ]
+    );
+    renderPanel('autocad');
+    fireEvent.click(await screen.findByLabelText(/Title block · REVISION/));
+    expect(screen.queryByLabelText(/Material/)).not.toBeInTheDocument();
+    const input = screen.getByLabelText(/New REVISION/);
+    expect(input).toHaveAttribute('type', 'text');
+    fireEvent.change(input, { target: { value: 'A' } });
+    expect(screen.getByRole('button', { name: 'Check the change' })).toBeDisabled();
+    fireEvent.change(input, { target: { value: 'B' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check the change' }));
+    expect(await screen.findByText(/saved drawing holds the new value/)).toBeInTheDocument();
+    expect(calls.find((call) => call.url.endsWith('/plans'))?.body).toEqual({
+      attribute: 'REVISION',
+      text: 'B',
+    });
+    expect(editTargets(drawing).map((row) => [row.parameter, row.unit, row.text ?? false])).toEqual(
+      [
+        ['Width', null, false],
+        ['REVISION', null, true],
+      ]
+    );
   });
 
   it('says so when no editing worker serves this CAD system', async () => {

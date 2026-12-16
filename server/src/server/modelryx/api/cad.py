@@ -2,7 +2,7 @@ import base64
 import binascii
 import uuid
 from datetime import UTC, datetime, timedelta
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Annotated
 
 import httpx
@@ -22,6 +22,7 @@ from modelryx.cad.commit import (
 )
 from modelryx.cad.inspection import inspect_metadata_snapshot
 from modelryx.cad.models import (
+    CADAttributeChangeRequest,
     CADCommitConfirm,
     CADCommitPlanResponse,
     CADCommitResponse,
@@ -41,6 +42,7 @@ from modelryx.cad.models import (
 from modelryx.cad.plans import (
     describe_change,
     refresh_plan_state,
+    resolve_attribute_change,
     resolve_feature_creation,
     resolve_parameter_change,
     state_token,
@@ -336,6 +338,15 @@ def _current_native_file(db: Session, revision: Revision) -> ArtifactFile | None
         revision.id,
         artifact_types={"CAD_MODEL", "CAD_ASSEMBLY"},
     )
+    if not files:
+        # A revision whose own file is an AutoCAD drawing (title blocks, parameters).
+        files = [
+            file
+            for file in current_artifact_files(
+                db, revision.id, artifact_types={"DRAWING", "CAD_DRAWING"}
+            )
+            if Path(file.original_filename).suffix.casefold() == ".dwg"
+        ]
     return next((file for file in files if file.role == "PRIMARY"), files[0] if files else None)
 
 
@@ -629,7 +640,10 @@ def _owned_plan(
 )
 def create_cad_plan(
     session_id: uuid.UUID,
-    payload: CADParameterChangeRequest | CADMaterialChangeRequest | CADFeatureCreateRequest,
+    payload: CADParameterChangeRequest
+    | CADMaterialChangeRequest
+    | CADAttributeChangeRequest
+    | CADFeatureCreateRequest,
     request: Request,
     db: Db,
     principal: Actor,
@@ -647,7 +661,10 @@ def build_cad_plan(
     settings: Settings,
     principal: Principal,
     session: CADSession,
-    payload: CADParameterChangeRequest | CADMaterialChangeRequest | CADFeatureCreateRequest,
+    payload: CADParameterChangeRequest
+    | CADMaterialChangeRequest
+    | CADAttributeChangeRequest
+    | CADFeatureCreateRequest,
     request_id: str | None,
     audit_details: dict | None = None,
 ) -> CADOperationPlan:
@@ -671,6 +688,16 @@ def build_cad_plan(
         new_value: float | str = payload.material
         unit = None
         operation = "material.set"
+    elif isinstance(payload, CADAttributeChangeRequest):
+        try:
+            parameter, expected = resolve_attribute_change(payload, inspection)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        target_id = payload.target_id
+        feature_type = "TITLE_BLOCK"
+        new_value = payload.text
+        unit = None
+        operation = "attribute.set_value"
     elif isinstance(payload, CADParameterChangeRequest):
         try:
             feature_type, expected, unit, operation = resolve_parameter_change(payload, inspection)

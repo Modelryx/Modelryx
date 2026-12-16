@@ -23,7 +23,12 @@ type CADInspection = {
   material: string | null;
   mutation_ready: boolean;
 };
-type CADWorker = { worker_id: string; cad_system: string; available: boolean };
+type CADWorker = {
+  worker_id: string;
+  cad_system: string;
+  available: boolean;
+  operations?: string[];
+};
 type CADSession = { id: string; status: string; worker_id: string };
 type CADPlan = {
   id: string;
@@ -40,7 +45,10 @@ type CADExecution = {
   result: { comparison?: { changed?: Record<string, { before?: unknown; after?: unknown }> } };
 };
 
-/** One editable value: a feature parameter or sketch dimension, or the document material. */
+/**
+ * One editable value: a feature parameter or sketch dimension, a drawing title block value
+ * (``text``), or the document material.
+ */
 export type EditTarget = {
   key: string;
   featureId: string;
@@ -49,7 +57,13 @@ export type EditTarget = {
   label: string;
   value: number | string | null;
   unit: string | null;
+  text?: boolean;
 };
+
+const TITLE_BLOCK = 'TITLE_BLOCK';
+/** What AutoCAD accepts in one title block attribute: one line, at most 255 characters. */
+const titleText = (text: string) =>
+  text.length <= 255 && ![...text].some((char) => char.charCodeAt(0) < 32 || char === '\u007f');
 
 const MATERIAL_KEY = 'document:material';
 const POLL_MS = 2000;
@@ -58,7 +72,21 @@ export function editTargets(inspection: CADInspection): EditTarget[] {
   const targets: EditTarget[] = [];
   for (const feature of inspection.features) {
     for (const parameter of feature.parameters) {
-      if (!parameter.editable || typeof parameter.value !== 'number') continue;
+      if (!parameter.editable) continue;
+      if (feature.type === TITLE_BLOCK && typeof parameter.value === 'string') {
+        targets.push({
+          key: `${feature.id}:${parameter.name}`,
+          featureId: feature.id,
+          featureName: feature.name ?? 'Title block',
+          parameter: parameter.name,
+          label: parameter.label ?? parameter.name,
+          value: parameter.value,
+          unit: null,
+          text: true,
+        });
+        continue;
+      }
+      if (typeof parameter.value !== 'number') continue;
       targets.push({
         key: `${feature.id}:${parameter.name}`,
         featureId: feature.id,
@@ -107,6 +135,7 @@ export function CADEditPanel({
   const [step, setStep] = useState<Step>({ kind: 'loading' });
   const [inspection, setInspection] = useState<CADInspection>();
   const [workerId, setWorkerId] = useState<string>();
+  const [offersMaterial, setOffersMaterial] = useState(true);
   const [selected, setSelected] = useState('');
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
@@ -130,6 +159,8 @@ export function CADEditPanel({
       );
       setInspection(found);
       setWorkerId(worker?.worker_id);
+      // Older servers do not list operations; then material stays on offer as before.
+      setOffersMaterial(!worker?.operations || worker.operations.includes('material.set'));
       if (!worker) {
         setStep({ kind: 'unavailable', reason: `No ${cadSystem} editing worker is available.` });
         return;
@@ -171,12 +202,14 @@ export function CADEditPanel({
     if (!workerId || (!target && !editingMaterial)) return;
     const body = editingMaterial
       ? { material: value.trim() }
-      : {
-          target_id: target!.featureId,
-          parameter: target!.parameter,
-          value: Number(value),
-          ...(target!.unit === 'mm' || target!.unit === 'deg' ? { unit: target!.unit } : {}),
-        };
+      : target!.text
+        ? { attribute: target!.parameter, text: value.trim() }
+        : {
+            target_id: target!.featureId,
+            parameter: target!.parameter,
+            value: Number(value),
+            ...(target!.unit === 'mm' || target!.unit === 'deg' ? { unit: target!.unit } : {}),
+          };
     setBusy(true);
     setError('');
     try {
@@ -322,8 +355,11 @@ export function CADEditPanel({
           </div>
         </dl>
         <p className="muted">
-          {cadSystem} applies the change to a working copy and checks that the part still rebuilds.
-          Nothing is saved to this revision until you review the result.
+          {cadSystem} applies the change to a working copy and checks{' '}
+          {plan.preview.summary?.startsWith('Change title block')
+            ? 'that the saved drawing holds the new value'
+            : 'that the part still rebuilds'}
+          . Nothing is saved to this revision until you review the result.
         </p>
         {error && (
           <p className="error" role="alert">
@@ -360,7 +396,7 @@ export function CADEditPanel({
     const changed = step.execution.result.comparison?.changed ?? {};
     return (
       <div className="cad-edit">
-        <p role="status">The change worked and the part rebuilt cleanly.</p>
+        <p role="status">The change worked and {cadSystem} saved it cleanly.</p>
         {Object.keys(changed).length > 0 && (
           <dl className="revision-properties">
             {Object.entries(changed).map(([name, fact]) => (
@@ -399,12 +435,14 @@ export function CADEditPanel({
   const ready = editingMaterial
     ? /^[A-Za-z0-9][A-Za-z0-9 ._+()/-]*$/.test(value.trim()) &&
       value.trim().toLowerCase() !== (inspection?.material ?? '').toLowerCase()
-    : !!target && value.trim() !== '' && Number.isFinite(numeric) && numeric !== target.value;
+    : target?.text
+      ? titleText(value.trim()) && value.trim() !== String(target.value ?? '').trim()
+      : !!target && value.trim() !== '' && Number.isFinite(numeric) && numeric !== target.value;
   return (
     <div className="cad-edit">
       <p className="muted">
-        Pick a dimension or the material, enter the new value, and check the change before{' '}
-        {cadSystem} applies it.
+        Pick a dimension, a title block value or the material, enter the new value, and check the
+        change before {cadSystem} applies it.
       </p>
       {error && (
         <p className="error" role="alert">
@@ -413,8 +451,12 @@ export function CADEditPanel({
       )}
       {targets.length === 0 && (
         <p className="muted">
-          This part has no dimensions that can be edited safely. Named sketch dimensions and the
-          lengths of pads and pockets can be edited.
+          This {offersMaterial ? 'part' : 'drawing'} has no values that can be edited safely. Named
+          dimensions and parameters set by a plain number
+          {offersMaterial
+            ? ', and the lengths of pads and pockets,'
+            : ' and title block values'}{' '}
+          can be edited.
         </p>
       )}
       <fieldset className="cad-edit-targets">
@@ -434,18 +476,20 @@ export function CADEditPanel({
             <span className="muted">({shown(row.value, row.unit)})</span>
           </label>
         ))}
-        <label>
-          <input
-            type="radio"
-            name="cad-edit-target"
-            checked={editingMaterial}
-            onChange={() => {
-              setSelected(MATERIAL_KEY);
-              setValue(inspection?.material ?? '');
-            }}
-          />{' '}
-          Material <span className="muted">({shown(inspection?.material)})</span>
-        </label>
+        {offersMaterial && (
+          <label>
+            <input
+              type="radio"
+              name="cad-edit-target"
+              checked={editingMaterial}
+              onChange={() => {
+                setSelected(MATERIAL_KEY);
+                setValue(inspection?.material ?? '');
+              }}
+            />{' '}
+            Material <span className="muted">({shown(inspection?.material)})</span>
+          </label>
+        )}
       </fieldset>
       {(target || editingMaterial) && (
         <label className="cad-edit-value">
@@ -454,7 +498,7 @@ export function CADEditPanel({
             ? 'material'
             : `${target!.label}${target!.unit ? ` (${target!.unit})` : ''}`}
           <input
-            type={editingMaterial ? 'text' : 'number'}
+            type={editingMaterial || target?.text ? 'text' : 'number'}
             step="any"
             value={value}
             maxLength={255}

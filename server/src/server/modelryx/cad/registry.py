@@ -126,6 +126,7 @@ def editing_worker_summaries(db, settings) -> list[CADWorkerSummary]:
             protocol_version="1.0",
             available=True,
             mutation_enabled=True,
+            operations=list(worker["capabilities"]["editing"]["operations"]),
         )
         for worker in editing_workers(db, settings)
     ]
