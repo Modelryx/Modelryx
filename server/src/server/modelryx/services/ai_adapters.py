@@ -902,6 +902,57 @@ class AnthropicChatAdapter(BaseChatAdapter):
         ]
 
 
+# Value constraints Gemini's constrained decoding turns into too many states ("The specified
+# schema produces a constraint that has too many states for serving"). They are dropped from
+# the schema sent to Gemini only; AiGateway.structured_chat still validates the answer
+# against the full schema.
+_GEMINI_DROPPED_SCHEMA_KEYWORDS = frozenset(
+    {
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "multipleOf",
+        "minLength",
+        "maxLength",
+        "pattern",
+        "format",
+        "minItems",
+        "maxItems",
+        "uniqueItems",
+        "minProperties",
+        "maxProperties",
+        "title",
+        "default",
+    }
+)
+# Schemas Gemini refused even after simplification; later requests use JSON mode with the
+# schema in the instructions instead, so each one costs a single provider call.
+_GEMINI_REJECTED_SCHEMAS: set[str] = set()
+_NAMED_SUBSCHEMAS = frozenset({"properties", "$defs", "definitions", "patternProperties"})
+_GEMINI_SCHEMA_LOCK = threading.Lock()
+
+
+def gemini_response_schema(schema: Any) -> Any:
+    """Return ``schema`` without the value constraints Gemini cannot serve."""
+    if isinstance(schema, dict):
+        simplified: dict[str, Any] = {}
+        for key, value in schema.items():
+            if key in _NAMED_SUBSCHEMAS and isinstance(value, dict):
+                # Keys here are property or definition names, which are kept as they are.
+                simplified[key] = {name: gemini_response_schema(sub) for name, sub in value.items()}
+            elif key not in _GEMINI_DROPPED_SCHEMA_KEYWORDS:
+                simplified[key] = gemini_response_schema(value)
+        return simplified
+    if isinstance(schema, list):
+        return [gemini_response_schema(value) for value in schema]
+    return schema
+
+
+def _schema_key(schema: dict[str, Any]) -> str:
+    return json.dumps(schema, sort_keys=True, separators=(",", ":"))
+
+
 class GeminiChatAdapter(BaseChatAdapter):
     default_base_url = "https://generativelanguage.googleapis.com/v1beta"
 
@@ -914,25 +965,25 @@ class GeminiChatAdapter(BaseChatAdapter):
         schema_name: str = "modelryx_structured_output",
         timeout: float | None = None,
     ) -> str:
-        generation: dict[str, Any] = {
-            "maxOutputTokens": self.settings.ai_chat_max_output_tokens,
-        }
-        if schema is not None:
-            generation.update(responseMimeType="application/json", responseJsonSchema=schema)
-        payload = {
-            "systemInstruction": {"parts": [{"text": system}]},
-            "contents": [{"role": "user", "parts": [{"text": user}]}],
-            "generationConfig": generation,
-        }
-        model = urllib.parse.quote(self.settings.ai_chat_model.removeprefix("models/"), safe="")
-        response = self.post(
-            f"models/{model}:generateContent",
-            payload,
-            {
-                "x-goog-api-key": self.api_key or "",
-            },
-            timeout,
-        )
+        if schema is None:
+            response = self._generate(system, user, None, timeout)
+        else:
+            key = _schema_key(schema)
+            with _GEMINI_SCHEMA_LOCK:
+                rejected = key in _GEMINI_REJECTED_SCHEMAS
+            if rejected:
+                response = self._generate_json_mode(system, user, schema, timeout)
+            else:
+                try:
+                    response = self._generate(system, user, gemini_response_schema(schema), timeout)
+                except HTTPException as exc:
+                    if "(HTTP 400)" not in str(exc.detail):
+                        raise
+                    # Gemini rejects schemas it cannot compile (too many states). Ask for
+                    # plain JSON with the schema in the instructions; the gateway validates.
+                    with _GEMINI_SCHEMA_LOCK:
+                        _GEMINI_REJECTED_SCHEMAS.add(key)
+                    response = self._generate_json_mode(system, user, schema, timeout)
         try:
             candidate = response["candidates"][0]
             if candidate.get("finishReason") != "STOP":
@@ -946,6 +997,48 @@ class GeminiChatAdapter(BaseChatAdapter):
             )
         except (KeyError, IndexError, TypeError, AttributeError):
             raise invalid_response() from None
+
+    def _generate(
+        self,
+        system: str,
+        user: str,
+        response_schema: dict[str, Any] | None,
+        timeout: float | None,
+        *,
+        json_mode: bool = False,
+    ) -> dict[str, Any]:
+        generation: dict[str, Any] = {
+            "maxOutputTokens": self.settings.ai_chat_max_output_tokens,
+        }
+        if response_schema is not None:
+            generation.update(
+                responseMimeType="application/json", responseJsonSchema=response_schema
+            )
+        elif json_mode:
+            generation["responseMimeType"] = "application/json"
+        payload = {
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": [{"role": "user", "parts": [{"text": user}]}],
+            "generationConfig": generation,
+        }
+        model = urllib.parse.quote(self.settings.ai_chat_model.removeprefix("models/"), safe="")
+        return self.post(
+            f"models/{model}:generateContent",
+            payload,
+            {
+                "x-goog-api-key": self.api_key or "",
+            },
+            timeout,
+        )
+
+    def _generate_json_mode(
+        self, system: str, user: str, schema: dict[str, Any], timeout: float | None
+    ) -> dict[str, Any]:
+        instructions = (
+            f"{system}\n\nReturn only a JSON object that matches this JSON Schema:\n"
+            f"{json.dumps(gemini_response_schema(schema), separators=(',', ':'))}"
+        )
+        return self._generate(instructions, user, None, timeout, json_mode=True)
 
     def initial_tool_messages(self, user: str) -> list[dict[str, Any]]:
         return [{"role": "user", "parts": [{"text": user}]}]
