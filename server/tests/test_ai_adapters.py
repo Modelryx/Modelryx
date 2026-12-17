@@ -305,7 +305,13 @@ def test_gemini_structured_output_and_header_auth(monkeypatch):
     )
     assert captured["headers"]["x-goog-api-key"] == "gemini-key"
     assert "gemini-key" not in captured["url"]
-    assert captured["body"]["generationConfig"]["responseJsonSchema"] == SCHEMA
+    # Gemini gets the schema without value bounds; the gateway still checks them locally.
+    assert captured["body"]["generationConfig"]["responseJsonSchema"] == {
+        "type": "object",
+        "properties": {"count": {"type": "integer"}},
+        "required": ["count"],
+        "additionalProperties": False,
+    }
     assert captured["body"]["systemInstruction"]["parts"] == [{"text": "system"}]
 
 
@@ -449,3 +455,89 @@ def test_invalid_provider_json_is_normalized(monkeypatch, raw):
 def test_invalid_configuration_is_rejected(kwargs):
     with pytest.raises(ValidationError):
         Settings(_env_file=None, **kwargs)
+
+
+def test_gemini_schema_drops_value_constraints_but_keeps_property_names():
+    from modelryx.services.ai_adapters import gemini_response_schema
+
+    schema = {
+        "type": "object",
+        "title": "Request",
+        "properties": {
+            "format": {"type": "string", "maxLength": 20, "title": "Format"},
+            "when": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+            "rows": {"type": "array", "maxItems": 5, "items": {"$ref": "#/$defs/Row"}},
+        },
+        "$defs": {
+            "Row": {"type": "object", "properties": {"n": {"type": "integer", "minimum": 1}}}
+        },
+    }
+
+    assert gemini_response_schema(schema) == {
+        "type": "object",
+        "properties": {
+            "format": {"type": "string"},
+            "when": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "rows": {"type": "array", "items": {"$ref": "#/$defs/Row"}},
+        },
+        "$defs": {"Row": {"type": "object", "properties": {"n": {"type": "integer"}}}},
+    }
+
+
+def test_gemini_falls_back_to_json_mode_when_it_rejects_the_schema(monkeypatch):
+    from modelryx.services import ai_adapters
+
+    monkeypatch.setattr(ai_adapters, "_GEMINI_REJECTED_SCHEMAS", set())
+    bodies = []
+    answer = {
+        "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": '{"count":2}'}]}}]
+    }
+
+    def urlopen(request, timeout):
+        body = json.loads(request.data)
+        bodies.append(body)
+        if "responseJsonSchema" in body["generationConfig"]:
+            raise urllib.error.HTTPError(
+                request.full_url, 400, "Bad Request", Message(), io.BytesIO(b"{}")
+            )
+        return io.BytesIO(json.dumps(answer).encode())
+
+    monkeypatch.setattr("modelryx.services.ai_adapters._PROVIDER_OPENER.open", urlopen)
+    gateway = AiGateway(settings("gemini", ai_chat_api_key="key"))
+
+    assert gateway.structured_chat(system="system", payload={"q": 1}, schema=SCHEMA) == {"count": 2}
+    assert len(bodies) == 2
+    fallback = bodies[1]
+    assert fallback["generationConfig"]["responseMimeType"] == "application/json"
+    assert "responseJsonSchema" not in fallback["generationConfig"]
+    assert '"count"' in fallback["systemInstruction"]["parts"][0]["text"]
+
+    # The rejection is remembered, so the next request goes straight to JSON mode.
+    assert gateway.structured_chat(system="system", payload={"q": 2}, schema=SCHEMA) == {"count": 2}
+    assert len(bodies) == 3
+    assert "responseJsonSchema" not in bodies[2]["generationConfig"]
+
+    # JSON mode answers are still checked against the full schema (minimum 0).
+    answer["candidates"][0]["content"]["parts"][0]["text"] = '{"count":-1}'
+    with pytest.raises(HTTPException):
+        gateway.structured_chat(system="system", payload={"q": 3}, schema=SCHEMA)
+
+
+def test_gemini_does_not_retry_errors_other_than_a_rejected_schema(monkeypatch):
+    from modelryx.services import ai_adapters
+
+    monkeypatch.setattr(ai_adapters, "_GEMINI_REJECTED_SCHEMAS", set())
+    calls = []
+
+    def urlopen(request, timeout):
+        calls.append(request)
+        raise urllib.error.HTTPError(
+            request.full_url, 429, "Too Many", Message(), io.BytesIO(b"{}")
+        )
+
+    monkeypatch.setattr("modelryx.services.ai_adapters._PROVIDER_OPENER.open", urlopen)
+    with pytest.raises(HTTPException):
+        AiGateway(settings("gemini", ai_chat_api_key="key")).structured_chat(
+            system="system", payload={}, schema=SCHEMA
+        )
+    assert len(calls) == 1
