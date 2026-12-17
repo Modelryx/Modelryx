@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Modelryx</title>
-  <meta name="description" content="Modelryx is an open-source, AI-assisted engineering data management platform for CAD models, revisions, assemblies and multi-CAD processing.">
+  <title>Modelryx · AI-powered engineering data platform</title>
+  <meta name="description" content="Modelryx is an open-source, AI-powered engineering data platform. Ask questions about CAD models, assemblies and revisions in plain language, get cited answers, and make confirmed CAD edits.">
   <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/style.css">
 </head>
@@ -29,11 +29,11 @@
   <section class="hero">
     <div class="hero-inner">
       <div>
-        <span class="badge">Open source · Apache 2.0 · In development ahead of first public release</span>
-        <h1>Engineering data management for multi-CAD teams</h1>
-        <p>Modelryx gives engineering teams one shared workspace for CAD models and the product information around them: Items, revisions, assemblies, attachments, reviews and approvals, with browser 3D previews, engineering search and optional AI assistance.</p>
+        <span class="badge">Open source · Apache 2.0 · Self-hosted · In development ahead of first public release</span>
+        <h1>The AI-powered engineering data platform for multi-CAD teams</h1>
+        <p>Ask your engineering data anything. Modelryx lets teams find parts, trace where-used, check change impact, explain validation failures and even edit CAD dimensions in plain language, with answers cited from your own records and every change confirmed by a person.</p>
         <a class="btn btn-primary" href="getting-started.html">Get started</a>
-        <a class="btn btn-ghost" href="downloads.html">Download CAD workers</a>
+        <a class="btn btn-ghost" href="#ask-modelryx">See what you can ask</a>
         <a class="btn btn-ghost" href="https://github.com/Modelryx/Modelryx">View on GitHub</a>
       </div>
       <div class="hero-art"><img src="assets/mark.svg" alt=""></div>
@@ -41,15 +41,58 @@
   </section>
 
   <section class="section">
-    <h2>What is Modelryx?</h2>
-    <p>Modelryx is a self-hosted product data management (PDM) platform. You keep native CAD files as the source of truth; Modelryx stores them as immutable, versioned content, extracts metadata and geometry through CAD workers, and publishes reviewable engineering records. The current focus is PDM, and the extensible architecture is a foundation for broader product lifecycle management (PLM).</p>
+    <h2 id="ask-modelryx">Meet Ask Modelryx</h2>
+    <p>Ask Modelryx is an engineering assistant built into every page. Press Ctrl+K, ask a question, and it reads the parts, assemblies, revisions, BOMs, CAD features and processing results you are allowed to see. It knows what is on your screen, including the open revision and the component selected in the 3D viewer, and it handles follow-ups such as "now only the released ones".</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Ask</th><th>What you get</th></tr></thead>
+        <tbody>
+          <tr><td>"Find aluminum parts heavier than 2 kg"</td><td>Matching parts, with the filters that were applied</td></tr>
+          <tr><td>"What is affected if I change this revision?"</td><td>Current and released assemblies that use it, open changes, pending approvals and checkouts</td></tr>
+          <tr><td>"Find parts with a similar shape"</td><td>Parts whose recorded geometry has a similar form, with a shape score</td></tr>
+          <tr><td>"Why did validation fail?" then "How do I fix this?"</td><td>The failed stage and errors, then fix steps written for the CAD application</td></tr>
+          <tr><td>"Anything unusual about this part?"</td><td>Likely duplicates, missing material, or features that differ from similar parts</td></tr>
+          <tr><td>"Change the pad length to 12 mm"</td><td>A CAD edit plan, rebuilt and checked by the CAD worker, applied only after you confirm</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>AI capabilities</h2>
+    <div class="cards">
+      <div class="card"><span class="icon">🔎</span><h3>Natural-language engineering search</h3><p>Turn everyday questions into validated, structured searches over materials, mass, features, lifecycle state and metadata, with semantic retrieval when embeddings are configured.</p></div>
+      <div class="card"><span class="icon">📑</span><h3>Cited, evidence-checked answers</h3><p>Answers come from read-only tools over your records. Every claim cites its evidence and is checked against it before it is shown.</p></div>
+      <div class="card"><span class="icon">🧭</span><h3>Impact and assembly intelligence</h3><p>Trace where-used through assemblies, compare revisions and see what a change would affect before you make it.</p></div>
+      <div class="card"><span class="icon">🧩</span><h3>Shape similarity and insights</h3><p>Find parts with a similar shape at any size, spot likely duplicates and flag parts that look unusual next to their peers.</p></div>
+      <div class="card"><span class="icon">✏️</span><h3>AI-assisted CAD editing</h3><p>Change FreeCAD and Inventor dimensions and materials, or AutoCAD title blocks and parameters, by asking. The CAD worker rebuilds and checks the result first.</p></div>
+      <div class="card"><span class="icon">✅</span><h3>Controlled actions</h3><p>Let the assistant prepare property fixes, draft engineering changes and review requests. Each is a preview you confirm, and every write is audited.</p></div>
+      <div class="card"><span class="icon">🤖</span><h3>MCP server for AI agents</h3><p>Connect Claude, IDEs and other MCP clients to Modelryx with personal tokens. Every call runs with that person's own permissions.</p></div>
+      <div class="card"><span class="icon">🏠</span><h3>Your choice of model, even on-prem</h3><p>Use OpenAI, Claude, Gemini or an OpenAI-compatible gateway, or run local models with Ollama, vLLM or llama.cpp so data never leaves your network.</p></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>AI you can trust with engineering data</h2>
+    <p>Engineering records have to be right, so the AI in Modelryx works inside firm boundaries.</p>
+    <div class="cards">
+      <div class="card"><h3>Your permissions, always</h3><p>Access rules are enforced before retrieval and again before anything is returned. The assistant never sees what you cannot see.</p></div>
+      <div class="card"><h3>People confirm every change</h3><p>Models never write records, emit SQL or run CAD commands directly. Changes are typed proposals that go stale if the record changes meanwhile.</p></div>
+      <div class="card"><h3>Works without a model</h3><p>Search, comparison, validation, BOM analysis and the questions above all have deterministic foundations. A model adds language and explanation on top.</p></div>
+    </div>
+    <p><a href="https://github.com/Modelryx/Modelryx/blob/main/docs/ai/user-guide.md">Read the Ask Modelryx user guide →</a> · <a href="configuration.html">Configure an AI provider →</a></p>
+  </section>
+
+  <section class="section">
+    <h2>Built on a complete PDM foundation</h2>
+    <p>Underneath the AI, Modelryx is a self-hosted product data management (PDM) platform. Native CAD files stay the source of truth; Modelryx stores them as immutable, versioned content, extracts metadata and geometry through CAD workers, and publishes reviewable engineering records. The extensible architecture is a foundation for broader product lifecycle management (PLM).</p>
     <div class="cards">
       <div class="card"><span class="icon">🗂️</span><h3>Product data management</h3><p>Organize Items, revisions, CAD files, metadata, managed BOMs and product relationships.</p></div>
       <div class="card"><span class="icon">🤝</span><h3>Engineering collaboration</h3><p>Coordinate checkout, comments, reviews and approvals with role-based access control.</p></div>
       <div class="card"><span class="icon">⚙️</span><h3>CAD processing</h3><p>Extract metadata, analyze geometry, validate data and generate previews with STEP and independently deployed native CAD workers.</p></div>
       <div class="card"><span class="icon">🧊</span><h3>Browser visualization</h3><p>Inspect 3D models and assembly occurrences, and view drawing PDFs, directly in the browser.</p></div>
-      <div class="card"><span class="icon">🔎</span><h3>Engineering search and AI</h3><p>Search structured engineering data. Optionally add natural-language search, semantic retrieval and evidence-backed answers.</p></div>
       <div class="card"><span class="icon">🔌</span><h3>Integration and extension</h3><p>Use the REST API and the open worker protocol to automate workflows and add new CAD systems.</p></div>
+      <div class="card"><span class="icon">🐳</span><h3>Self-hosted deployment</h3><p>Run it yourself with Docker Compose, PostgreSQL with pgvector and persistent local file storage.</p></div>
     </div>
   </section>
 
@@ -57,9 +100,9 @@
     <h2>Supported CAD systems</h2>
     <p>STEP processing ships with the platform, and FreeCAD is the open reference worker in the repository. Native workers for commercial CAD systems run as separate Windows services on a host that has the CAD application installed and licensed.</p>
     <div class="cards">
-      <a class="card" href="downloads.html#autocad"><h3>AutoCAD</h3><p>Windows worker for <code>.dwg</code> and <code>.dxf</code> drawings. Default port 5080.</p></a>
-      <a class="card" href="downloads.html#inventor"><h3>Autodesk Inventor</h3><p>Windows worker for <code>.ipt</code> parts and <code>.iam</code> assemblies. Default port 5091.</p></a>
-      <a class="card" href="https://github.com/Modelryx/Modelryx/tree/main/workers/freecad"><h3>FreeCAD</h3><p>Open reference worker for <code>.FCStd</code> documents. Default port 8090.</p></a>
+      <a class="card" href="downloads.html#autocad"><h3>AutoCAD</h3><p>Windows worker for <code>.dwg</code> and <code>.dxf</code> drawings, with optional AI-assisted title block and parameter edits. Default port 5080.</p></a>
+      <a class="card" href="downloads.html#inventor"><h3>Autodesk Inventor</h3><p>Windows worker for <code>.ipt</code> parts and <code>.iam</code> assemblies, with optional AI-assisted parameter and material edits. Default port 5091.</p></a>
+      <a class="card" href="https://github.com/Modelryx/Modelryx/tree/main/workers/freecad"><h3>FreeCAD</h3><p>Open reference worker for <code>.FCStd</code> documents, with optional AI-assisted dimension and material edits. Default port 8090.</p></a>
       <a class="card" href="https://github.com/Modelryx/Modelryx/tree/main/workers/step"><h3>STEP</h3><p>Built-in geometry service for neutral <code>.step</code>/<code>.stp</code> files. Port 8080.</p></a>
     </div>
   </section>

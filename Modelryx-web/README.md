@@ -8,7 +8,7 @@ and you can open `index.html` straight from disk.
 
 | File | Content |
 | --- | --- |
-| `index.html` | What Modelryx is, features, supported CAD systems |
+| `index.html` | AI-powered positioning, Ask Modelryx, AI capabilities, PDM foundation, supported CAD systems |
 | `getting-started.html` | Prerequisites, configuration helper, Compose startup, sign-in |
 | `configuration.html` | `.env` settings, worker keys, networking, AI, production checklist |
 | `architecture.html` | Components, data model, processing flow, security boundaries |
