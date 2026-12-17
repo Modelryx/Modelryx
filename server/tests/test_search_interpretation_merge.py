@@ -291,3 +291,28 @@ def test_assistant_eval_search_cases_before_and_after_with_a_lossy_model(monkeyp
     assert before["supported_exact_filter_precision"] < after["supported_exact_filter_precision"]
     assert after["exclusion_correctness"] == 1.0
     assert before["exclusion_correctness"] < 1.0
+
+
+def test_dates_without_an_offset_compare_with_utc_dates():
+    from datetime import UTC, datetime
+
+    from modelryx.engineering_search.interpretation_merge import _same, _same_date
+
+    aware = datetime(2026, 1, 1, tzinfo=UTC)
+    naive = datetime(2026, 1, 1)
+    assert _same_date(naive, aware)
+    assert _same_date(aware, naive)
+    assert not _same_date(datetime(2025, 6, 1), aware)
+    assert _same(naive, aware)
+
+
+def test_model_date_without_an_offset_matches_the_parser_date():
+    query = "parts modified after 2026-01-01"
+    reply = model_reply(query, modified={"after": "2026-01-01T00:00:00"})
+
+    request, warnings, confidence, parser = interpret_with(reply, query)
+
+    assert parser == "llm"
+    assert request.filters.modified.after.date().isoformat() == "2026-01-01"
+    assert warnings == []
+    assert confidence == 0.95

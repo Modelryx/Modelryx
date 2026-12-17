@@ -27,7 +27,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from pydantic import BaseModel
@@ -122,9 +122,15 @@ def _same_predicate(left: NumericPredicate, right: NumericPredicate) -> bool:
     )
 
 
+def _as_aware(value: datetime) -> datetime:
+    # Models often return dates without an offset while the parser's are UTC-aware;
+    # read a missing offset as UTC so the two can be compared.
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
 def _same_date(left: Any, right: Any) -> bool:
     if isinstance(left, datetime) and isinstance(right, datetime):
-        return abs(left - right) <= _DATE_TOLERANCE
+        return abs(_as_aware(left) - _as_aware(right)) <= _DATE_TOLERANCE
     if isinstance(left, BaseModel) and isinstance(right, BaseModel):
         return all(
             _same_date(getattr(left, name), getattr(right, name))
