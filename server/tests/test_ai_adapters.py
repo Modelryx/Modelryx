@@ -634,3 +634,48 @@ def test_pacer_spaces_provider_calls(monkeypatch):
     assert ai_adapters._PROVIDER_PACER is None
     assert len(calls) == 3
     assert sleeps == [12.0, 12.0]
+
+
+@pytest.mark.parametrize(
+    ("model", "sent"),
+    [
+        ("claude-haiku-5-5", True),
+        ("claude-sonnet-5-5", True),
+        ("claude-haiku-4-5", False),
+        ("test-model", False),
+    ],
+)
+def test_claude_structured_output_sends_effort_only_where_supported(monkeypatch, model, sent):
+    captured = respond(
+        monkeypatch,
+        {
+            "stop_reason": "tool_use",
+            "content": [
+                {"type": "tool_use", "name": "modelryx_structured_output", "input": {"count": 1}}
+            ],
+        },
+    )
+    gateway = AiGateway(
+        Settings(
+            _env_file=None, ai_chat_provider="anthropic", ai_chat_model=model, ai_chat_api_key="key"
+        )
+    )
+
+    assert gateway.structured_chat(system="s", payload={}, schema=SCHEMA, effort="low") == {
+        "count": 1
+    }
+    assert captured["body"].get("output_config") == ({"effort": "low"} if sent else None)
+
+
+def test_effort_is_ignored_by_providers_without_it(monkeypatch):
+    captured = respond(
+        monkeypatch,
+        {"choices": [{"finish_reason": "stop", "message": {"content": '{"count":2}'}}]},
+    )
+    gateway = AiGateway(settings("openai", ai_chat_api_key="key"))
+
+    assert gateway.structured_chat(system="s", payload={}, schema=SCHEMA, effort="low") == {
+        "count": 2
+    }
+    assert "output_config" not in captured["body"]
+    assert "reasoning_effort" not in captured["body"]

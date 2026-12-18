@@ -770,6 +770,11 @@ class AISearchInterpreter:
         request, warnings, confidence, parser = self._interpret(payload, previous_request)
         return request, [*notes, *warnings], confidence, parser
 
+    def _effort(self) -> dict[str, str]:
+        settings = getattr(self.gateway, "settings", None)
+        effort = getattr(settings, "ai_search_effort", "default")
+        return {"effort": effort} if effort in {"low", "medium", "high"} else {}
+
     def _interpret(
         self, payload: AISearchRequest, previous_request: SearchRequest | None
     ) -> tuple[SearchRequest, list[str], float, str]:
@@ -798,6 +803,7 @@ class AISearchInterpreter:
                 },
                 schema=SearchRequest.model_json_schema(),
                 schema_name="modelryx_search_request",
+                **self._effort(),
             )
             model_request = SearchRequest.model_validate(raw)
             # AI-07: the parser's reading of this question alone keeps the critical

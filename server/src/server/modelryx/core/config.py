@@ -239,6 +239,9 @@ class Settings(BaseSettings):
     ai_chat_model: str = ""
     ai_chat_allowed_origins: list[str] | None = None
     ai_chat_max_output_tokens: int = Field(default=4096, ge=1, le=65536)
+    # Thinking effort for AI search interpretation on models that support it (Claude). Search
+    # requests are short and well specified, so "low" keeps them fast; "default" sends none.
+    ai_search_effort: Literal["low", "medium", "high", "default"] = "low"
     # Read-only tool calling is on by default; it only runs once a chat provider is
     # configured and allowed. Set false to keep the deterministic assistant only.
     ai_tool_calling_enabled: bool = True

@@ -52,6 +52,8 @@ warning metrics as the deterministic gate, plus:
   be used (provider error such as HTTP 429, or an answer that failed validation) fall back to the
   parser and do not measure the model. Each such case also carries its `fallback_reason`.
   Release threshold 95%.
+- `paraphrase_differences`: each paraphrase group whose rewordings gave different searches, with
+  the fields that differ and every case's value. The command also prints the most common fields.
 - `interpretation_p50_ms` / `interpretation_p95_ms`: end-to-end model latency (not gated).
 - `usage`: provider calls, input and output tokens, estimated run cost and cost per 1,000 queries.
 

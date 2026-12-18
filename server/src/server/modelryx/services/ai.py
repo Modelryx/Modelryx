@@ -172,13 +172,19 @@ class AiGateway:
         payload: dict[str, Any],
         schema: dict[str, Any],
         schema_name: str = "modelryx_structured_output",
+        effort: str | None = None,
     ) -> dict[str, Any]:
-        """Request structured data and validate it locally for every provider."""
+        """Request structured data and validate it locally for every provider.
+
+        ``effort`` asks providers that support it (Claude) for less or more thinking.
+        """
+        extra = {"effort": effort} if effort else {}
         result = self.chat_adapter.complete(
             system=system,
             user=json.dumps(payload, separators=(",", ":")),
             schema=schema,
             schema_name=schema_name,
+            **extra,
         )
         try:
             parsed = json.loads(result) if isinstance(result, str) else result

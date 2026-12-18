@@ -334,3 +334,120 @@ def test_provider_failure_names_the_reason_in_the_fallback_warning():
         "AI interpretation unavailable: AI provider request failed (HTTP 429); "
         "deterministic parser used"
     ) in warnings
+
+
+def test_feature_and_filler_words_leave_the_text_even_when_the_model_agrees():
+    query = "find part has a hole"
+    reply = echo_model(query)
+    reply["text"]["terms"] = ["find", "part", "has", "a", "hole", "holes", "no fillets"]
+
+    request, warnings, confidence, parser = interpret_with(reply, query)
+
+    assert parser == "llm"
+    # "holes" names the hole feature the parser filters on; "no fillets" is the model's own.
+    assert request.text.terms == ["no fillets"]
+    assert warnings == []
+    assert confidence == 0.95
+
+
+def test_only_words_from_the_question_are_dropped_and_model_synonyms_stay():
+    query = "parts that have holes"
+    reply = echo_model(query)
+    reply["text"]["terms"] = ["holes", "bore", "parts holes"]
+
+    request, _, _, _ = interpret_with(reply, query)
+
+    assert request.text.terms == ["bore"]
+
+
+def test_rewordings_give_the_same_search():
+    readings = []
+    for query, leftover in (
+        ("parts that have holes", ["holes"]),
+        ("find part has a hole", ["find", "part", "has", "a", "hole"]),
+        ("parts with holes", []),
+    ):
+        reply = echo_model(query)
+        reply["text"]["terms"] = leftover
+        reply["entity_type"] = "item"
+        request, _, _, _ = interpret_with(reply, query)
+        readings.append(request.model_dump(mode="json"))
+    assert readings[0] == readings[1] == readings[2]
+
+
+def test_entity_word_sets_the_entity_type_without_a_warning():
+    query = "find steel components"
+    reply = echo_model(query)
+    reply["entity_type"] = "item"
+
+    request, warnings, confidence, _ = interpret_with(reply, query)
+
+    assert request.entity_type == "part"
+    assert warnings == []
+    assert confidence == 0.95
+
+
+def test_a_different_specific_entity_type_is_a_conflict():
+    query = "find steel assemblies"
+    reply = echo_model(query)
+    reply["entity_type"] = "part"
+
+    request, warnings, confidence, _ = interpret_with(reply, query)
+
+    assert request.entity_type == "assembly"
+    assert any("entity type (part)" in warning for warning in warnings)
+    assert confidence == 0.75
+
+
+def test_entity_type_is_left_to_the_model_when_the_question_names_two_kinds():
+    query = "parts used in assemblies"
+    reply = echo_model(query)
+    reply["entity_type"] = "part"
+
+    request, _, _, _ = interpret_with(reply, query)
+
+    assert request.entity_type == "part"
+
+
+@pytest.mark.parametrize(
+    ("query", "model_format", "expected"),
+    [
+        ("find STEP parts", "STEP", "step"),
+        ("STP components", "STP", "step"),
+        ("IGES models", ".IGS", "iges"),
+    ],
+)
+def test_file_format_spelling_is_normalized_without_a_conflict(query, model_format, expected):
+    reply = model_reply(query, artifact_format=model_format)
+
+    request, warnings, confidence, _ = interpret_with(reply, query)
+
+    assert request.filters.artifact_format == expected
+    assert warnings == []
+    assert confidence == 0.95
+
+
+@pytest.mark.parametrize("model_owner", ["me", "Me", None])
+def test_my_parts_means_the_current_user(model_owner):
+    query = "my parts"
+    reply = model_reply(query, owner=model_owner)
+
+    request, warnings, _, _ = interpret_with(reply, query)
+
+    assert request.filters.owner == "$me"
+    assert warnings == []
+
+
+def test_search_interpretation_asks_for_the_configured_effort():
+    gateway = Mock()
+    gateway.chat_enabled = True
+    gateway.settings.ai_search_effort = "low"
+    gateway.structured_chat.return_value = echo_model("steel brackets")
+
+    AISearchInterpreter(gateway).interpret(AISearchRequest(query="steel brackets"))
+
+    assert gateway.structured_chat.call_args.kwargs["effort"] == "low"
+
+    gateway.settings.ai_search_effort = "default"
+    AISearchInterpreter(gateway).interpret(AISearchRequest(query="steel brackets"))
+    assert "effort" not in gateway.structured_chat.call_args.kwargs
