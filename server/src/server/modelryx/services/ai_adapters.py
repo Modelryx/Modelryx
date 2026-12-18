@@ -600,6 +600,7 @@ class ChatAdapter(Protocol):
         schema: dict[str, Any] | None = None,
         schema_name: str = "modelryx_structured_output",
         timeout: float | None = None,
+        effort: str | None = None,
     ) -> str | dict[str, Any]: ...
 
     def initial_tool_messages(self, user: str) -> list[dict[str, Any]]: ...
@@ -717,6 +718,7 @@ class OpenAIChatAdapter(BaseChatAdapter):
         schema: dict[str, Any] | None = None,
         schema_name: str = "modelryx_structured_output",
         timeout: float | None = None,
+        effort: str | None = None,
     ) -> str:
         payload: dict[str, Any] = {
             "model": self.settings.ai_chat_model,
@@ -866,6 +868,18 @@ def claude_forced_tool_choice_supported(model: str) -> bool:
     return version < (5, 5)
 
 
+def claude_effort_supported(model: str) -> bool:
+    """Whether a Claude model accepts ``output_config.effort`` (Opus 4.5+, Sonnet 4.6+,
+    Haiku 5+, Fable, Mythos). Unknown names get no effort, so the request never fails on it."""
+    match = _CLAUDE_MODEL.search(model)
+    if match is None:
+        return False
+    family = match.group(1).lower()
+    version = (int(match.group(2)), int(match.group(3) or 0))
+    minimum = {"opus": (4, 5), "sonnet": (4, 6), "haiku": (5, 0)}.get(family, (0, 0))
+    return version >= minimum
+
+
 # Sent on every turn when tool use cannot be forced, so the system prompt stays identical
 # across a conversation (models with preserved thinking check that history is append-only).
 REQUIRE_TOOL_INSTRUCTION = (
@@ -892,6 +906,7 @@ class AnthropicChatAdapter(BaseChatAdapter):
         schema: dict[str, Any] | None = None,
         schema_name: str = "modelryx_structured_output",
         timeout: float | None = None,
+        effort: str | None = None,
     ) -> str | dict[str, Any]:
         payload: dict[str, Any] = {
             "model": self.settings.ai_chat_model,
@@ -899,6 +914,9 @@ class AnthropicChatAdapter(BaseChatAdapter):
             "system": system,
             "messages": [{"role": "user", "content": user}],
         }
+        if effort and claude_effort_supported(self.settings.ai_chat_model):
+            # Less thinking for short, well-specified jobs such as search interpretation.
+            payload["output_config"] = {"effort": effort}
         if schema is not None:
             # A forced synthetic tool returns data only; it is never executed.
             payload["tools"] = [
@@ -1079,6 +1097,7 @@ class GeminiChatAdapter(BaseChatAdapter):
         schema: dict[str, Any] | None = None,
         schema_name: str = "modelryx_structured_output",
         timeout: float | None = None,
+        effort: str | None = None,
     ) -> str:
         if schema is None:
             response = self._generate(system, user, None, timeout)

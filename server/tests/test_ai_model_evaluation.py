@@ -415,3 +415,38 @@ def test_reports_name_the_commit_they_ran_on(monkeypatch):
         lambda *args, **kwargs: (_ for _ in ()).throw(OSError("no git")),
     )
     assert source_commit({}) is None
+
+
+def test_paraphrase_differences_name_the_fields_that_differ():
+    from modelryx.engineering_search.evaluation import CaseResult, _group_differences
+
+    def row(case_id, request):
+        return CaseResult(
+            case_id=case_id,
+            passed=True,
+            critical=False,
+            warning_required=False,
+            warning_matched=True,
+            leakage=False,
+            equivalence_group="holes",
+            normalized_request=json.dumps(request, sort_keys=True),
+            failures=(),
+            duration_ms=1.0,
+        )
+
+    same = {"limit": 50}
+    difference = _group_differences(
+        [
+            row("a", {**same, "entity_type": "part", "text": {"terms": []}}),
+            row("b", {**same, "entity_type": "item", "text": {"terms": ["holes"]}}),
+        ]
+    )
+
+    assert difference == {
+        "group": "holes",
+        "cases": ["a", "b"],
+        "fields": {
+            "entity_type": {"a": "part", "b": "item"},
+            "text.terms": {"a": [], "b": ["holes"]},
+        },
+    }

@@ -89,6 +89,31 @@ def _canonical_request(request: dict[str, Any]) -> str:
     return json.dumps(request, sort_keys=True, separators=(",", ":"))
 
 
+def _flatten(value: Any, prefix: str = "") -> dict[str, Any]:
+    if isinstance(value, dict):
+        flat: dict[str, Any] = {}
+        for key, entry in value.items():
+            flat.update(_flatten(entry, f"{prefix}.{key}" if prefix else key))
+        return flat or {prefix: value}
+    return {prefix: value}
+
+
+def _group_differences(group: list["CaseResult"]) -> dict[str, Any]:
+    """Fields that differ between the searches of one paraphrase group."""
+    flat = {row.case_id: _flatten(json.loads(row.normalized_request)) for row in group}
+    paths = sorted({path for values in flat.values() for path in values})
+    differing = {
+        path: {case: values.get(path) for case, values in flat.items()}
+        for path in paths
+        if len({json.dumps(values.get(path), sort_keys=True) for values in flat.values()}) > 1
+    }
+    return {
+        "group": group[0].equivalence_group,
+        "cases": [row.case_id for row in group],
+        "fields": differing,
+    }
+
+
 def _render_template(value: Any, substitutions: dict[str, str]) -> Any:
     if isinstance(value, str):
         return value.format(**substitutions)
@@ -263,6 +288,12 @@ def evaluate_corpus(
     consistent_groups = [
         group for group in comparable_groups if len({row.normalized_request for row in group}) == 1
     ]
+    paraphrase_differences = [
+        _group_differences(group)
+        for group in comparable_groups
+        if len({row.normalized_request for row in group}) > 1
+    ]
+
     def ratio(numerator: int, denominator: int) -> float:
         return numerator / denominator if denominator else 1.0
 
@@ -363,6 +394,9 @@ def evaluate_corpus(
         "metrics": metrics,
         "thresholds": thresholds,
         "threshold_failures": threshold_failures,
+        # Paraphrase groups whose rewordings gave different searches, with the fields that
+        # differ and each case's value, so inconsistencies can be traced without rerunning.
+        "paraphrase_differences": paraphrase_differences,
         "corpus_composition": composition,
         "corpus_requirements": CORPUS_REQUIREMENTS,
         "qualification_failures": qualification_failures,
@@ -714,6 +748,16 @@ def main() -> int:
         for row in report["reports"]:
             for reason, count in row.get("metrics", {}).get("fallback_reasons", {}).items():
                 print(f"{row.get('provider')}: {count} fell back: {reason}", file=sys.stderr)
+            fields = Counter(
+                field
+                for group in row.get("paraphrase_differences", [])
+                for field in group["fields"]
+            )
+            if fields:
+                listed = ", ".join(f"{field} ({count})" for field, count in fields.most_common(5))
+                print(
+                    f"{row.get('provider')}: paraphrase groups differ in {listed}", file=sys.stderr
+                )
         failed = any(
             "error" in row or row["threshold_failures"] for row in report["comparison"]
         )

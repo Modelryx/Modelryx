@@ -18,8 +18,13 @@ Rules:
 * Constraints the parser did not find (paraphrases it cannot read) stay as the model wrote them.
 * Parser warnings (unsupported features, contradictions, subjective words, missing context) are
   kept, and a feature the question contradicts is removed from the model output as well.
-* Words the parser consumed into a critical filter are removed from the model's residual
-  full-text terms, so they cannot also restrict the text match.
+* Words the parser consumed into a critical filter, and the filler and entity words around
+  them ("find", "has", "parts"), are removed from the model's residual full-text terms, so they
+  cannot also restrict the text match. This runs even when the model agreed with the parser, so
+  rewordings of one question give the same search.
+* An entity word in the question ("parts", "components", "assemblies") sets the entity type,
+  file formats are compared by their canonical name (STP is step), and "me" as an owner is the
+  current user ($me), so these differences in spelling are not reported as conflicts.
 """
 
 from __future__ import annotations
@@ -44,6 +49,8 @@ _CATALOG = active_scenario_catalog()
 # Single-value filters the parser extracts with high confidence, with the label used in
 # conflict warnings.
 _SCALAR_FIELDS: dict[str, str] = {
+    "artifact_format": "file format",
+    "owner": "owner",
     "material_presence": "material presence",
     "mass_kg": "mass",
     "lifecycle": "lifecycle",
@@ -95,6 +102,36 @@ def _critical_vocabulary() -> frozenset[str]:
 
 
 _CRITICAL_WORDS = _critical_vocabulary()
+_FORMAT_ALIASES: dict[str, str] = _CATALOG.scenario("CAD-FORMAT")["configuration"]["format_aliases"]
+_ENTITY_ALIASES: dict[str, str] = _CATALOG.scenario("ENT")["configuration"]["aliases"]
+_ENTITY_PATTERN = re.compile(
+    r"\b(" + "|".join(sorted(map(re.escape, _ENTITY_ALIASES), key=len, reverse=True)) + r")\b"
+)
+_FEATURE_ALIASES: dict[str, str] = _CATALOG.scenario("FEAT-PRES")["configuration"][
+    "supported_aliases"
+]
+_SELF_OWNER = {"me", "myself", "i", "$me", "current user", "the current user"}
+
+
+def _filler_vocabulary() -> frozenset[str]:
+    """Words that only frame a question and never belong in the full-text match."""
+    features = _CATALOG.scenario("FEAT-PRES")["configuration"]
+    words = set(
+        "find show list get search all any every the a an that which who are is do does not one "
+        "or more having containing including made of me my by owned created file files model "
+        "models".split()
+    )
+    for phrase in (
+        *features["absent_prefixes"],
+        *features["present_prefixes"],
+        *_ENTITY_ALIASES,
+        *_FORMAT_ALIASES,
+    ):
+        words.update(phrase.casefold().split())
+    return frozenset(words)
+
+
+_STRIPPABLE_WORDS = _CRITICAL_WORDS | _filler_vocabulary()
 
 
 @dataclass
@@ -140,6 +177,8 @@ def _same_date(left: Any, right: Any) -> bool:
 
 
 def _same(left: Any, right: Any) -> bool:
+    if isinstance(left, str) and isinstance(right, str):
+        return left.strip().casefold() == right.strip().casefold()
     if isinstance(left, NumericPredicate) and isinstance(right, NumericPredicate):
         return _same_predicate(left, right)
     if isinstance(left, datetime) or hasattr(left, "after"):
@@ -217,9 +256,25 @@ class _Merger:
                 f"kept {_describe(parser_value)}"
             )
 
-    def merge(self) -> SearchRequest:
+    def merge(self, query: str) -> SearchRequest:
         model_filters = self.model.filters
         parser_filters = self.parser.filters
+        self._normalize_spelling()
+
+        # An entity word in the question decides part / assembly / item when the question names
+        # only one kind. The model's generic "item" is a less specific reading, not a conflict.
+        named = {_ENTITY_ALIASES[word] for word in _ENTITY_PATTERN.findall(query.casefold())}
+        if named == {self.parser.entity_type} and self.model.entity_type != (
+            self.parser.entity_type
+        ):
+            if self.model.entity_type == "item":
+                self.supplemented.append("entity type")
+            else:
+                self.conflicts.append(
+                    f"AI reading of entity type ({self.model.entity_type}) conflicted with the "
+                    f"question; kept {self.parser.entity_type}"
+                )
+            self.model.entity_type = self.parser.entity_type
 
         missing = [
             value for value in parser_filters.identifiers if value not in model_filters.identifiers
@@ -281,6 +336,17 @@ class _Merger:
             self.model.similarity = self.parser.similarity
         return self.model
 
+    def _normalize_spelling(self) -> None:
+        """Bring the model's file format and self-owner to the parser's canonical values."""
+        filters = self.model.filters
+        if isinstance(filters.artifact_format, str):
+            value = filters.artifact_format.strip().casefold().lstrip(".")
+            filters.artifact_format = _FORMAT_ALIASES.get(value, value)
+        for name in ("owner", "checkout_owner"):
+            value = getattr(filters, name)
+            if isinstance(value, str) and value.strip().casefold() in _SELF_OWNER:
+                setattr(filters, name, "$me")
+
     def _merge_features(self, model_rows: list, parser_rows: list, attribute: str) -> list:
         merged = list(model_rows)
         for parser_row in parser_rows:
@@ -303,6 +369,34 @@ class _Merger:
         return merged
 
 
+def _residual_terms(
+    terms: list[str], parser: SearchRequest, ambiguous: set[str], query: str
+) -> list[str]:
+    """Drop model text terms made only of words the parser read into filters or framing.
+
+    A word counts when it is in the question, the parser did not leave it in its own residual
+    terms, and it is critical or framing vocabulary; words of a negated value the parser could
+    not read stay with the model. Words the model added (synonyms) are always kept.
+    """
+    query_words = set(re.findall(r"[a-z][a-z0-9_-]+", query.casefold()))
+    parser_words = {word for term in parser.text.terms for word in term.casefold().split()}
+    consumed = (query_words - parser_words) & _STRIPPABLE_WORDS
+    # Any spelling of a feature the parser filters on ("hole" for "holes") is covered too.
+    features = {row.feature for row in parser.filters.feature_filters} | {
+        row.feature for row in parser.filters.feature_count_filters
+    }
+    consumed |= {alias for alias, feature in _FEATURE_ALIASES.items() if feature in features}
+    consumed -= _ambiguous_words(parser, ambiguous)
+
+    def removable(term: str) -> bool:
+        words = term.casefold().split()
+        return bool(words) and all(
+            word in consumed or (len(word) == 1 and word in _STRIPPABLE_WORDS) for word in words
+        )
+
+    return [term for term in terms if not removable(term)]
+
+
 def merge_interpretations(
     model: SearchRequest,
     parser: SearchRequest,
@@ -315,7 +409,7 @@ def merge_interpretations(
     ``parser`` must be the parser's reading of the current question alone (no follow-up base).
     """
     merger = _Merger(model, parser, _ambiguous_fields(parser, query))
-    request = merger.merge()
+    request = merger.merge(query)
 
     contradicted = {
         match.group(1)
@@ -331,11 +425,7 @@ def merge_interpretations(
     # (The parser returns ``requested_limit`` when the question names no limit.)
     request.limit = parser.limit
 
-    if merger.conflicts or merger.supplemented or contradicted:
-        query_words = set(re.findall(r"[a-z][a-z0-9_-]+", query.casefold()))
-        consumed = (query_words - set(parser.text.terms)) & _CRITICAL_WORDS
-        consumed -= _ambiguous_words(parser, merger.ambiguous)
-        request.text.terms = [term for term in request.text.terms if term not in consumed]
+    request.text.terms = _residual_terms(request.text.terms, parser, merger.ambiguous, query)
 
     request = SearchRequest.model_validate(request.model_dump(mode="python"))
     warnings = [
