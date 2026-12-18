@@ -40,6 +40,7 @@ Server settings, also forwarded by Compose, are:
 - `MODELRYX_AI_PROVIDER_MAX_CALLS_PER_REQUEST=12`: maximum attempted provider calls
   within one HTTP request, including internal tool/embedding calls.
 - `MODELRYX_AI_PROVIDER_REQUEST_DEADLINE_SECONDS=120`: cooperative request deadline.
+- `MODELRYX_AI_PROVIDER_MAX_RETRIES=2`: retries of a provider call answered with HTTP 429 or 5xx, waiting as `Retry-After` says or backing off 1, 2, 4 ... seconds, never past the request deadline.
   Existing provider I/O timeouts and tool-loop deadlines also apply.
 
 ## Admission, recovery and caller scope

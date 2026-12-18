@@ -3,7 +3,7 @@ import json
 import math
 import sys
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -75,6 +75,8 @@ class CaseResult:
     failures: tuple[str, ...]
     duration_ms: float
     source: str = "deterministic"
+    # Provider mode: why the model was not used (provider error or invalid answer).
+    fallback_reason: str | None = None
 
 
 def _path_value(value: Any, path: str) -> Any:
@@ -216,7 +218,15 @@ def evaluate_case(case: dict[str, Any], interpret: Interpret | None = None) -> C
         failures=tuple(failures),
         duration_ms=duration_ms,
         source=source,
+        fallback_reason=_fallback_reason(warnings) if interpret and source != "llm" else None,
     )
+
+
+def _fallback_reason(warnings: list[str]) -> str:
+    for warning in warnings:
+        if warning.endswith("deterministic parser used"):
+            return warning.removesuffix("; deterministic parser used")
+    return "unknown"
 
 
 def evaluate_corpus(
@@ -285,6 +295,8 @@ def evaluate_corpus(
             sum(result.source == "llm" for result in results), len(results)
         )
         metrics["fallback_count"] = sum(result.source != "llm" for result in results)
+        reasons = Counter(result.fallback_reason for result in results if result.fallback_reason)
+        metrics["fallback_reasons"] = dict(reasons.most_common())
         thresholds = PROVIDER_THRESHOLDS
 
     threshold_failures = [
@@ -365,6 +377,7 @@ def evaluate_corpus(
                     if provider_mode
                     else {}
                 ),
+                **({"fallback_reason": result.fallback_reason} if result.fallback_reason else {}),
             }
             for result in results
         ],
@@ -661,26 +674,46 @@ def main() -> int:
     )
     parser.add_argument("--max-cases", type=int, help="evaluate only the first N cases")
     parser.add_argument("--concurrency", type=int, default=4, help="parallel provider requests")
+    parser.add_argument(
+        "--requests-per-minute",
+        type=float,
+        help="space provider calls to stay inside an account's request limit (e.g. 5 for "
+        "a free tier); retries count too",
+    )
+    parser.add_argument(
+        "--max-retries",
+        type=int,
+        default=6,
+        help="retries per provider call after HTTP 429 or 5xx (default 6)",
+    )
     args = parser.parse_args()
     corpus = load_corpus(args.corpus, args.schema)
     if args.provider:
         from modelryx.core.config import get_settings
+        from modelryx.services.ai_adapters import pace_provider_calls
         from modelryx.services.ai_evaluation import load_pricing, parse_provider_spec
 
-        report = evaluate_corpus_with_providers(
-            corpus,
-            [parse_provider_spec(value, args.base_url) for value in args.provider],
-            base_settings=get_settings(),
-            pricing=load_pricing(args.pricing),
-            partition=args.partition,
-            max_cases=args.max_cases,
-            concurrency=max(1, args.concurrency),
+        base_settings = get_settings().model_copy(
+            update={"ai_provider_max_retries": max(0, args.max_retries)}
         )
+        with pace_provider_calls(args.requests_per_minute):
+            report = evaluate_corpus_with_providers(
+                corpus,
+                [parse_provider_spec(value, args.base_url) for value in args.provider],
+                base_settings=base_settings,
+                pricing=load_pricing(args.pricing),
+                partition=args.partition,
+                max_cases=args.max_cases,
+                concurrency=max(1, args.concurrency),
+            )
         rendered = json.dumps(report, indent=2)
         if args.output:
             args.output.write_text(rendered + "\n", encoding="utf-8")
         print(rendered)
         print(format_comparison(report["comparison"]), file=sys.stderr)
+        for row in report["reports"]:
+            for reason, count in row.get("metrics", {}).get("fallback_reasons", {}).items():
+                print(f"{row.get('provider')}: {count} fell back: {reason}", file=sys.stderr)
         failed = any(
             "error" in row or row["threshold_failures"] for row in report["comparison"]
         )

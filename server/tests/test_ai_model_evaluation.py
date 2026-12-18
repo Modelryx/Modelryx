@@ -193,6 +193,8 @@ def test_corpus_provider_mode_flags_answers_that_fell_back_to_the_parser(monkeyp
     broken = report["reports"][0]
     assert broken["metrics"]["model_answer_rate"] == 0.0
     assert broken["metrics"]["fallback_count"] == 10
+    assert sum(broken["metrics"]["fallback_reasons"].values()) == 10
+    assert all(case["fallback_reason"] for case in broken["cases"])
     assert "model_answer_rate" in broken["threshold_failures"]
     assert broken["usage"]["estimated_cost_usd"] is None
 

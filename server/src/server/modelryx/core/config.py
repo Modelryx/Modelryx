@@ -287,6 +287,9 @@ class Settings(BaseSettings):
     ai_provider_limits_enabled: bool = True
     ai_provider_max_calls_per_request: int = Field(default=12, ge=1, le=100)
     ai_provider_request_deadline_seconds: int = Field(default=120, ge=1, le=600)
+    # Retries of a provider call answered with 429 or a 5xx (rate limit, overload). Waits
+    # follow Retry-After when sent, else exponential backoff, and never pass the deadline.
+    ai_provider_max_retries: int = Field(default=2, ge=0, le=10)
     ai_retrieval_limit: int = 8
     ai_search_store_raw_queries: bool = False
     ai_search_history_retention_days: int = 30

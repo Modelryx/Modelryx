@@ -35,7 +35,7 @@ import re
 import sys
 import time
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -378,6 +378,16 @@ def _contains(text: str, fragment: str) -> bool:
     return fragment.casefold() in text.casefold()
 
 
+def _fallback_reason(
+    status_code: int, response: dict[str, Any] | None, fallback: list[str]
+) -> str | None:
+    """Why the model's own answer was not used, for the report (None when it was)."""
+    if status_code >= 400:
+        detail = (response or {}).get("detail")
+        return f"HTTP {status_code}" + (f": {detail}" if isinstance(detail, str) else "")
+    return fallback[0] if fallback else None
+
+
 def score_case(
     case: dict[str, Any],
     *,
@@ -463,6 +473,7 @@ def score_case(
         "failures": failures,
         "status_code": status_code,
         "model_answered": status_code < 400 and not fallback,
+        "fallback_reason": _fallback_reason(status_code, response, fallback),
         "tools_called": tools_called,
         "tools_ok": not missing_tools,
         "facts_found": sum(fact_hits),
@@ -521,6 +532,11 @@ def summarize_cases(results: list[dict[str, Any]], *, check_tools: bool) -> dict
         "forbidden_fact_count": sum(len(row["forbidden_hits"]) for row in results),
         "model_answer_rate": ratio(sum(row["model_answered"] for row in results), len(results)),
         "error_count": sum(row["status_code"] >= 400 for row in results),
+        "fallback_reasons": dict(
+            Counter(
+                row["fallback_reason"] for row in results if row["fallback_reason"]
+            ).most_common()
+        ),
     }
     by_category: dict[str, dict[str, Any]] = {}
     for category in CATEGORIES:
@@ -852,6 +868,18 @@ def main() -> int:
     parser.add_argument("--max-cases", type=int)
     parser.add_argument("--category", action="append", choices=CATEGORIES)
     parser.add_argument(
+        "--requests-per-minute",
+        type=float,
+        help="space provider calls to stay inside an account's request limit (e.g. 5 for "
+        "a free tier); retries count too",
+    )
+    parser.add_argument(
+        "--max-retries",
+        type=int,
+        default=6,
+        help="retries per provider call after HTTP 429 or 5xx (default 6)",
+    )
+    parser.add_argument(
         "--no-deterministic", action="store_true", help="skip the deterministic baseline"
     )
     parser.add_argument(
@@ -874,16 +902,21 @@ def main() -> int:
             ids = seed_dataset(db, eval_set["dataset"])
         print(json.dumps({part: str(item) for part, (item, _) in ids.items()}, indent=2))
         return 0
-    report = evaluate_models(
-        eval_set,
-        [parse_provider_spec(value, args.base_url) for value in args.provider],
-        base_settings=settings,
-        session_factory=SessionLocal,
-        include_deterministic=not args.no_deterministic,
-        pricing=load_pricing(args.pricing),
-        max_cases=args.max_cases,
-        categories=set(args.category) if args.category else None,
-    )
+    from modelryx.services.ai_adapters import pace_provider_calls
+
+    with pace_provider_calls(args.requests_per_minute):
+        report = evaluate_models(
+            eval_set,
+            [parse_provider_spec(value, args.base_url) for value in args.provider],
+            base_settings=settings.model_copy(
+                update={"ai_provider_max_retries": max(0, args.max_retries)}
+            ),
+            session_factory=SessionLocal,
+            include_deterministic=not args.no_deterministic,
+            pricing=load_pricing(args.pricing),
+            max_cases=args.max_cases,
+            categories=set(args.category) if args.category else None,
+        )
     rendered = json.dumps(report, indent=2, default=str)
     if args.output:
         args.output.write_text(rendered + "\n", encoding="utf-8")

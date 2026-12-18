@@ -48,12 +48,28 @@ The JSON report holds one full report per model plus a comparison. A Markdown co
 printed to stderr. Provider mode reports the same exact-match, critical-filter, paraphrase and
 warning metrics as the deterministic gate, plus:
 
-- `model_answer_rate` and `fallback_count`: answers that failed validation fall back to the
-  parser and do not measure the model. Release threshold 95%.
+- `model_answer_rate`, `fallback_count` and `fallback_reasons`: cases where the model could not
+  be used (provider error such as HTTP 429, or an answer that failed validation) fall back to the
+  parser and do not measure the model. Each such case also carries its `fallback_reason`.
+  Release threshold 95%.
 - `interpretation_p50_ms` / `interpretation_p95_ms`: end-to-end model latency (not gated).
 - `usage`: provider calls, input and output tokens, estimated run cost and cost per 1,000 queries.
 
-Use `--concurrency` (default 4) to stay inside provider rate limits.
+### Rate limits
+
+Both evaluations retry a provider call answered with HTTP 429 or a 5xx (rate limit, overload)
+up to `--max-retries` times (default 6), waiting as the provider's `Retry-After` says or
+backing off 1, 2, 4 ... seconds (at most 60). `--requests-per-minute N` spaces all provider
+calls, retries included, so a run stays inside an account's request limit; use `--concurrency`
+(default 4) to limit parallel calls. For a free tier, for example Gemini:
+
+```bash
+python -m modelryx.engineering_search.evaluation ... --provider gemini:<model> \
+  --concurrency 1 --requests-per-minute 5
+```
+
+Outside evaluations the server retries the same failures `MODELRYX_AI_PROVIDER_MAX_RETRIES`
+times (default 2), never past the request deadline.
 
 ## 2. Assistant evaluation set on a synthetic dataset
 

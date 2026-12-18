@@ -751,6 +751,10 @@ SEARCH_INTERPRETER_SYSTEM = (
 )
 
 
+# Start of the warning added when the model could not be used for a search question.
+FALLBACK_PREFIX = "AI interpretation unavailable"
+
+
 class AISearchInterpreter:
     def __init__(self, gateway: AiGateway, glossary: list | None = None):
         self.gateway = gateway
@@ -804,7 +808,13 @@ class AISearchInterpreter:
             )
             confidence = 0.95 if not outcome.conflicts else 0.75
             return outcome.request, outcome.warnings, confidence, "llm"
-        except (HTTPException, ValidationError, ValueError):
+        except HTTPException as exc:
+            # The detail names the failure (for example "AI provider request failed (HTTP
+            # 429)") and never carries provider bodies or credentials.
+            request, warnings, confidence = deterministic_interpret(payload, previous_request)
+            warnings.append(f"{FALLBACK_PREFIX}: {exc.detail}; deterministic parser used")
+            return request, warnings, confidence, "deterministic"
+        except (ValidationError, ValueError):
             request, warnings, confidence = deterministic_interpret(payload, previous_request)
             warnings.append("AI interpretation failed validation; deterministic parser used")
             return request, warnings, confidence, "deterministic"
