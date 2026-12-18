@@ -423,6 +423,8 @@ def test_anthropic_rejects_unrequested_tool(monkeypatch):
     ],
 )
 def test_transport_errors_are_sanitized(monkeypatch, failure):
+    monkeypatch.setattr("modelryx.services.ai_adapters.time.sleep", lambda seconds: None)
+
     def urlopen(*args, **kwargs):
         raise failure
 
@@ -523,7 +525,7 @@ def test_gemini_falls_back_to_json_mode_when_it_rejects_the_schema(monkeypatch):
         gateway.structured_chat(system="system", payload={"q": 3}, schema=SCHEMA)
 
 
-def test_gemini_does_not_retry_errors_other_than_a_rejected_schema(monkeypatch):
+def test_gemini_keeps_its_schema_after_errors_other_than_a_rejected_schema(monkeypatch):
     from modelryx.services import ai_adapters
 
     monkeypatch.setattr(ai_adapters, "_GEMINI_REJECTED_SCHEMAS", set())
@@ -537,7 +539,98 @@ def test_gemini_does_not_retry_errors_other_than_a_rejected_schema(monkeypatch):
 
     monkeypatch.setattr("modelryx.services.ai_adapters._PROVIDER_OPENER.open", urlopen)
     with pytest.raises(HTTPException):
-        AiGateway(settings("gemini", ai_chat_api_key="key")).structured_chat(
-            system="system", payload={}, schema=SCHEMA
-        )
+        AiGateway(
+            settings("gemini", ai_chat_api_key="key", ai_provider_max_retries=0)
+        ).structured_chat(system="system", payload={}, schema=SCHEMA)
     assert len(calls) == 1
+    assert ai_adapters._GEMINI_REJECTED_SCHEMAS == set()
+
+
+def _http_error(status, retry_after=None):
+    headers = Message()
+    if retry_after is not None:
+        headers["Retry-After"] = retry_after
+    return urllib.error.HTTPError("https://provider.test", status, "error", headers, io.BytesIO())
+
+
+def _answers(monkeypatch, *outcomes):
+    """Make provider calls return or raise ``outcomes`` in order; returns sleeps and calls."""
+    sleeps, calls = [], []
+    pending = list(outcomes)
+
+    def urlopen(request, timeout):
+        calls.append(request)
+        outcome = pending.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return io.BytesIO(json.dumps(outcome).encode())
+
+    monkeypatch.setattr("modelryx.services.ai_adapters._PROVIDER_OPENER.open", urlopen)
+    monkeypatch.setattr("modelryx.services.ai_adapters.time.sleep", sleeps.append)
+    return sleeps, calls
+
+
+OPENAI_ANSWER = {"choices": [{"message": {"content": "Answer"}, "finish_reason": "stop"}]}
+
+
+def test_rate_limited_and_overloaded_calls_are_retried_with_retry_after(monkeypatch):
+    sleeps, calls = _answers(
+        monkeypatch, _http_error(429, retry_after="7"), _http_error(503), OPENAI_ANSWER
+    )
+    gateway = AiGateway(settings("openai", ai_chat_api_key="key"))
+
+    assert gateway.answer("question", []) == "Answer"
+    assert len(calls) == 3
+    # Retry-After wins; without it the second retry backs off exponentially (1 s, 2 s, ...).
+    assert sleeps == [7.0, 2.0]
+
+
+def test_retries_stop_after_the_configured_limit(monkeypatch):
+    sleeps, calls = _answers(monkeypatch, *[_http_error(429)] * 4)
+    gateway = AiGateway(settings("openai", ai_chat_api_key="key", ai_provider_max_retries=3))
+
+    with pytest.raises(HTTPException) as error:
+        gateway.answer("question", [])
+    assert error.value.detail == "AI provider request failed (HTTP 429)"
+    assert len(calls) == 4
+    assert sleeps == [1.0, 2.0, 4.0]
+
+
+def test_client_errors_are_not_retried(monkeypatch):
+    sleeps, calls = _answers(monkeypatch, _http_error(400))
+    with pytest.raises(HTTPException):
+        AiGateway(settings("openai", ai_chat_api_key="key")).answer("question", [])
+    assert len(calls) == 1
+    assert sleeps == []
+
+
+def test_retry_wait_is_capped_and_ignores_unparseable_retry_after():
+    from modelryx.services.ai_adapters import retry_wait_seconds
+
+    assert retry_wait_seconds(1, "3600") == 60.0
+    assert retry_wait_seconds(2, "Wed, 21 Oct 2026 07:28:00 GMT") == 2.0
+    assert retry_wait_seconds(10, None) == 60.0
+
+
+def test_pacer_spaces_provider_calls(monkeypatch):
+    from modelryx.services import ai_adapters
+
+    clock = [100.0]
+    sleeps = []
+
+    def sleep(seconds):
+        sleeps.append(round(seconds, 6))
+        clock[0] += seconds
+
+    monkeypatch.setattr(ai_adapters.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(ai_adapters.time, "sleep", sleep)
+    _, calls = _answers(monkeypatch, OPENAI_ANSWER, OPENAI_ANSWER, OPENAI_ANSWER)
+    monkeypatch.setattr(ai_adapters.time, "sleep", sleep)
+    gateway = AiGateway(settings("openai", ai_chat_api_key="key"))
+
+    with ai_adapters.pace_provider_calls(5):
+        for _ in range(3):
+            gateway.answer("question", [])
+    assert ai_adapters._PROVIDER_PACER is None
+    assert len(calls) == 3
+    assert sleeps == [12.0, 12.0]

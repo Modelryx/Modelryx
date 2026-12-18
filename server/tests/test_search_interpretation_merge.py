@@ -316,3 +316,21 @@ def test_model_date_without_an_offset_matches_the_parser_date():
     assert request.filters.modified.after.date().isoformat() == "2026-01-01"
     assert warnings == []
     assert confidence == 0.95
+
+
+def test_provider_failure_names_the_reason_in_the_fallback_warning():
+    gateway = Mock()
+    gateway.chat_enabled = True
+    gateway.structured_chat.side_effect = HTTPException(
+        502, "AI provider request failed (HTTP 429)"
+    )
+
+    request, warnings, _, parser = AISearchInterpreter(gateway).interpret(
+        AISearchRequest(query="steel brackets without holes")
+    )
+
+    assert parser == "deterministic"
+    assert (
+        "AI interpretation unavailable: AI provider request failed (HTTP 429); "
+        "deterministic parser used"
+    ) in warnings

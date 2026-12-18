@@ -75,6 +75,82 @@ class _RejectProviderRedirect(urllib.request.HTTPRedirectHandler):
 
 _PROVIDER_OPENER = urllib.request.build_opener(_RejectProviderRedirect())
 
+# Provider answers worth retrying: rate limits and temporary server-side failures.
+RETRYABLE_PROVIDER_STATUSES = frozenset({429, 500, 502, 503, 504})
+_RETRY_BASE_SECONDS = 1.0
+_RETRY_MAX_WAIT_SECONDS = 60.0
+
+
+class ProviderPacer:
+    """Space provider calls to at most ``requests_per_minute`` across threads.
+
+    Evaluation tools install one with ``pace_provider_calls`` to stay inside a provider
+    account's request limit; production requests never install a pacer.
+    """
+
+    def __init__(self, requests_per_minute: float):
+        if requests_per_minute <= 0:
+            raise ValueError("requests_per_minute must be positive")
+        self.interval = 60.0 / requests_per_minute
+        self._lock = threading.Lock()
+        self._next = 0.0
+
+    def wait(self) -> None:
+        with self._lock:
+            now = time.monotonic()
+            start = max(now, self._next)
+            self._next = start + self.interval
+        if start > now:
+            time.sleep(start - now)
+
+
+_PROVIDER_PACER: ProviderPacer | None = None
+
+
+class pace_provider_calls:  # noqa: N801 - used as a context manager
+    """Install a process-wide pacer for provider calls (evaluation tools only)."""
+
+    def __init__(self, requests_per_minute: float | None):
+        self.pacer = ProviderPacer(requests_per_minute) if requests_per_minute else None
+
+    def __enter__(self) -> ProviderPacer | None:
+        global _PROVIDER_PACER
+        _PROVIDER_PACER = self.pacer
+        return self.pacer
+
+    def __exit__(self, *_: object) -> None:
+        global _PROVIDER_PACER
+        _PROVIDER_PACER = None
+
+
+def _pace() -> None:
+    pacer = _PROVIDER_PACER
+    if pacer is not None:
+        pacer.wait()
+
+
+def retry_wait_seconds(attempt: int, retry_after: str | None) -> float:
+    """Seconds to wait before retry ``attempt`` (1-based), honouring Retry-After seconds."""
+    if retry_after:
+        try:
+            return min(_RETRY_MAX_WAIT_SECONDS, max(0.0, float(retry_after.strip())))
+        except ValueError:
+            pass
+    return min(_RETRY_MAX_WAIT_SECONDS, _RETRY_BASE_SECONDS * 2 ** (attempt - 1))
+
+
+def _wait_for_retry(attempt: int, retry_after: str | None, max_retries: int) -> bool:
+    """Sleep before another attempt; False when retries or the request deadline ran out."""
+    if attempt > max_retries:
+        return False
+    wait = retry_wait_seconds(attempt, retry_after)
+    scope = REQUEST_SCOPE.get()
+    if scope and time.monotonic() + wait >= scope.deadline:
+        return False
+    time.sleep(wait)
+    check_request()
+    return True
+
 
 def encode_provider_payload(payload):
     """Reject oversized structures before allocating an unbounded JSON body."""
@@ -131,6 +207,43 @@ def post_json(
     if not settings.allows_ai_provider(kind, url):
         raise HTTPException(503, "The configured AI provider destination is blocked by policy")
     encoded = encode_provider_payload(payload)
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            return _post_json_once(
+                url,
+                encoded,
+                headers,
+                timeout,
+                settings=settings,
+                output_tokens=output_tokens,
+                kind=kind,
+            )
+        except _RetryableProviderError as exc:
+            if not _wait_for_retry(attempt, exc.retry_after, settings.ai_provider_max_retries):
+                raise HTTPException(
+                    502, f"AI provider request failed (HTTP {exc.status})"
+                ) from None
+
+
+class _RetryableProviderError(Exception):
+    def __init__(self, status: int, retry_after: str | None):
+        super().__init__(status)
+        self.status = status
+        self.retry_after = retry_after
+
+
+def _post_json_once(
+    url: str,
+    encoded: bytes,
+    headers: dict[str, str],
+    timeout: float,
+    *,
+    settings: Settings,
+    output_tokens: int,
+    kind: Literal["chat", "embedding"],
+) -> dict[str, Any]:
     request = urllib.request.Request(
         url,
         data=encoded,
@@ -138,12 +251,11 @@ def post_json(
         method="POST",
     )
     try:
+        _pace()
         with provider_admission(settings, len(encoded), output_tokens, kind) as reservation:
             check_request()
             scope = REQUEST_SCOPE.get()
             if scope:
-                import time
-
                 timeout = min(timeout, max(0.001, scope.deadline - time.monotonic()))
             with _PROVIDER_OPENER.open(request, timeout=timeout) as response:
                 raw = response.read(reservation.max_response_bytes + 1)
@@ -161,7 +273,10 @@ def post_json(
     except urllib.error.HTTPError as exc:
         # Provider bodies and URLs may contain credentials or engineering inputs.
         status = exc.code
+        retry_after = exc.headers.get("Retry-After") if exc.headers else None
         exc.close()
+        if status in RETRYABLE_PROVIDER_STATUSES:
+            raise _RetryableProviderError(status, retry_after) from None
         raise HTTPException(502, f"AI provider request failed (HTTP {status})") from None
     except (urllib.error.URLError, TimeoutError, OSError):
         raise HTTPException(502, "AI provider is unavailable or timed out") from None
