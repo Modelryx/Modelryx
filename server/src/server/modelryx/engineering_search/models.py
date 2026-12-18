@@ -188,6 +188,12 @@ class SearchRequest(StrictModel):
     offset: int = Field(default=0, ge=0)
     include_facets: bool = False
 
+    @field_validator("sort", mode="after")
+    @classmethod
+    def empty_sort_means_default(cls, value: list[SearchSort]) -> list[SearchSort]:
+        # Models and API clients sometimes send "sort": []; search orders by sort[0].
+        return value or [SearchSort()]
+
 
 class SearchContext(StrictModel):
     current_item_id: uuid.UUID | None = None
