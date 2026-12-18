@@ -10,7 +10,7 @@ from modelryx.core.auth import Principal, create_access_token
 from modelryx.core.db import SessionLocal
 from modelryx.engineering_search.evaluation import evaluate_ranking_cases, evaluate_result_cases
 from modelryx.engineering_search.interpreter import deterministic_interpret
-from modelryx.engineering_search.models import AISearchRequest
+from modelryx.engineering_search.models import AISearchRequest, SearchRequest, SearchSort
 from modelryx.metadata.array_quality import (
     array_geometry_unverified,
     has_unverified_array_geometry,
@@ -1455,3 +1455,11 @@ def test_hole_diameter_requires_one_actual_matching_hole(predicate, expected) ->
     ids = {row["item_id"] for row in response.json()["results"]}
     assert (item_id in ids) is expected
     assert unknown_id not in ids
+
+
+def test_direct_search_treats_an_empty_sort_list_as_the_default_order() -> None:
+    # A model calling search_items sent "sort": [] and execute_search crashed on sort[0].
+    response = client.post("/api/v1/search", headers=AUTH, json={"sort": [], "limit": 5})
+
+    assert response.status_code == 200, response.text
+    assert SearchRequest(sort=[]).sort == [SearchSort()]
