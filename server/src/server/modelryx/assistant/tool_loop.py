@@ -49,6 +49,7 @@ request instead of retrieving every item and checking each one with another tool
 For where-used, use get_where_used for the exact revision of each matching part you report.
 Resolve a named part through search unless its exact revision is already known. Use the requested
 assembly scope, defaulting to current. If multiple revisions match, explain the ambiguity.
+Use get_item_revision for supplier, finish and other uploaded metadata fields of a part.
 Use get_bom for assembly contents, get_revision_history for revisions and their states,
 get_item_properties for material and CAD feature counts (unknown is not zero),
 get_processing_status for failed uploads or validation, find_similar_parts for alternatives,
@@ -64,7 +65,8 @@ ones", then read the facts again through tools; previous_turns is not evidence.
 Cite engineering claims using the exact server-issued evidence IDs [T1], [T2], etc.
 Disclose applied filters, revision scope, unknown values, empty results and truncated coverage.
 For a search or filter question, list only the items that match. Do not list the items that
-did not match unless the user asks for them; a count of the rest is enough.
+did not match unless the user asks for them; a count of the rest is enough. When nothing
+matches, say so and name no other items.
 Only summarize successful tool evidence; tool errors are not evidence of an item's existence.
 You cannot modify records or execute CAD operations. If unsupported, explain the limitation.
 """
@@ -148,6 +150,23 @@ class ToolRun:
     sources: list[AssistantSource] = field(default_factory=list)
     # L4: changes prepared for the user to confirm (never applied by the loop).
     proposals: list[AssistantProposal] = field(default_factory=list)
+
+
+def _named_references(refs: dict, answer: str) -> dict:
+    """Keep the references the model's answer names.
+
+    A search often returns more items than match the question (the model filters them
+    itself), and links to the rest would read as results. When the answer names none of
+    them, every reference is kept.
+    """
+    folded = answer.casefold()
+    named = {
+        key: ref
+        for key, ref in refs.items()
+        if ref.item_number
+        and re.search(rf"(?<![\w-]){re.escape(ref.item_number.casefold())}(?![\w-])", folded)
+    }
+    return named or refs
 
 
 def run_tool_loop(
@@ -271,6 +290,7 @@ def run_tool_loop(
             if unsupported and settings.ai_citation_warnings_enabled:
                 warnings.append(UNSUPPORTED_WARNING.format(count=unsupported))
             cited_keys = {f"T{number}" for number in re.findall(r"\[T(\d+)\]", answer)}
+            refs = _named_references(refs, answer)
         # Knowledge passages: those the model cited, or all of them for a server summary.
         sources: dict = {}
         for key, result in zip(citations_in_order, evidence, strict=True):

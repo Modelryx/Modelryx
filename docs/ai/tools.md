@@ -37,7 +37,9 @@ Until December 2026 the feature was disabled by default; existing `.env` files t
 `MODELRYX_AI_TOOL_CALLING_ENABLED=false` keep it off. The existing workspace assistant uses the same
 `POST /api/v1/ai/assistant/messages` endpoint and message/context body. Eligible
 requests return the existing response fields with `intent: "TOOL_ASSISTED"`.
-References and navigation actions come from server tool results, never model prose.
+References and navigation actions come from server tool results, never model prose. With a
+model answer, only the references whose part number the answer names are kept (all of them
+when it names none), so parts a search returned but the answer ruled out are not linked.
 No database migration is needed; executions use `ai_tool_executions`.
 
 Example body (replace the UUIDs with readable records, or omit item context for search):
@@ -100,7 +102,7 @@ a warning; it does not execute another provider or mutate engineering records.
 | Tool | Arguments | Result |
 | --- | --- | --- |
 | `search_items` | `request`: existing search contract with limit 1–20, offset 0–1000, no similarity or facets | Readable revisions, recorded material/mass/dimensions, applied request, total, warnings, coverage and truncation |
-| `get_item_revision` | Explicit `item_id` and `revision_id` UUIDs | Recorded revision metadata excerpt, content snapshot identity and truncation |
+| `get_item_revision` | Explicit `item_id` and `revision_id` UUIDs | Recorded revision metadata excerpt (including uploaded fields such as supplier and finish), content snapshot identity and truncation |
 | `get_where_used` | Explicit `item_id`, `revision_id`, `scope` (`current` or `released`), and optional `depth` (1–5, default 5) | Up to 12 readable assembly revisions, direct or indirect usage, grouped quantities, traversal warnings and truncation |
 | `get_bom` | Explicit `item_id` and `revision_id` of an assembly | Total occurrence count and up to 25 component rows (IDs, part number, name, revision, quantity), truncation |
 | `get_revision_history` | Explicit `item_id` | Up to 25 readable revisions, newest first, with lifecycle state, processing state, release and creation dates |
@@ -166,8 +168,10 @@ An example model call is:
    mm/cm/m and kg/g, allowing for rounding), revision codes and lifecycle states must appear
    in the cited results. A value in a comparison sentence ("heavier", "a difference of") may
    also be the difference of two cited values. Not checked: "revision ID" and "revision I"
-   (no revision code), a lifecycle word within eight words after a negation ("I did not check
-   released assemblies"), and where-used scopes ("current (working)", "released-scope").
+   (no revision code), part numbers and lifecycle states in a negated or empty-result sentence
+   ("Released assemblies were not checked", "a search for OSP-1005 returned no passages"),
+   where-used scopes ("current (working)", "released-scope"), and densities or areas
+   ("2,700 kg/m³", "5 mm²").
    A sentence without a citation uses the next citation on its line; a
    list or table line uses the nearest cited line above it. When a claim fails, the answer is
    kept but gets the warning "N cited statement(s) could not be matched to their evidence;

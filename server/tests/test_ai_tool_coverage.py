@@ -40,11 +40,15 @@ FAMILY = re.compile(r"\b(Kestrel|Osprey|Heron|Wren)\b")
 
 
 def oracle_for(cases):
-    plans = {case["question"]: case["expected_tools"] for case in cases}
+    # "a|b" accepts either tool; the oracle uses the first.
+    plans = {
+        case["question"]: [entry.split("|")[0] for entry in case["expected_tools"]]
+        for case in cases
+    }
     # Follow-up cases (AI-06) ask setup questions first; the oracle follows their plans too and
     # searches those by family name when they name no part number.
     setup = {
-        turn["question"]: turn.get("expected_tools", [])
+        turn["question"]: [entry.split("|")[0] for entry in turn.get("expected_tools", [])]
         for case in cases
         for turn in case.get("setup", [])
     }
@@ -214,10 +218,9 @@ def test_oracle_reaches_the_tool_loop_and_needed_tools_for_every_question(
     for case_id in ("lookup-kst-1001-material", "lookup-hrn-1004-holes"):
         assert by_id[case_id]["tools_called"] == ["search_items"], by_id[case_id]
     # The only question answered without the model is one the deterministic material handler
-    # answers in context ("Does this part have a material assigned?" with the part open).
-    assert [case["id"] for case in report["cases"] if not case["tools_ok"]] == [
-        "context-kst-1007"
-    ]
+    # answers in context ("Does this part have a material assigned?" with the part open). Its
+    # expected tools accept get_item_metadata, so every question now has its tools.
+    assert [case["id"] for case in report["cases"] if not case["tools_ok"]] == []
     assert by_id["context-kst-1007"]["tools_called"] == ["get_item_metadata"]
     assert by_id["context-kst-1007"]["facts_found"] == 1
     # Answers to write requests have no evidence, so the server replaces them on purpose.
