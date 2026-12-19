@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Getting started · Modelryx</title>
+  <meta name="description" content="Install and run Modelryx locally with Docker Compose and the React frontend.">
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="index.html"><img src="assets/mark.svg" alt="" width="28" height="28">Modelryx</a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
+      <nav class="nav" id="site-nav" aria-label="Main">
+        <a href="index.html">Home</a>
+        <a href="getting-started.html" aria-current="page">Getting started</a>
+        <a href="configuration.html">Configuration</a>
+        <a href="architecture.html">Architecture</a>
+        <a href="cad-worker-guide.html">CAD worker guide</a>
+        <a href="worker-setup.html">Worker setup</a>
+        <a href="downloads.html">Downloads</a>
+        <a href="faq.html">FAQ</a>
+        <a href="changelog.html">Changelog</a>
+      </nav>
+    </div>
+  </header>
+  <div class="page">
+    <aside class="toc" aria-label="On this page"><h2>On this page</h2><ol></ol></aside>
+    <main id="main">
+<h1>Getting started</h1>
+<p class="lead">Run the Modelryx backend with Docker Compose, start the browser frontend, and sign in as the bootstrap administrator.</p>
+
+<h2 id="prerequisites">Prerequisites</h2>
+<ul>
+  <li><strong>Docker Engine with Docker Compose v2.</strong> Compose runs the API, PostgreSQL, the general worker and the STEP worker.</li>
+  <li><strong>Node.js 22.12 or later</strong> for the frontend.</li>
+  <li><strong>Python 3.11 or later</strong>, only if you develop the server on the host. The Docker images bring their own Python.</li>
+  <li>Enough memory and disk for CAD workloads. The separate FreeCAD service has a default container memory limit of 8 GiB.</li>
+</ul>
+
+<h2 id="clone">1. Clone the repository</h2>
+<pre><code>git clone https://github.com/Modelryx/Modelryx.git
+cd Modelryx</code></pre>
+
+<h2 id="configure">2. Configure the project</h2>
+<h3>Windows: configuration helper</h3>
+<p>Run the helper from the repository root in PowerShell. It prompts for the environment, the bootstrap administrator and an optional local FreeCAD executable, generates any missing database, JWT and worker secrets, and writes <code>.env</code>, <code>server/.env</code> and <code>.modelryx.local.props</code>.</p>
+<pre><code>.\scripts\configure-project.ps1</code></pre>
+<p>Useful options:</p>
+<div class="table-wrap"><table>
+  <tr><th>Option</th><th>Effect</th></tr>
+  <tr><td><code>-NonInteractive</code></td><td>No prompts. If no admin password exists, one is generated and stored in <code>.env</code> as <code>MODELRYX_BOOTSTRAP_ADMIN_PASSWORD</code>.</td></tr>
+  <tr><td><code>-PostgresPort 5433</code></td><td>Use another host port when 5432 is taken.</td></tr>
+  <tr><td><code>-CadWorkers inventor,autocad</code></td><td>Generate keys for Windows CAD workers (any of <code>inventor</code>, <code>autocad</code>, <code>solidedge</code>, <code>solidworks</code>, <code>nx</code>). See <a href="worker-setup.html#keys">worker setup</a>.</td></tr>
+  <tr><td><code>-CadWorkerHost &lt;host&gt;</code></td><td>Host name of the CAD workers when they are not on the Docker Desktop host.</td></tr>
+  <tr><td><code>-InstallLocalCadAgent</code></td><td>Also install the Windows Local CAD Agent used by <strong>Open CAD File</strong>.</td></tr>
+</table></div>
+
+<h3>Linux, macOS or manual setup</h3>
+<p>Copy the template and generate a separate value for each secret:</p>
+<pre><code>cp .env.example .env
+
+python3 - &lt;&lt;'EOF'
+import secrets
+print(f"POSTGRES_PASSWORD={secrets.token_urlsafe(16)}")
+print(f"MODELRYX_JWT_SECRET={secrets.token_urlsafe(32)}")
+print(f"MODELRYX_STEP_WORKER_KEY={secrets.token_urlsafe(32)}")
+print(f"MODELRYX_STEP_HEARTBEAT_KEY={secrets.token_urlsafe(32)}")
+print(f"MODELRYX_BOOTSTRAP_ADMIN_PASSWORD={secrets.token_urlsafe(16)}")
+EOF</code></pre>
+<p>Paste the values over the matching placeholders in <code>.env</code>. The full list of settings is on the <a href="configuration.html">configuration page</a>.</p>
+<div class="callout warn"><strong>Running a second copy?</strong><p>Set a unique <code>COMPOSE_PROJECT_NAME</code> in that clone's <code>.env</code>. Otherwise both clones share the default <code>modelryx-platform</code> Docker project and its data.</p></div>
+
+<h2 id="start">3. Start the backend and frontend</h2>
+<p>Start the API, database and workers from the repository root:</p>
+<pre><code>docker compose up --build</code></pre>
+<p>In a second terminal, start the frontend:</p>
+<pre><code>cd front-end
+npm ci
+npm run dev</code></pre>
+<p>Open <a href="http://localhost:5173">http://localhost:5173</a>. On the sign-in screen, enter <code>http://localhost:8000</code> as the server URL.</p>
+
+<h2 id="sign-in">4. Sign in</h2>
+<ul>
+  <li><strong>Username:</strong> <code>MODELRYX_BOOTSTRAP_ADMIN_USERNAME</code> (the template uses <code>admin</code>)</li>
+  <li><strong>Password:</strong> the value of <code>MODELRYX_BOOTSTRAP_ADMIN_PASSWORD</code> in <code>.env</code></li>
+</ul>
+
+<h2 id="verify">5. Check that it works</h2>
+<div class="table-wrap"><table>
+  <tr><th>Check</th><th>Address</th></tr>
+  <tr><td>API liveness</td><td><a href="http://localhost:8000/health/live">http://localhost:8000/health/live</a></td></tr>
+  <tr><td>Database readiness and schema</td><td><a href="http://localhost:8000/health/ready">http://localhost:8000/health/ready</a></td></tr>
+  <tr><td>Interactive API docs</td><td><a href="http://localhost:8000/docs">http://localhost:8000/docs</a></td></tr>
+  <tr><td>AI configuration and indexing</td><td><code>/api/v1/ai/status</code></td></tr>
+</table></div>
+<pre><code>docker compose ps
+docker compose logs -f api
+docker compose logs -f general-worker</code></pre>
+
+<h2 id="next">6. Add CAD workers</h2>
+<p>STEP files work out of the box. For native formats, install a worker and register it:</p>
+<ul>
+  <li><a href="downloads.html">Download</a> the AutoCAD or Inventor worker package.</li>
+  <li>Follow <a href="worker-setup.html">worker setup</a> to configure keys, start the worker and register it under <strong>Administrator › External CAD Workers</strong>.</li>
+  <li>For <strong>Open CAD File</strong> in the browser, install the Local CAD Agent and the matching preprocessor on each user's computer.</li>
+</ul>
+
+<h2 id="host-python">Host Python development</h2>
+<p>To run the API outside Docker, start only the database and install the packages in a virtual environment:</p>
+<pre><code>docker compose up -d db
+python -m pip install -e ./worker-sdk
+python -m pip install -e './server[dev]'
+cd server
+python -m modelryx.migrate
+python -m uvicorn modelryx.api.main:app --reload --host 0.0.0.0 --port 8000</code></pre>
+<p>Copy <code>server/.env.example</code> to <code>server/.env</code> first and point <code>MODELRYX_DATABASE_URL</code> at <code>localhost</code>, not the Docker host name <code>db</code>. A host API process does not start the conversion workers. See <a href="https://github.com/Modelryx/Modelryx/blob/main/DEVELOPMENT.md">DEVELOPMENT.md</a>.</p>
+    </main>
+  </div>
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div>Modelryx is open source under the <a href="https://github.com/Modelryx/Modelryx/blob/main/LICENSE">Apache License 2.0</a>.</div>
+      <nav aria-label="Footer">
+        <a href="https://github.com/Modelryx/Modelryx">GitHub</a>
+        <a href="https://github.com/Modelryx/Modelryx/issues">Issues</a>
+        <a href="https://github.com/Modelryx/Modelryx/blob/main/CONTRIBUTING.md">Contributing</a>
+        <a href="https://github.com/Modelryx/Modelryx/blob/main/SECURITY_POLICY.md">Security</a>
+      </nav>
+    </div>
+  </footer>
+  <script src="assets/site.js"></script>
+</body>
+</html>

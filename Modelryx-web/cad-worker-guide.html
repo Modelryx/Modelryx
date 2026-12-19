@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CAD worker guide · Modelryx</title>
+  <meta name="description" content="How to design and build a Modelryx CAD worker using the open worker contract, outputs, local preprocessor and verification steps.">
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="index.html"><img src="assets/mark.svg" alt="" width="28" height="28">Modelryx</a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
+      <nav class="nav" id="site-nav" aria-label="Main">
+        <a href="index.html">Home</a>
+        <a href="getting-started.html">Getting started</a>
+        <a href="configuration.html">Configuration</a>
+        <a href="architecture.html">Architecture</a>
+        <a href="cad-worker-guide.html" aria-current="page">CAD worker guide</a>
+        <a href="worker-setup.html">Worker setup</a>
+        <a href="downloads.html">Downloads</a>
+        <a href="faq.html">FAQ</a>
+        <a href="changelog.html">Changelog</a>
+      </nav>
+    </div>
+  </header>
+  <div class="page">
+    <aside class="toc" aria-label="On this page"><h2>On this page</h2><ol></ol></aside>
+    <main id="main">
+<h1>CAD worker design guide</h1>
+<p class="lead">A CAD worker is an independent HTTP service that wraps one CAD system's native runtime. It extracts native facts and generates derived representations; Modelryx validates them and publishes the engineering records. This guide summarizes the worker contract so you can build a worker for any CAD system in any language.</p>
+
+<div class="callout"><strong>Reference material in the repository</strong><p>The <a href="https://github.com/Modelryx/Modelryx/blob/main/worker-sdk/README.md">worker SDK protocol</a> and its <a href="https://github.com/Modelryx/Modelryx/blob/main/worker-sdk/contract/openapi.yaml">OpenAPI contract</a> are authoritative for exact envelopes. The <a href="https://github.com/Modelryx/Modelryx/tree/main/workers/freecad">FreeCAD worker</a> is the open reference implementation. The full design guide is <a href="https://github.com/Modelryx/Modelryx/blob/main/docs/workers/new-cad-worker-guide.md">new-cad-worker-guide.md</a>.</p></div>
+
+<h2 id="boundaries">Ownership and boundaries</h2>
+<p>The native CAD source stays authoritative. Build a worker in four layers:</p>
+<div class="table-wrap"><table>
+  <tr><th>Layer</th><th>Responsibility</th></tr>
+  <tr><td><strong>Native adapter</strong></td><td>Calls the vendor runtime or SDK in a disposable child process. Reads native copies, extracts facts, exports geometry and drawings. Never saves the user's original documents.</td></tr>
+  <tr><td><strong>Core</strong></td><td>SDK-free snapshot models, deterministic normalization, bounded staging and validation, and tests against recorded fixtures.</td></tr>
+  <tr><td><strong>Worker service</strong></td><td>Authenticated HTTP jobs, safe package reconstruction, process supervision, cancellation, durable state, retention and output manifests.</td></tr>
+  <tr><td><strong>Modelryx integration</strong></td><td>Registration, capability matching, secure transfer, schema validation, immutable publication and operator-resolved engineering identity. Modelryx owns this layer.</td></tr>
+</table></div>
+<p>Do not import vendor SDKs into the Modelryx server. Workers need no Modelryx database credentials and no access to its object storage. Stop owned native processes on timeout or cancellation, keep queues, workspaces and logs bounded, and remember that runtime licensing and redistribution are the worker host's responsibility.</p>
+
+<h2 id="endpoints">HTTP endpoints</h2>
+<div class="table-wrap"><table>
+  <tr><th>Method and path</th><th>Behavior</th></tr>
+  <tr><td><code>GET /health</code></td><td>Liveness. Public.</td></tr>
+  <tr><td><code>GET /ready</code></td><td>Ready to accept work, including native runtime and storage checks. Public. Answer 503 with <code>Retry-After</code> while starting.</td></tr>
+  <tr><td><code>GET /api/v1/capabilities</code></td><td>Contract version, CAD system, document kinds, extensions, output roles, name and version.</td></tr>
+  <tr><td><code>POST /api/v1/jobs</code></td><td>Multipart <code>request</code> (JSON) and <code>source</code> (bytes). Returns 202 with a job record and a job-scoped <code>Location</code>.</td></tr>
+  <tr><td><code>GET /api/v1/jobs/{jobId}</code></td><td>Job record, or 404 for unknown or reclaimed jobs.</td></tr>
+  <tr><td><code>POST /api/v1/jobs/{jobId}/cancel</code></td><td>Idempotent cancellation; returns 202. Terminal jobs stay terminal.</td></tr>
+  <tr><td><code>GET /api/v1/jobs/{jobId}/outputs/{role}</code></td><td>Output bytes once a publishable result exists.</td></tr>
+  <tr><td><code>POST /analyze</code> (optional)</td><td>Server-side dependency analysis, only when <code>dependencyAnalysis: true</code> is advertised.</td></tr>
+</table></div>
+<p>All endpoints except <code>/health</code> and <code>/ready</code> require <code>X-Modelryx-Worker-Key</code>. Return 401 for bad credentials, 400 for invalid submissions, 409 for conflicting reuse of a job ID, and 429 with <code>Retry-After</code> at capacity.</p>
+
+<h2 id="capabilities">Capabilities</h2>
+<pre><code>{
+  "contractVersion": "1.0",
+  "cadSystem": "inventor",
+  "workerName": "Inventor worker",
+  "workerVersion": "1.0.0",
+  "documentKinds": ["part", "assembly"],
+  "sourceExtensions": [".ipt", ".iam"],
+  "outputRoles": ["native-snapshot", "part-metadata", "model-preview", "glb"],
+  "dependencyAnalysis": false,
+  "maxConcurrentJobs": 2
+}</code></pre>
+<ul>
+  <li>Generic registration requires the roles <code>native-snapshot</code>, <code>part-metadata</code> and <code>model-preview</code>. Modelryx prefers <code>glb</code> when advertised.</li>
+  <li><code>cadSystem</code> should use a catalog ID such as <code>autocad</code> or <code>inventor</code>. Aliases like "Autodesk Inventor Professional" or "AutoCAD Mechanical" map to the same system.</li>
+  <li><code>maxConcurrentJobs</code> (1 to 64) caps how many jobs Modelryx sends to the worker at once, across all general-worker replicas.</li>
+  <li>An optional <code>processingProfile</code> declares preferred outputs per document kind and versioned bundle contracts, for example <code>component-geometry-step-v1</code>, <code>component-geometry-stl-v1</code>, <code>related-drawing-v1</code>, <code>presentation-images-v1</code>, <code>saved-views-v1</code> and <code>manufacturing-outputs-v1</code>.</li>
+  <li>Re-register the worker in Modelryx after changing capabilities; Modelryx caches them.</li>
+</ul>
+
+<h2 id="submission">Job submission</h2>
+<pre><code>{
+  "contractVersion": "1.0",
+  "jobId": "95fc8a83-24cc-409a-b121-b4b951bfbf2c",
+  "attempt": 1,
+  "cadSystem": "inventor",
+  "documentKind": "assembly",
+  "source": {
+    "snapshotId": "ed42e268-91bb-48bd-8eb6-74182443c31e",
+    "sha256": "&lt;64 hex characters&gt;",
+    "size": 24576,
+    "rootPath": "Pump.iam"
+  },
+  "configuration": null,
+  "requiredOutputs": ["native-snapshot", "part-metadata", "model-preview"],
+  "preferredOutputs": ["glb"],
+  "expiresAt": "2030-01-01T00:00:00Z"
+}</code></pre>
+<ul>
+  <li>The <code>source</code> part is <code>application/octet-stream</code> for a single native file and <code>application/zip</code> for a dependency package. Native formats can themselves be ZIP-based, so never guess from magic bytes.</li>
+  <li>Reject expired requests, unsupported kinds or required roles, and size or SHA-256 mismatches.</li>
+  <li>For packages: exactly one declared root, safe case-preserving POSIX paths, bounded member counts and expanded bytes. Reject traversal, absolute or drive paths, links and duplicate or ambiguous members before invoking CAD.</li>
+  <li>An exact replay returns the existing job, even after a restart. A new attempt uses a new job ID.</li>
+</ul>
+
+<h2 id="lifecycle">Job lifecycle</h2>
+<p>Job records contain <code>id</code>, <code>state</code>, <code>stage</code> and <code>progress</code> (0 to 100). States:</p>
+<p><code>Queued</code> → <code>Reconstructing</code> → <code>Extracting</code> → <code>Validating</code> → <code>ReadyToPublish</code> | <code>Partial</code> | <code>Failed</code> | <code>Cancelled</code> | <code>Expired</code></p>
+<p>A <code>Failed</code> job carries <code>error</code> with <code>code</code>, <code>message</code>, <code>retryable</code> and <code>stage</code>. How Modelryx reacts:</p>
+<div class="table-wrap"><table>
+  <tr><th>Situation</th><th>Modelryx behavior</th></tr>
+  <tr><td><code>/ready</code> returns 503</td><td>Requeues without using an attempt and retries after <code>Retry-After</code> (5 to 120 s, default 15). Fails as <code>WORKER_UNAVAILABLE</code> after 900 s.</td></tr>
+  <tr><td>Worker at <code>maxConcurrentJobs</code></td><td>Jobs wait in the queue without using attempts and without a time limit.</td></tr>
+  <tr><td><code>error.retryable: true</code></td><td>Retried up to three attempts, each with a new job ID.</td></tr>
+  <tr><td><code>NATIVE_TIMEOUT</code></td><td>Reported as <code>TIMEOUT</code>. <code>*_UNAVAILABLE</code>, <code>*_UNRESPONSIVE</code> and <code>WORKER_STOPPED</code> map to <code>WORKER_UNAVAILABLE</code>.</td></tr>
+</table></div>
+<p>Retry quick transient faults inside the worker, and leave long ones such as native timeouts to Modelryx, so one bad file does not use its whole budget several times.</p>
+
+<h2 id="outputs">Outputs</h2>
+<div class="table-wrap"><table>
+  <tr><th>Role</th><th>Media type</th><th>Contents</th></tr>
+  <tr><td><code>native-snapshot</code></td><td><code>application/json</code></td><td>Native extraction evidence. Preserve facts; never invent missing values.</td></tr>
+  <tr><td><code>part-metadata</code></td><td><code>application/json</code></td><td><a href="https://github.com/Modelryx/Modelryx/blob/main/docs/architecture/partmetadata-v1.md">PartMetadata v1</a>, validated against the server schema.</td></tr>
+  <tr><td><code>model-preview</code></td><td><code>application/json</code></td><td>Viewer navigation tree with stable occurrence IDs.</td></tr>
+  <tr><td><code>glb</code></td><td><code>model/gltf-binary</code></td><td>Derived GLB v2 browser geometry.</td></tr>
+  <tr><td><code>drawing-pdf</code></td><td><code>application/pdf</code></td><td>Drawing sheets, where supported.</td></tr>
+</table></div>
+<p>A model preview looks like this:</p>
+<pre><code>{
+  "schemaVersion": 1,
+  "rootOccurrenceId": "root",
+  "items": [
+    {"occurrenceId": "root", "parentOccurrenceId": null, "name": "Example", "nodeType": "part"}
+  ]
+}</code></pre>
+<p>A <code>ReadyToPublish</code> or <code>Partial</code> result lists each produced role with <code>mediaType</code>, positive <code>size</code>, <code>sha256</code>, a <code>downloadUrl</code> of exactly <code>/api/v1/jobs/{jobId}/outputs/{role}</code> and <code>provenance</code>. A partial result adds <code>warnings</code> but still contains every required role. Never return roles that were not requested.</p>
+
+<h2 id="metadata">Native snapshot and metadata</h2>
+<p>Capture what the native runtime knows, and record uncertainty instead of guessing:</p>
+<ul>
+  <li>Document type, runtime version, native units, configuration or model state and document properties.</li>
+  <li>Part number, revision, description, material, parameters and feature evidence.</li>
+  <li>Mass, density, volume, area, center and bounds with source units.</li>
+  <li>Drawing sheets, dimensions, title blocks, annotations and views.</li>
+  <li>Occurrence and definition IDs, parent hierarchy, package-relative paths, per-parent quantities and transforms.</li>
+  <li>Suppression, visibility, reference, phantom and substitute semantics.</li>
+</ul>
+<p>Normalization must be deterministic and convert dimensions to millimetres. Repeated placements share a definition identity but keep separate occurrence identities. Never use temporary paths, list positions or display names as durable identifiers. To provide placements, declare <code>native.transform_convention: parent-row-major-mm</code> with finite parent-relative 4×4 transforms.</p>
+
+<h2 id="preprocessor">Local preprocessor</h2>
+<p><strong>Open CAD File</strong> in the browser needs a client-side preprocessor, installed separately from the server worker. The Local CAD Agent runs it with exactly two arguments:</p>
+<pre><code>preprocessor &lt;absolute-source-path&gt; &lt;output-directory&gt;</code></pre>
+<p>It resolves references, packages the root and its dependencies into the output directory (default <code>cad-package.zip</code>), and prints one JSON line on stdout:</p>
+<pre><code>{
+  "contract_version": "1.0",
+  "analyzer_version": "example-dependencies-1",
+  "document_type": "PART",
+  "root_file": "Part.cad",
+  "root_logical_path": "Part.cad",
+  "files": [{"logical_path": "Part.cad", "is_root": true, "document_type": "PART"}],
+  "references": [],
+  "missing_references": [],
+  "isolated_reopen_validated": true
+}</code></pre>
+<ul>
+  <li>Exit with code 0 on success; write diagnostics to stderr.</li>
+  <li>Rebase only package copies, then reopen them without letting original locations satisfy references. Set <code>isolated_reopen_validated</code> only after that succeeds.</li>
+  <li>Report missing references with <code>reference</code>, <code>referenced_by</code> and <code>kind</code>. They block acceptance until repaired.</li>
+  <li>The preprocessor needs no worker key, and its worker ID must match the server registration.</li>
+</ul>
+
+<h2 id="security">Security requirements</h2>
+<ul>
+  <li>Authenticate every non-health request with <code>X-Modelryx-Worker-Key</code>; accept a comma-separated list of keys so keys can be rotated.</li>
+  <li>Run on private networks and use TLS across hosts. Keys authenticate but do not encrypt.</li>
+  <li>Never log keys or expose local paths in client-visible diagnostics.</li>
+  <li>Process native copies in bounded workspaces and disposable processes.</li>
+</ul>
+
+<h2 id="verification">Implementation order and verification</h2>
+<ol class="steps">
+  <li>Specify supported sources and document kinds, packaging rules, identity conventions and honest limits.</li>
+  <li>Implement recorded native snapshots, normalization and schema validation without CAD.</li>
+  <li>Implement native extraction and export, with fixture-based checks on a qualified runtime.</li>
+  <li>Add bounded durable HTTP jobs, replay and conflict checks, cancellation and manifests.</li>
+  <li>Add the local preprocessor, and the optional <code>/analyze</code> endpoint only if supported.</li>
+  <li>Register against Modelryx and verify real immutable publication and managed BOM review.</li>
+</ol>
+<p>Run the SDK conformance probe against your worker:</p>
+<pre><code>python -m pip install "./worker-sdk[conformance]"
+python worker-sdk/conformance/check_worker.py --url http://127.0.0.1:5091 \
+  --source Pump.ipt --root Pump.ipt --cad-system inventor --document-kind part \
+  --output model-preview=application/json --output glb=model/gltf-binary \
+  --output part-metadata=application/json --output native-snapshot=application/json</code></pre>
+<p>Set the worker key in <code>MODELRYX_INTERNAL_WORKER_KEY</code> before running it. Passing the probe proves HTTP conformance only; also qualify real parts, repeated, rotated and nested occurrences, missing references, drawings, crashes, timeouts, cancellation and restart recovery.</p>
+    </main>
+  </div>
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div>Modelryx is open source under the <a href="https://github.com/Modelryx/Modelryx/blob/main/LICENSE">Apache License 2.0</a>.</div>
+      <nav aria-label="Footer">
+        <a href="https://github.com/Modelryx/Modelryx">GitHub</a>
+        <a href="https://github.com/Modelryx/Modelryx/issues">Issues</a>
+        <a href="https://github.com/Modelryx/Modelryx/blob/main/CONTRIBUTING.md">Contributing</a>
+        <a href="https://github.com/Modelryx/Modelryx/blob/main/SECURITY_POLICY.md">Security</a>
+      </nav>
+    </div>
+  </footer>
+  <script src="assets/site.js"></script>
+</body>
+</html>

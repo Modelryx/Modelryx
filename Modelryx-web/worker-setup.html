@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Worker setup · Modelryx</title>
+  <meta name="description" content="Install, configure, register and verify the AutoCAD, Inventor and FreeCAD workers and the Local CAD Agent for Modelryx.">
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="index.html"><img src="assets/mark.svg" alt="" width="28" height="28">Modelryx</a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
+      <nav class="nav" id="site-nav" aria-label="Main">
+        <a href="index.html">Home</a>
+        <a href="getting-started.html">Getting started</a>
+        <a href="configuration.html">Configuration</a>
+        <a href="architecture.html">Architecture</a>
+        <a href="cad-worker-guide.html">CAD worker guide</a>
+        <a href="worker-setup.html" aria-current="page">Worker setup</a>
+        <a href="downloads.html">Downloads</a>
+        <a href="faq.html">FAQ</a>
+        <a href="changelog.html">Changelog</a>
+      </nav>
+    </div>
+  </header>
+  <div class="page">
+    <aside class="toc" aria-label="On this page"><h2>On this page</h2><ol></ol></aside>
+    <main id="main">
+<h1>CAD worker setup</h1>
+<p class="lead">Install a native CAD worker on a Windows host with the CAD application, connect it to Modelryx with its own keys, register it, and install the matching preprocessor on each user's computer so <strong>Open CAD File</strong> works.</p>
+
+<h2 id="overview">How the pieces fit</h2>
+<div class="table-wrap"><table>
+  <tr><th>Piece</th><th>Where it runs</th><th>What it does</th></tr>
+  <tr><td><strong>Server worker</strong></td><td>A Windows host with the CAD application installed and licensed</td><td>Receives job-scoped sources from Modelryx over HTTP, extracts metadata, and produces previews and derived outputs.</td></tr>
+  <tr><td><strong>STEP worker</strong></td><td>The Modelryx Docker host</td><td>Converts geometry exported by the CAD worker into browser previews.</td></tr>
+  <tr><td><strong>Local CAD Agent</strong></td><td>Each user's computer, on <code>127.0.0.1:47832</code></td><td>Shows the native file dialog for <strong>Open CAD File</strong> and runs the installed preprocessor.</td></tr>
+  <tr><td><strong>Local preprocessor</strong></td><td>Each user's computer, registered with the agent</td><td>Resolves references and packages the root document with its dependencies before upload.</td></tr>
+</table></div>
+<div class="table-wrap"><table>
+  <tr><th>Worker</th><th>CAD system ID</th><th>Default port</th><th>Example origin from Docker Desktop</th><th>Heartbeats</th></tr>
+  <tr><td>AutoCAD</td><td><code>autocad</code></td><td>5080</td><td><code>http://host.docker.internal:5080</code></td><td>No</td></tr>
+  <tr><td>Inventor</td><td><code>inventor</code></td><td>5091</td><td><code>http://host.docker.internal:5091</code></td><td>Yes (<code>INVENTOR</code>)</td></tr>
+  <tr><td>Solid Edge</td><td><code>solidedge</code></td><td>5092</td><td><code>http://host.docker.internal:5092</code></td><td>No</td></tr>
+  <tr><td>SOLIDWORKS</td><td><code>solidworks</code></td><td>5093</td><td><code>http://host.docker.internal:5093</code></td><td>No</td></tr>
+  <tr><td>Siemens NX</td><td><code>nx</code></td><td>5094</td><td><code>http://host.docker.internal:5094</code></td><td>No</td></tr>
+  <tr><td>FreeCAD</td><td><code>freecad</code></td><td>8090</td><td><code>http://host.docker.internal:8090</code></td><td>No</td></tr>
+</table></div>
+
+<h2 id="requirements">Worker host requirements</h2>
+<ul>
+  <li>Windows x64 with the CAD application installed and licensed for automation on that machine. Runtime licensing is the worker host's responsibility.</li>
+  <li>Network access from the Modelryx general worker to the worker port, and from the worker to the STEP worker (port 8080) for preview conversion.</li>
+  <li>For a worker on a different machine than Modelryx: a private network or TLS, and <code>MODELRYX_STEP_WORKER_BIND_ADDRESS</code> set to a private interface on the Modelryx host.</li>
+</ul>
+
+<h2 id="keys">1. Generate keys</h2>
+<p>On the Modelryx host, run the configuration helper with the workers you need:</p>
+<pre><code>.\scripts\configure-project.ps1 -CadWorkers inventor,autocad</code></pre>
+<p>It adds the server side to <code>.env</code> (<code>MODELRYX_CAD_WORKER_KEYS</code>, <code>MODELRYX_STEP_WORKER_CLIENT_KEYS</code> and, for Inventor, <code>MODELRYX_WORKER_HEARTBEAT_KEYS</code>) and writes each worker's lines to <code>.worker-keys/&lt;worker&gt;.env</code>. If the workers are not on the Docker Desktop host, add <code>-CadWorkerHost &lt;host name or IP&gt;</code>. Rerunning keeps existing keys.</p>
+<p>The generated worker files look like this:</p>
+<pre><code># .worker-keys/autocad.env
+Worker__ApiKey=&lt;key the server sends to this worker&gt;
+StepWorker__ApiKey=&lt;key this worker sends to the STEP worker&gt;
+
+# .worker-keys/inventor.env
+Worker__ApiKey=&lt;key the server sends to this worker&gt;
+StepWorker__ApiKey=&lt;key this worker sends to the STEP worker&gt;
+MODELRYX_WORKER_HEARTBEAT_KEY=&lt;key for heartbeats to the server&gt;
+MODELRYX_STEP_WORKER_KEY=&lt;same value as StepWorker__ApiKey&gt;</code></pre>
+<p>On Linux or macOS, generate each key with <code>python3 -c "import secrets; print(secrets.token_urlsafe(32))"</code> and fill in the same settings by hand, as shown on the <a href="configuration.html#worker-keys">configuration page</a>.</p>
+<p>Apply the server changes with <code>docker compose up -d</code>.</p>
+
+<h2 id="install">2. Install and start the worker</h2>
+<ol class="steps">
+  <li>Download the server worker package from the <a href="downloads.html">downloads page</a> and extract it on the worker host.</li>
+  <li>Copy the lines from <code>.worker-keys/&lt;worker&gt;.env</code> into the worker's own <code>.env</code> (or set them as environment variables). Keep this file private.</li>
+  <li>Point the worker at the STEP worker and, for Inventor, at the Modelryx server, using addresses the worker host can reach. Follow the README in the package for the exact setting names.</li>
+  <li>Start the worker, then check it from the Modelryx host:
+<pre><code>curl http://&lt;worker-host&gt;:5091/health
+curl http://&lt;worker-host&gt;:5091/ready</code></pre></li>
+</ol>
+<div class="callout"><strong>Starting is not registering</strong><p>A running worker is not used until you register it in Modelryx in the next step.</p></div>
+
+<h2 id="register">3. Register the worker in Modelryx</h2>
+<ol class="steps">
+  <li>Sign in as an administrator and open <strong>Administrator › External CAD Workers</strong>.</li>
+  <li>Add the worker URL, for example <code>http://host.docker.internal:5091</code>. It must match the origin in <code>MODELRYX_CAD_WORKER_KEYS</code> exactly.</li>
+  <li>Choose a worker ID (lowercase, for example <code>inventor</code> or <code>autocad</code>) and enable the registration. Modelryx fetches and caches the worker's capabilities.</li>
+  <li>Check that the worker shows as online on the operations status page.</li>
+</ol>
+<p>Modelryx selects a worker by enabled registration, file extension and CAD system. If two enabled registrations match the same file, processing fails as ambiguous instead of picking one. AutoCAD and other systems can share <code>.dwg</code>/<code>.dxf</code>; the CAD system chosen in the file dialog decides. Re-register after updating a worker whose capabilities changed.</p>
+
+<h2 id="client">4. Set up user computers</h2>
+<p>Each user who opens native CAD files from the browser needs the Local CAD Agent and the matching preprocessor. From a Modelryx checkout on that computer:</p>
+<pre><code># Install the agent (prebuilt in a release package; source installs need the .NET 8 SDK)
+.\local_cad_agent\install-windows.ps1 -AllowedOrigins https://modelryx.example.com
+
+# Register the preprocessor from the downloaded package
+&amp; "$env:LOCALAPPDATA\Modelryx\LocalCadAgent\app\register-preprocessor.ps1" `
+  -WorkerId inventor -CadSystem inventor -Version 1.0.0 `
+  -Extensions .ipt,.iam `
+  -SourceDirectory C:\Downloads\inventor-preprocessor `
+  -Executable &lt;executable name from the package&gt;</code></pre>
+<ul>
+  <li><code>-WorkerId</code>, <code>-CadSystem</code> and <code>-Extensions</code> must match the server registration.</li>
+  <li>Copy the complete executable distribution, not just the main executable.</li>
+  <li>Most preprocessors open documents with the locally installed CAD application to resolve references, so the user's computer usually needs it too. Check the package README.</li>
+  <li>Restart the Local CAD Agent after registering. Reinstalling the agent keeps registered preprocessors and allowed origins.</li>
+  <li>For LAN or production use, allow the exact frontend origin in both the agent and <code>MODELRYX_CORS_ORIGINS</code>.</li>
+</ul>
+
+<h2 id="verify">5. Verify end to end</h2>
+<ol class="steps">
+  <li>In the browser, open the check-in workflow and click <strong>Open CAD File</strong>.</li>
+  <li>Choose the CAD system and select a part. Dependency analysis should complete and fill the file list. Fix any missing references before uploading.</li>
+  <li>Commit the upload and watch the processing job. It should finish with metadata, a 3D preview and, for drawings, a PDF.</li>
+  <li>Try an assembly with repeated and nested components and confirm the BOM review shows the expected occurrences.</li>
+</ol>
+<p>Health and an online status card prove the service is reachable, not that native licensing or extraction is correct. Qualify representative files before relying on a worker.</p>
+
+<h2 id="rotate">Rotating keys</h2>
+<p>Heartbeat keys can be a JSON list and FreeCAD and SDK workers accept comma-separated <code>MODELRYX_WORKER_API_KEYS</code>, so you can add a new key, restart, switch the server's value and then remove the old key. Moving from the legacy <code>MODELRYX_INTERNAL_WORKER_KEY</code> works the same way; see <a href="https://github.com/Modelryx/Modelryx/blob/main/docs/security/worker-security.md#upgrading-from-the-shared-key">upgrading from the shared key</a>.</p>
+
+<h2 id="freecad">FreeCAD worker</h2>
+<p>FreeCAD ships in the repository as the open reference worker and runs in Docker:</p>
+<pre><code>Copy-Item workers/freecad/.env.example workers/freecad/.env
+# Set MODELRYX_WORKER_API_KEYS in workers/freecad/.env to the server's key for this URL
+.\workers\freecad\scripts\start-freecad-server.ps1 -ListenAddress 0.0.0.0</code></pre>
+<p>Register <code>http://host.docker.internal:8090</code> under <strong>External CAD Workers</strong>. For Open CAD File, build and register the FreeCAD preprocessor on each user's computer:</p>
+<pre><code>.\local_cad_agent\install-windows.ps1
+.\workers\freecad\scripts\build-preprocessor.ps1
+.\workers\freecad\scripts\register-preprocessor.ps1 -WorkerId freecad</code></pre>
+<p>See the <a href="https://github.com/Modelryx/Modelryx/blob/main/workers/freecad/README.md">FreeCAD worker README</a> for details.</p>
+    </main>
+  </div>
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div>Modelryx is open source under the <a href="https://github.com/Modelryx/Modelryx/blob/main/LICENSE">Apache License 2.0</a>.</div>
+      <nav aria-label="Footer">
+        <a href="https://github.com/Modelryx/Modelryx">GitHub</a>
+        <a href="https://github.com/Modelryx/Modelryx/issues">Issues</a>
+        <a href="https://github.com/Modelryx/Modelryx/blob/main/CONTRIBUTING.md">Contributing</a>
+        <a href="https://github.com/Modelryx/Modelryx/blob/main/SECURITY_POLICY.md">Security</a>
+      </nav>
+    </div>
+  </footer>
+  <script src="assets/site.js"></script>
+</body>
+</html>
