@@ -100,6 +100,8 @@ KNOWN_TOOLS = {
     "find_similar_parts",
     "search_documents",
     "search_knowledge",
+    # Recorded when the open item's metadata question is answered without the model.
+    "get_item_metadata",
 }
 # Tool-loop warnings that mean the model's own answer was replaced by a server fallback.
 FALLBACK_WARNINGS = (
@@ -151,7 +153,10 @@ def load_eval_set(path: Path) -> dict[str, Any]:
     for case in data["cases"]:
         if case["category"] not in CATEGORIES:
             problems.append(f"{case['id']}: unknown category {case['category']!r}")
-        unknown_tools = set(case["expected_tools"]) - KNOWN_TOOLS
+        # "a|b" accepts either tool: several tools can read the same fact.
+        unknown_tools = {
+            name for entry in case["expected_tools"] for name in entry.split("|")
+        } - KNOWN_TOOLS
         if unknown_tools:
             problems.append(f"{case['id']}: unknown tools {sorted(unknown_tools)}")
         setup_parts = [
@@ -236,7 +241,9 @@ def _seed_revision(db: Session, item: Item, spec: dict[str, Any], user: User) ->
         source_system="FreeCAD",
         status="READY",
         extracted_at=datetime.now(UTC),
-        metadata_json=metadata,
+        # Parts record every supported feature, so their feature counts are complete: zero
+        # means none (as a full CAD extraction reports it), not unknown.
+        metadata_json={**metadata, "quality": {"features": "complete"}} if is_part else metadata,
         derived_json={},
         kind=spec["item_type"],
         material=spec.get("material"),
@@ -421,10 +428,21 @@ def score_case(
     unexpected_refs = (
         sorted((references & scope_parts) - expected_refs) if case.get("closed_set") else []
     )
-    missing_tools = sorted(set(case["expected_tools"]) - set(tools_called)) if check_tools else []
+    missing_tools = (
+        sorted(
+            entry
+            for entry in set(case["expected_tools"])
+            if not set(entry.split("|")) & set(tools_called)
+        )
+        if check_tools
+        else []
+    )
     # The deterministic assistant never cites evidence IDs, so citations are scored only for
-    # model answers (check_tools is true in provider mode).
-    citation_required = case["citations_required"] and check_tools
+    # model answers (check_tools is true in provider mode). With tools on, questions about the
+    # open item (where-used, metadata) are still answered straight from the records without
+    # the model; those answers have no evidence IDs either.
+    model_path = (response or {}).get("intent", "TOOL_ASSISTED") == "TOOL_ASSISTED"
+    citation_required = case["citations_required"] and check_tools and model_path
     citation_ok = True
     if citation_required:
         citation_ok = status_code < 400 and not fallback and bool(_CITATION.search(answer))

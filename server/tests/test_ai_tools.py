@@ -1118,3 +1118,41 @@ def test_assembly_impact_answer_names_the_assemblies() -> None:
     ) in answer
     assert "KST-3009 revision A (indirect)" not in answer
     assert "and 2 more. [T2]" in answer
+
+
+def test_model_answer_keeps_only_the_references_it_names():
+    def ref(number: str) -> AssistantReference:
+        return AssistantReference(
+            type="SEARCH_RESULT",
+            item_id=uuid.uuid4(),
+            revision_id=uuid.uuid4(),
+            item_number=number,
+            revision_code="A",
+            label=f"{number} revision A",
+        )
+
+    tools = registry()
+    tools.execute.return_value = EvidenceResult(
+        {"count": 3},
+        "Three matching revisions.",
+        [ref("KST-1001"), ref("KST-1002"), ref("KST-1003")],
+    )
+    run = run_tool_loop(
+        adapter(ToolTurn("", [call()]), ToolTurn("Only KST-1002 is steel [T1].", [])),
+        tools,
+        config(ai_claim_verifier_enabled=False),
+        "question",
+        {},
+    )
+    assert [reference.item_number for reference in run.references] == ["KST-1002"]
+
+    # An answer that names none of them keeps every reference.
+    tools.execute.return_value = EvidenceResult({"count": 1}, "One.", [ref("KST-1001")])
+    run = run_tool_loop(
+        adapter(ToolTurn("", [call()]), ToolTurn("One part matches [T1].", [])),
+        tools,
+        config(ai_claim_verifier_enabled=False),
+        "question",
+        {},
+    )
+    assert [reference.item_number for reference in run.references] == ["KST-1001"]

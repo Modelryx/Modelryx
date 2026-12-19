@@ -197,8 +197,10 @@ class EngineeringToolRegistry:
             "get_item_revision": RegisteredTool(
                 ToolDefinition(
                     "get_item_revision",
-                    "Get recorded metadata for an explicit readable item and revision UUID. "
-                    "Use workspace IDs or IDs returned by search; never invent an identifier.",
+                    "Get recorded metadata for an explicit readable item and revision UUID, "
+                    "including the uploaded metadata fields (for example supplier, finish, "
+                    "vendor and other custom properties). Use workspace IDs or IDs returned by "
+                    "search; never invent an identifier.",
                     RevisionArguments.model_json_schema(),
                 ),
                 RevisionArguments,

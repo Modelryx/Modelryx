@@ -123,3 +123,20 @@ def test_a_difference_of_two_cited_values_is_supported_in_a_comparison():
     # A wrong difference is still flagged.
     check = check_citations("KST-1001 is 1.7 kg heavier than KST-1002 [T1][T2].", pairs)
     assert [claim.facts for claim in check.unsupported] == [["1.7 kg"]]
+
+
+def test_densities_and_negated_or_empty_result_sentences_are_not_claims():
+    # False positives from the second Claude Haiku 5.5 assistant run.
+    check = check_citations(
+        "At about 2,700 kg/m³, 1.85 kg is a plausible mass [T1].\n"
+        "Released assemblies were not checked [T1].\n"
+        "I did not check whether revision B is the current or released revision [T1].\n"
+        "A text search for OSP-1005 supplier and finish returned no passages [T1].\n"
+        "The search for HRN-1002 returned 0 results [T1].\n"
+        "- It does not appear in KST-2002 [T1].",
+        [("T1", KST_1001)],
+    )
+    assert check.unsupported == []
+    # Values and revision codes in a negated sentence are still checked.
+    check = check_citations("KST-1001 revision C does not weigh 9.5 kg [T1].", [("T1", KST_1001)])
+    assert [claim.facts for claim in check.unsupported] == [["9.5 kg", "revision C"]]

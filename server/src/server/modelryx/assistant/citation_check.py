@@ -32,7 +32,8 @@ UNSUPPORTED_WARNING = (
 
 _CITATION = re.compile(r"\[T(\d+)\]")
 _IDENTIFIER = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b")
-_MEASURE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s?(mm|cm|m|kg|g)\b")
+# "2,700 kg/m³" is a density and "5 mm²" an area: only plain lengths and masses are matched.
+_MEASURE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s?(mm|cm|m|kg|g)\b(?!\s*/|[²³^])")
 _REVISION = re.compile(r"\b[Rr]ev(?:ision)?\.?\s+([A-Z]{1,3})(?![\w-])")
 # "revision ID 9fce...", "Revision ID:" and "revision I checked" name no revision code.
 _NOT_REVISION_CODES = {"id", "ids", "i"}
@@ -55,9 +56,11 @@ _NEGATIONS = {
     "cannot",
     "can't",
 }
-# Words before a lifecycle state searched for a negation ("I did not check which revision is
-# released", "no earlier revisions or released states").
-_NEGATION_WINDOW = 8
+# "returned 0 results", "found zero matches": the sentence reports an empty result.
+_EMPTY_RESULT = re.compile(r"\b(?:returned|found|matched)\s+(?:no|0|zero)\b", re.I)
+# Words before a part number searched for a negation ("it does not appear in KST-2002",
+# "I did not run where-used for HRN-1002").
+_IDENTIFIER_NEGATION_WINDOW = 6
 # "released-scope query", "the current (working) scope": a where-used scope, not a state.
 _SCOPE_AFTER = re.compile(r"^\)?[\s-]*scope\b", re.I)
 _SCOPE_BEFORE = re.compile(r"\bcurrent\s*\($", re.I)
@@ -158,10 +161,27 @@ class _Evidence:
         )
 
 
+def _word(word: str) -> str:
+    return word.strip(",;:()*.!?").casefold()
+
+
 def _facts(sentence: str) -> list[_Fact]:
     text = _CITATION.sub(" ", sentence)
     facts: list[_Fact] = []
+    # A negated sentence ("Released assemblies were not checked", "I did not check whether
+    # revision C is released") makes no claim that a state is in the evidence, an empty-result
+    # sentence ("a search for OSP-1005 returned no passages") none that a part is, and neither
+    # does a part number right after a negation ("it does not appear in KST-2002"). Values and
+    # revision codes are still checked.
+    words = {_word(word) for word in text.split()}
+    negated = bool(words & _NEGATIONS) or _EMPTY_RESULT.search(text) is not None
+    empty_result = _EMPTY_RESULT.search(text) is not None
     for match in _IDENTIFIER.finditer(text):
+        if empty_result:
+            break
+        before = text[: match.start()].split()[-_IDENTIFIER_NEGATION_WINDOW:]
+        if {_word(word) for word in before} & _NEGATIONS:
+            continue
         if any(character.isdigit() for character in match.group()):
             facts.append(_Fact("identifier", match.group(), match.group().casefold()))
     for match in _MEASURE.finditer(_THOUSANDS.sub("", text)):
@@ -174,11 +194,8 @@ def _facts(sentence: str) -> list[_Fact]:
             continue
         facts.append(_Fact("revision", match.group(), match.group(1).casefold()))
     for match in _LIFECYCLE.finditer(text):
-        # "not released", "no working revisions": a negated state is not checked.
-        words = text[: match.start()].split()[-_NEGATION_WINDOW:]
-        before = {word.strip(",;:()").casefold() for word in words}
-        if before & _NEGATIONS:
-            continue
+        if negated:
+            break
         if _SCOPE_AFTER.search(text[match.end() :]) or _SCOPE_BEFORE.search(
             text[: match.start()]
         ):

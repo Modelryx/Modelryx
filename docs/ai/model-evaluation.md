@@ -238,3 +238,25 @@ scripted verifier (`server/tests/test_assistant_knowledge.py`) cover unsupported
 provider failures and the off switch. Real-model results (grounding precision, verifier
 agreement with reviewers, the extra call's latency) wait for a provider key and the pilot gates
 ([pilot release](pilot-release.md)).
+
+## First real Claude Haiku 5.5 runs (2026-12-18/19)
+
+Full assistant set, Claude Haiku 5.5, embeddings off (`-e MODELRYX_AI_EMBEDDING_MODEL=`):
+
+| Run | Pass | Facts | Citations | Model answered | Cost |
+|---|---|---|---|---|---|
+| main after Modelryx PR 59 | 56% | 90.0% | 78.3% | 78% | $0.33 |
+| after PR 60 (final-turn note, 4 rounds, checker fixes) | 71% | 95.6% | 96.4% | 95% | $0.36 |
+
+Scoring rules changed afterwards, for cases where the model's answer matched the data:
+
+- An `expected_tools` entry may list alternatives as `"a|b"`: any one of them counts, because
+  several tools read the same fact (material from `get_item_revision` or
+  `get_item_properties`). The oracle model uses the first.
+- Citations are required only when the model wrote the answer (`intent` `TOOL_ASSISTED`).
+  With tools on, where-used and metadata questions about the open item are still answered
+  straight from the records, without evidence IDs.
+- Seeded parts mark their CAD feature counts complete, so `get_item_properties` reports zero
+  holes as absent, the same reading `/ai/search` gives (it reported "unknown" before).
+- Corrected expectations: `context-hrn-1006` (the dataset has revision A only) and
+  `structure-hrn-1004-revisions` (accepts "A" in a revision table).
