@@ -6,7 +6,7 @@ attribution and [release packaging guidance](../../docs/operations/third-party-l
 `sources.json` records the upstream URL and SHA-256 for every downloaded text.
 Native/runtime files are reference copies from the release identified in their
 URL; they are not a lockfile or an inventory of a built Modelryx image. Frontend
-npm copies match the runtime package versions in the lockfile at collection time.
+npm and Draco notices live in `front/licenses/third-party/` with the web app.
 The .NET third-party notice file is for the referenced runtime release, not every
 .NET 8 servicing version.
 
