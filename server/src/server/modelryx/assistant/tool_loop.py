@@ -66,7 +66,8 @@ Cite engineering claims using the exact server-issued evidence IDs [T1], [T2], e
 Disclose applied filters, revision scope, unknown values, empty results and truncated coverage.
 For a search or filter question, list only the items that match. Do not list the items that
 did not match unless the user asks for them; a count of the rest is enough. When nothing
-matches, say so and name no other items.
+matches, say so and name no other items. Items whose value is unknown (for example no recorded
+material) are not matches: give their count, not their part numbers.
 Only summarize successful tool evidence; tool errors are not evidence of an item's existence.
 You cannot modify records or execute CAD operations. If unsupported, explain the limitation.
 """

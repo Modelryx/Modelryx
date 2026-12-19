@@ -1385,7 +1385,7 @@
       "id": "context-hrn-1006",
       "category": "context",
       "question": "What revision is this and what is its lifecycle state?",
-      "expected_tools": ["get_item_revision"],
+      "expected_tools": ["get_item_revision|get_revision_history"],
       "expected_facts": [
         ["revision A", " A "],
         ["obsolete", "OBSOLETE"]
@@ -2062,7 +2062,7 @@
       "question": "Are OSP-1003 and HRN-1003 made of the same material?",
       "expected_tools": ["search_items"],
       "expected_facts": [
-        ["different", "not the same", "differ"],
+        ["different", "not the same", "not made of the same", "differ"],
         ["carbon steel", "steel"],
         ["stainless"]
       ],

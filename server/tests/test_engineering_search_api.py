@@ -1463,3 +1463,15 @@ def test_direct_search_treats_an_empty_sort_list_as_the_default_order() -> None:
 
     assert response.status_code == 200, response.text
     assert SearchRequest(sort=[]).sort == [SearchSort()]
+
+
+def test_material_family_is_matched_whatever_its_case() -> None:
+    # A model calling search_items sent family "Brass" and found nothing: the material text
+    # is compared lowercased, and canonical families are lowercase with underscores.
+    from modelryx.engineering_search.models import MaterialFilter
+
+    assert MaterialFilter(family="Brass").family == "brass"
+    assert MaterialFilter(family=" Stainless Steel ").family == "stainless_steel"
+    assert MaterialFilter(family="Aluminium").family == "aluminum"
+    assert MaterialFilter(family="Carbon-Steel").family == "steel"
+    assert MaterialFilter(family="Inconel").family == "inconel"

@@ -52,6 +52,15 @@ class MaterialFilter(StrictModel):
     temper: str | None = None
     raw: str | None = None
 
+    @field_validator("family")
+    @classmethod
+    def canonical_family(cls, value: str) -> str:
+        # Models write "Brass", "Stainless Steel" or "Aluminium"; matching compares the
+        # lowercased material text with canonical families such as "stainless_steel".
+        from modelryx.engineering_search.normalization import normalize_material
+
+        return normalize_material(value).family or value
+
 
 class FeatureFilter(StrictModel):
     feature: Literal[
