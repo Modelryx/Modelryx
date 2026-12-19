@@ -613,7 +613,9 @@ def execute_search(
     geometry_columns = {
         "width_mm": MetadataExtraction.bbox_x_mm,
         "height_mm": MetadataExtraction.bbox_z_mm,
-        "length_mm": MetadataExtraction.bbox_y_mm,
+        # CAD axes follow how the part was modelled (a shaft may lie along X or Z), so "length"
+        # is the longest side of the bounding box, as people mean "longer than 200 mm".
+        "length_mm": MetadataExtraction.bbox_max_mm,
         "max_dimension_mm": MetadataExtraction.bbox_max_mm,
         "volume_mm3": MetadataExtraction.volume_mm3,
         "surface_area_mm2": MetadataExtraction.surface_area_mm2,
@@ -1021,7 +1023,7 @@ def execute_search(
                     actual = {
                         "width_mm": extraction.bbox_x_mm,
                         "height_mm": extraction.bbox_z_mm,
-                        "length_mm": extraction.bbox_y_mm,
+                        "length_mm": extraction.bbox_max_mm,
                         "max_dimension_mm": extraction.bbox_max_mm,
                         "volume_mm3": extraction.volume_mm3,
                         "surface_area_mm2": extraction.surface_area_mm2,

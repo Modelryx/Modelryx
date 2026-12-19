@@ -3,7 +3,11 @@
 import uuid
 from types import SimpleNamespace
 
-from modelryx.assistant.citation_check import check_citations
+from modelryx.assistant.citation_check import (
+    check_citations,
+    citation_keys,
+    is_uncited_empty_result,
+)
 
 
 def evidence(data, summary="", labels=()):
@@ -151,3 +155,38 @@ def test_a_table_header_row_is_not_a_claim():
         [("T1", KST_1001)],
     )
     assert check.unsupported == []
+
+
+def test_citations_with_a_note_or_several_keys_are_read():
+    # Claude Haiku 5.5 wrote "[T1, from the search result]" in the 85% run.
+    assert citation_keys("carbon steel [T1, from the search result]") == {"1"}
+    assert citation_keys("both shafts [T2, T3] and [T4; see BOM]") == {"2", "3", "4"}
+    check = check_citations(
+        "- KST-1002 weighs 0.42 kg [T2, from the search result]",
+        [("T1", KST_1001), ("T2", KST_1002)],
+    )
+    assert check.unsupported == [] and check.checked_claims == 1
+
+
+def test_a_borrowed_citation_that_does_not_hold_leaves_the_facts_uncited():
+    # The sentence cites nothing itself; the [T1] belongs to the next sentence.
+    check = check_citations(
+        "KST-1002 is working. I resolved the part by exact item number [T1].\n"
+        "Where used [T1]:\n- Where-used for KST-1002 was not run.",
+        [("T1", KST_1001), ("T2", KST_1002)],
+    )
+    assert check.unsupported == []
+    assert check.uncited_facts == ["KST-1002", "working", "KST-1002"]
+    # A citation the sentence gives itself is still checked.
+    check = check_citations("KST-1002 is working [T1].", [("T1", KST_1001), ("T2", KST_1002)])
+    assert check.unsupported[0].reason == "miscited"
+
+
+def test_an_empty_result_that_only_restates_the_question_needs_no_citation():
+    question = "Heron parts heavier than 10 kg"
+    assert is_uncited_empty_result("No Heron part weighs more than 10 kg.", question)
+    assert is_uncited_empty_result("I couldn't find any Heron part over 10 kg.", question)
+    assert not is_uncited_empty_result("No part over 10 kg; the heaviest is 2.48 kg.", question)
+    assert not is_uncited_empty_result("No match except HRN-1002.", question)
+    assert not is_uncited_empty_result("Made up, no citation.", question)
+    assert not is_uncited_empty_result("Invented result", question)

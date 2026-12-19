@@ -311,6 +311,21 @@ def test_model_check_adds_to_the_unsupported_warning_and_can_be_turned_off():
         assert adapter.complete.called is enabled
 
 
+def test_an_uncited_answer_that_adds_no_facts_is_kept_without_links():
+    # Claude Haiku 5.5 answered an empty search without a citation; the evidence dump that
+    # replaced it listed every Heron part the model had looked at.
+    found = evidence({"total": 10}, "Search found 10 revisions. KST-1001 revision A")
+    question = "Heron parts heavier than 10 kg"
+    adapter = scripted(tool("get_bom"), answer("No Heron part weighs more than 10 kg."))
+    run = run_tool_loop(adapter, stub_registry(found), settings(), question, {})
+    assert run.answer == "No Heron part weighs more than 10 kg."
+    assert run.references == [] and run.warnings == []
+    # A new value still needs a citation.
+    adapter = scripted(tool("get_bom"), answer("The heaviest Heron part weighs 2.48 kg."))
+    run = run_tool_loop(adapter, stub_registry(found), settings(), question, {})
+    assert run.warnings == ["The model answer lacked valid evidence citations."]
+
+
 # --------------------------------------------------------------------------- no provider
 
 

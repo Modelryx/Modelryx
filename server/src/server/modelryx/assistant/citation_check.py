@@ -15,7 +15,10 @@ Checked facts:
 
 A claim is a sentence. A sentence without a citation takes the citations of the next cited
 sentence on the same line; a list or table line without one takes the citations of the nearest
-cited line above it. Everything else (counts, comparisons, materials, free text) is not checked
+cited line above it. Such a borrowed citation is a guess: when it does not back the sentence, the
+sentence's facts count as uncited rather than as an unsupported claim, because the model never
+cited them. ``[T1, T3]`` and ``[T1, from the search result]`` cite T1 (and T3).
+Everything else (counts, comparisons, materials, free text) is not checked
 here: the result is a lower bound on unsupported claims, not proof of entailment. The model claim
 verifier (``modelryx.assistant.claim_verifier``, L1) checks those claims afterwards.
 """
@@ -30,7 +33,16 @@ UNSUPPORTED_WARNING = (
     "{count} cited statement(s) could not be matched to their evidence; check the linked sources."
 )
 
-_CITATION = re.compile(r"\[T(\d+)\]")
+# "[T1]", "[T1, T3]" and "[T1, from the search result]" all cite evidence.
+_CITATION = re.compile(r"\[\s*(T\d+(?:\s*[,;]\s*T\d+)*)\s*(?:[,;:][^\[\]]*)?\]")
+_CITATION_KEY = re.compile(r"T(\d+)")
+_NO_MATCH = re.compile(
+    r"\b(?:no|none of the)\s+(?:[\w-]+\s+){0,3}?(?:parts?|items?|revisions?|results?|matches|"
+    r"assemblies)\b|\bnothing\s+(?:matched|matches|was found)\b|"
+    r"\b(?:did not|didn't|could not|couldn't)\s+find\b|\bfound\s+no(?:thing)?\b",
+    re.I,
+)
+_ANY_NUMBER = re.compile(r"\d+(?:\.\d+)?")
 _IDENTIFIER = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b")
 # "2,700 kg/m³" is a density and "5 mm²" an area: only plain lengths and masses are matched.
 _MEASURE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s?(mm|cm|m|kg|g)\b(?!\s*/|[²³^])")
@@ -205,9 +217,21 @@ def _facts(sentence: str) -> list[_Fact]:
     return facts
 
 
+def citation_keys(text: str) -> set[str]:
+    """The evidence numbers (``"1"`` for ``[T1]``) that ``text`` cites."""
+    return {
+        number for group in _CITATION.findall(text) for number in _CITATION_KEY.findall(group)
+    }
+
+
 def claims(answer: str) -> list[tuple[str, set[str]]]:
     """Split ``answer`` into sentences, each with the evidence keys it relies on."""
-    claims: list[tuple[str, set[str]]] = []
+    return [(sentence, cited) for sentence, cited, _explicit in _claims(answer)]
+
+
+def _claims(answer: str) -> list[tuple[str, set[str], bool]]:
+    """Sentences with their evidence keys, and whether the sentence cites them itself."""
+    claims: list[tuple[str, set[str], bool]] = []
     inherited: set[str] = set()
     lines = answer.splitlines()
     for line_number, line in enumerate(lines):
@@ -218,16 +242,43 @@ def claims(answer: str) -> list[tuple[str, set[str]]]:
         if line.lstrip().startswith("|") and _TABLE_RULE.match(following):
             continue
         sentences = [part for part in _SENTENCE.split(line.strip()) if part.strip()]
-        keys = [{f"T{number}" for number in _CITATION.findall(part)} for part in sentences]
+        keys = [{f"T{number}" for number in citation_keys(part)} for part in sentences]
         line_keys = set().union(*keys) if keys else set()
         for index, sentence in enumerate(sentences):
-            cited = keys[index] or next((later for later in keys[index + 1 :] if later), set())
+            if keys[index]:
+                claims.append((sentence, keys[index], True))
+                continue
+            cited = next((later for later in keys[index + 1 :] if later), set())
             if not cited and _LIST_LINE.match(line):
                 cited = inherited
-            claims.append((sentence, cited))
+            claims.append((sentence, cited, False))
         if line_keys:
             inherited = line_keys
     return claims
+
+
+def is_uncited_empty_result(answer: str, question: str) -> bool:
+    """Whether ``answer`` only reports that nothing matched the question.
+
+    Such an answer ("No Heron part weighs more than 10 kg") needs no citation: it adds no
+    number, part number, revision or state beyond the question. Any other uncited answer
+    still falls back to the verified evidence.
+    """
+    return bool(_NO_MATCH.search(answer)) and states_only_question_facts(answer, question)
+
+
+def states_only_question_facts(answer: str, question: str) -> bool:
+    """Whether every checkable fact in ``answer`` is already in ``question``."""
+    asked = re.sub(r"\s+", "", question).casefold()
+    # Any other number ("Use 9.5 Nm", a part number) is a value the evidence must back.
+    question_numbers = set(_ANY_NUMBER.findall(question))
+    if any(number not in question_numbers for number in _ANY_NUMBER.findall(answer)):
+        return False
+    return all(
+        re.sub(r"\s+", "", fact.text).casefold() in asked
+        for sentence, _cited, _explicit in _claims(answer)
+        for fact in _facts(sentence)
+    )
 
 
 def _states_difference(fact: _Fact, sources: list[_Evidence]) -> bool:
@@ -258,15 +309,13 @@ def check_citations(answer: str, evidence: Iterable[tuple[str, Any]]) -> Citatio
         for key, result in evidence
     }
     check = CitationCheck()
-    for sentence, cited in claims(answer):
+    for sentence, cited, explicit in _claims(answer):
         facts = _facts(sentence)
         if not facts:
             continue
         if not cited:
             check.uncited_facts.extend(fact.text for fact in facts)
             continue
-        check.checked_claims += 1
-        check.checked_facts += len(facts)
         cited_sources = [sources[key] for key in sorted(cited) if key in sources]
         missing = [
             fact
@@ -274,6 +323,12 @@ def check_citations(answer: str, evidence: Iterable[tuple[str, Any]]) -> Citatio
             if not any(source.states(fact) for source in cited_sources)
             and not (_COMPARISON.search(sentence) and _states_difference(fact, cited_sources))
         ]
+        if missing and not explicit:
+            # The citation was borrowed from a neighbouring sentence, not given by the model.
+            check.uncited_facts.extend(fact.text for fact in facts)
+            continue
+        check.checked_claims += 1
+        check.checked_facts += len(facts)
         if not missing:
             check.supported_claims += 1
             continue

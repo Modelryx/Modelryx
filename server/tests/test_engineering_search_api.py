@@ -182,6 +182,26 @@ def test_direct_search_filters_item_number_and_name_with_regex() -> None:
     assert {"item_number_regex", "name_regex"} <= reason_types
 
 
+def test_length_is_the_longest_side_whatever_the_axis() -> None:
+    # A shaft modelled along X: "longer than 200 mm" once compared only the Y extent.
+    token = uuid.uuid4().hex[:10]
+    along_x = _phase22_item(f"Length Shaft {token}", "", {}, dimensions_mm=(420, 35, 35))
+    along_y = _phase22_item(f"Length Panel {token}", "", {}, dimensions_mm=(20, 520, 300))
+    _phase22_item(f"Length Pin {token}", "", {}, dimensions_mm=(150, 20, 20))
+
+    response = client.post(
+        "/api/v1/search",
+        headers=AUTH,
+        json={
+            "text": {"terms": [token]},
+            "filters": {"geometry": {"length_mm": {"gt": 200}}},
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert {row["item_id"] for row in response.json()["results"]} == {along_x, along_y}
+
+
 def test_direct_search_rejects_invalid_item_regex() -> None:
     response = client.post(
         "/api/v1/search",

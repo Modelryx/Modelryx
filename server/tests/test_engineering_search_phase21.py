@@ -180,6 +180,13 @@ def test_inches_and_mass_comparisons_are_normalized() -> None:
     assert housing.filters.mass_kg.lt == 2
 
 
+def test_longer_and_shorter_than_ask_about_length() -> None:
+    assert interpret("Kestrel parts longer than 200 mm").filters.geometry.length_mm.gt == 200
+    shorter = interpret("Osprey parts shorter than 10 inches")
+    assert shorter.filters.geometry.length_mm.lt == pytest.approx(254)
+    assert shorter.filters.geometry.max_dimension_mm is None
+
+
 def test_generic_size_uses_maximum_bounding_box_dimension() -> None:
     request = interpret("Find brackets smaller than 200 mm")
     assert request.filters.geometry.max_dimension_mm.lt == 200

@@ -353,6 +353,18 @@ def deterministic_interpret(
         if predicate:
             geometry_values[field] = predicate
 
+    longer = re.search(
+        rf"\b(longer|shorter)\s+than\s+(\d+(?:\.\d+)?)\s*({_LENGTH_UNIT})\b",
+        query,
+        re.IGNORECASE,
+    )
+    if longer and "length_mm" not in geometry_values:
+        # "longer than 200 mm" without a trailing "long" still asks about length.
+        geometry_values["length_mm"] = _predicate(
+            "gt" if longer.group(1).casefold() == "longer" else "lt",
+            length_to_mm(float(longer.group(2)), longer.group(3)),
+        )
+
     if not geometry_values:
         generic = re.search(
             rf"((?:less|under|below|smaller|greater|more|over|at least|at most)"
@@ -736,7 +748,9 @@ def refine_displayed_search(
 SEARCH_INTERPRETER_SYSTEM = (
     "Translate engineering search language into the supplied Modelryx SearchRequest JSON "
     "schema. Never emit SQL. Use only capabilities supplied in the payload. Preserve all "
-    "quantities in canonical units: length mm and mass kg. Do not guess numeric meanings "
+    "quantities in canonical units: length mm and mass kg. 'Longer than 200 mm' means "
+    "geometry.length_mm.gt=200 (length is the longest side of the bounding box). "
+    "Do not guess numeric meanings "
     "for subjective words. BOM relationships require a target item from the supplied "
     "context. Use material_presence='missing' for Items without a recorded material and "
     "material_presence='specified' when a recorded material is required. "
