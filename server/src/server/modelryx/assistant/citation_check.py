@@ -33,7 +33,9 @@ UNSUPPORTED_WARNING = (
 _CITATION = re.compile(r"\[T(\d+)\]")
 _IDENTIFIER = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b")
 _MEASURE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s?(mm|cm|m|kg|g)\b")
-_REVISION = re.compile(r"\b[Rr]ev(?:ision)?\.?\s+([A-Z]{1,3})\b")
+_REVISION = re.compile(r"\b[Rr]ev(?:ision)?\.?\s+([A-Z]{1,3})(?![\w-])")
+# "revision ID 9fce...", "Revision ID:" and "revision I checked" name no revision code.
+_NOT_REVISION_CODES = {"id", "ids", "i"}
 _LIFECYCLE = re.compile(r"\b(released|working|superseded|obsolete)\b", re.I)
 _NEGATIONS = {
     "not",
@@ -47,7 +49,26 @@ _NEGATIONS = {
     "without",
     "none",
     "neither",
+    "didn't",
+    "don't",
+    "doesn't",
+    "cannot",
+    "can't",
 }
+# Words before a lifecycle state searched for a negation ("I did not check which revision is
+# released", "no earlier revisions or released states").
+_NEGATION_WINDOW = 8
+# "released-scope query", "the current (working) scope": a where-used scope, not a state.
+_SCOPE_AFTER = re.compile(r"^\)?[\s-]*scope\b", re.I)
+_SCOPE_BEFORE = re.compile(r"\bcurrent\s*\($", re.I)
+# Values compared across evidence ("a difference of 0.93 kg") may be the difference of two
+# stated values; pairs are only tried among this many numbers per claim.
+_MAX_DIFFERENCE_NUMBERS = 200
+_COMPARISON = re.compile(
+    r"\b(?:difference|differ\w*|heavier|lighter|longer|shorter|wider|narrower|thicker|"
+    r"thinner|more|less|than|apart)\b",
+    re.I,
+)
 _NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
 # Record IDs are not quantities: digits inside a UUID must not support a stated value.
 _UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
@@ -149,11 +170,18 @@ def _facts(sentence: str) -> list[_Fact]:
         tolerance = 0.5 * 10**-decimals
         facts.append(_Fact("measure", match.group(), (float(number), unit, tolerance)))
     for match in _REVISION.finditer(text):
+        if match.group(1).casefold() in _NOT_REVISION_CODES:
+            continue
         facts.append(_Fact("revision", match.group(), match.group(1).casefold()))
     for match in _LIFECYCLE.finditer(text):
         # "not released", "no working revisions": a negated state is not checked.
-        before = {word.strip(",;:()").casefold() for word in text[: match.start()].split()[-3:]}
+        words = text[: match.start()].split()[-_NEGATION_WINDOW:]
+        before = {word.strip(",;:()").casefold() for word in words}
         if before & _NEGATIONS:
+            continue
+        if _SCOPE_AFTER.search(text[match.end() :]) or _SCOPE_BEFORE.search(
+            text[: match.start()]
+        ):
             continue
         facts.append(_Fact("lifecycle", match.group(), match.group().casefold()))
     return facts
@@ -179,6 +207,22 @@ def claims(answer: str) -> list[tuple[str, set[str]]]:
     return claims
 
 
+def _states_difference(fact: _Fact, sources: list[_Evidence]) -> bool:
+    """Whether a measure is the difference of two values stated in the cited evidence."""
+    if fact.kind != "measure":
+        return False
+    numbers = sorted({number for source in sources for number in source.numbers})
+    numbers = numbers[:_MAX_DIFFERENCE_NUMBERS]
+    value, _unit, tolerance = fact.value
+    # Both values carry rounding, so the difference may be off by up to twice the tolerance.
+    limit = 2 * tolerance + 1e-9
+    return any(
+        abs((high - low) - value) <= limit
+        for index, low in enumerate(numbers)
+        for high in numbers[index + 1 :]
+    )
+
+
 def check_citations(answer: str, evidence: Iterable[tuple[str, Any]]) -> CitationCheck:
     """Check ``answer`` against ``(key, EvidenceResult)`` pairs issued by the tool loop."""
     sources = {
@@ -202,7 +246,10 @@ def check_citations(answer: str, evidence: Iterable[tuple[str, Any]]) -> Citatio
         check.checked_facts += len(facts)
         cited_sources = [sources[key] for key in sorted(cited) if key in sources]
         missing = [
-            fact for fact in facts if not any(source.states(fact) for source in cited_sources)
+            fact
+            for fact in facts
+            if not any(source.states(fact) for source in cited_sources)
+            and not (_COMPARISON.search(sentence) and _states_difference(fact, cited_sources))
         ]
         if not missing:
             check.supported_claims += 1

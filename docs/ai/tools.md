@@ -14,7 +14,7 @@ only, set `MODELRYX_AI_TOOL_CALLING_ENABLED=false`.
 ```dotenv
 MODELRYX_AI_TOOL_CALLING_ENABLED=true
 MODELRYX_AI_TOOL_MAX_CALLS=6
-MODELRYX_AI_TOOL_MAX_ROUNDS=3
+MODELRYX_AI_TOOL_MAX_ROUNDS=4
 MODELRYX_AI_CITATION_WARNINGS_ENABLED=true
 # L1: check the cited claims the rule check cannot judge with one extra model call
 MODELRYX_AI_CLAIM_VERIFIER_ENABLED=true
@@ -26,6 +26,12 @@ MODELRYX_AI_TOOL_TIMEOUT_SECONDS=30
 # Claude only: auto, always or never force the first tool call (see below)
 MODELRYX_AI_CHAT_FORCED_TOOL_CHOICE=auto
 ```
+
+A round is one model turn. With the default of 4 rounds the model can call tools in three
+turns and must answer in the fourth: the tool results before its last turn say so, so it
+answers from the evidence it has instead of being cut off. If it still calls a tool there,
+the answer falls back to the tool summaries with the warning "Tool round limit reached".
+The default was 3 until December 2026; an `.env` that sets 3 keeps the old limit.
 
 Until December 2026 the feature was disabled by default; existing `.env` files that set
 `MODELRYX_AI_TOOL_CALLING_ENABLED=false` keep it off. The existing workspace assistant uses the same
@@ -158,7 +164,11 @@ An example model call is:
    Then check each cited claim against the evidence it cites (AI-11,
    `modelryx.assistant.citation_check`): part numbers, values with units (converted between
    mm/cm/m and kg/g, allowing for rounding), revision codes and lifecycle states must appear
-   in the cited results. A sentence without a citation uses the next citation on its line; a
+   in the cited results. A value in a comparison sentence ("heavier", "a difference of") may
+   also be the difference of two cited values. Not checked: "revision ID" and "revision I"
+   (no revision code), a lifecycle word within eight words after a negation ("I did not check
+   released assemblies"), and where-used scopes ("current (working)", "released-scope").
+   A sentence without a citation uses the next citation on its line; a
    list or table line uses the nearest cited line above it. When a claim fails, the answer is
    kept but gets the warning "N cited statement(s) could not be matched to their evidence;
    check the linked sources." The check is stored with the message as `citation_check`
@@ -175,7 +185,7 @@ blocks; Gemini uses functionCall/functionResponse parts. Gemini continuation
 content, including thought signatures, is preserved. The adapter translates
 protocols; only the server registry selects executable handlers.
 
-Limits apply per message: at most six calls, three model turns (including a final
+Limits apply per message: at most six calls, four model turns (including a final
 answer), 16,000 serialized argument characters per call and 48,000 serialized
 result characters. A request with too many calls is stopped before that batch
 executes. Duplicate call IDs are rejected. Exhausted limits return summaries with

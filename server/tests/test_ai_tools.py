@@ -264,6 +264,21 @@ def test_round_limit_stops_repeated_tool_requests():
     assert tools.execute.call_count == 2 and "round limit" in run.warnings[0]
 
 
+def test_tool_results_before_the_last_round_ask_for_the_answer():
+    from modelryx.assistant.tool_loop import FINAL_TURN_NOTE
+
+    tools = registry()
+    model = adapter(
+        ToolTurn("", [call()]), ToolTurn("", [call("c2")]), ToolTurn("Answer [T2].", [])
+    )
+    run = run_tool_loop(model, tools, config(ai_tool_max_rounds=3), "question", {})
+
+    first, second = (args.args[1] for args in model.tool_result_messages.call_args_list)
+    assert "note" not in first[0].result
+    assert second[0].result["note"] == FINAL_TURN_NOTE
+    assert run.answer == "Answer [T2]." and not run.warnings
+
+
 def test_replayed_call_id_is_rejected():
     tools = registry()
     run = run_tool_loop(
@@ -1063,3 +1078,43 @@ def test_malformed_tool_turn_never_executes_handler(monkeypatch, provider, body)
     run = run_tool_loop(create_chat_adapter(settings), tools, settings, "question", {})
     tools.execute.assert_not_called()
     assert "No verified" in run.answer and run.warnings
+
+
+def test_assembly_impact_answer_names_the_assemblies() -> None:
+    from modelryx.assistant.assembly_impact import describe_assembly_impact
+    from modelryx.assistant.models import AssemblyImpactMatch, AssemblyUsage, AssemblyUsageCheck
+
+    def usage_row(number: str, direct: bool) -> AssemblyUsage:
+        return AssemblyUsage(
+            item_id=uuid.uuid4(),
+            revision_id=uuid.uuid4(),
+            item_number=number,
+            revision_code="A",
+            direct=direct,
+            total_quantity=1,
+        )
+
+    match = AssemblyImpactMatch(
+        item_id=uuid.uuid4(),
+        revision_id=uuid.uuid4(),
+        item_number="KST-1005",
+        revision_code="B",
+        search_evidence_id="T1",
+        usage=AssemblyUsageCheck(
+            evidence_id="T2",
+            depth=5,
+            partial=False,
+            assembly_revision_count=12,
+            assemblies=[usage_row("KST-2001", True)]
+            + [usage_row(f"KST-30{n:02d}", False) for n in range(11)],
+        ),
+    )
+
+    answer = describe_assembly_impact([match], "current", unverified=False)
+
+    assert (
+        "KST-1005, revision B: 12 assembly revisions found: KST-2001 revision A (direct), "
+        "KST-3000 revision A (indirect)"
+    ) in answer
+    assert "KST-3009 revision A (indirect)" not in answer
+    assert "and 2 more. [T2]" in answer
