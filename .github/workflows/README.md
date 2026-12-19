@@ -32,8 +32,8 @@ severity filtering is explicitly enabled, and matching rule IDs and locations ar
 printed in the job log.
 
 Worker unit tests use Python 3.11 to match the native worker images. Server and SDK
-checks use Python 3.12, and frontend checks use Node 22. `frontend` checks `front-end/`
-and `frontend (standalone)` checks the new `front/` UI. Frontend CI installs the
+checks use Python 3.12, and frontend checks use Node 22. `frontend` checks the web app in `front/`.
+Frontend CI installs the
 committed lockfile with `npm ci`, without ad hoc package installs.
 When updating dependencies, generate the lockfile in a clean directory without an
 existing lockfile or node_modules and verify Linux glibc, musl, and Windows entries.

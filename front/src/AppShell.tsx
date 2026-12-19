@@ -54,6 +54,12 @@ const ItemWorkspace = lazy(() =>
 const AdminConsole = lazy(() =>
   import('./pages/admin/AdminConsole').then((module) => ({ default: module.AdminConsole }))
 );
+const CADReview = lazy(() =>
+  import('./pages/CADReview').then((module) => ({ default: module.CADReviewPage }))
+);
+const McpConnections = lazy(() =>
+  import('./pages/McpConnections').then((module) => ({ default: module.McpConnections }))
+);
 const StagesPage = lazy(() =>
   import('./pages/Stages').then((module) => ({ default: module.StagesPage }))
 );
@@ -252,6 +258,14 @@ export function AppShell({
                   }
                 />
                 <Route
+                  path="/connections/ai-tools"
+                  element={
+                    <LazyPage>
+                      <McpConnections />
+                    </LazyPage>
+                  }
+                />
+                <Route
                   path="/notifications"
                   element={
                     <LazyPage>
@@ -336,6 +350,14 @@ export function AppShell({
                         canManageGroups={session.can_manage_groups}
                         currentUsername={session.subject}
                       />
+                    </LazyPage>
+                  }
+                />
+                <Route
+                  path="/items/:itemId/revisions/:revisionId/cad-sessions/:sessionId"
+                  element={
+                    <LazyPage label="Loading CAD result…">
+                      <CADReview />
                     </LazyPage>
                   }
                 />

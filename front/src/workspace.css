@@ -848,7 +848,8 @@
     .change-order-page,
     .review-inbox-page,
     .notifications-page,
-    .comparison-page
+    .comparison-page,
+    .mcp-page
   )
   :is(
     input:not([type='checkbox'], [type='radio'], [type='file'], [type='range']),

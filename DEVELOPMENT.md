@@ -58,7 +58,7 @@ applies pending migrations; it refuses an unrecognized database.
 Start the frontend in another terminal:
 
 ```powershell
-cd front-end
+cd front
 npm ci
 npm run dev
 ```

@@ -64,7 +64,7 @@ docker compose --profile test run --rm test
 ```
 
 Then run `npm ci`, `npm run typecheck`, `npm test`, and `npm run build` from the repository's
-`front-end` folder (`../front-end` from `server`). CI repeats the backend
+`front` folder (`../front` from `server`). CI repeats the backend
 gate and runs the mocked AI-valid, malformed-output, and timeout contracts separately.
 
 ## Purpose

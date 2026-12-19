@@ -18,6 +18,7 @@ export function revisionStarters({
     'Show revision history',
     'Which current assemblies use this revision?',
     'Which released assemblies use this revision?',
+    'What is affected if I change this revision?',
     ...(isAssembly
       ? [
           'What components are in this assembly?',
@@ -25,8 +26,10 @@ export function revisionStarters({
           // Viewer commands act on the current content only.
           ...(historical ? [] : ['Highlight modified components', 'Highlight all bearings']),
         ]
-      : ['Does this part have holes?']),
+      : ['Does this part have holes?', 'Find parts with a similar shape']),
     'Find similar parts',
+    'What tolerances are on the drawing?',
+    'Anything unusual about this part?',
     'Check the latest validation result',
     ...(selectedOccurrenceId
       ? ['What is this selected component?', 'Where else is this selected component used?']

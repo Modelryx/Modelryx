@@ -53,7 +53,7 @@ Native OpenCascade checks require its image; see [STEP verification](../../worke
 
 ## Frontend and Local CAD Agent
 
-From `front-end/`:
+From `front/`:
 
 ```powershell
 npm ci
@@ -66,7 +66,7 @@ npm run format:check
 ```
 
 `npm test` runs the Vitest unit tests for API helpers, upload model logic and shared
-components (see `front-end/README.md`). It runs in CI. Some CI lint/format checks are informational; inspect the workflow
+components (see `front/README.md`). It runs in CI. Some CI lint/format checks are informational; inspect the workflow
 before describing them as release gates. Native dialogs and browser workflows require separate
 end-to-end/manual qualification.
 
@@ -202,7 +202,7 @@ accepts every advertised optional output role.
 
 ## Neutral native-upload contract
 
-`npm --prefix front-end run test:upload` checks upload proposals using fictional CAD formats.
+`npm --prefix front run test:upload` checks upload proposals using fictional CAD formats.
 It verifies managed Item identities, occurrence names, drawing Artifacts, and package support
 files without a native SDK or browser runtime. The local agent has its own SDK-free checks:
 
@@ -217,7 +217,7 @@ repository. The platform tests the shared protocol and artifact publication boun
 
 ## Frontend API client contract
 
-`npm --prefix front-end run test:api` checks that authenticated requests stay under the
+`npm --prefix front run test:api` checks that authenticated requests stay under the
 configured API URL, JSON payloads retain falsy values, and expired sessions clear credentials
 and notify the sign-in flow. These checks run in Platform CI alongside the upload contract.
 

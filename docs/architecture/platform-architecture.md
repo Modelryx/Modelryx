@@ -53,7 +53,7 @@ licensing, operating-system, and failure-isolation requirements.
 
 | Directory | Runtime responsibility |
 | --- | --- |
-| `front-end/` | React/Vite browser UI, authenticated API client, PDF preview, and Three.js-based viewer |
+| `front/` | React/Vite browser UI, authenticated API client, PDF preview, and Three.js-based viewer |
 | `server/` | FastAPI application, SQLAlchemy models, schema initialization, domain services, orchestration, and background processing |
 | `workers/freecad/` | Separate FreeCAD preprocessor and external native extraction server |
 | `workers/step/` | Standalone authenticated STEP geometry and metadata service |

@@ -9,6 +9,11 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- The web app in `front/` now has every feature of the retired `front-end/` app: Ask Modelryx action
+  proposal cards (Confirm/Cancel), **More > Edit CAD dimensions** and the CAD result review page,
+  revision insights on the Overview, the search glossary under **Administration > AI feedback**,
+  and **Connect AI tools** (personal MCP tokens) in the user menu. The newer Ask Modelryx starters
+  and Guide questions (change impact, similar shape, drawing questions, fix guidance) are included.
 - Controlled CAD editing of AutoCAD drawings. With the AutoCAD worker's
   `ContractWorker__Editing__Enabled=true`, designers can change a title block attribute value
   (every copy of the tag) or a Parameters Manager variable set by a plain number, from the edit
@@ -170,6 +175,8 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Removed
 
+- The original web app in `front-end/`. The web app is now `front/` only (run `npm ci` and
+  `npm run dev` there); CI's `frontend` check now builds and tests `front/`.
 - Database backup, restore, and backup-verification scripts. Built-in backup and
   restore support is deferred beyond the first public release.
 

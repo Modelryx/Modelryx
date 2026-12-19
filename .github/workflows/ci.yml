@@ -162,31 +162,6 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.run_ci != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    defaults: {run: {working-directory: front-end}}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: {node-version: 22, cache: npm, cache-dependency-path: front-end/package-lock.json}
-      - run: npm run check:lock
-      - run: npm ci
-      - run: npm run typecheck
-      - name: Run frontend unit tests
-        run: npm test
-      - run: npm run test:upload
-      - run: npm run test:api
-      - run: npm run build
-      - name: Lint frontend
-        run: npm run lint
-      - name: Check frontend formatting
-        run: npm run format:check
-  frontend-standalone:
-    # The standalone UI in front/ that will replace front/ after testing. A separate job
-    # keeps the existing required `frontend` check name unchanged.
-    name: frontend (standalone)
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.run_ci != 'false' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
     defaults: {run: {working-directory: front}}
     steps:
       - uses: actions/checkout@v4

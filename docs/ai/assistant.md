@@ -97,7 +97,7 @@ the `/ai` page (with separate question and assembly-impact modes), library searc
 explanations and duplicate review. The conversational ones are now one assistant:
 
 - **One panel on every page.** The app shell renders an **Ask Modelryx** button and drawer
-  (`front-end/src/assistant/`). Pages describe what they show with `useAssistantPage`: the item
+  (`front/src/assistant/`). Pages describe what they show with `useAssistantPage`: the item
   workspace publishes the item, revision, selected component and a viewer callback; an item page
   without a revision publishes the item (its current revision); a saved comparison publishes its
   newer revision. Other pages publish nothing and the assistant answers library-wide questions.
@@ -207,7 +207,7 @@ Phase 3.1B embedded a collapsible assistant panel in the item-revision workspace
 longer restate the current item and revision. Since AI-05 the same panel is on every page and
 the standalone `/ai` page shows the same conversation (see above).
 
-`AssistantProvider` (`front-end/src/assistant/`) owns a small identifier-only context. Pages publish
+`AssistantProvider` (`front/src/assistant/`) owns a small identifier-only context. Pages publish
 what they show through `useAssistantPage`: the item-revision page publishes its page, item UUID,
 revision UUID and the selected occurrence from the 3D viewer, and clears them when it unmounts. The
 assistant reads a fresh snapshot for every message, so navigation and selection changes take
@@ -215,8 +215,8 @@ precedence over earlier conversation context.
 
 The panel provides:
 
-- context-sensitive starter questions (`front-end/src/assistant/pages.ts`) and a **Guide** view
-  with the user guide's example questions (`front-end/src/assistant/guide.ts`);
+- context-sensitive starter questions (`front/src/assistant/pages.ts`) and a **Guide** view
+  with the user guide's example questions (`front/src/assistant/guide.ts`);
 - basic in-workspace conversation history and busy/error states;
 - structured Modelryx reference cards;
 - navigation using allowlisted `OPEN_ITEM` and `OPEN_REVISION` actions;
@@ -227,7 +227,7 @@ The browser never constructs arbitrary navigation from assistant text. It interp
 types defined by the shared frontend response contract. The frontend production build validates the
 new context and assistant component integration.
 
-The new `front-end` revision workspace also exposes this assistant in a collapsible drawer. Its 3D
+The revision workspace in `front/` also exposes this assistant in a collapsible drawer. Its 3D
 preview translates selected render occurrences to managed BOM occurrence IDs only when the server's
 occurrence map has a unique match; unmapped selections do not become assistant context. Typed viewer
 actions are translated back through the same map. Historical content versions and

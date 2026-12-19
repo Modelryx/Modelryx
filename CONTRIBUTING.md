@@ -35,7 +35,7 @@ Quick start:
 docker compose up -d --build
 
 # Start frontend dev server (in another terminal)
-cd front-end && npm install && npm run dev
+cd front && npm install && npm run dev
 ```
 
 ## Making Changes
@@ -92,7 +92,7 @@ def process_cad_model(model_id: str, options: Optional[dict] = None) -> dict:
 #### TypeScript / React (Frontend)
 
 - **TypeScript version:** 5.x+
-- **Style:** ESLint + Prettier (config in front-end/package.json)
+- **Style:** ESLint + Prettier (config in front/package.json)
 - **Type safety:** Strict mode enabled; avoid `any` type
 - **Component naming:** PascalCase for components, camelCase for utilities
 - **File naming:** Match component name (e.g., `ItemSearch.tsx` for component `ItemSearch`)
@@ -113,7 +113,7 @@ export function ItemSearch({ query, onSearch, isLoading }: SearchProps): React.R
 
 - **Imports:** Organize logically (React, UI libraries, local components, utilities)
 - **Props:** Define interfaces ending with `Props`
-- **CSS:** Follow the existing stylesheets and component conventions in `front-end/src`.
+- **CSS:** Follow the existing stylesheets and component conventions in `front/src`.
 
 #### SQL & Database
 
@@ -152,7 +152,7 @@ Before submitting a pull request:
    docker compose -p modelryx-check --env-file .env.example --profile test run --build --rm test pytest -q
    
    # TypeScript (frontend)
-   cd front-end && npm run typecheck && npm test && npm run build
+   cd front && npm run typecheck && npm test && npm run build
    ```
 
 2. **Add tests for your changes**
@@ -172,7 +172,7 @@ Before submitting a pull request:
    python -m ruff format --check server/src/server server/tests
    
    # TypeScript
-   cd front-end && npm run lint
+   cd front && npm run lint
    ```
 
 ## Submitting a Pull Request

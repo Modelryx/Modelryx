@@ -196,7 +196,7 @@ class DetailedHealthResponse(BaseModel):
 class SessionResponse(BaseModel):
     subject: str
     display_name: str
-    role: str  # Deprecated display label for the retiring front-end UI; never authorize on it.
+    role: str  # Deprecated display label kept for older clients; never authorize on it.
     roles: list[str]
     permissions: list[str]
     can_manage_groups: bool

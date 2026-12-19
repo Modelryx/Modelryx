@@ -112,7 +112,7 @@ SYSTEM_GROUP_NAME = "System Administration"
 
 
 def legacy_role(roles: Iterable[str]) -> str:
-    """Deprecated single-role label kept in responses for the retiring front-end UI.
+    """Deprecated single-role label kept in responses for older clients.
 
     It is display-only: no authorization check may use it.
     """

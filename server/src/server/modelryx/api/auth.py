@@ -53,7 +53,7 @@ class LoginResponse(BaseModel):
     token_type: str = "bearer"
     expires_in: int
     display_name: str
-    role: str  # Deprecated display label for the retiring front-end UI; never authorize on it.
+    role: str  # Deprecated display label kept for older clients; never authorize on it.
     roles: list[str]
     permissions: list[str]
 
