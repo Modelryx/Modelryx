@@ -3,7 +3,7 @@ $Root = Split-Path -Parent $PSScriptRoot
 $env:MODELRYX_INTERNAL_WORKER_KEY = "local-validation-key"
 docker compose -f "$Root\compose.yaml" --profile test run --rm test
 if ($LASTEXITCODE) { throw "Backend tests failed" }
-Push-Location "$Root\front-end"
+Push-Location "$Root\front"
 try {
     npm run typecheck; if ($LASTEXITCODE) { throw "Frontend type-check failed" }
     npm run build; if ($LASTEXITCODE) { throw "Frontend build failed" }

@@ -1,7 +1,7 @@
 # Modelryx server
 
 FastAPI API and database-backed orchestration for Items, revisions, immutable content snapshots,
-artifacts, managed BOMs, checkout, approvals, search and optional AI features. See the [frontend](../front-end/README.md) for the browser workspace and
+artifacts, managed BOMs, checkout, approvals, search and optional AI features. See the [frontend](../front/README.md) for the browser workspace and
 [worker integrations](../docs/workers/README.md) for native conversion services.
 
 ## Startup
@@ -9,7 +9,7 @@ artifacts, managed BOMs, checkout, approvals, search and optional AI features. S
 Commands below assume the repository root unless a component directory is specified.
 
 Follow [the root development guide](../DEVELOPMENT.md). Configure `.env` and run Compose from
-the repository root. Run `npm ci` and `npm run dev` separately from `front-end/`.
+the repository root. Run `npm ci` and `npm run dev` separately from `front/`.
 
 - Frontend: [localhost:5173](http://localhost:5173)
 - API: [localhost:8000](http://localhost:8000)
@@ -50,5 +50,5 @@ or a database not named `modelryx_test`.
 - `src/server/modelryx/models`: mapped entities and request/response schemas
 - `src/server/modelryx/services`: jobs, publication, storage and workflows
 - `tests`: backend tests
-- `../front-end/src/viewer`: browser viewer
+- `../front/src/viewer`: browser viewer
 - `../docs/ai/overview.md`: AI/search configuration and behavior

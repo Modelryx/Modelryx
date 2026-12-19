@@ -22,7 +22,7 @@ COPY server/tests ./tests
 # AI docs and the panel's guide questions, at their repository-relative paths, for the tests
 # that keep docs/ai in step with the code (test_ai_docs.py, test_assistant_user_guide.py).
 COPY docs /docs
-COPY front-end/src/assistant/guide.ts /front-end/src/assistant/guide.ts
+COPY front/src/assistant/guide.ts /front/src/assistant/guide.ts
 CMD ["pytest", "-q"]
 
 FROM base AS runtime

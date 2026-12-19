@@ -108,7 +108,7 @@ Security guidelines and best practices.
 ```
 modelryx/
 ├── server/              # Python FastAPI backend API
-├── front-end/           # React TypeScript frontend UI
+├── front/               # React TypeScript frontend UI
 ├── workers/
 │   ├── freecad/         # External FreeCAD worker and local preprocessor
 │   └── step/            # STEP processor (built-in)

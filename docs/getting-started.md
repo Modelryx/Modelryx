@@ -130,7 +130,7 @@ docker compose up --build
 In a separate terminal, install and start the frontend:
 
 ```bash
-cd front-end
+cd front
 npm ci
 npm run dev
 ```
@@ -138,7 +138,7 @@ npm run dev
 Open http://localhost:5173. The frontend is a React and TypeScript application
 served by Vite, with hot reload during development. On the login screen, use
 `http://localhost:8000` as the server URL. For a production frontend build, run
-`npm run build` in `front-end`; deploy the generated `dist` files with a web
+`npm run build` in `front`; deploy the generated `dist` files with a web
 server configured for single-page application routing. Configure the API's
 `MODELRYX_CORS_ORIGINS` for the deployed frontend origin.
 

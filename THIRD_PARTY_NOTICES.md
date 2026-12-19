@@ -35,7 +35,7 @@ actual packages shipped.
 ## Frontend runtime dependencies
 
 The following versions and MIT license files were obtained from the npm archives
-recorded in `front-end/package-lock.json`. Development-only tools are outside this
+recorded in `front/package-lock.json`. Development-only tools are outside this
 runtime list. Regenerate this list and its notices when the lockfile changes.
 
 | Package | Locked version | Copyright and license |

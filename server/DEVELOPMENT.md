@@ -1,7 +1,7 @@
 # Server development
 
 Use [the root development guide](../DEVELOPMENT.md) for setup. Run Compose from the repository
-root and the frontend from `front-end/`. The UI uses **5173** with strict port checking;
+root and the frontend from `front/`. The UI uses **5173** with strict port checking;
 the API uses **8000**. Enter the reachable API address and valid credentials in the sign-in form.
 
 For host Python development, install the SDK and server editable packages, configure the host

@@ -52,7 +52,7 @@ docker compose up --build   # API, database, and workers
 In a second terminal, start the web app:
 
 ```bash
-cd front-end
+cd front
 npm ci
 npm run dev
 ```

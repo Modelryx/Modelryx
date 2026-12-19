@@ -58,7 +58,7 @@ The image is scoped to the CI runner.
 
 [freecad.yml](workflows/freecad.yml) runs only for non-Markdown changes under
 `workers/freecad/` or `worker-sdk/` on pull requests and pushes to `main`/`develop`, plus manual dispatch.
-Changes in `server/`, `front-end/`, root scripts, or workflow files alone do
+Changes in `server/`, `front/`, root scripts, or workflow files alone do
 not trigger it. After changing the workflow itself, use manual dispatch to validate it.
 
 The native image uses the Docker driver with containerd storage and a persistent GitHub Actions

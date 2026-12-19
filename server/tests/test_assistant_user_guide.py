@@ -134,7 +134,7 @@ def test_guide_question_is_answered_without_a_provider(contexts, section, questi
 
 
 def test_panel_guide_lists_the_same_questions_as_the_user_guide() -> None:
-    panel = GUIDE.parents[2] / "front-end" / "src" / "assistant" / "guide.ts"
+    panel = GUIDE.parents[2] / "front" / "src" / "assistant" / "guide.ts"
     text = panel.read_text(encoding="utf-8")
     sections = text.split("export const GUIDE_FOLLOW_UPS")[0]
     panel_questions = [

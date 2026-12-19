@@ -29,7 +29,7 @@ def test_only_non_build_documentation_can_skip(paths):
     "server/README.md", "worker-sdk/README.md", "LICENSE", ".gitattributes",
     "licenses/third-party/npm-react-LICENSE.txt", "licenses/third-party/sources.json",
     "compose.yaml", ".env.example", ".github/workflows/ci.yml",
-    "scripts/ci_changes.py", "front-end/package-lock.json", "server/src/main.py",
+    "scripts/ci_changes.py", "front/package-lock.json", "server/src/main.py",
     "docs/requirements.txt", "docs/example.py",
 ])
 def test_build_inputs_and_unknown_files_run_ci(path):
@@ -122,7 +122,7 @@ def test_missing_history_or_event_always_runs_full_ci(tmp_path, monkeypatch, eve
 
 @pytest.mark.parametrize(("paths", "platform_ci", "step_ci"), [
     (["docs/guide.md", "workers/step/README.md"], "false", "false"),
-    (["server/src/server/modelryx/api/main.py", "front-end/src/main.tsx"], "true", "false"),
+    (["server/src/server/modelryx/api/main.py", "front/src/main.tsx"], "true", "false"),
     (["workers/freecad/Dockerfile", "compose.yaml"], "true", "false"),
     (["workers/step/Dockerfile"], "true", "true"),
     (["worker-sdk/contract/openapi.yaml"], "true", "true"),
@@ -155,7 +155,7 @@ def test_event_emits_platform_and_step_decisions(tmp_path, monkeypatch, paths, p
     ("worker-sdk/README.md", False),
     ("server/src/server/modelryx/metadata/service.py", False),
     ("server/pyproject.toml", False),
-    ("front-end/src/main.tsx", False),
+    ("front/src/main.tsx", False),
     (".github/workflows/freecad.yml", False),
     ("scripts/ci_changes.py", False),
 ])

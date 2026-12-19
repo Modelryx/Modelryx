@@ -79,7 +79,7 @@ class UserResponse(BaseModel):
     id: uuid.UUID
     username: str
     display_name: str
-    # Deprecated display label for the retiring front-end UI; never authorize on it.
+    # Deprecated display label kept for older clients; never authorize on it.
     role: LegacyRole
     roles: list[Role]
     memberships: list[MembershipResponse]

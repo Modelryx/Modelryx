@@ -109,6 +109,6 @@ your API. Have the web server send these headers as well (browsers apply both po
 - `Referrer-Policy: no-referrer`
 - `Strict-Transport-Security: max-age=31536000` (HTTPS only)
 
-Ready-made examples: [`front-end/deploy/nginx.conf`](../../front-end/deploy/nginx.conf) and,
-for IIS on Windows, [`front-end/deploy/web.config`](../../front-end/deploy/web.config).
+Ready-made examples: [`front/deploy/nginx.conf`](../../front/deploy/nginx.conf) and,
+for IIS on Windows, [`front/deploy/web.config`](../../front/deploy/web.config).
 `npm run preview` sends the same headers (with the wide `connect-src`) for local checks.

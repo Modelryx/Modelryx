@@ -182,7 +182,7 @@ not exceed storage/provider budgets or starve unrelated users.
 tests, frontend type/build/lint/contracts, worker contracts/native STEP conversion,
 and security scanning. The [search release evidence](../ai/engineering-search.md)
 still lists production-like latency, user studies, sign-off, and defect review as
-external gates. The inspected [frontend scripts](../../front-end/package.json)
+external gates. The inspected [frontend scripts](../../front/package.json)
 do not define a browser end-to-end runner.
 
 - Add isolated browser tests for sign-in, upload/staging, duplicate resolution,

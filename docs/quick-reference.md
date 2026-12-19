@@ -13,7 +13,7 @@ docker compose logs -f general-worker
 docker compose logs -f db
 ```
 
-Run `npm ci` then `npm run dev` separately from `front-end/`.
+Run `npm ci` then `npm run dev` separately from `front/`.
 Open [localhost:5173](http://localhost:5173) and enter the API address and configured credentials.
 API checks: [liveness](http://localhost:8000/health/live),
 [readiness](http://localhost:8000/health/ready), [OpenAPI](http://localhost:8000/docs).
@@ -35,7 +35,7 @@ Controlled CAD editing of FreeCAD parts is off by default; see
 
 ```powershell
 python -m pytest -q worker-sdk/tests
-cd front-end
+cd front
 npm run typecheck
 npm test
 npm run build

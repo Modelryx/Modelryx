@@ -15,9 +15,9 @@
 !worker-sdk/src/**
 !docs/
 !docs/**
-!front-end/
-!front-end/src/
-!front-end/src/assistant/
-!front-end/src/assistant/guide.ts
+!front/
+!front/src/
+!front/src/assistant/
+!front/src/assistant/guide.ts
 **/__pycache__/
 **/.pytest_cache/
