@@ -93,7 +93,10 @@ class FeatureCountFilter(StrictModel):
 class GeometryFilters(StrictModel):
     width_mm: NumericPredicate | None = None
     height_mm: NumericPredicate | None = None
-    length_mm: NumericPredicate | None = None
+    # The longest side of the bounding box: "longer than 200 mm" whatever axis the part lies on.
+    length_mm: NumericPredicate | None = Field(
+        default=None, description="Length: the longest side of the bounding box, in mm."
+    )
     max_dimension_mm: NumericPredicate | None = None
     volume_mm3: NumericPredicate | None = None
     surface_area_mm2: NumericPredicate | None = None

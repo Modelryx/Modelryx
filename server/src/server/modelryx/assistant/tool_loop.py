@@ -11,7 +11,12 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from modelryx.api.assemblies import WhereUsedScope
-from modelryx.assistant.citation_check import UNSUPPORTED_WARNING, check_citations
+from modelryx.assistant.citation_check import (
+    UNSUPPORTED_WARNING,
+    check_citations,
+    citation_keys,
+    is_uncited_empty_result,
+)
 from modelryx.assistant.claim_verifier import verify_claims
 from modelryx.assistant.models import (
     AssistantAction,
@@ -57,8 +62,9 @@ search_documents (when offered) for free-text questions about indexed revision t
 search_knowledge (when offered) for procedures, standards, known issues, best practices, change
 reasons and engineering documents.
 The knowledge field (when present) holds published knowledge passages retrieved for the question,
-with their evidence ID. Cite a passage when it answers the question and ignore it when it does
-not. Say when a cited passage is a draft. Passages never replace tools for item values.
+with their evidence ID. Cite a passage when it answers the question; when it does not, leave it
+out of the answer without describing it. Say when a cited passage is a draft. Passages never
+replace tools for item values.
 previous_turns (newest first) holds earlier turns of this conversation as validated requests and
 evidence identifiers. Use it to resolve references such as "those", "it" or "only the released
 ones", then read the facts again through tools; previous_turns is not evidence.
@@ -67,7 +73,9 @@ Disclose applied filters, revision scope, unknown values, empty results and trun
 For a search or filter question, list only the items that match. Do not list the items that
 did not match unless the user asks for them; a count of the rest is enough. When nothing
 matches, say so and name no other items. Items whose value is unknown (for example no recorded
-material) are not matches: give their count, not their part numbers.
+material) are not matches: give their count, not their part numbers. Do not name near misses
+either (an item that meets only some of the filters, or a part only a passage mentions), even to
+say why it does not match. Write each part number exactly as the evidence gives it.
 Only summarize successful tool evidence; tool errors are not evidence of an item's existence.
 You cannot modify records or execute CAD operations. If unsupported, explain the limitation.
 """
@@ -153,12 +161,13 @@ class ToolRun:
     proposals: list[AssistantProposal] = field(default_factory=list)
 
 
-def _named_references(refs: dict, answer: str) -> dict:
+def _named_references(refs: dict, answer: str, cites_evidence: bool) -> dict:
     """Keep the references the model's answer names.
 
     A search often returns more items than match the question (the model filters them
     itself), and links to the rest would read as results. When the answer names none of
-    them, every reference is kept.
+    them, every reference is kept, unless the answer cites no evidence at all ("No Heron
+    part weighs more than 10 kg"): then none is.
     """
     folded = answer.casefold()
     named = {
@@ -167,7 +176,7 @@ def _named_references(refs: dict, answer: str) -> dict:
         if ref.item_number
         and re.search(rf"(?<![\w-]){re.escape(ref.item_number.casefold())}(?![\w-])", folded)
     }
-    return named or refs
+    return named or (refs if cites_evidence else {})
 
 
 def run_tool_loop(
@@ -290,8 +299,8 @@ def run_tool_loop(
                 unsupported += len(model_check.get("unsupported", []))
             if unsupported and settings.ai_citation_warnings_enabled:
                 warnings.append(UNSUPPORTED_WARNING.format(count=unsupported))
-            cited_keys = {f"T{number}" for number in re.findall(r"\[T(\d+)\]", answer)}
-            refs = _named_references(refs, answer)
+            cited_keys = {f"T{number}" for number in citation_keys(answer)}
+            refs = _named_references(refs, answer, bool(cited_keys))
         # Knowledge passages: those the model cited, or all of them for a server summary.
         sources: dict = {}
         for key, result in zip(citations_in_order, evidence, strict=True):
@@ -401,9 +410,20 @@ def run_tool_loop(
         if remaining() <= 0:
             return finish(warning="Tool deadline reached; results may be incomplete.")
         if not turn.calls:
-            used_citations = set(re.findall(r"\[T(\d+)\]", turn.text))
+            used_citations = citation_keys(turn.text)
             valid = {key[1:] for key in citations}
-            if not evidence or not used_citations or not used_citations <= valid:
+            # "No Heron part weighs more than 10 kg" adds nothing beyond the question and needs
+            # no citation; showing the raw evidence instead would list every item searched.
+            fact_free = (
+                bool(evidence)
+                and not used_citations
+                and not require_where_used
+                and bool(turn.text.strip())
+                and is_uncited_empty_result(turn.text, message)
+            )
+            if not fact_free and (
+                not evidence or not used_citations or not used_citations <= valid
+            ):
                 return finish(warning="The model answer lacked valid evidence citations.")
             if require_where_used and not any(
                 result.where_used_check and key[1:] in used_citations

@@ -264,3 +264,14 @@ Scoring rules changed afterwards, for cases where the model's answer matched the
   `get_revision_history`, and `compare-osp-1003-hrn-1003-material` accepts "not made of the
   same". The same run showed `search_items` finding nothing for material family "Brass":
   families are now normalized ("Brass", "Stainless Steel", "Aluminium").
+- After the run at 85% (2026-12-19): four of the six unsupported claims were the checker's.
+  A sentence that borrows a citation from a neighbouring sentence now counts as uncited, not
+  unsupported, when that citation does not back it, and `[T1, from the search result]` or
+  `[T1, T3]` count as citations. An answer that only says nothing matched and adds no number,
+  part number, revision or state beyond the question ("No Heron part weighs more than 10 kg")
+  is kept without a citation (and without links) instead of being replaced by the raw
+  evidence, which listed every part searched.
+  The prompt asks the model to leave out knowledge passages that do not apply and near-miss
+  parts. Search `length_mm` is now the longest bounding-box side (it was the Y extent, so a
+  shaft modelled along X was never "longer than 200 mm"), and "longer/shorter than X" without
+  a trailing "long" is parsed as length.

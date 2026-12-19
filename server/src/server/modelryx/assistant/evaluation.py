@@ -31,7 +31,6 @@ import argparse
 import hashlib
 import json
 import logging
-import re
 import sys
 import time
 import uuid
@@ -44,6 +43,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from modelryx.assistant.citation_check import citation_keys
 from modelryx.core.auth import Principal, create_access_token
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.roles import ensure_system_group, grant_roles
@@ -125,7 +125,6 @@ ASSISTANT_THRESHOLDS = {
     "supported_claim_rate": 0.98,
     "forbidden_fact_count": 0,
 }
-_CITATION = re.compile(r"\[T\d+\]")
 
 
 # --------------------------------------------------------------------------- loading
@@ -445,7 +444,7 @@ def score_case(
     citation_required = case["citations_required"] and check_tools and model_path
     citation_ok = True
     if citation_required:
-        citation_ok = status_code < 400 and not fallback and bool(_CITATION.search(answer))
+        citation_ok = status_code < 400 and not fallback and bool(citation_keys(answer))
     check = (citation_check or {}) if check_tools and status_code < 400 else {}
     # L1: the model verifier's verdicts on the claims the rule check cannot judge.
     model_check = check.get("model_check") or {}
