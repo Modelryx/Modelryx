@@ -76,6 +76,7 @@ _NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
 # Record IDs are not quantities: digits inside a UUID must not support a stated value.
 _UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
 _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z*])")
+_TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{3,}")
 _LIST_LINE = re.compile(r"^\s*(?:[-*+•]|\d+[.)]|\|)")
 _THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}\b)")
 # Base unit and factor for each supported unit.
@@ -208,8 +209,13 @@ def claims(answer: str) -> list[tuple[str, set[str]]]:
     """Split ``answer`` into sentences, each with the evidence keys it relies on."""
     claims: list[tuple[str, set[str]]] = []
     inherited: set[str] = set()
-    for line in answer.splitlines():
+    lines = answer.splitlines()
+    for line_number, line in enumerate(lines):
         if not line.strip():
+            continue
+        # A table's header row ("| Revision | Released |") names columns, not facts.
+        following = lines[line_number + 1] if line_number + 1 < len(lines) else ""
+        if line.lstrip().startswith("|") and _TABLE_RULE.match(following):
             continue
         sentences = [part for part in _SENTENCE.split(line.strip()) if part.strip()]
         keys = [{f"T{number}" for number in _CITATION.findall(part)} for part in sentences]

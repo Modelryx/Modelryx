@@ -140,3 +140,14 @@ def test_densities_and_negated_or_empty_result_sentences_are_not_claims():
     # Values and revision codes in a negated sentence are still checked.
     check = check_citations("KST-1001 revision C does not weigh 9.5 kg [T1].", [("T1", KST_1001)])
     assert [claim.facts for claim in check.unsupported] == [["9.5 kg", "revision C"]]
+
+
+def test_a_table_header_row_is_not_a_claim():
+    check = check_citations(
+        "KST-1001 has one revision [T1]:\n\n"
+        "| Revision | Lifecycle | Superseded |\n"
+        "|---|---|---|\n"
+        "| B | released | no |",
+        [("T1", KST_1001)],
+    )
+    assert check.unsupported == []

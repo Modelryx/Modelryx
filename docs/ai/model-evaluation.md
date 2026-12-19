@@ -260,3 +260,7 @@ Scoring rules changed afterwards, for cases where the model's answer matched the
   holes as absent, the same reading `/ai/search` gives (it reported "unknown" before).
 - Corrected expectations: `context-hrn-1006` (the dataset has revision A only) and
   `structure-hrn-1004-revisions` (accepts "A" in a revision table).
+- After the rebuilt run at 84% (2026-12-19): `context-hrn-1006` also accepts
+  `get_revision_history`, and `compare-osp-1003-hrn-1003-material` accepts "not made of the
+  same". The same run showed `search_items` finding nothing for material family "Brass":
+  families are now normalized ("Brass", "Stainless Steel", "Aluminium").
