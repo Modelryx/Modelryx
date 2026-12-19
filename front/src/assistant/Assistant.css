@@ -162,6 +162,54 @@
 .assistant-reference.is-static {
   color: var(--muted);
 }
+.assistant-proposal {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid #965917;
+  border-radius: 8px;
+  background: var(--surface);
+}
+.assistant-proposal header {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: baseline;
+}
+.assistant-proposal-badge {
+  color: var(--muted);
+  font-size: 12px;
+}
+.assistant-proposal table {
+  width: 100%;
+  margin: 6px 0;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.assistant-proposal th,
+.assistant-proposal td {
+  padding: 3px 6px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+.assistant-proposal-review {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 12px;
+  margin: 6px 0;
+  font-size: 13px;
+}
+.assistant-proposal-review dt {
+  color: var(--muted);
+}
+.assistant-proposal-review dd {
+  margin: 0;
+}
+.assistant-proposal-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
 .assistant-sources {
   margin: 0;
   padding: 0;

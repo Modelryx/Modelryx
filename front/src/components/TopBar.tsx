@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from './Button';
 
@@ -92,6 +93,9 @@ export function UserMenu({
           >
             My account
           </Button>
+          <Link to="/connections/ai-tools" onClick={() => setOpen(false)}>
+            Connect AI tools
+          </Link>
           <a href={`${import.meta.env.BASE_URL}third-party-licenses.txt`}>Open-source licenses</a>
           <Button variant="secondary" onClick={signOut}>
             Sign out

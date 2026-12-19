@@ -20,6 +20,16 @@ type ActivityEntry = {
   occurred_at: string;
 };
 
+type RevisionInsight = {
+  code: string;
+  severity: 'warning' | 'info';
+  title: string;
+  message: string;
+  related: { item_id: string; revision_id: string; item_number: string; revision_code: string }[];
+};
+
+type RevisionInsights = { insights?: RevisionInsight[] };
+
 const KEY_PROPERTY_LIMIT = 6;
 const ACTIVITY_LIMIT = 5;
 
@@ -56,6 +66,11 @@ export function RevisionOverview({
   thumbnail: ReactNode;
 }) {
   const activity = useResource<ActivityEntry[]>(`${basePath}/history`);
+  // Fetched after the history so a slow or failed check never holds up the overview.
+  const insightsResource = useResource<RevisionInsights>(`/ai${basePath}/insights`);
+  const insights = Array.isArray(insightsResource.data?.insights)
+    ? insightsResource.data.insights
+    : [];
   const properties = scalarEntries(revision.metadata_json);
   const recent = [...(activity.data ?? [])]
     .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
@@ -129,6 +144,31 @@ export function RevisionOverview({
             <p className="overview-empty">No declared properties on this revision.</p>
           )}
         </section>
+        {insights.length > 0 && (
+          <section className="overview-card" aria-labelledby="overview-insights-title">
+            <h3 id="overview-insights-title">Insights</h3>
+            <ul className="overview-insights">
+              {insights.map((insight) => (
+                <li key={insight.code} data-severity={insight.severity}>
+                  <strong>{insight.title}</strong>
+                  <p>{insight.message}</p>
+                  {insight.related.length > 0 && (
+                    <p className="overview-insight-related">
+                      {insight.related.map((related, index) => (
+                        <span key={related.revision_id}>
+                          {index > 0 && ', '}
+                          <Link to={`/items/${related.item_id}/revisions/${related.revision_id}`}>
+                            {related.item_number} rev {related.revision_code}
+                          </Link>
+                        </span>
+                      ))}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </div>
       <section className="overview-card" aria-labelledby="overview-activity-title">
         <header>

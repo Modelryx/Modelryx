@@ -180,7 +180,7 @@ jobs:
       - name: Check frontend formatting
         run: npm run format:check
   frontend-standalone:
-    # The standalone UI in front/ that will replace front/ after testing. A separate job
+    # The standalone UI in front/ that will replace front-end/ after testing. A separate job
     # keeps the existing required `frontend` check name unchanged.
     name: frontend (standalone)
     needs: changes

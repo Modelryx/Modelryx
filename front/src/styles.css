@@ -2068,6 +2068,28 @@ tbody tr:hover {
   color: var(--muted);
   font-size: 13px;
 }
+.overview-insights {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.overview-insights li {
+  padding-left: 10px;
+  border-left: 3px solid var(--border);
+}
+.overview-insights li[data-severity='warning'] {
+  border-left-color: var(--warning);
+}
+.overview-insights p {
+  margin: 4px 0 0;
+  line-height: 1.45;
+}
+.overview-insight-related {
+  color: var(--muted);
+}
 .overview-activity {
   display: grid;
   gap: 8px;
@@ -2316,4 +2338,97 @@ tbody tr:hover {
   align-items: center;
   gap: var(--space-3);
   margin-top: var(--space-2);
+}
+.mcp-page {
+  display: grid;
+  gap: 16px;
+  max-width: 980px;
+}
+.mcp-intro,
+.mcp-disabled {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.mcp-create {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.mcp-create label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.mcp-create input {
+  min-width: 280px;
+}
+.mcp-created {
+  padding: 14px 16px;
+  border: 1px solid var(--warning);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.mcp-created h2 {
+  margin: 0 0 6px;
+  font-size: 16px;
+}
+.mcp-created h3 {
+  margin: 14px 0 6px;
+  font-size: 13px;
+}
+.mcp-created pre {
+  overflow-x: auto;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--soft);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.mcp-tokens {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.mcp-tokens th,
+.mcp-tokens td {
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+.glossary-panel {
+  display: grid;
+  gap: 12px;
+  margin-top: 24px;
+}
+.glossary-add,
+.glossary-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.glossary-add label,
+.glossary-toolbar label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.glossary-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.glossary-table th,
+.glossary-table td {
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+.glossary-table td button + button {
+  margin-left: 8px;
 }

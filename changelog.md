@@ -9,6 +9,11 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- The standalone web app in `front/` now has every feature of `front-end/`: Ask Modelryx action
+  proposal cards (Confirm/Cancel), **More > Edit CAD dimensions** and the CAD result review page,
+  revision insights on the Overview, the search glossary under **Administration > AI feedback**,
+  and **Connect AI tools** (personal MCP tokens) in the user menu. The newer Ask Modelryx starters
+  and Guide questions (change impact, similar shape, drawing questions, fix guidance) are included.
 - Controlled CAD editing of AutoCAD drawings. With the AutoCAD worker's
   `ContractWorker__Editing__Enabled=true`, designers can change a title block attribute value
   (every copy of the tag) or a Parameters Manager variable set by a plain number, from the edit

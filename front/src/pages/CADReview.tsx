@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../workflow-api';
 import { randomUUID } from '../uuid';
+import { PageHeader } from '../components/PageHeader';
+import { cadValue, factLabel } from './cad-format';
+import './CADEditPanel.css';
 
 type CADSession = {
   id: string;
@@ -17,6 +20,7 @@ type CADPlan = {
   expected_value: unknown;
   new_value: unknown;
   unit: string | null;
+  preview?: { summary?: string };
 };
 
 type CADExecution = {
@@ -37,12 +41,6 @@ type CommitPlan = {
   description: string | null;
   preview: Record<string, unknown>;
 };
-
-function engineeringValue(value: unknown): string {
-  if (value === null || value === undefined) return '—';
-  if (typeof value === 'object') return JSON.stringify(value, null, 2);
-  return String(value);
-}
 
 export function CADReviewPage() {
   const { itemId, revisionId, sessionId } = useParams();
@@ -134,75 +132,71 @@ export function CADReviewPage() {
       </section>
     );
   const changed = result?.execution.result.comparison?.changed ?? {};
+  const plan = result?.plan;
   return (
-    <section className="page">
+    <section className="page cad-review">
       <p>
-        <Link to={`/items/${itemId}/revisions/${revisionId}`}>← Return to source revision</Link>
+        <Link to={`/items/${itemId}/revisions/${revisionId}`}>← Back to the revision</Link>
       </p>
-      <h1>Review CAD result</h1>
-      <p className="page-subtitle">
-        A verified working copy remains uncommitted until the second confirmation.
-      </p>
+      <PageHeader
+        title="Review CAD change"
+        description="The CAD system applied the change to a working copy and checked that the part rebuilds. Nothing is saved until you confirm below."
+      />
       {error && (
         <p className="error" role="alert">
           {error}
         </p>
       )}
-      {result && (
+      {result && plan && (
         <>
           <section className="item-revision-panel">
-            <h2>Requested change</h2>
-            <dl className="revision-properties">
-              <div>
-                <dt>Operation</dt>
-                <dd>{result.plan.operation}</dd>
-              </div>
-              <div>
-                <dt>Target</dt>
-                <dd>
-                  {result.plan.target_id}.{result.plan.parameter}
-                </dd>
-              </div>
-              <div>
-                <dt>Before</dt>
-                <dd>
-                  <pre>{engineeringValue(result.plan.expected_value)}</pre>
-                </dd>
-              </div>
-              <div>
-                <dt>After</dt>
-                <dd>
-                  <pre>{engineeringValue(result.plan.new_value)}</pre>
-                </dd>
-              </div>
-              <div>
-                <dt>Validation</dt>
-                <dd>{result.execution.result.validation?.passed ? 'Passed' : 'Failed'}</dd>
-              </div>
-              <div>
-                <dt>Output SHA-256</dt>
-                <dd>{result.execution.result.output_sha256 ?? '—'}</dd>
-              </div>
-            </dl>
-          </section>
-          <section className="item-revision-panel">
-            <h2>Observed engineering changes</h2>
-            {Object.keys(changed).length ? (
-              <dl className="revision-properties">
+            <h2>{plan.preview?.summary ?? 'Requested change'}</h2>
+            <table className="cad-review-table">
+              <thead>
+                <tr>
+                  <th scope="col">What</th>
+                  <th scope="col">Before</th>
+                  <th scope="col">After</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Requested value</th>
+                  <td>{cadValue(plan.expected_value, plan.unit)}</td>
+                  <td>{cadValue(plan.new_value, plan.unit)}</td>
+                </tr>
                 {Object.entries(changed).map(([name, value]) => (
-                  <div key={name}>
-                    <dt>{name.replaceAll('_', ' ')}</dt>
-                    <dd>
-                      <pre>
-                        {engineeringValue(value.before)} → {engineeringValue(value.after)}
-                      </pre>
-                    </dd>
-                  </div>
+                  <tr key={name}>
+                    <th scope="row">{factLabel(name)}</th>
+                    <td>{cadValue(value.before)}</td>
+                    <td>{cadValue(value.after)}</td>
+                  </tr>
                 ))}
+              </tbody>
+            </table>
+            <p className="muted">
+              Rebuild check:{' '}
+              {result.execution.result.validation?.passed ? 'passed' : 'did not pass'}.
+            </p>
+            <details>
+              <summary>Technical details</summary>
+              <dl className="revision-properties">
+                <div>
+                  <dt>Operation</dt>
+                  <dd>{plan.operation}</dd>
+                </div>
+                <div>
+                  <dt>Target</dt>
+                  <dd>
+                    {plan.target_id}.{plan.parameter}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Result SHA-256</dt>
+                  <dd>{result.execution.result.output_sha256 ?? 'none'}</dd>
+                </div>
               </dl>
-            ) : (
-              <p className="muted">No summarized engineering facts changed.</p>
-            )}
+            </details>
           </section>
           {commitPlan && (
             <section className="item-revision-panel">
@@ -262,17 +256,20 @@ export function CADReviewPage() {
               )}
             </section>
           )}
-          <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1rem' }}>
-            <button type="button" disabled={busy} onClick={discard}>
-              Discard
-            </button>
+          <div className="cad-edit-actions">
             {!commitPlan ? (
-              <button type="button" disabled={busy} onClick={prepareCommit}>
-                Prepare new Work version/revision
+              <button
+                type="button"
+                className="button button--primary"
+                disabled={busy}
+                onClick={prepareCommit}
+              >
+                Save as new version or revision…
               </button>
             ) : (
               <button
                 type="button"
+                className="button button--primary"
                 disabled={busy || (publishOperation === 'NEW_REVISION' && !revisionCode.trim())}
                 onClick={confirmCommit}
               >
@@ -281,6 +278,14 @@ export function CADReviewPage() {
                   : `Confirm revision ${revisionCode.trim() || '—'}`}
               </button>
             )}
+            <button
+              type="button"
+              className="button button--secondary"
+              disabled={busy}
+              onClick={discard}
+            >
+              Discard
+            </button>
           </div>
         </>
       )}

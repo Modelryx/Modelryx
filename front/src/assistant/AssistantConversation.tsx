@@ -9,6 +9,7 @@ import type {
   AssistantSource,
 } from '../api';
 import { Button } from '../components/Button';
+import { ActionProposalCard } from './ActionProposalCard';
 import { AssistantFeedbackForm } from '../components/SearchFeedbackForm';
 import {
   GLOBAL_STARTERS,
@@ -181,6 +182,9 @@ function Answer({
           );
         })}
       {(response.sources?.length ?? 0) > 0 && <KnowledgeSources sources={response.sources ?? []} />}
+      {response.proposals?.map((proposal) => (
+        <ActionProposalCard key={proposal.id} proposal={proposal} />
+      ))}
       {response.actions
         .filter(
           (action): action is Extract<AssistantAction, { type: 'OPEN_COMPARISON' }> =>

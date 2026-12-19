@@ -1,0 +1,173 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AssistantProposal } from '../api';
+import { ActionProposalCard } from './ActionProposalCard';
+
+const proposal: AssistantProposal = {
+  id: 'p1',
+  evidence_id: 'T1',
+  tool_name: 'update_item_properties',
+  risk: 'MEDIUM',
+  status: 'PENDING',
+  preview: {
+    title: 'Update PRB-100 properties',
+    summary: 'Change category of PRB-100.',
+    changes: { category: { before: null, after: 'Brackets' } },
+    persistent_change: 'The item record changes; the edit is audited.',
+  },
+  expires_at: '2026-12-15T23:00:00Z',
+};
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('Prepared change card', () => {
+  it('shows before and after values and applies only on Confirm', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'POST' && url.endsWith('/p1/confirm')) {
+        const body = JSON.parse(String(init.body));
+        expect(body.confirmed).toBe(true);
+        expect(body.idempotency_key).toMatch(/^[0-9a-f-]{36}$/);
+        return json({ status: 'SUCCEEDED', result: { fields: ['category'] }, error: {} });
+      }
+      return json({ ...proposal, status: 'PENDING' });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ActionProposalCard proposal={proposal} />);
+    expect(screen.getByText('Needs your confirmation')).toBeInTheDocument();
+    const row = screen.getByRole('row', { name: /Category/ });
+    expect(row).toHaveTextContent('(empty)');
+    expect(row).toHaveTextContent('Brackets');
+    // Rendering only reads the proposal's current state.
+    expect(fetchMock.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Applied.');
+    expect(screen.queryByRole('button', { name: 'Confirm' })).not.toBeInTheDocument();
+  });
+
+  it('cancels without changing anything', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        json({ ...proposal, status: init?.method === 'POST' ? 'CANCELLED' : 'PENDING' })
+      )
+    );
+    render(<ActionProposalCard proposal={proposal} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Cancelled. Nothing was changed.');
+  });
+
+  it('shows a stale proposal from a reopened conversation without buttons', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => json({ ...proposal, status: 'STALE' }))
+    );
+    render(<ActionProposalCard proposal={proposal} />);
+    expect(await screen.findByRole('status')).toHaveTextContent('The record changed');
+    expect(screen.queryByRole('button', { name: 'Confirm' })).not.toBeInTheDocument();
+  });
+
+  it('lists the revisions a draft change affects', () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => json({ ...proposal, status: 'PENDING' }))
+    );
+    render(
+      <ActionProposalCard
+        proposal={{
+          ...proposal,
+          tool_name: 'create_change_request',
+          preview: {
+            title: 'Open a draft engineering change',
+            reason: 'Cracks reported',
+            affected: [{ item_number: 'PRB-100', revision: 'A', impact: 'Web 3 mm to 4 mm' }],
+          },
+        }}
+      />
+    );
+    expect(screen.getByText('Reason: Cracks reported')).toBeInTheDocument();
+    expect(screen.getByText('PRB-100 revision A: Web 3 mm to 4 mm')).toBeInTheDocument();
+  });
+
+  it('shows the review details and the outcome of a review request', async () => {
+    const review: AssistantProposal = {
+      ...proposal,
+      id: 'p2',
+      tool_name: 'request_review',
+      preview: {
+        title: 'Request review of PRB-100 rev A',
+        summary: 'Submit PRB-100 rev A (Bracket) for review.',
+        review: {
+          required_approvals: 2,
+          reviewers: 'Mechanical reviewers',
+          due_in_hours: 72,
+          content_version: 3,
+          comment: 'Ready for release',
+        },
+        replaces: 'The pending review of an older content version becomes stale.',
+      },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        init?.method === 'POST'
+          ? json({ status: 'SUCCEEDED', result: { approval_id: 'a1' }, error: {} })
+          : json({ ...review, status: 'PENDING' })
+      )
+    );
+    render(<ActionProposalCard proposal={review} />);
+    expect(screen.getByText('Mechanical reviewers')).toBeInTheDocument();
+    expect(screen.getByText('Ready for release')).toBeInTheDocument();
+    expect(screen.getByText('within 72 hours')).toBeInTheDocument();
+    expect(screen.getByText(/older content version becomes stale/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('review was requested');
+  });
+
+  it('points to the revision after a confirmed CAD edit starts', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        init?.method === 'POST'
+          ? json({
+              status: 'SUCCEEDED',
+              result: {
+                status: 'APPLYING',
+                follow_path: '/items/i1/revisions/r1?section=cad-edit',
+              },
+              error: {},
+            })
+          : json({ ...proposal, status: 'PENDING' })
+      )
+    );
+    render(
+      <MemoryRouter>
+        <ActionProposalCard
+          proposal={{
+            ...proposal,
+            tool_name: 'edit_cad_parameter',
+            preview: {
+              title: 'Edit CAD model of PLATE-1 rev A',
+              summary: 'Change Pad Length from 8 mm to 12 mm on PLATE-1 rev A.',
+              changes: { length_mm: { before: '8 mm', after: '12 mm' } },
+            },
+          }}
+        />
+      </MemoryRouter>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('applying the change');
+    expect(screen.getByRole('link', { name: 'Follow the CAD change' })).toHaveAttribute(
+      'href',
+      '/items/i1/revisions/r1?section=cad-edit'
+    );
+  });
+});

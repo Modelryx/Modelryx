@@ -504,7 +504,11 @@ export type AssistantMessageResponse = {
     | 'VIEWER_HIGHLIGHT'
     | 'VIEWER_ISOLATE'
     | 'VIEWER_MODIFIED_COMPONENTS'
-    | 'SELECTED_WHERE_USED';
+    | 'SELECTED_WHERE_USED'
+    | 'CHANGE_IMPACT'
+    | 'SIMILAR_SHAPE_SEARCH'
+    | 'DRAWING_QUESTION'
+    | 'REVISION_INSIGHTS';
   references: AssistantReference[];
   actions: AssistantAction[];
   warnings: string[];

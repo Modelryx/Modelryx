@@ -45,6 +45,7 @@ export function revisionTabs(isAssembly: boolean): RevisionTab[] {
 export const REVISION_TASKS: Record<string, string> = {
   compare: 'Compare revisions',
   edit: 'Edit revision',
+  'cad-edit': 'Edit CAD dimensions',
   generate: 'Generate metadata & preview',
   review: 'Review',
   approval: 'Request approval',
@@ -143,6 +144,7 @@ type Availability = {
   release_blocker: RevisionReleaseBlocker | null;
   can_generate: boolean;
   worker_configured: boolean;
+  can_edit_cad?: boolean;
 };
 
 type MenuEntry = { label: string; to?: string; onSelect?: () => void; disabledReason?: string };
@@ -199,6 +201,8 @@ export function RevisionStatusAndActions({
     revision.checkout_status !== 'CHECKED_OUT_BY_OTHER'
   )
     more.push({ label: 'Edit revision', to: task('edit') });
+  if (availability?.can_edit_cad && revision.checkout_status !== 'CHECKED_OUT_BY_OTHER')
+    more.push({ label: 'Edit CAD dimensions', to: task('cad-edit') });
   if (availability?.can_generate)
     more.push(
       availability.worker_configured
