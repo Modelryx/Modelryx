@@ -92,3 +92,34 @@ def test_digits_inside_record_ids_do_not_support_a_value():
     )
     check = check_citations("KST-1001 weighs 0.42 kg [T1].", [("T1", with_id)])
     assert [claim.facts for claim in check.unsupported] == [["0.42 kg"]]
+
+
+def test_record_ids_scopes_and_negated_states_are_not_claims():
+    # False positives from the first real Claude Haiku 5.5 assistant run.
+    check = check_citations(
+        "KST-1001 revision B (revision ID 49f72ba8-937f-4136-a8bf-1fa2864db07b) [T1].\n"
+        "- Revision ID: 49f72ba8-937f-4136-a8bf-1fa2864db07b [T1]\n"
+        "- Revision B is the only revision I checked [T1].\n"
+        "- Scope: current (working) assemblies, depth 5 [T1].\n"
+        "I did not check released assemblies, so a released-scope query may differ [T1].\n"
+        "I did not filter by lifecycle, so this is not a check of which revision is "
+        "superseded [T1].",
+        [("T1", KST_1001)],
+    )
+    assert check.unsupported == []
+
+
+def test_a_difference_of_two_cited_values_is_supported_in_a_comparison():
+    pairs = [("T1", KST_1001), ("T2", KST_1002)]
+    check = check_citations(
+        "KST-1001 is heavier: 1.85 kg against 0.42 kg, a difference of 1.43 kg [T1][T2].", pairs
+    )
+    assert check.unsupported == []
+    # Outside a comparison, a value is still checked on its own.
+    check = check_citations("KST-1001 is 40 mm longer than it is wide [T1].", pairs)
+    assert check.unsupported == []
+    check = check_citations("KST-1001 has a 40 mm boss [T1].", pairs)
+    assert [claim.facts for claim in check.unsupported] == [["40 mm"]]
+    # A wrong difference is still flagged.
+    check = check_citations("KST-1001 is 1.7 kg heavier than KST-1002 [T1][T2].", pairs)
+    assert [claim.facts for claim in check.unsupported] == [["1.7 kg"]]

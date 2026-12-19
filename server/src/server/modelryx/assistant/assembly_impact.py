@@ -142,6 +142,10 @@ def group_assembly_impact(run: ToolRun) -> list[AssemblyImpactMatch]:
     ]
 
 
+# Assemblies named per part in the server-written assembly impact answer.
+_LISTED_ASSEMBLIES = 10
+
+
 def describe_assembly_impact(
     matches: list[AssemblyImpactMatch],
     scope: WhereUsedScope,
@@ -162,6 +166,16 @@ def describe_assembly_impact(
         count = usage.assembly_revision_count
         if count:
             outcome = f"{count} assembly revision{'s' if count != 1 else ''} found"
+            listed = usage.assemblies[:_LISTED_ASSEMBLIES]
+            if listed:
+                # Name the assemblies: a count alone does not answer "where is it used".
+                outcome += ": " + ", ".join(
+                    f"{row.item_number} revision {row.revision_code} "
+                    f"({'direct' if row.direct else 'indirect'})"
+                    for row in listed
+                )
+                if count > len(listed):
+                    outcome += f" and {count - len(listed)} more"
             if usage.partial:
                 outcome += " with partial coverage"
         elif usage.partial:

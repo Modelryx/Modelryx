@@ -249,7 +249,7 @@ class Settings(BaseSettings):
     # models reject it, so they get tool_choice auto plus an instruction to call a tool.
     ai_chat_forced_tool_choice: Literal["auto", "always", "never"] = "auto"
     ai_tool_max_calls: int = Field(default=6, ge=1, le=12)
-    ai_tool_max_rounds: int = Field(default=3, ge=1, le=6)
+    ai_tool_max_rounds: int = Field(default=4, ge=1, le=6)
     ai_tool_timeout_seconds: int = Field(default=30, ge=1, le=120)
     # AI-11: warn when a cited statement in a model answer (part number, value with a unit,
     # revision, lifecycle state) is not found in the evidence it cites. The check itself is
