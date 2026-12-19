@@ -55,7 +55,7 @@ def submit_staging_workflow(
     principal: Actor,
 ) -> StagingWorkflowResponse:
     require_engineer(principal)
-    staging = _owned_staging(db, staging_id, principal)
+    staging = _owned_staging(db, staging_id, principal, lock=True)
     if staging.status in {"CANCELLED", "PROMOTED", "COMPLETED", "COMMITTING"}:
         raise HTTPException(status_code=409, detail="Staging session cannot be submitted")
     workflow = enqueue_staging_workflow(db, staging)
@@ -90,7 +90,7 @@ def pause_staging_workflow(
     principal: Actor,
 ) -> StagingWorkflowResponse:
     require_engineer(principal)
-    staging = _owned_staging(db, staging_id, principal)
+    staging = _owned_staging(db, staging_id, principal, lock=True)
     workflow = workflow_data(staging)
     if workflow.get("state") != "QUEUED":
         raise HTTPException(

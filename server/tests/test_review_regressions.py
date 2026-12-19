@@ -77,7 +77,7 @@ def test_edit_without_content_snapshot_reports_conflict(monkeypatch):
         snapshot_version=1,
         proposal_json=proposal,
     )
-    monkeypatch.setattr(staging, "_owned_staging", lambda *_args: session)
+    monkeypatch.setattr(staging, "_owned_staging", lambda *_args, **_kwargs: session)
     db = Mock()
     db.scalars.return_value = []
     db.get.return_value = SimpleNamespace(part_id=item_id)

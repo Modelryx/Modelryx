@@ -10,7 +10,7 @@ from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.orm import Session
 
 from modelryx.api.items import item_response, item_revision_response, revision_checkout_status
-from modelryx.core.access import can_read_revision
+from modelryx.core.access import can_read_revision, require_readable_revision
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.db import get_db
 from modelryx.models import (
@@ -37,6 +37,8 @@ from modelryx.models.schemas import (
     WhereUsedPathSegmentResponse,
     WhereUsedResponse,
 )
+from modelryx.services.artifact_content import latest_content_snapshot_id
+from modelryx.services.release_evidence import bom_view_at_snapshot, released_evidence
 
 router = APIRouter(prefix="/api/v1", tags=["assemblies"])
 Db = Annotated[Session, Depends(get_db)]
@@ -66,7 +68,7 @@ def build_occurrences(
     principal: Principal,
     remaining_depth: int,
     ancestors: set[uuid.UUID],
-    snapshot_id: uuid.UUID | None = None,
+    snapshot: RevisionContentSnapshot | None = None,
     pinned_revisions: dict | None = None,
 ) -> list[BomOccurrenceResponse]:
     if revision_id in ancestors:
@@ -74,11 +76,8 @@ def build_occurrences(
     if pinned_revisions is not None:
         view_id = pinned_revisions[str(revision_id)]["bom_view_id"]
         bom = db.get(BomViewRevision, uuid.UUID(view_id)) if view_id else None
-    elif snapshot_id is not None:
-        bom = db.scalar(select(BomViewRevision).where(
-            BomViewRevision.revision_id == revision_id,
-            BomViewRevision.snapshot_id == snapshot_id,
-        ))
+    elif snapshot is not None:
+        bom = bom_view_at_snapshot(db, snapshot)
     else:
         bom = latest_bom(db, revision_id)
     if bom is None:
@@ -193,6 +192,7 @@ def read_bom(
         Literal["engineering", "structured", "parts_only"], Query()
     ] = "engineering",
     snapshot_id: uuid.UUID | None = None,
+    release_root_id: uuid.UUID | None = None,
 ) -> BomResponse:
     revision = db.get(Revision, revision_id)
     if revision is None or not can_read_revision(db, revision, principal):
@@ -200,28 +200,35 @@ def read_bom(
     part = db.get(Part, revision.part_id)
     if part is None or part.part_type != "ASSEMBLY":
         raise HTTPException(status_code=409, detail="Revision does not belong to an assembly")
-    released = (
-        db.get(RevisionRelease, revision.id) if revision.lifecycle_state != "WORKING" else None
-    )
-    pinned_revisions = None
-    if released is not None and snapshot_id in {None, released.snapshot_id}:
-        pinned_revisions = released.evidence_json["revisions"]
-    elif snapshot_id is not None:
+    snapshot = None
+    if release_root_id is not None:
+        # Lazy expansion must use the same frozen graph as a recursive root read.
+        if snapshot_id is not None:
+            raise HTTPException(status_code=422, detail="Choose a snapshot or a release root")
+        root = require_readable_revision(db, release_root_id, principal)
+        pinned_revisions = released_evidence(db, root)
+        if pinned_revisions is None or str(revision.id) not in pinned_revisions:
+            raise HTTPException(status_code=404, detail="Revision not found in release")
+    else:
+        pinned_revisions = released_evidence(db, revision, snapshot_id)
+        if pinned_revisions is not None:
+            release_root_id = revision.id
+    if pinned_revisions is None and snapshot_id is not None:
         snapshot = db.get(RevisionContentSnapshot, snapshot_id)
         if snapshot is None or snapshot.revision_id != revision.id:
             raise HTTPException(status_code=404, detail="Revision version not found")
-        current_bom = latest_bom(db, revision.id)
-        if current_bom is None or current_bom.snapshot_id != snapshot_id:
+        if latest_content_snapshot_id(db, revision.id) != snapshot_id:
             # Older root BOMs are exact, but child revisions do not pin content snapshots.
             depth = 1
     occurrences = build_occurrences(
-        db, revision.id, principal, depth, set(), snapshot_id, pinned_revisions
+        db, revision.id, principal, depth, set(), snapshot, pinned_revisions
     )
     if view != "engineering":
         occurrences = _manufacturing_occurrences(
             occurrences, parts_only=view == "parts_only"
         )
     return BomResponse(
+        release_root_id=release_root_id,
         assembly_part=PartResponse.model_validate(part),
         assembly_revision=RevisionResponse.model_validate(revision),
         occurrences=occurrences,
@@ -555,12 +562,16 @@ def read_item_bom(
     principal: Actor,
     depth: Annotated[int, Query(ge=1, le=20)] = 20,
     snapshot_id: uuid.UUID | None = None,
+    release_root_id: uuid.UUID | None = None,
 ) -> ItemBomResponse:
     revision = db.get(Revision, revision_id)
     if revision is None or revision.part_id != item_id:
         raise HTTPException(status_code=404, detail="Item revision not found")
-    legacy = read_bom(revision_id, db, principal, depth, "engineering", snapshot_id)
+    legacy = read_bom(
+        revision_id, db, principal, depth, "engineering", snapshot_id, release_root_id
+    )
     return ItemBomResponse(
+        release_root_id=legacy.release_root_id,
         assembly_item=item_response(legacy.assembly_part),
         assembly_revision=item_revision_response(
             revision, revision_checkout_status(db, revision.id, principal)

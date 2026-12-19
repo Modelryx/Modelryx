@@ -21,7 +21,12 @@ export type Occurrence = {
   child_revision: Revision;
   children: Occurrence[];
 };
-export type Bom = { assembly_item: Item; assembly_revision: Revision; occurrences: Occurrence[] };
+export type Bom = {
+  assembly_item: Item;
+  assembly_revision: Revision;
+  release_root_id?: string | null;
+  occurrences: Occurrence[];
+};
 type Relationship = {
   id: string;
   relationship_type: string;
@@ -63,6 +68,7 @@ export function revisionLink(itemId: string, revisionId: string) {
 }
 type StructureRow = {
   node: Occurrence;
+  childPath: string;
   depth: number;
   path: string;
   key: string;
@@ -115,46 +121,58 @@ const totalColumns: ColumnDef<ComponentTotal>[] = [
 ];
 
 function StructureTable({
-  occurrences,
+  bom,
   revisionId,
   historical,
 }: {
-  occurrences: Occurrence[];
+  bom: Bom;
   revisionId: string;
   historical: boolean;
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  const [childrenByRevision, setChildrenByRevision] = useState<Record<string, Occurrence[]>>({});
-  const [loadingRevision, setLoadingRevision] = useState('');
+  const [childrenByPath, setChildrenByPath] = useState<Record<string, Bom>>({});
+  const [loadingPath, setLoadingPath] = useState('');
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [view, setView] = useState('tree');
-  const totals = componentTotals(occurrences);
+  const totals = componentTotals(bom.occurrences);
   const rows: StructureRow[] = [];
   const visit = (
     nodes: Occurrence[],
     depth: number,
     parentKey: string,
     parentPath: string,
-    ancestors: Set<string>
+    ancestors: Set<string>,
+    releaseRootId?: string | null
   ) => {
     nodes.forEach((node) => {
       const key = `${parentKey}/${node.id}`;
       const label = node.reference_designator || node.occurrence_key;
       const path = parentPath ? `${parentPath} / ${label}` : label;
-      const children = childrenByRevision[node.child_revision.id] ?? node.children;
+      // The same revision can occur in different released subassemblies at different versions.
+      const base = revisionLink(node.child_item.id, node.child_revision.id);
+      const childPath = `${base}/bom?depth=1${releaseRootId ? `&release_root_id=${encodeURIComponent(releaseRootId)}` : ''}`;
+      const loaded = childrenByPath[childPath];
+      const children = loaded?.occurrences ?? node.children;
       const canExpand =
         !historical &&
         node.child_item.item_type === 'ASSEMBLY' &&
         !ancestors.has(node.child_revision.id) &&
-        (childrenByRevision[node.child_revision.id] === undefined || children.length > 0);
+        (!loaded || children.length > 0);
       const isExpanded = expanded.has(key);
-      rows.push({ node, depth, path, key, expanded: isExpanded, canExpand });
+      rows.push({ node, childPath, depth, path, key, expanded: isExpanded, canExpand });
       if (isExpanded && canExpand)
-        visit(children, depth + 1, key, path, new Set([...ancestors, node.child_revision.id]));
+        visit(
+          children,
+          depth + 1,
+          key,
+          path,
+          new Set([...ancestors, node.child_revision.id]),
+          releaseRootId ?? loaded?.release_root_id
+        );
     });
   };
-  visit(occurrences, 0, '', '', new Set([revisionId]));
+  visit(bom.occurrences, 0, '', '', new Set([revisionId]), bom.release_root_id);
   const toggle = async (entry: StructureRow) => {
     if (entry.expanded) {
       setExpanded((current) => {
@@ -164,20 +182,18 @@ function StructureTable({
       });
       return;
     }
-    const childRevisionId = entry.node.child_revision.id;
-    if (childrenByRevision[childRevisionId] === undefined) {
-      setLoadingRevision(childRevisionId);
+    const { childPath } = entry;
+    if (!childrenByPath[childPath]) {
+      setLoadingPath(childPath);
       setError('');
       try {
-        const result = await api<Bom>(
-          `/items/${encodeURIComponent(entry.node.child_item.id)}/revisions/${encodeURIComponent(childRevisionId)}/bom?depth=1`
-        );
-        setChildrenByRevision((current) => ({ ...current, [childRevisionId]: result.occurrences }));
+        const result = await api<Bom>(childPath);
+        setChildrenByPath((current) => ({ ...current, [childPath]: result }));
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : 'Unable to load child assembly');
         return;
       } finally {
-        setLoadingRevision('');
+        setLoadingPath('');
       }
     }
     setExpanded((current) => new Set(current).add(entry.key));
@@ -227,14 +243,10 @@ function StructureTable({
                 className="structure-toggle"
                 aria-label={`${entry.expanded ? 'Collapse' : 'Expand'} ${entry.path}`}
                 aria-expanded={entry.expanded}
-                disabled={loadingRevision === entry.node.child_revision.id}
+                disabled={loadingPath === entry.childPath}
                 onClick={() => void toggle(entry)}
               >
-                {loadingRevision === entry.node.child_revision.id
-                  ? '…'
-                  : entry.expanded
-                    ? '▾'
-                    : '▸'}
+                {loadingPath === entry.childPath ? '…' : entry.expanded ? '▾' : '▸'}
               </button>
             ) : (
               <span className="structure-toggle-spacer" aria-hidden="true" />
@@ -391,11 +403,7 @@ function AssemblyStructure({
     <>
       <ResourceState state={state} />
       {!state.loading && !state.error && state.data && (
-        <StructureTable
-          occurrences={state.data.occurrences}
-          revisionId={revisionId}
-          historical={historical}
-        />
+        <StructureTable bom={state.data} revisionId={revisionId} historical={historical} />
       )}
     </>
   );

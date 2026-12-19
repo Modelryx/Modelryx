@@ -130,6 +130,26 @@ The frontend Workspace label does not imply a generic `/workspaces` CRUD API. Re
 uses immutable snapshots and controlled staging, validation and commit workflows. Item numbers,
 source lineage and managed BOM identity are server-owned.
 
+## Reading a versioned bill of materials
+
+Use `GET /api/v1/items/{item_id}/revisions/{revision_id}/bom?depth=1` to load one
+level at a time. When the response includes a non-null `release_root_id`, pass that
+value as the `release_root_id` query parameter on every child BOM request in that
+branch. This preserves the component versions recorded at release. Include the
+release root in the cache key because a shared child can appear in multiple releases.
+
+Use `snapshot_id` to read a specific content version. Attachment-only versions inherit
+the most recent BOM at or before that version. Historical versions without a release
+baseline expose only direct occurrences. The API rejects requests that specify both
+`snapshot_id` and `release_root_id`.
+
+## Saving a staging proposal
+
+Send the last observed `snapshot_version` as `expected_snapshot_version` with
+`PUT /api/v1/staging/{staging_id}/proposal`. If another writer saved first, the
+server returns HTTP 409 and the current version in `detail.current_snapshot_version`.
+Reload the proposal and reconcile the edits before submitting again.
+
 ## Worker selection and availability
 
 - `GET /api/v1/workers/cad-systems`: catalog IDs, names, aliases, and configured worker coverage.

@@ -60,6 +60,7 @@ from modelryx.models.schemas import (
 from modelryx.services.cad_systems import cad_system_id_expression, cad_system_identity
 from modelryx.services.release_evidence import (
     actor_is_eligible,
+    bom_view_at_snapshot,
     effective_review_status,
     latest_review,
 )
@@ -759,9 +760,7 @@ def copy_item_revision(
                     )
                 )
                 target_sequence += 1
-            source_bom = db.scalar(
-                select(BomViewRevision).where(BomViewRevision.snapshot_id == source_snapshot.id)
-            )
+            source_bom = bom_view_at_snapshot(db, source_snapshot)
             if source_bom is not None:
                 copied_bom = BomViewRevision(
                     revision_id=revision.id,

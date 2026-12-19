@@ -21,7 +21,6 @@ from modelryx.core.db import get_db
 from modelryx.models import (
     ArtifactFile,
     BomLine,
-    BomViewRevision,
     DownloadBundle,
     Part,
     ProcessingJob,
@@ -37,7 +36,7 @@ from modelryx.services.processing import (
     store_output,
     update_stage,
 )
-from modelryx.services.release_evidence import released_evidence
+from modelryx.services.release_evidence import bom_view_at_snapshot, released_evidence
 from modelryx.services.storage import get_storage
 
 router = APIRouter(prefix="/api/v1", tags=["downloads"])
@@ -71,12 +70,17 @@ def child_revisions(
     snapshot_id = snapshot_id or latest_content_snapshot_id(db, parent_revision_id)
     if snapshot_id is None:
         return []
+    snapshot = db.get(RevisionContentSnapshot, snapshot_id)
+    if snapshot is None or snapshot.revision_id != parent_revision_id:
+        raise RuntimeError("assembly bundle references an invalid content snapshot")
+    bom = bom_view_at_snapshot(db, snapshot)
+    if bom is None:
+        return []
     return list(
         db.scalars(
             select(BomLine.child_revision_id)
-            .join(BomViewRevision, BomViewRevision.id == BomLine.bom_view_revision_id)
             .where(
-                BomViewRevision.snapshot_id == snapshot_id,
+                BomLine.bom_view_revision_id == bom.id,
                 BomLine.parent_revision_id == parent_revision_id,
             )
             .order_by(BomLine.sequence, BomLine.occurrence_key)

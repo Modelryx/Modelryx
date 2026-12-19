@@ -87,6 +87,76 @@ it('groups first-level quantities by revision and preserves historical BOM scope
   expect(requests.mock.calls[0][0]).toContain('/bom?depth=1&snapshot_id=v1');
 });
 
+it('shows the released quantity when expanding a working child assembly', async () => {
+  const user = userEvent.setup();
+  const item = { id: 'root', item_type: 'ASSEMBLY' } as Item;
+  const child = {
+    id: '1',
+    occurrence_key: 'motor',
+    quantity: 1,
+    child_item: { id: 'i2', name: 'Motor', item_number: 'M-01', item_type: 'ASSEMBLY' },
+    child_revision: { id: 'r2', revision_code: 'B', lifecycle_state: 'WORKING' },
+    children: [],
+  };
+  vi.stubGlobal('fetch', async (url: string) => {
+    const { pathname, searchParams } = new URL(url, 'http://localhost');
+    if (pathname.endsWith('/r1/bom'))
+      return Response.json({ release_root_id: 'r1', occurrences: [child] });
+    const part = {
+      id: '2',
+      occurrence_key: 'shaft',
+      quantity: searchParams.get('release_root_id') === 'r1' ? 1 : 3,
+      child_item: { id: 'i3', name: 'Shaft', item_number: 'S-01', item_type: 'PART' },
+      child_revision: { id: 'r3', revision_code: 'A' },
+      children: [],
+    };
+    return Response.json({ occurrences: [part] });
+  });
+  render(
+    <MemoryRouter>
+      <StructureSection item={item} revisionId="r1" />
+    </MemoryRouter>
+  );
+  await user.click(await screen.findByRole('button', { name: 'Expand motor' }));
+  const row = await screen.findByRole('row', { name: /S-01/ });
+  expect(within(row).getByRole('cell', { name: '1' })).toBeVisible();
+});
+
+it('keeps the release baseline when expanding a shared assembly under different parents', async () => {
+  const user = userEvent.setup();
+  const item = { id: 'root', item_type: 'ASSEMBLY' } as Item;
+  const node = (id: string, type = 'ASSEMBLY') => ({
+    id,
+    occurrence_key: id,
+    quantity: 1,
+    child_item: { id, name: id, item_number: id, item_type: type },
+    child_revision: { id, revision_code: 'A' },
+    children: [],
+  });
+  const requests = vi.fn(async (url: string) => {
+    const { pathname, searchParams } = new URL(url, 'http://localhost');
+    const id = pathname.split('/').at(-2);
+    if (id === 'root') return Response.json({ occurrences: [node('left'), node('right')] });
+    if (id === 'shared') {
+      const release = searchParams.get('release_root_id');
+      return Response.json({ occurrences: [node(`part-${release}`, 'PART')] });
+    }
+    return Response.json({ release_root_id: id, occurrences: [node('shared')] });
+  });
+  vi.stubGlobal('fetch', requests);
+  render(
+    <MemoryRouter>
+      <StructureSection item={item} revisionId="root" />
+    </MemoryRouter>
+  );
+  for (const parent of ['left', 'right']) {
+    await user.click(await screen.findByRole('button', { name: `Expand ${parent}` }));
+    await user.click(await screen.findByRole('button', { name: `Expand ${parent} / shared` }));
+    expect(await screen.findByRole('link', { name: `part-${parent}` })).toBeVisible();
+  }
+  expect(requests).toHaveBeenCalledTimes(5);
+});
+
 it('combines read status with notification search', async () => {
   const user = userEvent.setup();
   const details = { item_id: 'i', revision_id: 'r' };

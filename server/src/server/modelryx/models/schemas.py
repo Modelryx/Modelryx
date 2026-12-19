@@ -582,6 +582,7 @@ class BomOccurrenceResponse(BaseModel):
 class BomResponse(BaseModel):
     assembly_part: PartResponse
     assembly_revision: RevisionResponse
+    release_root_id: uuid.UUID | None = None
     occurrences: list[BomOccurrenceResponse]
 
 
@@ -662,6 +663,7 @@ class ItemBomOccurrenceResponse(BaseModel):
 class ItemBomResponse(BaseModel):
     assembly_item: ItemResponse
     assembly_revision: ItemRevisionResponse
+    release_root_id: uuid.UUID | None = None
     occurrences: list[ItemBomOccurrenceResponse]
 
 

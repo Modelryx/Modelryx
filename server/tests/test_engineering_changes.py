@@ -1,11 +1,17 @@
+import hashlib
+import io
+import json
 import uuid
+import zipfile
 
+from artifact_helpers import commit_item
 from auth_helpers import AUTH
 from modelryx.core.config import get_settings
 from modelryx.core.db import SessionLocal
 from modelryx.models import (
     BomLine,
     BomViewRevision,
+    DownloadBundle,
     EngineeringChangeSubmission,
     Item,
     ProcessingJob,
@@ -16,7 +22,7 @@ from modelryx.services.artifact_content import (
     artifact_files_for_snapshot,
     latest_content_snapshot_id,
 )
-from modelryx.services.processing import publish_worker_outputs
+from modelryx.services.processing import process_job, publish_worker_outputs
 from sqlalchemy import update
 from test_revision_approval_workflow import client, ready_item, role_auth, submit
 from test_worker_publication import _output
@@ -161,6 +167,86 @@ def add_bom(db, parent, child_id, sequence, quantity, snapshot_id):
     return view
 
 
+def test_attachment_versions_keep_the_effective_bom_for_history_download_and_copy():
+    main, child = uuid.uuid4().bytes, uuid.uuid4().bytes
+    root = commit_item(
+        client,
+        item_number=f"BOM-{uuid.uuid4().hex}",
+        name="Assembly with attachments",
+        item_type="ASSEMBLY",
+        files=[("assembly.FCStd", main), ("child.FCStd", child)],
+        bom=[("assembly.FCStd", "child.FCStd", "child-1")],
+    )
+    root_id = uuid.UUID(root["revision_id"])
+    with SessionLocal() as db:
+        db.get(Revision, root_id).state = "READY"
+        db.commit()
+    original = client.get(revision_url(root) + "/bom", headers=AUTH).json()["occurrences"]
+    child_id = original[0]["child_revision"]["id"]
+
+    # Two attachment changes make the first attachment-only version historical.
+    for index in range(2):
+        content = uuid.uuid4().bytes
+        created = client.post(
+            f"/api/v1/items/{root['item_id']}/attachments",
+            headers=AUTH,
+            json={
+                "client_version_id": str(uuid.uuid4()),
+                "name": f"Specification {index}",
+                "attachment_type": "OTHER",
+                "filename": f"spec-{index}.bin",
+                "mime_type": "application/octet-stream",
+                "byte_size": len(content),
+                "sha256": hashlib.sha256(content).hexdigest(),
+                "scope": "REVISION",
+                "revision_id": str(root_id),
+            },
+        )
+        assert created.status_code == 201, created.text
+        uploaded = client.put(
+            created.json()["versions"][0]["upload_url"],
+            headers={**AUTH, "Content-Type": "application/octet-stream"},
+            content=content,
+        )
+        assert uploaded.status_code == 200, uploaded.text
+
+    snapshots = client.get(
+        f"/api/v1/item-revisions/{root_id}/content-snapshots", headers=AUTH
+    ).json()
+    assert [s["sequence"] for s in snapshots] == [3, 2, 1]
+    for version in snapshots[:2]:
+        response = client.get(
+            revision_url(root) + "/bom", params={"snapshot_id": version["id"]}, headers=AUTH
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["occurrences"] == original
+    bundle = client.post(f"/api/v1/revisions/{root_id}/download-bundles", headers=AUTH)
+    assert bundle.status_code == 202, bundle.text
+    with SessionLocal() as db:
+        task = db.get(DownloadBundle, uuid.UUID(bundle.json()["id"]))
+        job = db.get(ProcessingJob, task.processing_job_id)
+        job.state = "RUNNING"
+        job.attempt_count = 1
+        db.commit()
+        process_job(db, job, get_settings())
+    downloaded = client.get(
+        f"/api/v1/download-bundles/{bundle.json()['id']}/download", headers=AUTH
+    )
+    assert downloaded.status_code == 200, downloaded.text
+    with zipfile.ZipFile(io.BytesIO(downloaded.content)) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        assert manifest["snapshotId"] == snapshots[0]["id"]
+        assert {f["revisionId"]: archive.read(f["path"]) for f in manifest["files"]} == {
+            str(root_id): main,
+            child_id: child,
+        }
+    copied = ready_copy(root)
+    rows = client.get(revision_url(copied) + "/bom", headers=AUTH).json()["occurrences"]
+    assert [(row["child_revision"]["id"], row["quantity"]) for row in rows] == [
+        (child_id, 1)
+    ]
+
+
 def test_released_bom_preserves_the_nested_content_snapshot(monkeypatch):
     monkeypatch.setattr(get_settings(), "require_release_approval", False)
     root, child, leaf = ready_item(), ready_item(), ready_item()
@@ -190,7 +276,27 @@ def test_released_bom_preserves_the_nested_content_snapshot(monkeypatch):
     bom = client.get(f"/api/v1/revisions/{root_id}/bom?snapshot_id={root_snapshot}", headers=AUTH)
     assert bom.status_code == 200, bom.text
     assert bom.json()["occurrences"][0]["children"][0]["quantity"] == 1
-    ready_copy(root)
+    first_level = client.get(revision_url(root) + "/bom?depth=1", headers=AUTH).json()
+    assert first_level["release_root_id"] == str(root_id)
+    assert first_level["occurrences"][0]["children"] == []
+    child_url = revision_url(child) + "/bom?depth=1"
+    current = client.get(child_url, headers=AUTH).json()
+    assert current["release_root_id"] is None
+    assert current["occurrences"][0]["quantity"] == 3
+    pinned = client.get(child_url + f"&release_root_id={root_id}", headers=AUTH).json()
+    assert pinned["release_root_id"] == str(root_id)
+    assert pinned["occurrences"][0]["quantity"] == 1
+    # A working revision cannot supply a release baseline.
+    assert client.get(
+        revision_url(root) + f"/bom?release_root_id={child_id}", headers=AUTH
+    ).status_code == 404
+    assert client.get(
+        child_url + f"&release_root_id={root_id}&snapshot_id={new.id}", headers=AUTH
+    ).status_code == 422
+    copied = ready_copy(root)
+    assert client.get(
+        revision_url(copied) + f"/bom?release_root_id={root_id}", headers=AUTH
+    ).status_code == 404
     path = revision_url(leaf) + "/where-used"
     current = client.get(path, headers=AUTH).json()["items"]
     assert str(root_id) not in {entry["parent_revision"]["id"] for entry in current}

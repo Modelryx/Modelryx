@@ -1,8 +1,11 @@
 import hashlib
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 from auth_helpers import AUTH
 from fastapi.testclient import TestClient
+from modelryx.api import staging
 from modelryx.api.main import app
 from modelryx.core.config import get_settings
 from modelryx.core.db import SessionLocal
@@ -321,6 +324,56 @@ def test_create_revision_uses_atomic_artifact_staging():
     with SessionLocal() as db:
         item = db.get(Item, uuid.UUID(item_id))
         assert item is not None and str(item.current_revision_id) == result["revision_id"]
+
+
+def test_concurrent_proposal_saves_accept_only_one_writer(monkeypatch):
+    created = client.post(
+        "/api/v1/staging",
+        headers=AUTH,
+        json={
+            "client_staging_id": str(uuid.uuid4()),
+            "files": [{
+                "logical_path": "part.step",
+                "filename": "part.step",
+                "byte_size": 4,
+                "sha256": hashlib.sha256(b"part").hexdigest(),
+            }],
+        },
+    )
+    assert created.status_code == 201, created.text
+    stage = created.json()
+    url = f"/api/v1/staging/{stage['id']}"
+    version = stage["snapshot_version"]
+    together = Barrier(2, timeout=10)
+    load = staging._owned_staging
+
+    def simultaneous_load(*args, **kwargs):
+        together.wait()
+        return load(*args, **kwargs)
+
+    def save(name):
+        return client.put(
+            url + "/proposal",
+            headers=AUTH,
+            json={
+                "expected_snapshot_version": version,
+                "operation": "CREATE_ITEM",
+                "item": {"item_number": "PART-1", "name": name, "item_type": "PART"},
+                "revision": {"revision_code": "A"},
+            },
+        )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(staging, "_owned_staging", simultaneous_load)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(save, ["First", "Second"]))
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    winner = next(r.json() for r in responses if r.status_code == 200)
+    conflict = next(r.json() for r in responses if r.status_code == 409)
+    assert conflict["detail"]["current_snapshot_version"] == version + 1
+    saved = client.get(url, headers=AUTH).json()
+    assert saved["snapshot_version"] == version + 1
+    assert saved["proposal"] == winner["proposal"]
 
 
 def test_new_item_stays_in_staging_until_atomic_artifact_commit():

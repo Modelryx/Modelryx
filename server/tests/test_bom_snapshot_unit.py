@@ -18,7 +18,7 @@ def test_historical_bom_limits_expansion_to_recorded_root(monkeypatch) -> None:
     captured = []
     monkeypatch.setattr(assemblies, "can_read_revision", lambda *_args: True)
     monkeypatch.setattr(
-        assemblies, "latest_bom", lambda *_args: SimpleNamespace(snapshot_id=current)
+        assemblies, "latest_content_snapshot_id", lambda *_args: current
     )
     monkeypatch.setattr(assemblies, "build_occurrences", lambda *args: captured.append(args) or [])
     monkeypatch.setattr(assemblies.PartResponse, "model_validate", lambda value: value)
@@ -28,4 +28,4 @@ def test_historical_bom_limits_expansion_to_recorded_root(monkeypatch) -> None:
     result = assemblies.read_bom(revision_id, FakeDB(), None, 20, "engineering", historical)
     assert result["occurrences"] == []
     assert captured[0][3] == 1
-    assert captured[0][5] == historical
+    assert captured[0][5] is snapshot

@@ -58,6 +58,7 @@ from modelryx.services.ai import AiGateway
 from modelryx.services.artifact_content import current_artifact_files
 from modelryx.services.cad_dependencies import is_managed_bom_reference
 from modelryx.services.item_numbers import allocate_item_number
+from modelryx.services.release_evidence import bom_view_at_snapshot
 from modelryx.services.storage import StorageProvider, get_storage, work_path
 
 ReuseAccessChange = Literal["NONE", "ADD_PROJECT", "MAKE_GENERAL"]
@@ -338,23 +339,10 @@ class StagingListResponse(BaseModel):
 
 def _bom_proposal_at_snapshot(
     db: Session,
-    revision_id: uuid.UUID,
     snapshot: RevisionContentSnapshot,
 ) -> list[dict[str, Any]]:
     """Return the BOM effective at a content snapshot, carrying it forward when unchanged."""
-    bom_view = db.scalar(
-        select(BomViewRevision)
-        .join(RevisionContentSnapshot, RevisionContentSnapshot.id == BomViewRevision.snapshot_id)
-        .where(
-            BomViewRevision.revision_id == revision_id,
-            RevisionContentSnapshot.sequence <= snapshot.sequence,
-        )
-        .order_by(
-            RevisionContentSnapshot.sequence.desc(),
-            BomViewRevision.sequence.desc(),
-            BomViewRevision.id.desc(),
-        )
-    )
+    bom_view = bom_view_at_snapshot(db, snapshot)
     if bom_view is None:
         return []
     return [
@@ -666,8 +654,12 @@ class StagingReadyRequest(BaseModel):
     expected_snapshot_version: int = Field(ge=1)
 
 
-def _owned_staging(db: Session, staging_id: uuid.UUID, principal: Principal) -> StagingSession:
-    staging = db.get(StagingSession, staging_id)
+def _owned_staging(
+    db: Session, staging_id: uuid.UUID, principal: Principal, *, lock: bool = False
+) -> StagingSession:
+    # Writers must check the version and status after any earlier writer has committed.
+    # Refresh even when a workflow already has the session in its identity map.
+    staging = db.get(StagingSession, staging_id, with_for_update=lock, populate_existing=lock)
     if staging is None:
         raise HTTPException(status_code=404, detail="Staging session not found")
     user = user_for_principal(db, principal)
@@ -1208,7 +1200,7 @@ def create_edit_staging(
         )
         .order_by(RevisionArtifactRelation.sequence, RevisionArtifactRelation.id)
     ).all()
-    bom = _bom_proposal_at_snapshot(db, revision.id, snapshot)
+    bom = _bom_proposal_at_snapshot(db, snapshot)
     proposal = {
         "operation": "EDIT_ITEM_REVISION",
         "destination": {
@@ -1298,7 +1290,7 @@ def update_staging_proposal(
     principal: Actor,
 ) -> StagingResponse:
     require_engineer(principal)
-    staging = _owned_staging(db, staging_id, principal)
+    staging = _owned_staging(db, staging_id, principal, lock=True)
     if staging.status in {"CANCELLED", "PROMOTED", "COMMITTING", "COMPLETED"}:
         raise HTTPException(status_code=409, detail="Staging session is no longer editable")
     if staging.snapshot_version != payload.expected_snapshot_version:
@@ -1472,7 +1464,7 @@ def mark_staging_ready(
 ) -> StagingResponse:
     """Freeze a fully validated proposal so it can be committed atomically."""
     require_engineer(principal)
-    staging = _owned_staging(db, staging_id, principal)
+    staging = _owned_staging(db, staging_id, principal, lock=True)
     if staging.status in {"CANCELLED", "PROMOTED", "COMPLETED", "COMMITTING"}:
         raise HTTPException(status_code=409, detail="Staging session is no longer editable")
     if payload.expected_snapshot_version != staging.snapshot_version:
@@ -1837,7 +1829,7 @@ def save_assembly_analysis(
 ) -> StagingResponse:
     """Persist a dependency report and its exact input manifest for an assembly edit."""
     require_engineer(principal)
-    staging = _owned_staging(db, staging_id, principal)
+    staging = _owned_staging(db, staging_id, principal, lock=True)
     if staging.operation != "EDIT_ITEM_REVISION" or staging.status != "PREPARING":
         raise HTTPException(status_code=409, detail="This staging session cannot accept analysis")
     if staging.snapshot_version != payload.expected_snapshot_version:
@@ -1923,7 +1915,7 @@ def save_assembly_analysis(
 
     manifest_by_path = {str(entry["logical_path"]).casefold(): entry for entry in manifest}
     base_snapshot = db.get(RevisionContentSnapshot, staging.base_snapshot_id)
-    if base_snapshot is None or staging.base_revision_id is None:
+    if base_snapshot is None or base_snapshot.revision_id != staging.base_revision_id:
         raise HTTPException(status_code=409, detail="The edit base snapshot is unavailable")
     root_manifest = manifest_by_path[root_path.casefold()]
     base_root_file = next(
@@ -1959,7 +1951,7 @@ def save_assembly_analysis(
             else "The selected root assembly differs from the checked-out revision."
         ),
     }
-    old_lines = _bom_proposal_at_snapshot(db, staging.base_revision_id, base_snapshot)
+    old_lines = _bom_proposal_at_snapshot(db, base_snapshot)
 
     child_revision_ids = {
         uuid.UUID(str(line["child_revision_id"]))
@@ -2410,7 +2402,7 @@ def apply_safe_assembly_reconciliation(
 ) -> StagingResponse:
     """Apply root relationship removals and metadata changes that need no child identity choice."""
     require_engineer(principal)
-    staging = _owned_staging(db, staging_id, principal)
+    staging = _owned_staging(db, staging_id, principal, lock=True)
     if staging.operation != "EDIT_ITEM_REVISION" or staging.status != "PREPARING":
         raise HTTPException(status_code=409, detail="This staging session cannot be reconciled")
     if staging.snapshot_version != payload.expected_snapshot_version:
@@ -2501,7 +2493,7 @@ def save_assembly_identity_decision(
     principal: Actor,
 ) -> StagingResponse:
     require_engineer(principal)
-    staging = _owned_staging(db, staging_id, principal)
+    staging = _owned_staging(db, staging_id, principal, lock=True)
     if staging.operation != "EDIT_ITEM_REVISION" or staging.status != "PREPARING":
         raise HTTPException(
             status_code=409, detail="This staging session cannot accept identity decisions"
@@ -2593,7 +2585,7 @@ def stage_reconciled_assembly(
 ) -> StagingResponse:
     """Translate a resolved analysis and verified package into the edit proposal."""
     require_engineer(principal)
-    staging = _owned_staging(db, staging_id, principal)
+    staging = _owned_staging(db, staging_id, principal, lock=True)
     if staging.operation != "EDIT_ITEM_REVISION" or staging.status != "PREPARING":
         raise HTTPException(status_code=409, detail="This staging session cannot stage an assembly")
     if staging.snapshot_version != payload.expected_snapshot_version:
@@ -2885,7 +2877,7 @@ def adopt_coordinated_assembly_analysis(
 ) -> StagingResponse:
     """Attach a verified subtree of a root analysis to a coordinated child edit."""
     require_engineer(principal)
-    staging = _owned_staging(db, staging_id, principal)
+    staging = _owned_staging(db, staging_id, principal, lock=True)
     source = _owned_staging(db, payload.source_staging_id, principal)
     if staging.operation != "EDIT_ITEM_REVISION" or staging.status != "PREPARING":
         raise HTTPException(status_code=409, detail="This child edit cannot adopt analysis")
@@ -2992,7 +2984,7 @@ def add_staging_file(
     principal: Actor,
 ) -> StagingResponse:
     require_engineer(principal)
-    staging = _owned_staging(db, staging_id, principal)
+    staging = _owned_staging(db, staging_id, principal, lock=True)
     if staging.operation != "EDIT_ITEM_REVISION" or staging.status != "PREPARING":
         raise HTTPException(status_code=409, detail="This staging session cannot accept files")
     if staging.snapshot_version != payload.expected_snapshot_version:
@@ -3043,7 +3035,7 @@ def add_staging_file(
 @router.delete("/{staging_id}", status_code=status.HTTP_204_NO_CONTENT)
 def cancel_staging(staging_id: uuid.UUID, request: Request, db: Db, principal: Actor) -> None:
     require_engineer(principal)
-    staging = _owned_staging(db, staging_id, principal)
+    staging = _owned_staging(db, staging_id, principal, lock=True)
     actor = user_for_principal(db, principal)
     if staging.status not in RESUMABLE_STAGING_STATUSES:
         raise HTTPException(
@@ -3096,7 +3088,7 @@ def update_staging_workspace_state(
     principal: Actor,
 ) -> None:
     require_engineer(principal)
-    staging = _owned_staging(db, staging_id, principal)
+    staging = _owned_staging(db, staging_id, principal, lock=True)
     if payload.action == "REMOVE" and staging.status not in {"COMPLETED", "PROMOTED", "CANCELLED"}:
         raise HTTPException(
             status_code=409,
@@ -3135,7 +3127,7 @@ def remove_staging_file(
     settings: Config,
 ) -> StagingResponse:
     require_engineer(principal)
-    staging = _owned_staging(db, staging_id, principal)
+    staging = _owned_staging(db, staging_id, principal, lock=True)
     if staging.operation != "EDIT_ITEM_REVISION" or staging.status != "PREPARING":
         raise HTTPException(status_code=409, detail="This staging session cannot remove files")
     if staging.snapshot_version != expected_snapshot_version:
@@ -3178,7 +3170,7 @@ def add_staging_metadata(
     settings: Config,
 ) -> StagingResponse:
     require_engineer(principal)
-    staging = _owned_staging(db, staging_id, principal)
+    staging = _owned_staging(db, staging_id, principal, lock=True)
     if staging.status in {"CANCELLED", "PROMOTED"}:
         raise HTTPException(status_code=409, detail="Staging session is no longer editable")
     if (payload.source_logical_path is None) != (payload.source_sha256 is None):
@@ -3353,7 +3345,7 @@ def reuse_staging(
     payload: Annotated[StagingReuseRequest | None, Body()] = None,
 ) -> StagingPromotionResponse:
     payload = payload or StagingReuseRequest()
-    staging = _owned_staging(db, staging_id, principal)
+    staging = _owned_staging(db, staging_id, principal, lock=True)
     check = db.scalar(
         select(DuplicateCheck)
         .where(DuplicateCheck.source_staging_id == staging.id)

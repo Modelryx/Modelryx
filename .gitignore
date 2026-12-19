@@ -58,3 +58,5 @@ server/.git.legacy/
 */worker-data/
 # Native runtime crash diagnostics are local artifacts
 /ErrorReports/
+
+eval-results/

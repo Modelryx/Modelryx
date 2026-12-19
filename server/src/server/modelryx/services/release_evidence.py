@@ -48,6 +48,7 @@ def released_evidence(
 
 
 def bom_view_at_snapshot(db: Session, snapshot: RevisionContentSnapshot) -> BomViewRevision | None:
+    """Carry the last BOM forward across attachment-only versions, including empty BOMs."""
     return db.scalar(
         select(BomViewRevision)
         .join(RevisionContentSnapshot, RevisionContentSnapshot.id == BomViewRevision.snapshot_id)
@@ -55,7 +56,7 @@ def bom_view_at_snapshot(db: Session, snapshot: RevisionContentSnapshot) -> BomV
             BomViewRevision.revision_id == snapshot.revision_id,
             RevisionContentSnapshot.sequence <= snapshot.sequence,
         )
-        .order_by(BomViewRevision.sequence.desc())
+        .order_by(RevisionContentSnapshot.sequence.desc(), BomViewRevision.sequence.desc())
         .limit(1)
     )
 
