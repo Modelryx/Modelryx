@@ -34,33 +34,39 @@ actual packages shipped.
 
 ## Frontend runtime dependencies
 
-The following versions and MIT license files were obtained from the npm archives
-recorded in `front/package-lock.json`. Development-only tools are outside this
+The following versions and license files were obtained from the npm archives
+recorded in `front/package-lock.json`. Their texts live in `front/licenses/third-party/`
+(the frontend build packages them), so the web app can be built on its own. Development-only tools are outside this
 runtime list. Regenerate this list and its notices when the lockfile changes.
 
 | Package | Locked version | Copyright and license |
 |---|---|---|
-| `@tanstack/react-table` | 8.21.3 | [MIT notice](licenses/third-party/npm-tanstack-react-table-LICENSE.txt) |
-| `@tanstack/table-core` | 8.21.3 | [MIT notice](licenses/third-party/npm-tanstack-table-core-LICENSE.txt) |
-| `cookie` | 1.1.1 | [MIT notice](licenses/third-party/npm-cookie-LICENSE.txt) |
-| `fflate` | 0.8.3 | [MIT notice](licenses/third-party/npm-fflate-LICENSE.txt) |
-| `js-tokens` | 4.0.0 | [MIT notice](licenses/third-party/npm-js-tokens-LICENSE.txt) |
-| `loose-envify` | 1.4.0 | [MIT notice](licenses/third-party/npm-loose-envify-LICENSE.txt) |
-| `react` | 18.3.1 | [MIT notice](licenses/third-party/npm-react-LICENSE.txt) |
-| `react-dom` | 18.3.1 | [MIT notice](licenses/third-party/npm-react-dom-LICENSE.txt) |
-| `react-router` | 7.18.5 | [MIT notice](licenses/third-party/npm-react-router-LICENSE.txt) |
-| `react-router-dom` | 7.18.5 | [MIT notice](licenses/third-party/npm-react-router-dom-LICENSE.txt) |
-| `scheduler` | 0.23.2 | [MIT notice](licenses/third-party/npm-scheduler-LICENSE.txt) |
-| `set-cookie-parser` | 2.7.3 | [MIT notice](licenses/third-party/npm-set-cookie-parser-LICENSE.txt) |
-| `three` | 0.160.1 | [MIT notice](licenses/third-party/npm-three-LICENSE.txt) |
+| `@tanstack/react-table` | 8.21.3 | [MIT notice](front/licenses/third-party/npm-tanstack-react-table-LICENSE.txt) |
+| `@tanstack/table-core` | 8.21.3 | [MIT notice](front/licenses/third-party/npm-tanstack-table-core-LICENSE.txt) |
+| `cookie` | 1.1.1 | [MIT notice](front/licenses/third-party/npm-cookie-LICENSE.txt) |
+| `fflate` | 0.8.3 | [MIT notice](front/licenses/third-party/npm-fflate-LICENSE.txt) |
+| `js-tokens` | 4.0.0 | [MIT notice](front/licenses/third-party/npm-js-tokens-LICENSE.txt) |
+| `loose-envify` | 1.4.0 | [MIT notice](front/licenses/third-party/npm-loose-envify-LICENSE.txt) |
+| `react` | 18.3.1 | [MIT notice](front/licenses/third-party/npm-react-LICENSE.txt) |
+| `react-dom` | 18.3.1 | [MIT notice](front/licenses/third-party/npm-react-dom-LICENSE.txt) |
+| `react-router` | 7.18.5 | [MIT notice](front/licenses/third-party/npm-react-router-LICENSE.txt) |
+| `react-router-dom` | 7.18.5 | [MIT notice](front/licenses/third-party/npm-react-router-dom-LICENSE.txt) |
+| `scheduler` | 0.23.2 | [MIT notice](front/licenses/third-party/npm-scheduler-LICENSE.txt) |
+| `set-cookie-parser` | 2.7.3 | [MIT notice](front/licenses/third-party/npm-set-cookie-parser-LICENSE.txt) |
+| `three` | 0.160.1 | [MIT notice](front/licenses/third-party/npm-three-LICENSE.txt) |
+| `@fontsource-variable/inter` | 5.3.2 | [OFL-1.1 notice](front/licenses/third-party/inter-LICENSE.txt) |
+| `lucide-react` | 1.91.0 | [ISC notice](front/licenses/third-party/lucide-react-LICENSE.txt) |
+| `@types/prop-types` | 15.7.15 | [MIT notice](front/licenses/third-party/npm-types-prop-types-LICENSE.txt) |
+| `@types/react` | 18.3.31 | [MIT notice](front/licenses/third-party/npm-types-react-LICENSE.txt) |
+| `csstype` | 3.2.3 | [MIT notice](front/licenses/third-party/npm-csstype-LICENSE.txt) |
 
 ## Bundled Draco decoder assets
 
 The frontend imports Draco JavaScript and WebAssembly decoders from
 `three/examples/jsm/libs/draco/gltf/`. These assets are maintained by
 [Google Draco](https://github.com/google/draco) and have separate Apache-2.0 terms;
-the Three.js MIT notice does not replace them. See the [Draco license](licenses/third-party/Draco-LICENSE.txt)
-and [authors](licenses/third-party/Draco-AUTHORS.txt). The included Draco 1.5.6
+the Three.js MIT notice does not replace them. See the [Draco license](front/licenses/third-party/Draco-LICENSE.txt)
+and [authors](front/licenses/third-party/Draco-AUTHORS.txt). The included Draco 1.5.6
 texts are upstream reference copies; establish the exact decoder source revision
 and any additional applicable notices before redistributing a binary release.
 
