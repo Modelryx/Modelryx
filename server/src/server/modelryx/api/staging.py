@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import uuid
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
@@ -398,6 +399,7 @@ class StagingDestinationProposal(BaseModel):
     item_id: uuid.UUID
     revision_id: uuid.UUID
     base_snapshot_id: uuid.UUID | None = None
+    source_snapshot_id: uuid.UUID | None = None
 
 
 class StagingItemProposal(BaseModel):
@@ -617,6 +619,7 @@ class StagingProposalUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     expected_snapshot_version: int = Field(ge=1)
+    replace_primary_file_id: uuid.UUID | None = Field(default=None, exclude=True)
     operation: Literal[
         "CREATE_ITEM",
         "CREATE_REVISION",
@@ -1097,6 +1100,11 @@ def create_edit_staging(
             existing_staging.created_by != actor.id
             or existing_staging.operation != "EDIT_ITEM_REVISION"
             or existing_staging.base_revision_id != revision_id
+            or (
+                payload.source_snapshot_id is not None
+                and existing_staging.proposal_json["destination"].get("source_snapshot_id")
+                != str(payload.source_snapshot_id)
+            )
         ):
             raise HTTPException(status_code=409, detail="Staging identity conflict")
         return _staging_response(db, existing_staging)
@@ -1207,6 +1215,7 @@ def create_edit_staging(
             "item_id": str(item.id),
             "revision_id": str(revision.id),
             "base_snapshot_id": str(latest_snapshot.id),
+            "source_snapshot_id": str(snapshot.id) if payload.source_snapshot_id else None,
         },
         "item": {
             "item_number": item.part_number,
@@ -1273,12 +1282,26 @@ def create_edit_staging(
         details={
             "item_id": str(item.id),
             "revision_id": str(revision.id),
-            "base_snapshot_id": str(snapshot.id),
+            "base_snapshot_id": str(latest_snapshot.id),
+            "source_snapshot_id": str(snapshot.id),
             "retained_artifacts": len(relation_rows),
         },
     )
     db.commit()
     return _staging_response(db, staging)
+
+
+def _primary_file_id(artifacts: list[ProposedArtifact]) -> uuid.UUID | None:
+    ids = [
+        file.staged_file_id
+        for artifact in artifacts
+        if artifact.is_primary
+        and artifact.relation_type == "SPECIFICATION"
+        and artifact.owner_staged_file_id is None
+        for file in artifact.files
+        if file.role == "PRIMARY"
+    ]
+    return ids[0] if len(ids) == 1 else None
 
 
 @router.put("/{staging_id}/proposal", response_model=StagingResponse)
@@ -1288,6 +1311,7 @@ def update_staging_proposal(
     request: Request,
     db: Db,
     principal: Actor,
+    settings: Config,
 ) -> StagingResponse:
     require_engineer(principal)
     staging = _owned_staging(db, staging_id, principal, lock=True)
@@ -1303,6 +1327,13 @@ def update_staging_proposal(
         )
     if payload.operation != staging.operation:
         raise HTTPException(status_code=422, detail="Proposal operation does not match staging")
+    if payload.operation == "EDIT_ITEM_REVISION":
+        # The source selects historical content. The base protects the live checkout.
+        destination = StagingDestinationProposal.model_validate(
+            staging.proposal_json["destination"]
+        )
+        if payload.destination != destination:
+            raise HTTPException(status_code=409, detail="The edit destination changed")
     if payload.operation == "CREATE_REVISION":
         if (
             payload.destination is None
@@ -1399,6 +1430,31 @@ def update_staging_proposal(
             status_code=422, detail="Item numbers must be unique within this upload"
         )
 
+    removed_key = None
+    if payload.replace_primary_file_id is not None:
+        previous = staged_by_id.get(payload.replace_primary_file_id)
+        previous_artifacts = [
+            ProposedArtifact.model_validate(row)
+            for row in staging.proposal_json.get("artifacts", [])
+        ]
+        if (
+            staging.operation != "EDIT_ITEM_REVISION"
+            or previous is None
+            or previous.id != _primary_file_id(previous_artifacts)
+            or previous.id in proposed_ids
+        ):
+            raise HTTPException(status_code=409, detail="The primary file cannot be replaced")
+        replacement_id = _primary_file_id(payload.artifacts)
+        replacement = staged_by_id.get(replacement_id) if replacement_id else None
+        if replacement is None or replacement.state != "VERIFIED":
+            raise HTTPException(status_code=409, detail="Upload the replacement file first")
+        removed_key = previous.storage_key
+        db.delete(previous)
+        # A same-name upload uses a temporary logical path until the old row is removed.
+        if previous.logical_path.casefold() == replacement.filename.casefold():
+            db.flush()
+            replacement.logical_path = replacement.filename
+
     staging.operation = payload.operation
     staging.base_revision_id = payload.destination.revision_id if payload.destination else None
     staging.base_snapshot_id = payload.destination.base_snapshot_id if payload.destination else None
@@ -1419,9 +1475,17 @@ def update_staging_proposal(
             "snapshot_version": staging.snapshot_version,
             "artifacts": len(payload.artifacts),
             "bom_lines": len(payload.bom),
+            "replaced_primary_file_id": (
+                str(payload.replace_primary_file_id) if removed_key else None
+            ),
         },
     )
     db.commit()
+    if removed_key:
+        try:
+            get_storage(settings).delete(removed_key)
+        except Exception:
+            logging.getLogger(__name__).exception("Failed to remove staged file %s", removed_key)
     return _staging_response(db, staging)
 
 
@@ -1573,7 +1637,8 @@ def mark_staging_ready(
         base_relation_ids = set(
             db.scalars(
                 select(RevisionContentSnapshotArtifact.relation_id).where(
-                    RevisionContentSnapshotArtifact.snapshot_id == latest_snapshot.id
+                    RevisionContentSnapshotArtifact.snapshot_id
+                    == (proposal.destination.source_snapshot_id or latest_snapshot.id)
                 )
             )
         )
@@ -1583,7 +1648,9 @@ def mark_staging_ready(
             if artifact.existing_relation_id is not None
         }
         if not retained_ids <= base_relation_ids:
-            raise HTTPException(status_code=409, detail="A retained Artifact is no longer current")
+            raise HTTPException(
+                status_code=409, detail="A retained Artifact is outside the edit source"
+            )
         analysis = (staging.result_json or {}).get("assembly_analysis")
         if analysis:
             if analysis.get("snapshot_version") != staging.snapshot_version:

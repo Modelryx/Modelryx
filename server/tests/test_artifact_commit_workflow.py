@@ -376,6 +376,47 @@ def test_concurrent_proposal_saves_accept_only_one_writer(monkeypatch):
     assert saved["proposal"] == winner["proposal"]
 
 
+def replace_staged_primary(stage: dict, filename: str) -> dict:
+    url = f"/api/v1/staging/{stage['id']}"
+    old = stage["files"][0]
+    path = f"temporary/{filename}" if filename == old["filename"] else filename
+    content = uuid.uuid4().bytes
+    added = client.post(
+        f"{url}/files",
+        headers=AUTH,
+        json={
+            "expected_snapshot_version": stage["snapshot_version"],
+            "logical_path": path,
+            "filename": filename,
+            "byte_size": len(content),
+            "sha256": hashlib.sha256(content).hexdigest(),
+        },
+    )
+    assert added.status_code == 201, added.text
+    current = added.json()
+    new = next(row for row in current["files"] if row["logical_path"] == path)
+    proposal = current["proposal"]
+    proposal["artifacts"][0]["files"][0]["staged_file_id"] = new["id"]
+    proposal["replace_primary_file_id"] = old["id"]
+    proposal["expected_snapshot_version"] = current["snapshot_version"]
+    # No deletion is allowed before the replacement passes verification.
+    assert client.put(f"{url}/proposal", headers=AUTH, json=proposal).status_code == 409
+    upload = client.put(
+        new["upload_url"],
+        headers={**AUTH, "Content-Type": "application/octet-stream"},
+        content=content,
+    )
+    assert upload.status_code == 200, upload.text
+    assert len(upload.json()["files"]) == 2
+    saved = client.put(f"{url}/proposal", headers=AUTH, json=proposal)
+    assert saved.status_code == 200, saved.text
+    result = saved.json()
+    assert "replace_primary_file_id" not in result["proposal"]
+    assert [row["id"] for row in result["files"]] == [new["id"]]
+    assert result["files"][0]["logical_path"] == filename
+    return result
+
+
 def test_new_item_stays_in_staging_until_atomic_artifact_commit():
     content = f"artifact-commit-{uuid.uuid4()}".encode()
     digest = hashlib.sha256(content).hexdigest()
@@ -558,7 +599,9 @@ def test_new_item_stays_in_staging_until_atomic_artifact_commit():
         json={**updated_proposal, "expected_snapshot_version": edit_staging["snapshot_version"]},
     )
     assert updated.status_code == 200, updated.text
-    edit_version = updated.json()["snapshot_version"]
+    renamed = replace_staged_primary(updated.json(), "Bracket-final.FCStd")
+    same_name = replace_staged_primary(renamed, "Bracket-final.FCStd")
+    edit_version = same_name["snapshot_version"]
     assert (
         client.post(
             f"/api/v1/staging/{edit_staging['id']}/validate",
@@ -677,7 +720,40 @@ def test_new_item_stays_in_staging_until_atomic_artifact_commit():
         == edit_result["content_snapshot_id"]
     )
     assert restore.json()["proposal"]["artifacts"][0]["name"] == "Bracket"
-    assert client.delete(f"/api/v1/staging/{restore.json()['id']}", headers=AUTH).status_code == 204
+    restored = restore.json()
+    proposal = restored["proposal"]
+    assert proposal["destination"]["source_snapshot_id"] == result["content_snapshot_id"]
+    stage_url = f"/api/v1/staging/{restored['id']}"
+    proposal["expected_snapshot_version"] = restored["snapshot_version"]
+    tampered = {**proposal["destination"], "source_snapshot_id": edit_result["content_snapshot_id"]}
+    assert client.put(
+        f"{stage_url}/proposal", headers=AUTH, json={**proposal, "destination": tampered}
+    ).status_code == 409
+    saved = client.put(f"{stage_url}/proposal", headers=AUTH, json=proposal)
+    assert saved.status_code == 200, saved.text
+    version = saved.json()["snapshot_version"]
+    assert client.post(f"{stage_url}/validate", headers=AUTH).status_code == 200
+    ready = client.post(
+        f"{stage_url}/ready", headers=AUTH, json={"expected_snapshot_version": version}
+    )
+    assert ready.status_code == 200, ready.text
+    committed = client.post(
+        f"/api/v1/uploads/{restored['id']}/commit",
+        headers=AUTH,
+        json={"snapshot_version": version, "commit_id": str(uuid.uuid4())},
+    )
+    assert committed.status_code == 200, committed.text
+    assert committed.json()["content_snapshot_id"] not in {
+        result["content_snapshot_id"], edit_result["content_snapshot_id"]
+    }
+    with SessionLocal() as db:
+        restored_ids = set(db.scalars(
+            select(RevisionContentSnapshotArtifact.relation_id).where(
+                RevisionContentSnapshotArtifact.snapshot_id
+                == uuid.UUID(committed.json()["content_snapshot_id"])
+            )
+        ))
+        assert restored_ids == old_relations
 
 
 def test_atomic_assembly_commit_creates_components_and_reuses_duplicate_revision():

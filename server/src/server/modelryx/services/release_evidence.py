@@ -6,13 +6,15 @@ import uuid
 from collections.abc import Iterable
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select
 from sqlalchemy.orm import Session
 
+from modelryx.core.roles import REVIEW, permissions_for
 from modelryx.models import (
     BomLine,
     BomViewRevision,
     Revision,
+    RevisionApprovalDecision,
     RevisionApprovalRequest,
     RevisionContentSnapshot,
     RevisionRelease,
@@ -163,13 +165,24 @@ def latest_review(db: Session, revision_id: uuid.UUID) -> RevisionApprovalReques
     )
 
 
+def reviewer_has_decided(actor_id: uuid.UUID) -> ColumnElement[bool]:
+    """Correlated predicate for review queues and revision actions."""
+    return select(RevisionApprovalDecision.id).where(
+        RevisionApprovalDecision.approval_request_id == RevisionApprovalRequest.id,
+        RevisionApprovalDecision.decided_by == actor_id,
+    ).exists()
+
+
 def actor_is_eligible(
     approval: RevisionApprovalRequest, actor_id: uuid.UUID, roles: Iterable[str]
 ) -> bool:
     """Whether a user holding ``roles`` may decide ``approval``.
 
-    The roles allowed to decide are frozen in the request's policy when it is submitted.
+    The frozen assignment policy is additional to the current review permission.
     """
+    roles = frozenset(roles)
+    if REVIEW not in permissions_for(roles):
+        return False
     policy = approval.policy_json or {}
     eligible_roles = set(policy.get("eligible_roles", ["reviewer"]))
     if not eligible_roles.intersection(roles) or actor_id == approval.requested_by:

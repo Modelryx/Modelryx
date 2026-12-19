@@ -63,6 +63,7 @@ from modelryx.services.release_evidence import (
     bom_view_at_snapshot,
     effective_review_status,
     latest_review,
+    reviewer_has_decided,
 )
 from modelryx.services.revision_release import (
     ChangeOrderRequired,
@@ -560,7 +561,9 @@ def release_item_revision(
     expected_snapshot_id: Annotated[uuid.UUID | None, Body(embed=True)] = None,
 ) -> ItemRevisionResponse:
     """Release the current ready revision and freeze its review evidence."""
-    require_engineer(principal)
+    # Use the same project scope as action availability. The release service checks
+    # the creator/reviewer permission while holding the revision lock.
+    get_item_or_404(db, item_id, principal)
     actor = user_for_principal(db, principal)
     revision = release_revision(
         db,
@@ -1001,13 +1004,23 @@ def revision_action_availability(
     snapshot = db.scalar(select(RevisionContentSnapshot).where(
         RevisionContentSnapshot.revision_id == revision.id
     ).order_by(RevisionContentSnapshot.sequence.desc()))
-    approvals = list(db.scalars(select(RevisionApprovalRequest).where(
+    approvals = db.execute(select(RevisionApprovalRequest, reviewer_has_decided(actor.id)).where(
         RevisionApprovalRequest.revision_id == revision.id,
         RevisionApprovalRequest.snapshot_id == (snapshot.id if snapshot else None),
-    )))
-    assigned = any(actor_is_eligible(approval, actor.id, principal.roles) for approval in approvals)
-    can_review = any(approval.status == "PENDING" and actor_is_eligible(
-        approval, actor.id, principal.roles) for approval in approvals)
+    ))
+    assigned = False
+    can_review = False
+    for approval, decided in approvals:
+        if not actor_is_eligible(approval, actor.id, principal.roles):
+            continue
+        assigned = True
+        if (
+            not decided
+            and approval.status == "PENDING"
+            and effective_review_status(db, revision, approval, snapshot) == "PENDING"
+        ):
+            can_review = True
+            break
     worker_configured, model_state_selection = revision_worker_capabilities(db, revision)
     can_release = can_release_revision(revision, principal, actor.id)
     release_blocker = None

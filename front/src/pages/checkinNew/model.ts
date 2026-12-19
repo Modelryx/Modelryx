@@ -123,7 +123,12 @@ export type StagingBomLine = {
 };
 export type StagingProposal = {
   operation?: string;
-  destination?: { item_id: string; revision_id: string; base_snapshot_id?: string | null } | null;
+  destination?: {
+    item_id: string;
+    revision_id: string;
+    base_snapshot_id?: string | null;
+    source_snapshot_id?: string | null;
+  } | null;
   item?: StagingItem | null;
   revision?: StagingRevision | null;
   artifacts?: StagingArtifact[];

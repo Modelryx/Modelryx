@@ -133,10 +133,11 @@ def test_snapshot_bound_approval_enables_enforced_release(monkeypatch) -> None:
     assert decided.status_code == 200, decided.text
     assert decided.json()["status"] == "APPROVED"
 
-    released = client.post(
-        f"/api/v1/items/{committed['item_id']}/revisions/{committed['revision_id']}/release",
-        headers=AUTH,
-    )
+    base = f"/api/v1/items/{committed['item_id']}/revisions/{committed['revision_id']}"
+    release_url = f"{base}/release"
+    for role in ("engineer", "reader", "administrator-only"):
+        assert client.post(release_url, headers=role_auth(role)).status_code == 403
+    released = client.post(release_url, headers=role_auth("reviewer"))
     assert released.status_code == 200, released.text
     assert released.json()["lifecycle_state"] == "RELEASED"
 
@@ -321,6 +322,15 @@ def test_snapshotted_policy_requires_distinct_reviewers(monkeypatch) -> None:
     assert first.status_code == 200, first.text
     assert first.json()["status"] == "PENDING"
     assert first.json()["approval_count"] == 1
+    base = f"/api/v1/items/{committed['item_id']}/revisions/{committed['revision_id']}"
+    second_reviewer = role_auth("reviewer")
+    for headers, actionable in ((first_reviewer, False), (second_reviewer, True)):
+        inbox = client.get("/api/v1/approval-requests/inbox", headers=headers).json()
+        assert any(row["approval"]["id"] == approval["id"] for row in inbox) is actionable
+        history = client.get(f"{base}/approval-requests", headers=headers).json()
+        assert history[0]["can_decide"] is actionable
+        actions = client.get(f"{base}/action-availability", headers=headers).json()
+        assert actions["can_review"] is actionable
     repeated = client.post(
         f"/api/v1/approval-requests/{approval['id']}/decision",
         headers=first_reviewer,
@@ -336,7 +346,7 @@ def test_snapshotted_policy_requires_distinct_reviewers(monkeypatch) -> None:
 
     second = client.post(
         f"/api/v1/approval-requests/{approval['id']}/decision",
-        headers=role_auth("administrator"),
+        headers=second_reviewer,
         json={"decision": "APPROVED", "comment": "Second independent approval"},
     )
     assert second.status_code == 200, second.text
@@ -539,7 +549,8 @@ def test_active_delegation_is_snapshotted_for_group_routing() -> None:
 
 def test_emergency_review_requires_independent_administrator(monkeypatch) -> None:
     committed = ready_item()
-    approver_headers = role_auth("administrator")
+    approver_headers, approver_id = role_identity("administrator")
+    admin_headers, admin_id = role_identity("administrator-only")
     settings = get_settings()
     monkeypatch.setattr(settings, "require_release_approval", True)
     engineer_attempt = client.post(
@@ -564,6 +575,18 @@ def test_emergency_review_requires_independent_administrator(monkeypatch) -> Non
     assert approval["policy_version"] == "emergency-1"
     assert approval["policy"]["eligible_roles"] == ["administrator"]
     assert approval["policy"]["incident_reference"] == "INC-1001"
+    assert str(approver_id) in approval["policy"]["eligible_user_ids"]
+    assert str(admin_id) not in approval["policy"]["eligible_user_ids"]
+    base = f"/api/v1/items/{committed['item_id']}/revisions/{committed['revision_id']}"
+    history = client.get(f"{base}/approval-requests", headers=admin_headers).json()
+    assert history[0]["can_decide"] is False
+    actions = client.get(f"{base}/action-availability", headers=admin_headers).json()
+    assert actions["can_review"] is False
+    assert client.post(
+        f"/api/v1/approval-requests/{approval['id']}/decision",
+        headers=admin_headers,
+        json={"decision": "APPROVED", "comment": "Missing reviewer permission"},
+    ).status_code == 403
     reviewer_attempt = client.post(
         f"/api/v1/approval-requests/{approval['id']}/decision",
         headers=role_auth("reviewer"),
@@ -586,6 +609,7 @@ def test_emergency_review_requires_independent_administrator(monkeypatch) -> Non
 
 def test_expired_emergency_review_cannot_be_approved() -> None:
     committed = ready_item()
+    approver = role_auth("administrator")
     approval = client.post(
         f"/api/v1/items/{committed['item_id']}/revisions/"
         f"{committed['revision_id']}/approval-requests",
@@ -599,7 +623,7 @@ def test_expired_emergency_review_cannot_be_approved() -> None:
         db.commit()
     decision = client.post(
         f"/api/v1/approval-requests/{approval['id']}/decision",
-        headers=role_auth("administrator"),
+        headers=approver,
         json={"decision": "APPROVED", "comment": "Too late"},
     )
     assert decision.status_code == 409

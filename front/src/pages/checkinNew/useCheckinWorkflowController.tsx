@@ -4,6 +4,7 @@ import { api, authorizedFetch, serverApiUrl, type ValidationReport } from '../..
 import '../CheckinNew.css';
 import { uniqueWorkerFormats } from './workerFormats';
 import { createPrepareModifiedEditChildren } from './editAssemblyActions';
+import { stageEditCadFile } from './stageEditCadFile';
 import { createAssemblyUploadActions } from './assemblyUploadActions';
 import { useCommitProcessing, useStagingValidation } from './useStagingValidation';
 import { randomUUID } from '../../uuid';
@@ -85,7 +86,6 @@ export function useCheckinWorkflowController({
   const [resumeStageLoading, setResumeStageLoading] = useState(Boolean(resumeStageId));
   const [editStaging, setEditStaging] = useState<StagingResult | null>(null);
   const [editStagingError, setEditStagingError] = useState('');
-  const [editClientStagingId] = useState(() => randomUUID());
   const [editBusy, setEditBusy] = useState(false);
   const [editMessage, setEditMessage] = useState('');
   const [commitMessage, setCommitMessage] = useState('');
@@ -274,28 +274,35 @@ export function useCheckinWorkflowController({
     const requestKey = [targetItemId, targetRevisionId, sourceSnapshotId ?? ''].join(':');
     if (editStagingRequestKey.current === requestKey) return;
     editStagingRequestKey.current = requestKey;
+    setEditOccurrences([]);
+    setEditStaging(null);
     setEditStagingError('');
     api<StagingResult>(
       `/staging/items/${targetItemId}/revisions/${targetRevisionId}/edit`,
       'POST',
       {
-        client_staging_id: editClientStagingId,
+        client_staging_id: randomUUID(),
         ...(sourceSnapshotId ? { source_snapshot_id: sourceSnapshotId } : {}),
       }
     )
-      .then((staging) => {
+      .then(async (staging) => {
+        if (editStagingRequestKey.current !== requestKey) return;
         setEditStaging(staging);
         setStagingId(staging.id);
         setStagingSnapshotVersion(staging.snapshot_version);
         setDependencyReport(staging.result?.assembly_analysis?.report ?? null);
+        if ((staging.proposal.item?.item_type ?? targetItemType) !== 'ASSEMBLY') return;
+        const source = staging.proposal.destination?.source_snapshot_id ?? sourceSnapshotId;
+        const query = source ? `?snapshot_id=${encodeURIComponent(source)}` : '';
+        const result = await api<{ occurrences: EditOccurrence[] }>(
+          `/items/${targetItemId}/revisions/${targetRevisionId}/bom${query}`
+        );
+        if (editStagingRequestKey.current === requestKey) setEditOccurrences(result.occurrences);
       })
-      .catch((reason: Error) => setEditStagingError(reason.message));
-    api<{ occurrences: EditOccurrence[] }>(
-      `/items/${targetItemId}/revisions/${targetRevisionId}/bom`
-    )
-      .then((result) => setEditOccurrences(result.occurrences))
-      .catch(() => setEditOccurrences([]));
-  }, [editClientStagingId, editMode, sourceSnapshotId, targetItemId, targetRevisionId]);
+      .catch((reason: Error) => {
+        if (editStagingRequestKey.current === requestKey) setEditStagingError(reason.message);
+      });
+  }, [editMode, sourceSnapshotId, targetItemId, targetItemType, targetRevisionId]);
 
   useEffect(() => {
     const revisionId = editStaging?.base_revision_id ?? targetRevisionId;
@@ -355,67 +362,16 @@ export function useCheckinWorkflowController({
     }
   };
 
-  const stageCadFile = async (
-    original: StagingResult,
-    file: File,
-    itemType: string
-  ): Promise<StagingResult> => {
-    const extension = file.name.split('.').pop()?.toLowerCase();
-    if (!extension) throw new Error('Choose a CAD file with a file extension.');
-    const sha256 = await fileSha256(file);
-    let staging = await api<StagingResult>(`/staging/${original.id}/files`, 'POST', {
-      expected_snapshot_version: original.snapshot_version,
-      logical_path: file.name,
-      filename: file.name,
-      byte_size: file.size,
-      sha256,
-      mime_type: file.type || 'application/octet-stream',
+  const stageCadFile = (original: StagingResult, file: File, itemType: string) =>
+    stageEditCadFile(original, file, itemType, (restored) => {
+      if (original.id === editStaging?.id) {
+        setEditStaging(restored);
+        setStagingSnapshotVersion(restored.snapshot_version);
+      } else if (restored.base_revision_id) {
+        const revisionId = restored.base_revision_id;
+        setChildEditSessions((current) => ({ ...current, [revisionId]: restored }));
+      }
     });
-    const stagedFile = staging.files.find((row) => row.logical_path === file.name);
-    if (!stagedFile) throw new Error('The CAD file was not added to staging.');
-    const upload = await authorizedFetch(serverApiUrl(stagedFile.upload_url), {
-      method: 'PUT',
-      headers: {
-        'Content-Type': file.type || 'application/octet-stream',
-      },
-      body: file,
-    });
-    if (!upload.ok) throw new Error(`Upload failed (${upload.status}).`);
-    staging = (await upload.json()) as StagingResult;
-    const profile = cadProfile(file.name, itemType === 'ASSEMBLY' ? 'ASSEMBLY' : 'PART');
-    const artifactType = profile.artifactType;
-    const revision = {
-      ...original.proposal.revision,
-      cad_system:
-        profile.cadSystem === 'Unknown'
-          ? original.proposal.revision?.cad_system
-          : profile.cadSystem,
-      native_format: profile.nativeFormat,
-    };
-    const retained = (staging.proposal?.artifacts ?? original.proposal?.artifacts ?? []).filter(
-      (artifact) => !artifact.is_primary
-    );
-    return api<StagingResult>(`/staging/${staging.id}/proposal`, 'PUT', {
-      ...original.proposal,
-      expected_snapshot_version: staging.snapshot_version,
-      revision,
-      artifacts: [
-        ...retained,
-        {
-          client_artifact_id: randomUUID(),
-          existing_relation_id: null,
-          owner_staged_file_id: null,
-          artifact_type: artifactType,
-          name: file.name.replace(/\.[^.]+$/, ''),
-          classification: 'AUTHORITATIVE',
-          relation_type: 'SPECIFICATION',
-          sequence: retained.length,
-          is_primary: true,
-          files: [{ staged_file_id: stagedFile.id, reference_name: 'PRIMARY', role: 'PRIMARY' }],
-        },
-      ],
-    });
-  };
 
   const addEditFile = async (file: File) => {
     if (!editStaging) return;

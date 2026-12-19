@@ -52,7 +52,6 @@ from modelryx.models import (
     Item,
     MetadataExtraction,
     Revision,
-    RevisionApprovalDecision,
     RevisionApprovalRequest,
     RevisionArtifactRelation,
     RevisionContentSnapshot,
@@ -64,6 +63,7 @@ from modelryx.services.release_evidence import (
     LATEST_REVIEW_ORDER,
     actor_is_eligible,
     effective_review_status,
+    reviewer_has_decided,
 )
 from modelryx.services.vectors import cosine_distance as vector_distance
 from modelryx.services.vectors import same_size
@@ -264,10 +264,7 @@ def _matching_approvals(db, principal, filters, base, conditions):
     elif expected != "STALE":
         statement = statement.where(RevisionApprovalRequest.status == expected)
     if actor:
-        statement = statement.where(~select(RevisionApprovalDecision.id).where(
-            RevisionApprovalDecision.approval_request_id == RevisionApprovalRequest.id,
-            RevisionApprovalDecision.decided_by == actor.id,
-        ).exists())
+        statement = statement.where(~reviewer_has_decided(actor.id))
 
     matches = []
     for revision, approval, version in db.execute(statement):

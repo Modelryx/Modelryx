@@ -86,6 +86,11 @@ Approval requests can target a group. Eligible approvers are the members holding
 in that group or any active subgroup. `GET /api/v1/approval-groups` returns each active group
 with its `path` and `eligible_member_count`.
 
+Emergency approval requires an independent user with both administrator and
+reviewer permissions. After a reviewer votes, the request leaves that user's
+inbox even if another vote is required. The decision remains in the history.
+Reviewers may release eligible revisions without a designer role.
+
 ## Notification pages
 
 `GET /api/v1/me/notifications/page` accepts `state` (all, unread or read), `q` (up to
@@ -149,6 +154,19 @@ Send the last observed `snapshot_version` as `expected_snapshot_version` with
 `PUT /api/v1/staging/{staging_id}/proposal`. If another writer saved first, the
 server returns HTTP 409 and the current version in `detail.current_snapshot_version`.
 Reload the proposal and reconcile the edits before submitting again.
+
+For a historical edit, pass `source_snapshot_id` when opening the edit session.
+Use the returned `destination.source_snapshot_id` as the BOM's `snapshot_id` even
+after resuming the session. Preserve the destination when saving. Its
+`base_snapshot_id` tracks the latest content at checkout for conflict detection.
+
+To replace an already staged primary CAD file, upload and verify the new file
+first. If the filename is unchanged, give it a unique temporary directory in
+`logical_path` and keep the original `filename`. Submit the new file in the root
+specification and pass the previous staged file ID as `replace_primary_file_id`
+in the proposal update. The save removes the old file from staging and restores
+the original path for a same-name replacement. Any remaining reference to the
+old file prevents replacement.
 
 ## Worker selection and availability
 

@@ -37,6 +37,7 @@ from modelryx.services.release_evidence import (
     capture_evidence,
     effective_review_status,
     review_evidence_matches,
+    reviewer_has_decided,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["revision-approvals"])
@@ -124,7 +125,7 @@ def approval_response(
         decided_by=value.decided_by,
         decided_at=value.decided_at,
         can_withdraw=can_withdraw,
-        can_decide=can_decide,
+        can_decide=can_decide and (effective_status or value.status) == "PENDING",
     )
 
 
@@ -299,6 +300,7 @@ def create_approval_request(
                 select(User.id).where(
                     User.is_active.is_(True),
                     holds_permission_condition("system.administer"),
+                    holds_permission_condition("revision.review"),
                     User.id != actor.id,
                 )
             )
@@ -339,7 +341,11 @@ def create_approval_request(
     if eligible_other_users is not None and len(eligible_other_users) < required_approvals:
         raise HTTPException(
             status_code=409,
-            detail="Reviewer group does not contain enough independent eligible reviewers",
+            detail=(
+                "Emergency review requires another administrator with review permission"
+                if payload.emergency
+                else "Reviewer group does not contain enough independent eligible reviewers"
+            ),
         )
     approval = RevisionApprovalRequest(
         revision_id=revision.id,
@@ -447,15 +453,13 @@ def list_approval_requests(
     principal: Actor,
 ) -> list[ApprovalResponse]:
     revision = revision_for_item(db, item_id, revision_id)
-    values = list(
-        db.scalars(
-            select(RevisionApprovalRequest)
-            .where(RevisionApprovalRequest.revision_id == revision_id)
-            .order_by(RevisionApprovalRequest.requested_at.desc())
-        )
-    )
     snapshot = latest_snapshot(db, revision_id)
     actor = user_for_principal(db, principal)
+    values = db.execute(
+        select(RevisionApprovalRequest, reviewer_has_decided(actor.id))
+        .where(RevisionApprovalRequest.revision_id == revision_id)
+        .order_by(RevisionApprovalRequest.requested_at.desc())
+    )
     approval_counts = {
         request_id: count
         for request_id, count in db.execute(
@@ -467,20 +471,23 @@ def list_approval_requests(
             .group_by(RevisionApprovalDecision.approval_request_id)
         )
     }
-    return [
-        approval_response(
-            value,
-            effective_review_status(db, revision, value, snapshot),
-            approval_count=approval_counts.get(value.id, 0),
-            can_withdraw=value.status == "PENDING" and value.requested_by == actor.id,
-            can_decide=(
-                value.status == "PENDING"
-                and effective_review_status(db, revision, value, snapshot) == "PENDING"
-                and actor_is_eligible(value, actor.id, principal.roles)
-            ),
+    responses = []
+    for value, decided in values:
+        status = effective_review_status(db, revision, value, snapshot)
+        responses.append(
+            approval_response(
+                value,
+                status,
+                approval_count=approval_counts.get(value.id, 0),
+                can_withdraw=value.status == "PENDING" and value.requested_by == actor.id,
+                can_decide=(
+                    status == "PENDING"
+                    and not decided
+                    and actor_is_eligible(value, actor.id, principal.roles)
+                ),
+            )
         )
-        for value in values
-    ]
+    return responses
 
 
 @router.get("/approval-requests/inbox", response_model=list[ReviewInboxEntry])
@@ -496,7 +503,7 @@ def review_inbox(db: Db, principal: Actor) -> list[ReviewInboxEntry]:
             RevisionContentSnapshot,
             RevisionContentSnapshot.id == RevisionApprovalRequest.snapshot_id,
         )
-        .where(RevisionApprovalRequest.status == "PENDING")
+        .where(RevisionApprovalRequest.status == "PENDING", ~reviewer_has_decided(actor.id))
         .order_by(RevisionApprovalRequest.requested_at.asc())
     )
     latest_snapshot_ids = {
@@ -532,7 +539,7 @@ def review_inbox(db: Db, principal: Actor) -> list[ReviewInboxEntry]:
                     snapshot if latest_snapshot_ids.get(revision.id) == snapshot.id else None,
                 ),
                 approval_count=approval_counts.get(approval.id, 0),
-                can_decide=actor_is_eligible(approval, actor.id, principal.roles),
+                can_decide=True,
             ),
             item_id=item.id,
             item_number=item.part_number,
