@@ -130,6 +130,7 @@ export type CadWorkerConnectionStatus = {
   checked_at: string;
   detail: string | null;
   capabilities: Record<string, unknown>;
+  cad_version?: string | null;
   max_concurrent_jobs?: number | null;
   probe_ms?: number | null;
   processing_readiness: 'READY' | 'NOT_READY' | 'UNKNOWN' | 'NOT_APPLICABLE';

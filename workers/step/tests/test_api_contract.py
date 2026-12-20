@@ -201,3 +201,47 @@ def test_heartbeat_uses_its_own_key(monkeypatch) -> None:
     monkeypatch.setattr(worker, "urlopen", fake_urlopen)
     worker.send_heartbeat()
     assert sent["key"] == "step-heartbeat-key"
+
+
+def test_heartbeat_reports_opencascade_version_from_conda_record(monkeypatch, tmp_path) -> None:
+    meta = tmp_path / "conda-meta"
+    meta.mkdir()
+    (meta / "occt-8.0.1-novtk_h6e372de_101.json").write_text(
+        json.dumps({"name": "occt", "version": "8.0.1"}), encoding="utf-8"
+    )
+    fake_occ = type(sys)("OCC")
+    fake_occ.VERSION = "8.0.1.2"
+    monkeypatch.setitem(sys.modules, "OCC", fake_occ)
+    monkeypatch.setattr(worker.sys, "prefix", str(tmp_path))
+    worker.geometry_kernel_versions.cache_clear()
+    try:
+        payload = worker.heartbeat_payload()
+    finally:
+        worker.geometry_kernel_versions.cache_clear()
+    assert payload["application_version"] == "OpenCascade 8.0.1"
+    assert payload["adapter_version"] == "pythonOCC 8.0.1.2"
+    assert "Python" not in payload["application_version"]
+
+
+def test_heartbeat_derives_opencascade_version_from_pythonocc(monkeypatch, tmp_path) -> None:
+    fake_occ = type(sys)("OCC")
+    fake_occ.VERSION = "7.9.0"
+    monkeypatch.setitem(sys.modules, "OCC", fake_occ)
+    monkeypatch.setattr(worker.sys, "prefix", str(tmp_path))
+    worker.geometry_kernel_versions.cache_clear()
+    try:
+        assert worker.geometry_kernel_versions() == ("OpenCascade 7.9.0", "pythonOCC 7.9.0")
+    finally:
+        worker.geometry_kernel_versions.cache_clear()
+
+
+def test_heartbeat_without_opencascade_says_version_unknown(monkeypatch, tmp_path) -> None:
+    monkeypatch.setitem(sys.modules, "OCC", None)  # import OCC raises ImportError
+    monkeypatch.setattr(worker.sys, "prefix", str(tmp_path))
+    worker.geometry_kernel_versions.cache_clear()
+    try:
+        application, adapter = worker.geometry_kernel_versions()
+    finally:
+        worker.geometry_kernel_versions.cache_clear()
+    assert application == "OpenCascade (version unknown)"
+    assert adapter == "pythonOCC (not found)"

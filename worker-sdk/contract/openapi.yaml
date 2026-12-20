@@ -148,6 +148,7 @@ components:
         cadSystem: freecad
         workerName: FreeCAD
         workerVersion: "1.0.0"
+        cadVersion: FreeCAD 1.1.3
         documentKinds: [part, assembly]
         sourceExtensions: [.fcstd]
         outputRoles: [native-snapshot, part-metadata, model-preview, glb, modelryx-preview]
@@ -160,6 +161,12 @@ components:
         documentKinds: {type: array, items: {type: string}}
         workerName: {type: string, description: Human-readable worker name}
         workerVersion: {type: string, description: Worker release version}
+        cadVersion:
+          type: [string, "null"]
+          maxLength: 100
+          description: >-
+            Installed native CAD product and version, for example "Autodesk Inventor 2027", or null
+            until the worker has checked its CAD runtime. Display only; not part of the registration.
         sourceExtensions: {type: array, items: {type: string, pattern: "^\\."}}
         outputRoles: {type: array, items: {$ref: "#/components/schemas/Role"}}
         dependencyAnalysis: {type: boolean, description: Implements the optional authenticated POST /analyze endpoint; independent of local preprocessor installation}

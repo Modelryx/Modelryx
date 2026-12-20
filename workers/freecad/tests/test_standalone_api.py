@@ -243,6 +243,7 @@ def test_generic_external_profile_and_legacy_profile(tmp_path):
         capabilities = client.get("/api/v1/capabilities", headers=KEY).json()
         assert capabilities["workerName"] == "FreeCAD"
         assert capabilities["workerVersion"] == "test"
+        assert capabilities["cadVersion"] == "FreeCAD 1.1.3"
         assert {"native-snapshot", "part-metadata", "model-preview", "glb", "drawing-pdf"} <= set(capabilities["outputRoles"])
         for required, preferred in [
             (["native-snapshot", "part-metadata", "model-preview"], ["glb"]),

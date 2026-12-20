@@ -80,7 +80,12 @@ def test_external_worker_availability_tracks_registration_and_readiness(monkeypa
                     200, json={"status": "ready"}, request=httpx.Request("GET", url)
                 )
             assert headers["X-Modelryx-Worker-Key"]
-            capabilities = {**CAPABILITIES, "maxConcurrentJobs": 3}
+            # The CAD runtime version is display information, never part of the registration.
+            capabilities = {
+                **CAPABILITIES,
+                "maxConcurrentJobs": 3,
+                "cadVersion": status.get("cadVersion", "Example CAD 2027"),
+            }
             if status["changed"]:
                 capabilities["outputRoles"] = [*CAPABILITIES["outputRoles"], "glb"]
             return httpx.Response(200, json=capabilities, request=httpx.Request("GET", url))
@@ -106,6 +111,12 @@ def test_external_worker_availability_tracks_registration_and_readiness(monkeypa
         assert current()["availability"] == "ONLINE"
         assert current()["maxConcurrentJobs"] == 3
         assert current()["probeMs"] >= 0
+        assert current()["cadVersion"] == "Example CAD 2027"
+        # Updating the CAD software must not ask the administrator to re-register the worker.
+        status["cadVersion"] = "Example CAD 2028"
+        upgraded = current()
+        assert upgraded["availability"] == "ONLINE"
+        assert upgraded["cadVersion"] == "Example CAD 2028"
         status["changed"] = True
         assert current()["availability"] == "CHANGED"
         status["offline"] = True

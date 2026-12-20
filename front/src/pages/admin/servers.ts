@@ -24,6 +24,8 @@ export type ExternalWorkerStatus = {
   availability: 'ONLINE' | 'OFFLINE' | 'DISABLED' | 'CHANGED';
   checkedAt: string;
   maxConcurrentJobs?: number | null;
+  /** Native CAD runtime the worker reported on its last check, such as "Autodesk Inventor 2027". */
+  cadVersion?: string | null;
   probeMs?: number;
   detail: string | null;
   capabilities?: ExternalWorker['capabilities'];
@@ -37,6 +39,8 @@ export type ServerRow = {
   url?: string | null;
   availability: ExternalWorkerStatus['availability'] | 'UNKNOWN';
   version?: string | null;
+  /** The CAD software (or geometry kernel) version, separate from the worker's own version. */
+  cadVersion?: string | null;
   checked?: string | null;
   detail?: string | null;
   registration?: ExternalWorker;
@@ -77,6 +81,7 @@ export function serverRows(
       url,
       availability: enabled ? (probe?.availability ?? 'UNKNOWN') : 'DISABLED',
       version: probe?.capabilities?.workerVersion ?? capabilities.workerVersion,
+      cadVersion: probe?.cadVersion,
       checked: enabled ? probe?.checkedAt : null,
       detail: probe?.detail,
       registration,
@@ -86,8 +91,10 @@ export function serverRows(
   if (fallback?.url) {
     const url = fallback.url;
     const matching = rows.find((row) => row.url && endpoint(row.url) === endpoint(url));
-    if (matching) matching.fallback = fallback;
-    else {
+    if (matching) {
+      matching.fallback = fallback;
+      matching.cadVersion ??= fallback.cad_version;
+    } else {
       // The default FreeCAD endpoint reports only "worker" when its probe fails.
       const system =
         fallback.cad_system_label ||
@@ -103,6 +110,7 @@ export function serverRows(
         availability:
           fallback.availability === 'NOT_CONFIGURED' ? 'UNKNOWN' : fallback.availability,
         version: String(fallback.capabilities.workerVersion ?? '—'),
+        cadVersion: fallback.cad_version,
         checked: fallback.checked_at,
         detail: fallback.detail,
         fallback,
@@ -151,6 +159,7 @@ export function serverRows(
       url: heartbeat.configured_url,
       availability: heartbeat.availability,
       version: heartbeat.worker_version,
+      cadVersion: heartbeat.application_version,
       checked: heartbeat.last_heartbeat_at,
       detail: heartbeat.detail,
       heartbeat,

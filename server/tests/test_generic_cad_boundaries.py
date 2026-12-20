@@ -124,6 +124,55 @@ def test_generic_admin_probe_and_preflight_accept_any_cad_system(monkeypatch, sy
     assert calls[-1][1]["headers"]["X-Modelryx-Worker-Key"] == "test-key"
 
 
+def test_probe_and_preflight_report_the_workers_cad_version(monkeypatch):
+    registered = caps("Inventor")
+    worker = {"id": "inventor", "enabled": True, "url": "http://worker", "capabilities": registered}
+    advertised = {**registered, "cadVersion": "  Autodesk Inventor   2027  "}
+
+    class Client:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+        async def get(self, url, **_kwargs):
+            return httpx.Response(200, json=advertised, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(worker_health.httpx, "AsyncClient", lambda **_: Client())
+    monkeypatch.setattr(external_workers, "discover_workers", lambda *_: [worker])
+    result = asyncio.run(admin._probe_cad_worker("worker", "http://worker", "test-key"))
+    assert result.cad_version == "Autodesk Inventor 2027"
+    assert "cadVersion" not in external_workers.validate_capabilities(advertised)
+    preflight = asyncio.run(
+        worker_health.worker_preflight(
+            "Inventor",
+            object(),
+            None,
+            SimpleNamespace(internal_worker_key="test-key"),
+            worker_id="inventor",
+        )
+    )
+    assert preflight.available and preflight.application_version == "Autodesk Inventor 2027"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ({"cadVersion": "Solid Edge 2026 (226.00.03.004)"}, "Solid Edge 2026 (226.00.03.004)"),
+        ({"cadVersion": None}, None),
+        ({"cadVersion": ""}, None),
+        ({"cadVersion": 2027}, None),
+        ({"cadVersion": "bad\u0000value"}, None),
+        ({"cadVersion": "x" * 300}, "x" * 100),
+        ({}, None),
+        (None, None),
+    ],
+)
+def test_runtime_cad_version_is_bounded_display_text(value, expected):
+    assert external_workers.runtime_cad_version(value) == expected
+
+
 def test_configured_endpoint_and_legacy_alias_have_defined_precedence():
     rows = {LEGACY_SETTING_KEYS[CAD_WORKER_KEY]: SimpleNamespace(value="http://legacy")}
     db = SimpleNamespace(get=lambda _, key: rows.get(key))

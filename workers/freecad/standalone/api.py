@@ -90,11 +90,15 @@ def create_app(*, adapter=None, root: Path | None = None, worker_key: str | None
 
     @app.get("/api/v1/capabilities", dependencies=[Depends(authenticate)])
     def capabilities(request: Request):
+        adapter = store(request).adapter
+        cad_version = getattr(adapter, "application_version", lambda: None)()
         return {
             "contractVersion": CONTRACT_VERSION,
             "cadSystem": "freecad",
             "workerName": "FreeCAD",
-            "workerVersion": store(request).adapter.worker_version,
+            "workerVersion": adapter.worker_version,
+            # Runtime information: Modelryx shows it and leaves it out of the registration.
+            "cadVersion": f"FreeCAD {cad_version}" if cad_version else None,
             "documentKinds": list(DOCUMENT_KINDS),
             "sourceExtensions": [".fcstd"],
             "outputRoles": list(OUTPUTS),

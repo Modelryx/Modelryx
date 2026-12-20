@@ -244,3 +244,49 @@ it('refreshes the whole dashboard together and pauses when hidden or switched of
   });
   expect(count()).toBe(initial * 3);
 });
+
+it('shows the CAD version each server reports, separate from the worker version', async () => {
+  const { user } = setup(false, {
+    '/operations/status': {
+      status: 'ok',
+      checkout_notification_health: 'HEALTHY',
+      workers: [
+        {
+          worker_type: 'STEP',
+          machine_name: '8ec07f4b2fca',
+          configured_url: 'http://step:8091',
+          availability: 'ONLINE',
+          worker_version: '2.0.0',
+          application_version: 'OpenCascade 8.0.1',
+          adapter_version: 'pythonOCC 8.0.1.2',
+          compatibility_state: 'COMPATIBLE',
+          capabilities: {},
+        },
+      ],
+    },
+    '/admin/external-workers/status': probes.map((probe, i) => ({
+      ...probe,
+      cadVersion: i === 0 ? 'Autodesk Inventor 2027' : null,
+    })),
+  });
+  const table = within(await screen.findByRole('table', { name: 'CAD servers' }));
+  await user.click(await table.findByRole('button', { name: /inventor-a/ }));
+  const facts = () => document.querySelector('.server-facts') as HTMLElement;
+  expect(within(facts()).getByText('Autodesk Inventor 2027')).toBeVisible();
+  expect(within(facts()).getByText('3.0')).toBeVisible();
+  await user.click(table.getByRole('button', { name: /^step/ }));
+  expect(within(facts()).getByText('OpenCascade 8.0.1')).toBeVisible();
+  expect(within(facts()).getByText('pythonOCC 8.0.1.2')).toBeVisible();
+  expect(within(facts()).queryByText(/Python 3/)).toBeNull();
+});
+
+it('says an online server has not reported its CAD version yet', () => {
+  const rows = serverRows(workers, probes, []);
+  expect(rows[0].cadVersion).toBeUndefined();
+  const reported = serverRows(
+    workers,
+    probes.map((probe) => ({ ...probe, cadVersion: 'Siemens NX 2406' })),
+    []
+  );
+  expect(reported[0].cadVersion).toBe('Siemens NX 2406');
+});

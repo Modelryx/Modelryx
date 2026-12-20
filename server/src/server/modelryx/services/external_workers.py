@@ -48,6 +48,22 @@ def validate_dependency_capabilities(value: object) -> dict:
     return {"contractVersion": "1.0", "cadSystem": system, "dependencyAnalysis": True}
 
 
+def runtime_cad_version(value: object) -> str | None:
+    """The native CAD runtime a worker reports in its capabilities, when it reports one.
+
+    ``cadVersion`` describes the installed CAD product (for example "Autodesk Inventor 2027"),
+    which changes when the CAD software is updated. It is shown to administrators and never part
+    of the registered capabilities, so a CAD update does not ask for re-registration.
+    """
+    if not isinstance(value, dict):
+        return None
+    version = value.get("cadVersion")
+    if not isinstance(version, str):
+        return None
+    version = " ".join(version.split())
+    return version[:100] if version and version.isprintable() else None
+
+
 def validate_capabilities(value: object) -> dict:
     """Accept only a bounded, supported subset of the versioned worker contract."""
     system = _capability_system(value)
