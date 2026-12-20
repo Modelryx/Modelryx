@@ -171,8 +171,9 @@ def test_cad_execution_cancellation_closes_workflow_and_preserves_source(monkeyp
     if cancel_at == "mutation":
         assert phases == ["mutation"]
     if cancel_at:
+        # A cancelled execution has no verified result to review.
         result = client.get(f"/api/v1/cad-sessions/{session_id}/result", headers=AUTH)
-        assert result.status_code == 404
+        assert result.status_code == 409
     else:
         late = client.post(f"/api/v1/processing-jobs/{job_id}/cancel", headers=AUTH)
         assert late.status_code == 409

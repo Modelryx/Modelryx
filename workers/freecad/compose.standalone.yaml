@@ -15,9 +15,9 @@ services:
       MODELRYX_CONVERTER_VERSION: ${MODELRYX_CONVERTER_VERSION:-modelryx-fcstd-29}
       MODELRYX_FREECAD_JOB_ROOT: /data/jobs
       MODELRYX_FREECAD_STAGE_TIMEOUT_SECONDS: ${MODELRYX_FREECAD_STAGE_TIMEOUT_SECONDS:-}
-      # Apply confirmed edit plans (docs/workers/cad-editing.md); the server also needs
-      # MODELRYX_CAD_EDITING_ENABLED=true.
-      MODELRYX_FREECAD_EDITING_ENABLED: ${MODELRYX_FREECAD_EDITING_ENABLED:-false}
+      # Apply confirmed edit plans (docs/workers/cad-editing.md). On by default; set false to
+      # switch it off. The server setting MODELRYX_CAD_EDITING_ENABLED must also be on (default).
+      MODELRYX_FREECAD_EDITING_ENABLED: ${MODELRYX_FREECAD_EDITING_ENABLED:-true}
     ports:
       - "${MODELRYX_FREECAD_BIND_ADDRESS:-127.0.0.1}:${MODELRYX_FREECAD_PORT:-8090}:8090"
     volumes:
