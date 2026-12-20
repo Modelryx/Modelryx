@@ -303,3 +303,23 @@ Scoring rules changed afterwards, for cases where the model's answer matched the
   parts. Search `length_mm` is now the longest bounding-box side (it was the Y extent, so a
   shaft modelled along X was never "longer than 200 mm"), and "longer/shorter than X" without
   a trailing "long" is parsed as length.
+
+## Haiku on eval set v2 (2026-12-20)
+
+First run of the 127-question set (`anthropic:claude-haiku-5-5`): pass 93.7%, facts 96.0%,
+tools 98.4%, refs 96.9%, citations 98.9%, supported claims 99.2% of 263, proposal accuracy
+100%, no applied proposals, p50 7.9 s. Shape, fix guidance, insights and action cases all
+passed. The only gate missed was forbidden facts (8, gate 0). Fixes that followed:
+
+- Text search terms may now match different fields: "osprey" in the item name and "anodized"
+  in the revision metadata used to find nothing, so the model fell back to listing whole
+  families (the source of all 8 forbidden facts).
+- New search filter `geometry.thickness_mm` (shortest bounding-box side) for "thinner than"
+  and "N mm thick". Size filters no longer match parts without recorded geometry (stored as 0).
+- With a drawing open, "What size are the holes on this drawing?" and "Who drew this drawing?"
+  read the drawing data and the title block.
+- Administrators see open engineering changes, in change impact and in the change list.
+- Prompt: candidates from a search that did not apply every filter are never listed, also when
+  the tool budget runs out; always call a tool before answering.
+- Citation check: a part number the user mistyped and no evidence contains is a quote, not a
+  claim; search results now carry each revision's lifecycle state.

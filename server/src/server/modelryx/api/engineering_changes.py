@@ -138,6 +138,22 @@ def require_change_participant(principal: Principal) -> None:
         raise HTTPException(status_code=403, detail="Designer or reviewer role required")
 
 
+def can_read_changes(principal: Principal) -> bool:
+    """Designers and reviewers take part; administrators read everything, changes included."""
+    return (
+        principal.can("item.author")
+        or principal.can("revision.review")
+        or principal.can("system.administer")
+    )
+
+
+def require_change_reader(principal: Principal) -> None:
+    if not can_read_changes(principal):
+        raise HTTPException(
+            status_code=403, detail="Designer, reviewer or administrator role required"
+        )
+
+
 def _participant(db: Session, user_id: uuid.UUID) -> User:
     user = db.get(User, user_id)
     if (
@@ -437,7 +453,7 @@ def list_changes(
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> list[dict]:
-    require_change_participant(principal)
+    require_change_reader(principal)
     query = select(EngineeringChange).order_by(
         EngineeringChange.updated_at.desc(), EngineeringChange.id
     )
@@ -480,7 +496,7 @@ def create_change(payload: ChangeDraft, request: Request, db: Db, principal: Act
 
 @router.get("/{change_id}")
 def read_change(change_id: uuid.UUID, db: Db, principal: Actor) -> dict:
-    require_change_participant(principal)
+    require_change_reader(principal)
     return _detail(db, _load(db, change_id), principal, user_for_principal(db, principal))
 
 

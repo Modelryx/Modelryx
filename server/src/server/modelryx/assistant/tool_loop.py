@@ -76,6 +76,15 @@ matches, say so and name no other items. Items whose value is unknown (for examp
 material) are not matches: give their count, not their part numbers. Do not name near misses
 either (an item that meets only some of the filters, or a part only a passage mentions), even to
 say why it does not match. Write each part number exactly as the evidence gives it.
+Items returned by a search that did not apply every filter of the question (for example a
+search by family name alone) are candidates, not matches: never list them as the answer, also
+not when you run out of tool calls; say which filters you could not check instead. When the
+search with all the filters returns nothing, the answer is that nothing matched: do not add
+items found by a broader search. Finish, supplier and other uploaded metadata values can be
+searched as text terms together with other words (for example "osprey" and "anodized").
+"Thinner than" and "thick" mean geometry.thickness_mm (the shortest side of the bounding box).
+Always call a tool before answering an engineering question: an answer without tool evidence is
+replaced by a generic message.
 Only summarize successful tool evidence; tool errors are not evidence of an item's existence.
 You cannot modify records or execute CAD operations. If unsupported, explain the limitation.
 """
@@ -116,7 +125,8 @@ NO_EVIDENCE_ANSWER = (
 # Added to the tool results before the model's last allowed turn.
 FINAL_TURN_NOTE = (
     "This is your last turn: further tool calls will not run. Answer now from the evidence "
-    "you have, cite it with its evidence IDs, and say what you could not check."
+    "you have, cite it with its evidence IDs, and say what you could not check. Do not list "
+    "parts you have not checked against every filter of the question."
 )
 
 # "Change the material of ... to ...": a request to edit, which is_change_request leaves to
@@ -290,7 +300,7 @@ def run_tool_loop(
         citation_check = None
         if model_answer is not None and answer == model_answer:
             pairs = list(zip(citations_in_order, evidence, strict=True))
-            check = check_citations(answer, pairs)
+            check = check_citations(answer, pairs, message)
             citation_check = check.stored()
             unsupported = len(check.unsupported)
             if settings.ai_claim_verifier_enabled:

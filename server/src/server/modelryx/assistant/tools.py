@@ -903,6 +903,7 @@ class EngineeringToolRegistry:
                     "item_number": item.part_number,
                     "name": item.name[:500],
                     "revision_code": revision.revision_code,
+                    "lifecycle_state": revision.lifecycle_state,
                     "material": row.material,
                     "mass_kg": row.mass_kg,
                     "dimensions_mm": row.dimensions_mm,

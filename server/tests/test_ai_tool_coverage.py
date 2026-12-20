@@ -271,11 +271,11 @@ def test_oracle_reaches_the_tool_loop_and_needed_tools_for_every_question(
     # The only question answered without the model is one the deterministic material handler
     # answers in context ("Does this part have a material assigned?" with the part open). Its
     # expected tools accept get_item_metadata, so every question now has its tools.
-    # Eval set v2 found one routing gap: with a drawing open, "What size are the holes?" goes to
-    # the deterministic hole-count handler instead of the drawing data. Remove it once fixed.
-    assert [case["id"] for case in report["cases"] if not case["tools_ok"]] == [
-        "drawing-context-hole-size"
-    ]
+    # Eval set v2 found that, with a drawing open, "What size are the holes on this drawing?"
+    # went to the hole-count handler; it now reads the drawing data like every other question.
+    assert [case["id"] for case in report["cases"] if not case["tools_ok"]] == []
+    for case_id in ("drawing-context-hole-size", "drawing-context-drawn-by"):
+        assert by_id[case_id]["passed"], by_id[case_id]
     assert by_id["context-kst-1007"]["tools_called"] == ["get_item_metadata"]
     assert by_id["context-kst-1007"]["facts_found"] == 1
     # Answers to write requests have no evidence, so the server replaces them on purpose.

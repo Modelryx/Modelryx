@@ -380,11 +380,15 @@ def execute_search(
             + case((func.lower(Item.name) == query.casefold(), 0.5), else_=0.0)
         )
         text_score = func.least(1.0, 1.0 - func.exp(-3.0 * raw_rank))
+        # Every term must appear, but terms may come from different places: "Osprey anodized"
+        # finds the Osprey item whose revision metadata says anodized. One combined document
+        # matches whatever any single document matches, plus those split matches.
+        combined_document = item_document.op("||")(revision_document).op("||")(
+            extraction_document
+        )
         conditions.append(
             or_(
-                item_document.op("@@")(text_query),
-                revision_document.op("@@")(text_query),
-                extraction_document.op("@@")(text_query),
+                combined_document.op("@@")(text_query),
                 filename_match.is_not(None),
             )
         )
@@ -614,6 +618,8 @@ def execute_search(
         # is the longest side of the bounding box, as people mean "longer than 200 mm".
         "length_mm": MetadataExtraction.bbox_max_mm,
         "max_dimension_mm": MetadataExtraction.bbox_max_mm,
+        # Likewise "thickness" is the shortest side, whatever axis a plate lies on.
+        "thickness_mm": MetadataExtraction.bbox_min_mm,
         "volume_mm3": MetadataExtraction.volume_mm3,
         "surface_area_mm2": MetadataExtraction.surface_area_mm2,
     }
@@ -622,6 +628,10 @@ def execute_search(
             predicate = getattr(filters.geometry, field)
             if predicate:
                 conditions.append(~array_geometry_unverified(MetadataExtraction.metadata_json))
+                if field.endswith("_mm"):
+                    # No recorded geometry stores 0 (assemblies, failed measurement); 0 is not
+                    # "thinner than 5 mm" or "shorter than 100 mm".
+                    conditions.append(MetadataExtraction.bbox_max_mm > 0)
                 conditions.extend(_numeric_conditions(column, predicate))
                 unknown_coverage_conditions.append(
                     or_(
@@ -1022,6 +1032,7 @@ def execute_search(
                         "height_mm": extraction.bbox_z_mm,
                         "length_mm": extraction.bbox_max_mm,
                         "max_dimension_mm": extraction.bbox_max_mm,
+                        "thickness_mm": extraction.bbox_min_mm,
                         "volume_mm3": extraction.volume_mm3,
                         "surface_area_mm2": extraction.surface_area_mm2,
                     }[field]

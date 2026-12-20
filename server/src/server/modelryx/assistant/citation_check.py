@@ -297,8 +297,15 @@ def _states_difference(fact: _Fact, sources: list[_Evidence]) -> bool:
     )
 
 
-def check_citations(answer: str, evidence: Iterable[tuple[str, Any]]) -> CitationCheck:
-    """Check ``answer`` against ``(key, EvidenceResult)`` pairs issued by the tool loop."""
+def check_citations(
+    answer: str, evidence: Iterable[tuple[str, Any]], question: str = ""
+) -> CitationCheck:
+    """Check ``answer`` against ``(key, EvidenceResult)`` pairs issued by the tool loop.
+
+    An identifier the user typed that no evidence contains (a typo such as "OP-1003" for
+    OSP-1003) is the answer quoting the question, not a claim, so it is not checked.
+    """
+    asked = {match.group().casefold() for match in _IDENTIFIER.finditer(question)}
     sources = {
         key: _Evidence(
             result.data,
@@ -310,7 +317,15 @@ def check_citations(answer: str, evidence: Iterable[tuple[str, Any]]) -> Citatio
     }
     check = CitationCheck()
     for sentence, cited, explicit in _claims(answer):
-        facts = _facts(sentence)
+        facts = [
+            fact
+            for fact in _facts(sentence)
+            if not (
+                fact.kind == "identifier"
+                and fact.value in asked
+                and not any(source.states(fact) for source in sources.values())
+            )
+        ]
         if not facts:
             continue
         if not cited:
