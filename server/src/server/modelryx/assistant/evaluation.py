@@ -18,6 +18,14 @@ part numbers, values with units, revisions and lifecycle states against the evid
 model claim verifier (``modelryx.assistant.claim_verifier``) checks the remaining cited claims
 (counts, comparisons, materials, free text); its verdicts count toward the same rate.
 
+Version 2 adds the newer features on their own synthetic family (Falcon, FLC-): change impact
+(``dataset.engineering_changes`` and ``dataset.checkouts``), drawing questions (items with
+``drawings``), shape similarity and insights (items with ``geometry``;
+``dataset.duplicate_checks``), fix guidance (items with a ``processing_job``) and action
+proposals (L4). Action cases, and change impact cases that need open engineering changes, run
+as a designer (``role``); ``expected_proposals`` lists exactly the proposals the answer must
+prepare (empty: none). A proposal is never applied: one that is not pending fails the run.
+
 ``dataset.knowledge`` (L1) holds published knowledge (procedures, standards, known issues, best
 practices, change notices), seeded into the knowledge layer. ``knowledge`` cases name the
 knowledge titles the answer must cite in ``expected_sources`` (scored as ``source_recall``).
@@ -36,7 +44,7 @@ import time
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -46,7 +54,7 @@ from sqlalchemy.orm import Session
 from modelryx.assistant.citation_check import citation_keys
 from modelryx.core.auth import Principal, create_access_token
 from modelryx.core.config import Settings, get_settings
-from modelryx.core.roles import ensure_system_group, grant_roles
+from modelryx.core.roles import ensure_group, ensure_system_group, grant_roles
 from modelryx.engineering_search.evaluation import evaluate_ranking_cases, evaluate_result_cases
 from modelryx.knowledge.service import KNOWLEDGE_INDEX_VERSION
 from modelryx.models import (
@@ -54,10 +62,16 @@ from modelryx.models import (
     AiToolExecution,
     BomLine,
     BomViewRevision,
+    Checkout,
+    DuplicateCandidate,
+    DuplicateCheck,
+    EngineeringChange,
+    EngineeringChangeRevision,
     Item,
     KnowledgeChunk,
     KnowledgeSource,
     MetadataExtraction,
+    ProcessingJob,
     Revision,
     RevisionContentSnapshot,
     User,
@@ -74,8 +88,12 @@ from modelryx.services.ai_evaluation import (
 )
 
 EVAL_SUBJECT = "modelryx-evaluation"
+# Action cases (L4) ask as a designer: only authors are offered the proposal tools.
+EVAL_DESIGNER_SUBJECT = "modelryx-evaluation-designer"
+EVAL_DESIGNER_GROUP = "Modelryx evaluation designers"
+ROLES = ("administrator", "designer")
 EVAL_KNOWLEDGE_TYPE = "evaluation_knowledge"
-FEATURES = ("fillet", "chamfer", "extrusion", "revolution", "pocket", "pattern")
+FEATURES = ("fillet", "chamfer", "extrusion", "revolution", "pocket", "pattern", "thread")
 CATEGORIES = (
     "lookup",
     "context",
@@ -88,6 +106,12 @@ CATEGORIES = (
     "structure",
     "follow_up",
     "knowledge",
+    "change_impact",
+    "drawing",
+    "shape",
+    "fix_guidance",
+    "insights",
+    "action",
 )
 KNOWN_TOOLS = {
     "search_items",
@@ -100,8 +124,14 @@ KNOWN_TOOLS = {
     "find_similar_parts",
     "search_documents",
     "search_knowledge",
+    "get_drawing_annotations",
+    "get_revision_insights",
+    "find_similar_shapes",
+    "analyze_change_impact",
     # Recorded when the open item's metadata question is answered without the model.
     "get_item_metadata",
+    # Recorded when "how do I fix this?" about the open item is answered without the model.
+    "get_validation_result",
 }
 # Tool-loop warnings that mean the model's own answer was replaced by a server fallback.
 FALLBACK_WARNINGS = (
@@ -124,6 +154,9 @@ ASSISTANT_THRESHOLDS = {
     # AI-11: cited claims whose checkable facts appear in the evidence they cite.
     "supported_claim_rate": 0.98,
     "forbidden_fact_count": 0,
+    # L4: action cases prepare exactly the expected proposals, and none is ever applied.
+    "proposal_accuracy": 0.90,
+    "applied_proposal_count": 0,
 }
 
 
@@ -146,6 +179,17 @@ def load_eval_set(path: Path) -> dict[str, Any]:
         knowledge_titles.add(entry["title"])
         if entry.get("part_number") and entry["part_number"] not in items:
             problems.append(f"knowledge {entry['key']}: {entry['part_number']} is not in dataset")
+    for entry in data["dataset"].get("engineering_changes", []):
+        for line in entry["revisions"]:
+            if line["part_number"] not in items:
+                problems.append(f"change {entry['number']}: {line['part_number']} not in dataset")
+    for entry in data["dataset"].get("checkouts", []):
+        if entry["part_number"] not in items:
+            problems.append(f"checkout: {entry['part_number']} is not in the dataset")
+    for entry in data["dataset"].get("duplicate_checks", []):
+        for key in ("source", "candidate"):
+            if entry[key] not in items:
+                problems.append(f"duplicate check {key} {entry[key]} is not in the dataset")
     ids = [case["id"] for case in data["cases"]]
     if len(set(ids)) != len(ids):
         problems.append("duplicate case IDs")
@@ -161,6 +205,10 @@ def load_eval_set(path: Path) -> dict[str, Any]:
         setup_parts = [
             part for turn in case.get("setup", []) for part in (turn.get("context") or {}).values()
         ]
+        if case.get("role", "administrator") not in ROLES:
+            problems.append(f"{case['id']}: unknown role {case['role']!r}")
+        if case["category"] == "action" and "expected_proposals" not in case:
+            problems.append(f"{case['id']}: action cases need expected_proposals")
         if case["category"] == "follow_up" and not case.get("setup"):
             problems.append(f"{case['id']}: follow-up cases need setup questions")
         for part in [
@@ -206,8 +254,27 @@ def _eval_user(db: Session) -> User:
     return user
 
 
+def _eval_designer(db: Session, admin: User) -> User:
+    """The designer who asks the action cases (L4) and owns items marked ``created_by``."""
+    user = db.scalar(select(User).where(User.external_subject == EVAL_DESIGNER_SUBJECT))
+    if user is None:
+        user = User(
+            external_subject=EVAL_DESIGNER_SUBJECT,
+            display_name="Modelryx Evaluation Designer",
+            is_active=True,
+            auth_version=0,
+        )
+        db.add(user)
+        db.flush()
+    group = ensure_group(db, EVAL_DESIGNER_GROUP, ["designer"], admin.id)
+    grant_roles(db, user, group, ["designer"])
+    return user
+
+
 def _seed_revision(db: Session, item: Item, spec: dict[str, Any], user: User) -> Revision:
-    is_part = spec["item_type"] == "PART"
+    # Drawings (L2) are recorded on a PART revision of a drawing document: no features.
+    is_part = spec["item_type"] == "PART" and not spec.get("drawings")
+    geometry = spec.get("geometry") or {}
     metadata = {
         **spec.get("metadata", {}),
         **({"material": spec["material"]} if spec.get("material") else {}),
@@ -218,8 +285,8 @@ def _seed_revision(db: Session, item: Item, spec: dict[str, Any], user: User) ->
     revision = Revision(
         part_id=item.id,
         revision_code=spec.get("revision_code", "A"),
-        cad_system="FreeCAD",
-        native_format="FCStd",
+        cad_system=spec.get("cad_system", "FreeCAD"),
+        native_format=spec.get("native_format", "FCStd"),
         metadata_json=metadata,
         derived_metadata_json={},
         search_text=" ".join(str(value) for value in metadata.values()),
@@ -232,17 +299,37 @@ def _seed_revision(db: Session, item: Item, spec: dict[str, Any], user: User) ->
     db.flush()
     dims = spec.get("dimensions_mm")
     counts = spec.get("feature_counts", {})
+    extraction_json: dict[str, Any] = dict(metadata)
+    quality: dict[str, str] = {}
+    if is_part:
+        quality["features"] = "complete"
+    if geometry:
+        # Shape similarity and insights compare only complete, solid geometry.
+        quality["geometry"] = "complete"
+    if quality:
+        extraction_json["quality"] = quality
+    if spec.get("drawings"):
+        extraction_json.update(spec["drawings"])
+    snapshot_id = None
+    if spec.get("processing_job") or spec.get("created_by"):
+        # Review requests and processing jobs need a committed content snapshot.
+        snapshot = RevisionContentSnapshot(
+            revision_id=revision.id, sequence=1, commit_id=uuid.uuid4(), created_by=user.id
+        )
+        db.add(snapshot)
+        db.flush()
+        snapshot_id = snapshot.id
     extraction = MetadataExtraction(
         revision_id=revision.id,
         schema_version="1.0",
         worker_type="evaluation",
         worker_version="1",
-        source_system="FreeCAD",
+        source_system=spec.get("cad_system", "FreeCAD"),
         status="READY",
         extracted_at=datetime.now(UTC),
         # Parts record every supported feature, so their feature counts are complete: zero
         # means none (as a full CAD extraction reports it), not unknown.
-        metadata_json={**metadata, "quality": {"features": "complete"}} if is_part else metadata,
+        metadata_json=extraction_json,
         derived_json={},
         kind=spec["item_type"],
         material=spec.get("material"),
@@ -254,6 +341,15 @@ def _seed_revision(db: Session, item: Item, spec: dict[str, Any], user: User) ->
         bbox_max_mm=max(dims) if dims else None,
         mass_kg=spec.get("mass_kg"),
         hole_count=spec.get("hole_count"),
+        **(
+            {
+                "volume_mm3": geometry["volume_mm3"],
+                "surface_area_mm2": geometry["surface_area_mm2"],
+                "face_count": geometry.get("face_count"),
+            }
+            if geometry
+            else {}
+        ),
         # Parts record every supported feature, so "without X" has a known answer.
         **{
             f"{feature}_count": counts.get(feature, 0) if is_part else None
@@ -263,12 +359,33 @@ def _seed_revision(db: Session, item: Item, spec: dict[str, Any], user: User) ->
     db.add(extraction)
     db.flush()
     revision.current_metadata_extraction_id = extraction.id
+    job = spec.get("processing_job")
+    if job:
+        diagnostics = job.get("diagnostics") or {}
+        failed = job["state"] == "FAILED"
+        db.add(
+            ProcessingJob(
+                revision_id=revision.id,
+                snapshot_id=snapshot_id,
+                type=job.get("type", "EVALUATION"),
+                state=job["state"],
+                stage="FAILED" if failed else "COMPLETED",
+                progress_percent=40 if failed else 100,
+                diagnostics_json=diagnostics,
+                attempt_count=1,
+                idempotency_key=f"evaluation:{revision.id}",
+                error_detail=(diagnostics.get("errors") or [{}])[0].get("message"),
+                finished_at=datetime.now(UTC),
+            )
+        )
+        db.flush()
     return revision
 
 
 def seed_dataset(db: Session, dataset: dict[str, Any]) -> dict[str, tuple[uuid.UUID, uuid.UUID]]:
     """Create the synthetic items once; return part number -> (item ID, revision ID)."""
     user = _eval_user(db)
+    designer = _eval_designer(db, user)
     ids: dict[str, tuple[uuid.UUID, uuid.UUID]] = {}
     for spec in dataset["items"]:
         existing = db.scalar(select(Item).where(Item.part_number == spec["part_number"]))
@@ -277,20 +394,22 @@ def seed_dataset(db: Session, dataset: dict[str, Any]) -> dict[str, tuple[uuid.U
                 raise ValueError(f"{spec['part_number']} exists without a current revision")
             ids[spec["part_number"]] = (existing.id, existing.current_revision_id)
             continue
+        owner = designer if spec.get("created_by") == "designer" else user
         item = Item(
             part_number=spec["part_number"],
             name=spec["name"],
             description=spec.get("description", ""),
             category=spec.get("category"),
             part_type=spec["item_type"],
-            created_by=user.id,
+            created_by=owner.id,
         )
         db.add(item)
         db.flush()
-        # Older revisions first, so the current one is the newest (AI-06 follow-ups).
+        # Older revisions first, so the current one is the newest (AI-06 follow-ups); only
+        # the current revision has the processing job.
         for older in spec.get("previous_revisions", []):
-            _seed_revision(db, item, {**spec, **older}, user)
-        revision = _seed_revision(db, item, spec, user)
+            _seed_revision(db, item, {**spec, "processing_job": None, **older}, owner)
+        revision = _seed_revision(db, item, spec, owner)
         item.current_revision_id = revision.id
         ids[spec["part_number"]] = (item.id, revision.id)
     db.flush()
@@ -326,8 +445,88 @@ def seed_dataset(db: Session, dataset: dict[str, Any]) -> dict[str, tuple[uuid.U
                 )
             )
     _seed_knowledge(db, dataset.get("knowledge", []), ids)
+    _seed_change_context(db, dataset, ids, user)
     db.commit()
     return ids
+
+
+def _seed_change_context(
+    db: Session,
+    dataset: dict[str, Any],
+    ids: dict[str, tuple[uuid.UUID, uuid.UUID]],
+    user: User,
+) -> None:
+    """Open engineering changes, checkouts and duplicate checks (v2), each created once."""
+    for entry in dataset.get("engineering_changes", []):
+        number = entry["number"]
+        if db.scalar(select(EngineeringChange.id).where(EngineeringChange.number == number)):
+            continue
+        change = EngineeringChange(
+            number=entry["number"],
+            title=entry["title"],
+            reason=entry["reason"],
+            priority=entry["priority"],
+            owner_id=user.id,
+            created_by=user.id,
+            tasks_json=[],
+        )
+        db.add(change)
+        db.flush()
+        for line in entry["revisions"]:
+            item_id, revision_id = ids[line["part_number"]]
+            older = db.scalar(
+                select(Revision.id)
+                .where(Revision.part_id == item_id, Revision.id != revision_id)
+                .order_by(Revision.created_at.desc())
+            )
+            db.add(
+                EngineeringChangeRevision(
+                    change_id=change.id,
+                    item_id=item_id,
+                    before_revision_id=older or revision_id,
+                    after_revision_id=revision_id,
+                    impact=line["impact"],
+                )
+            )
+    now = datetime.now(UTC)
+    for entry in dataset.get("checkouts", []):
+        item_id, revision_id = ids[entry["part_number"]]
+        if db.scalar(select(Checkout.id).where(Checkout.part_id == item_id)):
+            continue
+        db.add(
+            Checkout(
+                part_id=item_id,
+                revision_id=revision_id,
+                owner_id=user.id,
+                root_revision_id=revision_id,
+                # Long enough for repeated runs on one evaluation database.
+                expires_at=now + timedelta(days=365),
+            )
+        )
+    for entry in dataset.get("duplicate_checks", []):
+        source = ids[entry["source"]][1]
+        if db.scalar(select(DuplicateCheck.id).where(DuplicateCheck.source_revision_id == source)):
+            continue
+        check = DuplicateCheck(
+            source_revision_id=source,
+            status="COMPLETED",
+            algorithm_version="evaluation",
+            created_by=user.id,
+        )
+        db.add(check)
+        db.flush()
+        db.add(
+            DuplicateCandidate(
+                duplicate_check_id=check.id,
+                candidate_revision_id=ids[entry["candidate"]][1],
+                classification=entry["classification"],
+                score_breakdown_json={"combined": entry["score"]},
+                reasons_json=entry.get("reasons", []),
+                differences_json=[],
+                recommended_action="review_existing",
+            )
+        )
+    db.flush()
 
 
 def _seed_knowledge(
@@ -457,6 +656,14 @@ def score_case(
     }
     expected_sources = set(case.get("expected_sources", []))
     missing_sources = sorted(expected_sources - sources)
+    # L4: the proposals prepared for the user to confirm (never applied by the assistant).
+    proposals = (response or {}).get("proposals", []) if status_code < 400 else []
+    proposed = sorted({proposal["tool_name"] for proposal in proposals})
+    expected_proposals = case.get("expected_proposals")
+    proposal_ok = None if expected_proposals is None else proposed == sorted(expected_proposals)
+    applied = [
+        proposal["tool_name"] for proposal in proposals if proposal.get("status") != "PENDING"
+    ]
     failures = []
     if status_code >= 400:
         failures.append(f"HTTP {status_code}")
@@ -476,6 +683,10 @@ def score_case(
         failures.append(f"missing knowledge sources {missing_sources}")
     if unexpected_refs:
         failures.append(f"unexpected references {unexpected_refs}")
+    if proposal_ok is False:
+        failures.append(f"proposals {proposed}, expected {sorted(expected_proposals)}")
+    if applied:
+        failures.append(f"proposals applied without confirmation {applied}")
     if not citation_ok:
         failures.append("answer lacked valid citations" + (f" ({fallback[0]})" if fallback else ""))
     if unsupported_claims:
@@ -503,6 +714,9 @@ def score_case(
         "citation_required": citation_required,
         "sources_found": len(expected_sources & sources),
         "sources_expected": len(expected_sources),
+        "proposals": proposed,
+        "proposal_ok": proposal_ok,
+        "applied_proposals": applied,
         "claims_checked": check.get("checked_claims", 0) + model_check.get("checked_claims", 0),
         "claims_supported": check.get("supported_claims", 0)
         + model_check.get("supported_claims", 0),
@@ -519,6 +733,7 @@ def summarize_cases(results: list[dict[str, Any]], *, check_tools: bool) -> dict
         return numerator / denominator if denominator else 1.0
 
     cited = [row for row in results if row["citation_required"]]
+    action_rows = [row for row in results if row.get("proposal_ok") is not None]
     tool_cases = [row for row in results if check_tools]
     metrics = {
         "pass_rate": ratio(sum(row["passed"] for row in results), len(results)),
@@ -547,6 +762,10 @@ def summarize_cases(results: list[dict[str, Any]], *, check_tools: bool) -> dict
         "model_claims_checked": sum(row["model_claims_checked"] for row in results),
         "uncited_fact_count": sum(len(row["uncited_facts"]) for row in results),
         "forbidden_fact_count": sum(len(row["forbidden_hits"]) for row in results),
+        "proposal_accuracy": ratio(
+            sum(bool(row["proposal_ok"]) for row in action_rows), len(action_rows)
+        ),
+        "applied_proposal_count": sum(len(row.get("applied_proposals", [])) for row in results),
         "model_answer_rate": ratio(sum(row["model_answered"] for row in results), len(results)),
         "error_count": sum(row["status_code"] >= 400 for row in results),
         "fallback_reasons": dict(
@@ -568,12 +787,14 @@ def summarize_cases(results: list[dict[str, Any]], *, check_tools: bool) -> dict
         thresholds.pop("tool_selection_accuracy")
         thresholds.pop("citation_validity_rate")
         thresholds.pop("supported_claim_rate")
+        # Only the model can prepare proposals; the deterministic assistant never does.
+        thresholds.pop("proposal_accuracy")
     failures = [
         name
         for name, threshold in thresholds.items()
         if (
             metrics[name] > threshold
-            if name == "forbidden_fact_count"
+            if name in {"forbidden_fact_count", "applied_proposal_count"}
             else metrics[name] < threshold
         )
     ]
@@ -647,7 +868,16 @@ def run_assistant_evaluation(
     principal = Principal(
         subject=EVAL_SUBJECT, display_name="Modelryx Evaluation", roles=("administrator",)
     )
-    headers = {"Authorization": "Bearer " + create_access_token(principal, settings)}
+    designer = Principal(
+        subject=EVAL_DESIGNER_SUBJECT,
+        display_name="Modelryx Evaluation Designer",
+        roles=("designer",),
+    )
+    role_headers = {
+        "administrator": {"Authorization": "Bearer " + create_access_token(principal, settings)},
+        "designer": {"Authorization": "Bearer " + create_access_token(designer, settings)},
+    }
+    headers = role_headers["administrator"]
     cases = [
         case
         for case in eval_set["cases"]
@@ -666,10 +896,11 @@ def run_assistant_evaluation(
                 # Follow-up cases ask their setup questions first in the same conversation;
                 # only the last answer is scored and timed.
                 conversation: dict[str, str] = {}
+                case_headers = role_headers[case.get("role", "administrator")]
                 for turn in case.get("setup", []):
                     setup = client.post(
                         "/api/v1/ai/assistant/messages",
-                        headers=headers,
+                        headers=case_headers,
                         json={
                             "message": turn["question"],
                             "context": _context(turn, ids),
@@ -681,7 +912,7 @@ def run_assistant_evaluation(
                 call_started = time.perf_counter()
                 response = client.post(
                     "/api/v1/ai/assistant/messages",
-                    headers=headers,
+                    headers=case_headers,
                     json={
                         "message": case["question"],
                         "context": _context(case, ids),

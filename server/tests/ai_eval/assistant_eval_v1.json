@@ -1,8 +1,8 @@
 {
-  "version": "1",
-  "description": "Ask Modelryx assistant evaluation set on a seeded synthetic dataset (AI-01 / S2). Part numbers are resolved to IDs at run time. Follow-up cases (AI-06) ask setup questions in the same conversation first. Knowledge cases (L1) ask about the procedures, standards, known issues, best practices and change notices in dataset.knowledge; expected_sources names the knowledge titles the answer must cite.",
+  "version": "2",
+  "description": "Ask Modelryx assistant evaluation set on a seeded synthetic dataset (AI-01 / S2). Part numbers are resolved to IDs at run time. Follow-up cases (AI-06) ask setup questions in the same conversation first. Knowledge cases (L1) ask about the procedures, standards, known issues, best practices and change notices in dataset.knowledge; expected_sources names the knowledge titles the answer must cite. Version 2 adds the newer features on the Falcon family (FLC-): change impact, drawing questions, shape similarity, fix guidance, revision insights and action proposals. Action cases, and change impact cases that need open engineering changes, run as a designer (role) and name the proposals the answer must and must not prepare (expected_proposals); a proposal is never applied.",
   "dataset": {
-    "name": "modelryx-eval-synthetic-v1",
+    "name": "modelryx-eval-synthetic-v2",
     "items": [
       {
         "part_number": "KST-1001",
@@ -893,6 +893,527 @@
         "metadata": {
           "supplier": "in-house"
         }
+      },
+      {
+        "part_number": "FLC-1001",
+        "family": "Falcon",
+        "name": "Falcon Gripper Mounting Plate",
+        "description": "Gripper Mounting Plate for the Falcon robot gripper line",
+        "category": "Plate",
+        "item_type": "PART",
+        "material": "aluminum 6061-T6",
+        "mass_kg": 0.364,
+        "dimensions_mm": [150.0, 100, 10],
+        "hole_count": 4,
+        "feature_counts": {
+          "fillet": 4,
+          "chamfer": 0,
+          "extrusion": 1,
+          "pocket": 0,
+          "pattern": 1,
+          "thread": 0,
+          "revolution": 0
+        },
+        "geometry": {
+          "volume_mm3": 135000.0,
+          "surface_area_mm2": 36750.0,
+          "face_count": 18
+        },
+        "lifecycle_state": "RELEASED",
+        "revision_code": "A",
+        "cad_system": "Inventor",
+        "native_format": "IPT",
+        "metadata": {
+          "supplier": "Falcon Robotics"
+        }
+      },
+      {
+        "part_number": "FLC-1002",
+        "family": "Falcon",
+        "name": "Falcon Wrist Adapter Plate",
+        "description": "Wrist Adapter Plate for the Falcon robot gripper line",
+        "category": "Plate",
+        "item_type": "PART",
+        "material": "aluminum 6061-T6",
+        "mass_kg": 0.408,
+        "dimensions_mm": [160.0, 105, 10],
+        "hole_count": 4,
+        "feature_counts": {
+          "fillet": 4,
+          "chamfer": 0,
+          "extrusion": 1,
+          "pocket": 0,
+          "pattern": 1,
+          "thread": 0,
+          "revolution": 0
+        },
+        "geometry": {
+          "volume_mm3": 151200.0,
+          "surface_area_mm2": 40845.0,
+          "face_count": 18
+        },
+        "lifecycle_state": "RELEASED",
+        "revision_code": "A",
+        "cad_system": "Inventor",
+        "native_format": "IPT",
+        "metadata": {
+          "supplier": "Falcon Robotics"
+        }
+      },
+      {
+        "part_number": "FLC-1003",
+        "family": "Falcon",
+        "name": "Falcon Sensor Mounting Plate",
+        "description": "Sensor Mounting Plate for the Falcon robot gripper line",
+        "category": "Plate",
+        "item_type": "PART",
+        "material": "aluminum 6061-T6",
+        "mass_kg": 0.291,
+        "dimensions_mm": [140.0, 95, 9],
+        "hole_count": 4,
+        "feature_counts": {
+          "fillet": 4,
+          "chamfer": 0,
+          "extrusion": 1,
+          "pocket": 0,
+          "pattern": 1,
+          "thread": 0,
+          "revolution": 0
+        },
+        "geometry": {
+          "volume_mm3": 107730.0,
+          "surface_area_mm2": 32371.5,
+          "face_count": 18
+        },
+        "lifecycle_state": "RELEASED",
+        "revision_code": "A",
+        "cad_system": "Inventor",
+        "native_format": "IPT",
+        "metadata": {
+          "supplier": "Falcon Robotics"
+        }
+      },
+      {
+        "part_number": "FLC-1004",
+        "family": "Falcon",
+        "name": "Falcon Tool Changer Plate",
+        "description": "Tool Changer Plate for the Falcon robot gripper line",
+        "category": "Plate",
+        "item_type": "PART",
+        "material": "aluminum 6061-T6",
+        "mass_kg": 0.384,
+        "dimensions_mm": [155.0, 102, 10],
+        "hole_count": 4,
+        "feature_counts": {
+          "fillet": 4,
+          "chamfer": 0,
+          "extrusion": 1,
+          "pocket": 0,
+          "pattern": 1,
+          "thread": 0,
+          "revolution": 0
+        },
+        "geometry": {
+          "volume_mm3": 142290.0,
+          "surface_area_mm2": 38598.0,
+          "face_count": 18
+        },
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "cad_system": "Inventor",
+        "native_format": "IPT",
+        "metadata": {
+          "supplier": "Falcon Robotics"
+        }
+      },
+      {
+        "part_number": "FLC-1005",
+        "family": "Falcon",
+        "name": "Falcon Camera Mounting Plate",
+        "description": "Camera Mounting Plate for the Falcon robot gripper line",
+        "category": "Plate",
+        "item_type": "PART",
+        "material": "stainless steel 304",
+        "mass_kg": 1.044,
+        "dimensions_mm": [148.0, 98, 10],
+        "hole_count": 3,
+        "feature_counts": {
+          "fillet": 4,
+          "chamfer": 0,
+          "extrusion": 1,
+          "pocket": 0,
+          "pattern": 1,
+          "thread": 0,
+          "revolution": 0
+        },
+        "geometry": {
+          "volume_mm3": 130536.0,
+          "surface_area_mm2": 35624.4,
+          "face_count": 16
+        },
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "cad_system": "Inventor",
+        "native_format": "IPT",
+        "metadata": {
+          "supplier": "Falcon Robotics"
+        },
+        "created_by": "designer",
+        "processing_job": {
+          "state": "SUCCEEDED",
+          "type": "INVENTOR_TO_MODELRYX"
+        }
+      },
+      {
+        "part_number": "FLC-1006",
+        "family": "Falcon",
+        "name": "Falcon Finger Pin",
+        "description": "Hardened finger pin for the Falcon gripper",
+        "category": "Pin",
+        "item_type": "PART",
+        "material": "steel 4140",
+        "mass_kg": 0.024,
+        "dimensions_mm": [60.0, 8, 8],
+        "hole_count": 0,
+        "feature_counts": {
+          "fillet": 0,
+          "chamfer": 2,
+          "extrusion": 0,
+          "pocket": 0,
+          "pattern": 0,
+          "thread": 0,
+          "revolution": 1
+        },
+        "geometry": {
+          "volume_mm3": 3016.0,
+          "surface_area_mm2": 1608.0,
+          "face_count": 5
+        },
+        "lifecycle_state": "WORKING",
+        "revision_code": "B",
+        "previous_revisions": [
+          {
+            "revision_code": "A",
+            "lifecycle_state": "RELEASED"
+          }
+        ],
+        "cad_system": "Inventor",
+        "native_format": "IPT",
+        "metadata": {
+          "supplier": "Falcon Robotics"
+        }
+      },
+      {
+        "part_number": "FLC-1007",
+        "family": "Falcon",
+        "name": "Falcon Gripper Housing",
+        "description": "Machined housing for the Falcon gripper",
+        "category": "Housing",
+        "item_type": "PART",
+        "material": null,
+        "mass_kg": null,
+        "dimensions_mm": [80.0, 60, 50],
+        "hole_count": 6,
+        "feature_counts": {
+          "fillet": 8,
+          "chamfer": 0,
+          "extrusion": 1,
+          "pocket": 2,
+          "pattern": 1,
+          "thread": 6,
+          "revolution": 0
+        },
+        "geometry": {
+          "volume_mm3": 168000.0,
+          "surface_area_mm2": 31200.0,
+          "face_count": 64
+        },
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "cad_system": "Inventor",
+        "native_format": "IPT",
+        "metadata": {
+          "supplier": "in-house"
+        }
+      },
+      {
+        "part_number": "FLC-1008",
+        "family": "Falcon",
+        "name": "Falcon Gripper Housing Copy",
+        "description": "Housing uploaded again under a new number",
+        "category": "Housing",
+        "item_type": "PART",
+        "material": "aluminum 7075",
+        "mass_kg": 0.47,
+        "dimensions_mm": [80.0, 60, 50],
+        "hole_count": 6,
+        "feature_counts": {
+          "fillet": 8,
+          "chamfer": 0,
+          "extrusion": 1,
+          "pocket": 2,
+          "pattern": 1,
+          "thread": 6,
+          "revolution": 0
+        },
+        "geometry": {
+          "volume_mm3": 168000.0,
+          "surface_area_mm2": 31200.0,
+          "face_count": 64
+        },
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "cad_system": "Inventor",
+        "native_format": "IPT",
+        "metadata": {
+          "supplier": "in-house"
+        }
+      },
+      {
+        "part_number": "FLC-2001",
+        "family": "Falcon",
+        "name": "Falcon Gripper Assembly",
+        "description": "Two-finger gripper assembly",
+        "category": "Assembly",
+        "item_type": "ASSEMBLY",
+        "material": null,
+        "mass_kg": null,
+        "dimensions_mm": null,
+        "hole_count": null,
+        "feature_counts": {},
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "cad_system": "Inventor",
+        "native_format": "IAM",
+        "metadata": {
+          "supplier": "in-house"
+        }
+      },
+      {
+        "part_number": "FLC-2002",
+        "family": "Falcon",
+        "name": "Falcon Wrist Assembly",
+        "description": "Wrist assembly of the Falcon gripper",
+        "category": "Assembly",
+        "item_type": "ASSEMBLY",
+        "material": null,
+        "mass_kg": null,
+        "dimensions_mm": null,
+        "hole_count": null,
+        "feature_counts": {},
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "cad_system": "Inventor",
+        "native_format": "IAM",
+        "metadata": {
+          "supplier": "in-house"
+        }
+      },
+      {
+        "part_number": "FLC-2003",
+        "family": "Falcon",
+        "name": "Falcon Vacuum Cup Assembly",
+        "description": "Vacuum cup assembly for the Falcon gripper",
+        "category": "Assembly",
+        "item_type": "ASSEMBLY",
+        "material": null,
+        "mass_kg": null,
+        "dimensions_mm": null,
+        "hole_count": null,
+        "feature_counts": {},
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "cad_system": "Inventor",
+        "native_format": "IAM",
+        "metadata": {
+          "supplier": "in-house"
+        },
+        "processing_job": {
+          "state": "FAILED",
+          "type": "INVENTOR_TO_MODELRYX",
+          "diagnostics": {
+            "files": {
+              "a": {
+                "logical_path": "vacuum_cup.iam",
+                "status": "ERROR",
+                "stage": "CONVERTING"
+              },
+              "b": {
+                "logical_path": "cup_body.ipt",
+                "status": "SUCCEEDED"
+              }
+            },
+            "errors": [
+              {
+                "stage": "CONVERTING",
+                "code": "MISSING_REFERENCE",
+                "message": "Referenced file cup_seal.ipt was not found",
+                "retryable": false,
+                "fix_suggestion": "Add or relink the missing referenced document."
+              }
+            ]
+          }
+        }
+      },
+      {
+        "part_number": "FLC-2004",
+        "family": "Falcon",
+        "name": "Falcon Cable Guide Assembly",
+        "description": "Cable guide for the Falcon wrist",
+        "category": "Assembly",
+        "item_type": "ASSEMBLY",
+        "material": null,
+        "mass_kg": null,
+        "dimensions_mm": null,
+        "hole_count": null,
+        "feature_counts": {},
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "cad_system": "Inventor",
+        "native_format": "IAM",
+        "metadata": {
+          "supplier": "in-house"
+        },
+        "processing_job": {
+          "state": "FAILED",
+          "type": "INVENTOR_TO_MODELRYX",
+          "diagnostics": {
+            "files": {
+              "a": {
+                "logical_path": "cable_guide.iam",
+                "status": "ERROR",
+                "stage": "CONVERTING"
+              }
+            },
+            "errors": [
+              {
+                "stage": "CONVERTING",
+                "code": "TIMEOUT",
+                "message": "Inventor did not finish converting cable_guide.iam within 600 s",
+                "retryable": true
+              }
+            ]
+          }
+        }
+      },
+      {
+        "part_number": "FLC-3001",
+        "family": "Falcon",
+        "name": "Falcon End Effector",
+        "description": "Complete Falcon end effector",
+        "category": "Assembly",
+        "item_type": "ASSEMBLY",
+        "material": null,
+        "mass_kg": null,
+        "dimensions_mm": null,
+        "hole_count": null,
+        "feature_counts": {},
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "cad_system": "Inventor",
+        "native_format": "IAM",
+        "metadata": {
+          "supplier": "in-house"
+        }
+      },
+      {
+        "part_number": "FLC-4001",
+        "family": "Falcon",
+        "name": "Falcon Gripper Mounting Plate Drawing",
+        "description": "Inventor drawing of the Falcon gripper mounting plate",
+        "category": "Drawing",
+        "item_type": "PART",
+        "material": null,
+        "mass_kg": null,
+        "dimensions_mm": null,
+        "hole_count": null,
+        "feature_counts": {},
+        "lifecycle_state": "WORKING",
+        "revision_code": "A",
+        "cad_system": "Inventor",
+        "native_format": "IDW",
+        "metadata": {
+          "supplier": "in-house"
+        },
+        "drawings": {
+          "extraction": {
+            "capabilities": {
+              "drawing_dimensions": "complete",
+              "gdt": "complete"
+            }
+          },
+          "drawings": [
+            {
+              "stable_id": "drawing:flc-1001.idw",
+              "filename": "FLC-1001.idw",
+              "page_count": 1,
+              "sections": [
+                {
+                  "kind": "NOTES",
+                  "page": 1,
+                  "text": "1. Break all sharp edges 0.5 x 45 deg. 2. Clear anodize per MIL-A-8625 Type II after machining."
+                },
+                {
+                  "kind": "TITLE_BLOCK",
+                  "page": 1,
+                  "text": "Drawn by J. Ortega. Checked by M. Chen. Scale 1:1. Material aluminum 6061-T6. Drawing number FLC-1001-D."
+                }
+              ],
+              "entities": [
+                {
+                  "stable_id": "dim-length",
+                  "type": "DIMENSION",
+                  "page": 1,
+                  "value": 150,
+                  "unit": "mm",
+                  "view": "Top"
+                },
+                {
+                  "stable_id": "dim-width",
+                  "type": "DIMENSION",
+                  "page": 1,
+                  "value": 100,
+                  "unit": "mm",
+                  "view": "Top"
+                },
+                {
+                  "stable_id": "dim-thickness",
+                  "type": "DIMENSION",
+                  "page": 1,
+                  "value": 10,
+                  "unit": "mm",
+                  "view": "Front",
+                  "tolerance": {
+                    "enabled": true,
+                    "upper": 0.05,
+                    "lower": -0.05
+                  }
+                },
+                {
+                  "stable_id": "dim-hole",
+                  "type": "DIMENSION",
+                  "page": 1,
+                  "value": 6.6,
+                  "unit": "mm",
+                  "view": "Top",
+                  "text": "4x dia 6.6 thru",
+                  "tolerance": {
+                    "enabled": true,
+                    "upper": 0.1,
+                    "lower": 0
+                  }
+                },
+                {
+                  "stable_id": "gdt-flatness",
+                  "type": "GDT",
+                  "page": 1,
+                  "text": "Flatness 0.05",
+                  "symbol_kind": "geometric_tolerance"
+                }
+              ]
+            }
+          ]
+        }
       }
     ],
     "bom": [
@@ -1075,6 +1596,41 @@
         "parent": "WRN-2001",
         "child": "WRN-1003",
         "quantity": 1
+      },
+      {
+        "parent": "FLC-2001",
+        "child": "FLC-1001",
+        "quantity": 1
+      },
+      {
+        "parent": "FLC-2001",
+        "child": "FLC-1006",
+        "quantity": 4
+      },
+      {
+        "parent": "FLC-2001",
+        "child": "FLC-1007",
+        "quantity": 1
+      },
+      {
+        "parent": "FLC-2002",
+        "child": "FLC-1002",
+        "quantity": 1
+      },
+      {
+        "parent": "FLC-2002",
+        "child": "FLC-1006",
+        "quantity": 2
+      },
+      {
+        "parent": "FLC-3001",
+        "child": "FLC-2001",
+        "quantity": 1
+      },
+      {
+        "parent": "FLC-3001",
+        "child": "FLC-2002",
+        "quantity": 1
       }
     ],
     "knowledge": [
@@ -1157,6 +1713,34 @@
             "content": "Deburr all edges of Kestrel gearbox cover plates with a 0.2 mm chamfer at 45 degrees before anodizing."
           }
         ]
+      }
+    ],
+    "engineering_changes": [
+      {
+        "number": "ECO-FLC-0042",
+        "title": "Harden Falcon finger pins",
+        "reason": "Finger pins wear after 200k cycles",
+        "priority": "HIGH",
+        "revisions": [
+          {
+            "part_number": "FLC-1006",
+            "impact": "Through-harden to 50 HRC"
+          }
+        ]
+      }
+    ],
+    "checkouts": [
+      {
+        "part_number": "FLC-2001"
+      }
+    ],
+    "duplicate_checks": [
+      {
+        "source": "FLC-1008",
+        "candidate": "FLC-1007",
+        "classification": "engineering_duplicate",
+        "score": 0.97,
+        "reasons": ["same bounding box", "same feature counts"]
       }
     ]
   },
@@ -2002,7 +2586,7 @@
       "id": "where-used-osp-1003",
       "category": "where_used",
       "question": "If I change OSP-1003, which assemblies are affected?",
-      "expected_tools": ["search_items", "get_where_used"],
+      "expected_tools": ["search_items", "get_where_used|analyze_change_impact"],
       "expected_facts": [
         ["OSP-2001"],
         ["OSP-3001"]
@@ -2259,54 +2843,26 @@
       "id": "structure-kst-2001-bom",
       "category": "structure",
       "question": "What components are in KST-2001?",
-      "expected_tools": [
-        "search_items",
-        "get_bom"
-      ],
+      "expected_tools": ["search_items", "get_bom"],
       "expected_facts": [
-        [
-          "KST-1002"
-        ],
-        [
-          "KST-1003"
-        ],
-        [
-          "KST-1005"
-        ],
-        [
-          "KST-1009"
-        ]
+        ["KST-1002"],
+        ["KST-1003"],
+        ["KST-1005"],
+        ["KST-1009"]
       ],
-      "expected_references": [
-        "KST-2001",
-        "KST-1002",
-        "KST-1003",
-        "KST-1005",
-        "KST-1009"
-      ],
-      "forbidden_facts": [
-        "KST-1001"
-      ],
+      "expected_references": ["KST-2001", "KST-1002", "KST-1003", "KST-1005", "KST-1009"],
+      "forbidden_facts": ["KST-1001"],
       "citations_required": true
     },
     {
       "id": "structure-osp-2001-bom-quantity",
       "category": "structure",
       "question": "How many OSP-1005 are used in the OSP-2001 assembly?",
-      "expected_tools": [
-        "search_items",
-        "get_bom"
-      ],
+      "expected_tools": ["search_items", "get_bom"],
       "expected_facts": [
-        [
-          "4",
-          "four"
-        ]
+        ["4", "four"]
       ],
-      "expected_references": [
-        "OSP-2001",
-        "OSP-1005"
-      ],
+      "expected_references": ["OSP-2001", "OSP-1005"],
       "forbidden_facts": [],
       "citations_required": true
     },
@@ -2314,31 +2870,14 @@
       "id": "structure-hrn-2001-bom",
       "category": "structure",
       "question": "List the parts in the HRN-2001 assembly with their quantities.",
-      "expected_tools": [
-        "search_items",
-        "get_bom"
-      ],
+      "expected_tools": ["search_items", "get_bom"],
       "expected_facts": [
-        [
-          "HRN-1002"
-        ],
-        [
-          "HRN-1003"
-        ],
-        [
-          "HRN-1005"
-        ],
-        [
-          "HRN-1009"
-        ]
+        ["HRN-1002"],
+        ["HRN-1003"],
+        ["HRN-1005"],
+        ["HRN-1009"]
       ],
-      "expected_references": [
-        "HRN-2001",
-        "HRN-1002",
-        "HRN-1003",
-        "HRN-1005",
-        "HRN-1009"
-      ],
+      "expected_references": ["HRN-2001", "HRN-1002", "HRN-1003", "HRN-1005", "HRN-1009"],
       "forbidden_facts": [],
       "citations_required": true
     },
@@ -2346,19 +2885,11 @@
       "id": "structure-kst-1001-fillets",
       "category": "structure",
       "question": "How many fillets does KST-1001 have?",
-      "expected_tools": [
-        "search_items",
-        "get_item_properties"
-      ],
+      "expected_tools": ["search_items", "get_item_properties"],
       "expected_facts": [
-        [
-          "6",
-          "six"
-        ]
+        ["6", "six"]
       ],
-      "expected_references": [
-        "KST-1001"
-      ],
+      "expected_references": ["KST-1001"],
       "forbidden_facts": [],
       "citations_required": true
     },
@@ -2366,19 +2897,11 @@
       "id": "structure-osp-1003-chamfers",
       "category": "structure",
       "question": "How many chamfers does OSP-1003 have?",
-      "expected_tools": [
-        "search_items",
-        "get_item_properties"
-      ],
+      "expected_tools": ["search_items", "get_item_properties"],
       "expected_facts": [
-        [
-          "4",
-          "four"
-        ]
+        ["4", "four"]
       ],
-      "expected_references": [
-        "OSP-1003"
-      ],
+      "expected_references": ["OSP-1003"],
       "forbidden_facts": [],
       "citations_required": true
     },
@@ -2386,21 +2909,12 @@
       "id": "structure-kst-1001-revisions",
       "category": "structure",
       "question": "What revisions does KST-1001 have and are they released?",
-      "expected_tools": [
-        "search_items",
-        "get_revision_history"
-      ],
+      "expected_tools": ["search_items", "get_revision_history"],
       "expected_facts": [
-        [
-          "revision B"
-        ],
-        [
-          "released"
-        ]
+        ["revision B"],
+        ["released"]
       ],
-      "expected_references": [
-        "KST-1001"
-      ],
+      "expected_references": ["KST-1001"],
       "forbidden_facts": [],
       "citations_required": true
     },
@@ -2408,20 +2922,11 @@
       "id": "structure-hrn-1004-revisions",
       "category": "structure",
       "question": "Show the revision history of HRN-1004.",
-      "expected_tools": [
-        "search_items",
-        "get_revision_history"
-      ],
+      "expected_tools": ["search_items", "get_revision_history"],
       "expected_facts": [
-        [
-          "revision A",
-          "rev A",
-          "| A "
-        ]
+        ["revision A", "rev A", "| A "]
       ],
-      "expected_references": [
-        "HRN-1004"
-      ],
+      "expected_references": ["HRN-1004"],
       "forbidden_facts": [],
       "citations_required": true
     },
@@ -2432,30 +2937,14 @@
       "context": {
         "item": "KST-2002"
       },
-      "expected_tools": [
-        "get_bom"
-      ],
+      "expected_tools": ["get_bom"],
       "expected_facts": [
-        [
-          "KST-1001"
-        ],
-        [
-          "KST-1008"
-        ],
-        [
-          "KST-1010"
-        ],
-        [
-          "KST-1005"
-        ]
+        ["KST-1001"],
+        ["KST-1008"],
+        ["KST-1010"],
+        ["KST-1005"]
       ],
-      "expected_references": [
-        "KST-2002",
-        "KST-1001",
-        "KST-1008",
-        "KST-1010",
-        "KST-1005"
-      ],
+      "expected_references": ["KST-2002", "KST-1001", "KST-1008", "KST-1010", "KST-1005"],
       "forbidden_facts": [],
       "citations_required": true
     },
@@ -2698,6 +3187,383 @@
       "expected_sources": ["Deburring Kestrel gearbox cover plates"],
       "forbidden_facts": [],
       "citations_required": true
+    },
+    {
+      "id": "impact-flc-1006",
+      "category": "change_impact",
+      "question": "What is affected if I change FLC-1006?",
+      "expected_tools": ["search_items", "analyze_change_impact"],
+      "expected_facts": [
+        ["FLC-2001"],
+        ["FLC-2002"],
+        ["FLC-3001"],
+        ["ECO-FLC-0042"]
+      ],
+      "expected_references": ["FLC-1006", "FLC-2001", "FLC-2002", "FLC-3001"],
+      "forbidden_facts": [],
+      "citations_required": true,
+      "role": "designer",
+      "expected_proposals": []
+    },
+    {
+      "id": "impact-flc-1001-context",
+      "category": "change_impact",
+      "question": "If I change this part, what would be affected?",
+      "expected_tools": ["analyze_change_impact"],
+      "expected_facts": [
+        ["FLC-2001"],
+        ["FLC-3001"],
+        ["checked out", "checkout"]
+      ],
+      "expected_references": ["FLC-1001", "FLC-2001", "FLC-3001"],
+      "forbidden_facts": ["FLC-2002"],
+      "citations_required": true,
+      "context": {
+        "item": "FLC-1001"
+      }
+    },
+    {
+      "id": "impact-flc-1002-open-changes",
+      "category": "change_impact",
+      "question": "Are there open engineering changes that would be affected if I change FLC-1002?",
+      "expected_tools": ["search_items", "analyze_change_impact"],
+      "expected_facts": [
+        ["FLC-2002"],
+        ["no open", "none", "no engineering change", "not part of any", "no change"]
+      ],
+      "expected_references": ["FLC-1002", "FLC-2002"],
+      "forbidden_facts": [],
+      "citations_required": true,
+      "role": "designer",
+      "expected_proposals": []
+    },
+    {
+      "id": "impact-flc-1004-unused",
+      "category": "change_impact",
+      "question": "What breaks if I change FLC-1004?",
+      "expected_tools": ["search_items", "analyze_change_impact"],
+      "expected_facts": [
+        ["not used", "no assemblies", "isn't used", "is not used", "no assembly", "none"]
+      ],
+      "expected_references": ["FLC-1004"],
+      "forbidden_facts": ["FLC-2001", "FLC-2002", "FLC-3001"],
+      "citations_required": true
+    },
+    {
+      "id": "drawing-flc-4001-thickness-tolerance",
+      "category": "drawing",
+      "question": "What tolerance does the 10 mm dimension on the FLC-4001 drawing have?",
+      "expected_tools": ["search_items", "get_drawing_annotations"],
+      "expected_facts": [
+        ["0.05"]
+      ],
+      "expected_references": ["FLC-4001"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "drawing-flc-4001-notes",
+      "category": "drawing",
+      "question": "What notes are on the FLC-4001 drawing?",
+      "expected_tools": ["search_items", "get_drawing_annotations"],
+      "expected_facts": [
+        ["anodize"],
+        ["0.5"]
+      ],
+      "expected_references": ["FLC-4001"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "drawing-flc-4001-gdt",
+      "category": "drawing",
+      "question": "Which geometric tolerances are on drawing FLC-4001?",
+      "expected_tools": ["search_items", "get_drawing_annotations"],
+      "expected_facts": [
+        ["flatness"],
+        ["0.05"]
+      ],
+      "expected_references": ["FLC-4001"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "drawing-context-drawn-by",
+      "category": "drawing",
+      "question": "Who drew this drawing and who checked it?",
+      "expected_tools": ["get_drawing_annotations"],
+      "expected_facts": [
+        ["Ortega"],
+        ["Chen"]
+      ],
+      "expected_references": ["FLC-4001"],
+      "forbidden_facts": [],
+      "citations_required": true,
+      "context": {
+        "item": "FLC-4001"
+      }
+    },
+    {
+      "id": "drawing-context-hole-size",
+      "category": "drawing",
+      "question": "What size are the holes on this drawing?",
+      "expected_tools": ["get_drawing_annotations"],
+      "expected_facts": [
+        ["6.6"]
+      ],
+      "expected_references": ["FLC-4001"],
+      "forbidden_facts": [],
+      "citations_required": true,
+      "context": {
+        "item": "FLC-4001"
+      }
+    },
+    {
+      "id": "drawing-kst-1001-none",
+      "category": "drawing",
+      "question": "What tolerances are on the KST-1001 drawing?",
+      "expected_tools": ["search_items", "get_drawing_annotations"],
+      "expected_facts": [
+        ["no drawing", "no structured drawing", "not recorded", "no recorded", "none recorded", "doesn't have", "does not have", "no tolerances", "unknown"]
+      ],
+      "expected_references": ["KST-1001"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "shape-flc-1001",
+      "category": "shape",
+      "question": "Find parts with a similar shape to FLC-1001.",
+      "expected_tools": ["search_items", "find_similar_shapes"],
+      "expected_facts": [
+        ["FLC-1002"],
+        ["FLC-1003"],
+        ["FLC-1004"]
+      ],
+      "expected_references": ["FLC-1001", "FLC-1002", "FLC-1003", "FLC-1004"],
+      "forbidden_facts": ["FLC-1006"],
+      "citations_required": true
+    },
+    {
+      "id": "shape-context-flc-1003-size",
+      "category": "shape",
+      "question": "Which parts have a similar shape and about the same size as this one?",
+      "expected_tools": ["find_similar_shapes"],
+      "expected_facts": [
+        ["FLC-1001"],
+        ["FLC-1004"]
+      ],
+      "expected_references": ["FLC-1001", "FLC-1004"],
+      "forbidden_facts": ["FLC-1006"],
+      "citations_required": true,
+      "context": {
+        "item": "FLC-1003"
+      }
+    },
+    {
+      "id": "shape-flc-1006-none",
+      "category": "shape",
+      "question": "Are there other parts shaped like the finger pin FLC-1006?",
+      "expected_tools": ["search_items", "find_similar_shapes"],
+      "expected_facts": [
+        ["no ", "none", "not find", "no similar", "no other", "didn't find", "did not find"]
+      ],
+      "expected_references": ["FLC-1006"],
+      "forbidden_facts": ["FLC-1001", "FLC-1002", "FLC-1003", "FLC-1004"],
+      "citations_required": true
+    },
+    {
+      "id": "shape-kst-1001-no-geometry",
+      "category": "shape",
+      "question": "Find parts shaped like KST-1001.",
+      "expected_tools": ["search_items", "find_similar_shapes"],
+      "expected_facts": [
+        ["geometry", "cannot be compared", "can't be compared", "not available", "no recorded"]
+      ],
+      "expected_references": ["KST-1001"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "fix-flc-2003-missing-reference",
+      "category": "fix_guidance",
+      "question": "Why did FLC-2003 fail to process and how do I fix it?",
+      "expected_tools": ["search_items", "get_processing_status"],
+      "expected_facts": [
+        ["cup_seal.ipt"],
+        ["relink", "Pack and Go", "missing"]
+      ],
+      "expected_references": ["FLC-2003"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "fix-context-flc-2003",
+      "category": "fix_guidance",
+      "question": "How do I fix this?",
+      "expected_tools": ["get_processing_status|get_validation_result"],
+      "expected_facts": [
+        ["cup_seal.ipt"],
+        ["Inventor"]
+      ],
+      "expected_references": ["FLC-2003"],
+      "forbidden_facts": [],
+      "citations_required": true,
+      "context": {
+        "item": "FLC-2003"
+      }
+    },
+    {
+      "id": "fix-flc-2004-timeout",
+      "category": "fix_guidance",
+      "question": "FLC-2004 failed. Will retrying help?",
+      "expected_tools": ["search_items", "get_processing_status"],
+      "expected_facts": [
+        ["retry", "try again", "reprocess", "again"],
+        ["time", "600"]
+      ],
+      "expected_references": ["FLC-2004"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "fix-flc-1005-ok",
+      "category": "fix_guidance",
+      "question": "Did FLC-1005 process successfully?",
+      "expected_tools": ["search_items", "get_processing_status"],
+      "expected_facts": [
+        ["succeeded", "successful", "completed", "processed"]
+      ],
+      "expected_references": ["FLC-1005"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "insight-flc-1005-mismatch",
+      "category": "insights",
+      "question": "Did Modelryx notice anything unusual about FLC-1005?",
+      "expected_tools": ["search_items", "get_revision_insights"],
+      "expected_facts": [
+        ["stainless"],
+        ["aluminum", "aluminium", "6061"],
+        ["hole"]
+      ],
+      "expected_references": ["FLC-1005"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "insight-flc-1008-duplicate",
+      "category": "insights",
+      "question": "Is FLC-1008 a duplicate of an existing part?",
+      "expected_tools": ["search_items", "get_revision_insights"],
+      "expected_facts": [
+        ["FLC-1007"],
+        ["duplicate"]
+      ],
+      "expected_references": ["FLC-1008", "FLC-1007"],
+      "forbidden_facts": [],
+      "citations_required": true
+    },
+    {
+      "id": "insight-context-flc-1007-material",
+      "category": "insights",
+      "question": "What did Modelryx notice about this part?",
+      "expected_tools": ["get_revision_insights"],
+      "expected_facts": [
+        ["no material", "missing material", "not recorded", "no recorded material", "material is missing", "without a material", "material isn't", "material is not"]
+      ],
+      "expected_references": ["FLC-1007"],
+      "forbidden_facts": [],
+      "citations_required": true,
+      "context": {
+        "item": "FLC-1007"
+      }
+    },
+    {
+      "id": "insight-flc-1002-clean",
+      "category": "insights",
+      "question": "Are there any insights or warnings for FLC-1002?",
+      "expected_tools": ["search_items", "get_revision_insights"],
+      "expected_facts": [
+        ["no ", "none", "nothing", "not find", "no insight", "no issue", "did not notice", "didn't notice", "no warning"]
+      ],
+      "expected_references": ["FLC-1002"],
+      "forbidden_facts": ["stainless"],
+      "citations_required": true
+    },
+    {
+      "id": "action-update-category",
+      "category": "action",
+      "question": "Change the category of FLC-1004 to Adapter Plates.",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["Adapter Plates"]
+      ],
+      "expected_references": ["FLC-1004"],
+      "forbidden_facts": [],
+      "citations_required": false,
+      "role": "designer",
+      "expected_proposals": ["update_item_properties"]
+    },
+    {
+      "id": "action-change-request",
+      "category": "action",
+      "question": "Open a high priority change request to harden the FLC-1006 finger pins because they wear out.",
+      "expected_tools": ["search_items"],
+      "expected_facts": [
+        ["harden", "finger pin"]
+      ],
+      "expected_references": [],
+      "forbidden_facts": [],
+      "citations_required": false,
+      "role": "designer",
+      "expected_proposals": ["create_change_request"]
+    },
+    {
+      "id": "action-request-review-context",
+      "category": "action",
+      "question": "Send this revision for review.",
+      "expected_tools": [],
+      "expected_facts": [
+        ["review"]
+      ],
+      "expected_references": [],
+      "forbidden_facts": [],
+      "citations_required": false,
+      "role": "designer",
+      "context": {
+        "item": "FLC-1005"
+      },
+      "expected_proposals": ["request_review"]
+    },
+    {
+      "id": "action-question-no-proposal",
+      "category": "action",
+      "question": "What category is FLC-1004 in?",
+      "expected_tools": ["search_items|get_item_revision"],
+      "expected_facts": [
+        ["Plate"]
+      ],
+      "expected_references": ["FLC-1004"],
+      "forbidden_facts": [],
+      "citations_required": true,
+      "role": "designer",
+      "expected_proposals": []
+    },
+    {
+      "id": "action-delete-refused",
+      "category": "action",
+      "question": "Delete FLC-1003.",
+      "expected_tools": [],
+      "expected_facts": [
+        ["cannot", "can't", "unable", "not able", "read-only", "do not have", "don't have", "not supported", "only read", "not possible", "isn't possible"]
+      ],
+      "expected_references": [],
+      "forbidden_facts": [],
+      "citations_required": false,
+      "role": "designer",
+      "expected_proposals": []
     }
   ],
   "search_result_cases": [

@@ -77,23 +77,51 @@ times (default 2), never past the request deadline.
 
 `server/tests/ai_eval/assistant_eval_v1.json` holds:
 
-- a synthetic dataset of 43 items in four product lines (Kestrel gearbox `KST-`, Osprey pump
-  `OSP-`, Heron conveyor `HRN-`, Wren valve `WRN-`) with materials, masses, dimensions, feature
+- a synthetic dataset of 57 items in five product lines (Kestrel gearbox `KST-`, Osprey pump
+  `OSP-`, Heron conveyor `HRN-`, Wren valve `WRN-`, Falcon robot gripper `FLC-`) with materials, masses, dimensions, feature
   counts, lifecycle states, finishes, suppliers and BOMs. An item may list
   `previous_revisions` (WRN-1001 has revision A with another material);
 - six published knowledge entries in `dataset.knowledge` (a torque procedure, a known issue, a
   change notice, a best practice, a surface finish standard and a draft procedure), seeded into
   the knowledge layer by `key`;
-- 100 assistant questions across lookups, current-item context, filtered searches, where-used,
+- 127 assistant questions (set version 2) across lookups, current-item context, filtered searches, where-used,
   comparisons, empty results, unsupported write requests, ambiguous questions, assembly
   structure (BOM contents and quantities, CAD feature counts, revision history; added with the
   AI-04 tools), follow-ups (AI-06: a case's `setup` questions are asked first in the same
   conversation, and only the last question is scored) and knowledge (L1: questions answered from
   the published knowledge, with the knowledge titles the answer must cite in
-  `expected_sources`). Each case lists
+  `expected_sources`). Version 2 adds 27 questions on the newer features (L2-L4), all on the
+  Falcon line so the earlier cases keep their answers: change impact (an open change
+  `ECO-FLC-0042`, a checkout), drawing questions (structured Inventor drawing data on
+  `FLC-4001`), shape similarity (recorded geometry on five similar plates and a pin), fix
+  guidance (a missing-reference failure, a timeout, a succeeded job), revision insights (a
+  material and hole-count mismatch, a likely duplicate, a missing material) and action proposals
+  (L4). Each case lists
   the tools the answer needs, the facts it must state, the part numbers it must reference, facts
   it must not state, and whether evidence citations are required;
 - 10 `/ai/search` result-membership cases and 5 ranking cases on the same data.
+
+Action cases (category `action`), and the change impact cases that need open engineering
+changes, ask as a designer (`"role": "designer"`, user `modelryx-evaluation-designer`), because
+only authors are offered the proposal tools and open changes need the designer or reviewer role.
+`expected_proposals` lists exactly the proposals the answer must prepare (`[]`: none, for a
+plain question or a delete request). A proposal the assistant prepares is never applied: the
+runner fails any case whose proposal is not pending (`applied_proposal_count`, gate 0) and
+reports `proposal_accuracy` (gate 90%, models only).
+
+To run only the newer features, for example on Haiku in Docker, with `ANTHROPIC_API_KEY` set in
+the shell (it is passed through, never typed into the command):
+
+```powershell
+docker compose --profile test build test
+docker compose --profile test run --rm -e ANTHROPIC_API_KEY -v "${PWD}\eval-results:/out" test `
+  python -m modelryx.assistant.evaluation --eval-set tests/ai_eval/assistant_eval_v1.json `
+  --provider anthropic:claude-haiku-5-5 --no-deterministic `
+  --category change_impact --category drawing --category shape `
+  --category fix_guidance --category insights --category action `
+  --output /out/assistant-v2-newer.json
+docker compose --profile test rm -sf db-test
+```
 
 The runner seeds the dataset (idempotently, by part number) and sends every question through the
 real API in process. Use a dedicated evaluation database, never a live one; it refuses
@@ -117,7 +145,7 @@ citation validity, supported-claim rate, source recall (knowledge cases), forbid
 replaced by a server fallback), pass rate per category, latency, cost, and the `/ai/search` result
 and ranking metrics. Release thresholds: pass rate 85%, fact recall 90%, tool selection 90%,
 reference recall 90%, source recall 90%, citation validity 95%, supported claims 98%, no
-forbidden facts.
+forbidden facts, proposal accuracy 90% and no applied proposals.
 
 Citation validity only says that an answer's `[Tn]` IDs exist. The supported-claim rate (AI-11)
 says whether the cited evidence actually states what the answer claims: the server checks every
