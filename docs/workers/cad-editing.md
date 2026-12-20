@@ -6,21 +6,23 @@ either on the revision page or by asking Ask Modelryx. The CAD worker applies th
 working copy and checks that the part still rebuilds; the change reaches the item only after the
 designer reviews the result and saves it as a new version or revision.
 
-Editing is off by default. Solid Edge, SolidWorks and NX workers convert files only.
+Editing is on by default. Solid Edge, SolidWorks and NX workers convert files only.
 
-## Switch it on
+## Settings
 
-| Where | Setting | Value |
+| Where | Setting | Default |
 | --- | --- | --- |
 | FreeCAD worker | `MODELRYX_FREECAD_EDITING_ENABLED` | `true` |
 | Inventor worker (`.env`) | `Worker__Editing__Enabled` | `true` |
 | AutoCAD worker (`.env`) | `ContractWorker__Editing__Enabled` | `true` |
 | Modelryx server and general worker | `MODELRYX_CAD_EDITING_ENABLED` | `true` |
 
-With the worker setting on, `GET /api/v1/capabilities` on the worker adds an `editing`
-block (edit contract version 1). If the worker is registered under **Administration > External
-CAD Workers**, open the registration and re-register it so Modelryx stores the new
-capabilities. A worker found through `MODELRYX_CAD_WORKER_URL` is read on each request.
+Set a value to `false` to switch editing off there. A worker with editing on adds an `editing`
+block (edit contract version 1) to `GET /api/v1/capabilities`. Modelryx stores the capabilities of
+a worker registered under **Administration > External CAD Workers** when it is registered, so after
+upgrading a worker from a release where editing was off, or after changing its setting, open the
+registration and re-register it. A worker found through `MODELRYX_CAD_WORKER_URL` is read on each
+request.
 
 With the server setting off, every editing route answers 404 and edit jobs are refused.
 

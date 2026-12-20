@@ -17,6 +17,15 @@ def test_controlled_cad_editing_routes_are_not_published():
     )
 
 
+def test_controlled_cad_editing_is_on_by_default(monkeypatch):
+    from modelryx.core.config import Settings
+
+    monkeypatch.delenv("MODELRYX_CAD_EDITING_ENABLED", raising=False)
+    assert Settings.model_fields["cad_editing_enabled"].default is True
+    monkeypatch.setenv("MODELRYX_CAD_EDITING_ENABLED", "false")
+    assert Settings().cad_editing_enabled is False
+
+
 def test_editing_routes_answer_404_unless_switched_on():
     from auth_helpers import AUTH
 
