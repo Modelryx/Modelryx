@@ -135,7 +135,7 @@ optional output roles remain specific to each worker.
 | --- | --- |
 | `GET /health` | Liveness. |
 | `GET /ready` | Success when the worker can accept work, including native runtime and storage checks. |
-| `GET /api/v1/capabilities` | Returns `contractVersion`, `cadSystem`, `documentKinds`, `sourceExtensions` and `outputRoles`; it should also return `workerName` and `workerVersion` for display. Each of the last three required fields is a string array. Extensions include the leading dot. |
+| `GET /api/v1/capabilities` | Returns `contractVersion`, `cadSystem`, `documentKinds`, `sourceExtensions` and `outputRoles`; it should also return `workerName` and `workerVersion` for display, and `cadVersion` (the installed CAD product and version, such as `Autodesk Inventor 2027`, or `null` until it is known). Each of the last three required fields is a string array. Extensions include the leading dot. Modelryx shows `cadVersion` in CAD server availability and leaves it out of the registration, so a CAD update does not require re-registering the worker. |
 | `POST /api/v1/jobs` | Accepts multipart `request` (JSON) and `source` (bytes). Returns 202 with a job record and a job-scoped Location header. |
 | `GET /api/v1/jobs/{jobId}` | Returns the job record, or 404 for an unknown or reclaimed job. |
 | `POST /api/v1/jobs/{jobId}/cancel` | Requests cancellation and returns 202. Repeated cancellation is safe. A terminal job stays terminal. |

@@ -49,7 +49,12 @@ from modelryx.services.checkout_notifications import (
     record_checkout_notification_run,
 )
 from modelryx.services.external_worker_slots import advertised_slot_limit
-from modelryx.services.external_workers import PREFIX, registered_workers, validate_capabilities
+from modelryx.services.external_workers import (
+    PREFIX,
+    registered_workers,
+    runtime_cad_version,
+    validate_capabilities,
+)
 from modelryx.services.item_purge import (
     cascade_plan,
     item_storage_keys,
@@ -214,6 +219,7 @@ class CadWorkerConnectionStatus(BaseModel):
     checked_at: datetime
     detail: str | None = None
     capabilities: dict = Field(default_factory=dict)
+    cad_version: str | None = None
     max_concurrent_jobs: int | None = None
     probe_ms: int | None = None
     processing_readiness: ProcessingReadiness = "NOT_APPLICABLE"
@@ -331,6 +337,7 @@ async def _probe_cad_worker(
             availability="ONLINE",
             checked_at=checked_at,
             capabilities=capabilities,
+            cad_version=runtime_cad_version(capabilities),
             max_concurrent_jobs=advertised_slot_limit(capabilities),
         )
     except (httpx.HTTPError, ValueError, TypeError) as exc:
@@ -485,6 +492,7 @@ async def external_worker_status(db: Db, principal: Actor, settings: Config) -> 
                 raw = response.json()
                 advertised = validate_capabilities(raw)
                 result["maxConcurrentJobs"] = advertised_slot_limit(raw)
+                result["cadVersion"] = runtime_cad_version(raw)
                 result["capabilities"] = advertised
                 if advertised != worker["capabilities"]:
                     result["availability"] = "CHANGED"

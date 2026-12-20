@@ -162,6 +162,7 @@ async def worker_preflight(
         AmbiguousWorkerError,
         discover_workers,
         probe_external_worker,
+        runtime_cad_version,
         validate_worker_pool,
     )
 
@@ -204,6 +205,7 @@ async def worker_preflight(
             compatible=True,
             status="IDLE",
             message="External CAD worker is online and compatible.",
+            application_version=runtime_cad_version(capabilities),
             adapter_version=capabilities.get("workerVersion"),
             capabilities=capabilities,
         )

@@ -135,6 +135,10 @@ function Details({ row, manage, canEdit, canEditDefault }: DetailProps) {
           <dt>Worker version</dt>
           <dd>{row.version || '—'}</dd>
         </div>
+        <div>
+          <dt>CAD version</dt>
+          <dd>{row.cadVersion || (row.availability === 'ONLINE' ? 'Not reported' : '—')}</dd>
+        </div>
         {probeMs != null && (
           <div>
             <dt>Check duration</dt>
@@ -186,10 +190,6 @@ function Details({ row, manage, canEdit, canEditDefault }: DetailProps) {
                     ? readable(heartbeat.status)
                     : '—'}
               </dd>
-            </div>
-            <div>
-              <dt>CAD version</dt>
-              <dd>{heartbeat.application_version || '—'}</dd>
             </div>
             <div>
               <dt>Adapter</dt>
@@ -333,6 +333,7 @@ export function ServerList({
         row.url,
         row.system,
         row.version,
+        row.cadVersion,
         row.source,
         row.heartbeat?.machine_name,
         row.registration?.capabilities.workerName

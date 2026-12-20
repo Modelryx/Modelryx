@@ -6,7 +6,6 @@ import hmac
 import json
 import logging
 import os
-import platform
 import shutil
 import socket
 import subprocess
@@ -16,6 +15,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 from urllib.request import Request, urlopen
@@ -406,18 +406,49 @@ def submit_job(job_id: str, *, block: bool) -> bool:
         raise
 
 
+@lru_cache(maxsize=1)
+def geometry_kernel_versions() -> tuple[str, str]:
+    """Report the OpenCascade (OCCT) runtime that converts STEP files, not the Python version.
+
+    The conda package record names the exact OCCT build. Without it, pythonOCC's own version
+    is used: its first three parts follow the OCCT release it wraps.
+    """
+    pythonocc: str | None = None
+    try:
+        import OCC  # Only the package metadata module; the OCCT libraries load in the converters.
+
+        pythonocc = str(getattr(OCC, "VERSION", "") or "").strip() or None
+    except Exception:  # noqa: BLE001 - a missing kernel must not stop heartbeats
+        pythonocc = None
+    occt: str | None = None
+    for record in sorted(Path(sys.prefix, "conda-meta").glob("occt-*.json")):
+        try:
+            version = json.loads(record.read_text(encoding="utf-8")).get("version")
+        except (OSError, ValueError):
+            continue
+        if isinstance(version, str) and version.strip():
+            occt = version.strip()
+            break
+    if occt is None and pythonocc:
+        occt = ".".join(pythonocc.split(".")[:3])
+    application = f"OpenCascade {occt}" if occt else "OpenCascade (version unknown)"
+    adapter = f"pythonOCC {pythonocc}" if pythonocc else "pythonOCC (not found)"
+    return application[:100], adapter[:100]
+
+
 def heartbeat_payload() -> dict:
     scripts_ready = all(path.is_file() for path in (SCRIPT, MESH_SCRIPT, COMPONENT_SCRIPT))
     storage_ready = DATA_ROOT.is_dir() and os.access(DATA_ROOT, os.W_OK)
     compatible = scripts_ready and storage_ready
     with active_jobs_lock:
         busy = active_jobs > 0
+    application_version, adapter_version = geometry_kernel_versions()
     return {
         "worker_type": "STEP",
         "machine_name": socket.gethostname(),
         "worker_version": app.version,
-        "application_version": f"Python {platform.python_version()}",
-        "adapter_version": "OpenCascade via conda worker",
+        "application_version": application_version,
+        "adapter_version": adapter_version,
         "compatibility_state": "COMPATIBLE" if compatible else "INCOMPATIBLE",
         "capabilities": {
             "step_processing": SCRIPT.is_file(),
