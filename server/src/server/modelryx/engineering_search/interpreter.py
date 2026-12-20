@@ -168,6 +168,7 @@ def _extract_dimension(query: str, label: str) -> NumericPredicate | None:
         "height": r"(?:high|tall|height)",
         "length": r"(?:long|length)",
         "max_dimension": r"(?:in size|maximum dimension|max dimension)",
+        "thickness": r"(?:thick|thickness)",
     }[label]
     range_match = re.search(
         rf"(?:between\s+)?(\d+(?:\.\d+)?)\s*(?:-|–|to|and)\s*"
@@ -348,6 +349,7 @@ def deterministic_interpret(
         ("height", "height_mm"),
         ("length", "length_mm"),
         ("max_dimension", "max_dimension_mm"),
+        ("thickness", "thickness_mm"),
     ):
         predicate = _extract_dimension(query, label)
         if predicate:
@@ -363,6 +365,18 @@ def deterministic_interpret(
         geometry_values["length_mm"] = _predicate(
             "gt" if longer.group(1).casefold() == "longer" else "lt",
             length_to_mm(float(longer.group(2)), longer.group(3)),
+        )
+
+    thinner = re.search(
+        rf"\b(thinner|thicker)\s+than\s+(\d+(?:\.\d+)?)\s*({_LENGTH_UNIT})\b",
+        query,
+        re.IGNORECASE,
+    )
+    if thinner and "thickness_mm" not in geometry_values:
+        # "thinner than 5 mm": the shortest side of the bounding box.
+        geometry_values["thickness_mm"] = _predicate(
+            "lt" if thinner.group(1).casefold() == "thinner" else "gt",
+            length_to_mm(float(thinner.group(2)), thinner.group(3)),
         )
 
     if not geometry_values:
@@ -618,6 +632,11 @@ def deterministic_interpret(
             "height",
             "long",
             "length",
+            "thick",
+            "thickness",
+            "thin",
+            "thinner",
+            "thicker",
         }:
             if word not in terms and not any(
                 word in identifier.casefold() for identifier in identifiers
@@ -749,7 +768,8 @@ SEARCH_INTERPRETER_SYSTEM = (
     "Translate engineering search language into the supplied Modelryx SearchRequest JSON "
     "schema. Never emit SQL. Use only capabilities supplied in the payload. Preserve all "
     "quantities in canonical units: length mm and mass kg. 'Longer than 200 mm' means "
-    "geometry.length_mm.gt=200 (length is the longest side of the bounding box). "
+    "geometry.length_mm.gt=200 (length is the longest side of the bounding box); "
+    "'thinner than 5 mm' means geometry.thickness_mm.lt=5 (the shortest side). "
     "Do not guess numeric meanings "
     "for subjective words. BOM relationships require a target item from the supplied "
     "context. Use material_presence='missing' for Items without a recorded material and "

@@ -24,7 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from modelryx.api.assemblies import find_where_used
-from modelryx.api.engineering_changes import _read_targets
+from modelryx.api.engineering_changes import _read_targets, can_read_changes
 from modelryx.core.access import can_read_revision
 from modelryx.core.auth import Principal
 from modelryx.models import (
@@ -177,7 +177,8 @@ def _assemblies(
 
 
 def _can_take_part_in_changes(principal: Principal) -> bool:
-    return principal.can("item.author") or principal.can("revision.review")
+    # The same rule as reading changes in the API: administrators see open changes too.
+    return can_read_changes(principal)
 
 
 def _open_changes(
@@ -185,7 +186,8 @@ def _open_changes(
 ) -> None:
     if not _can_take_part_in_changes(principal):
         impact.warnings.append(
-            "Open engineering changes were not checked: designer or reviewer role required."
+            "Open engineering changes were not checked: designer, reviewer or administrator "
+            "role required."
         )
         return
     impact.changes_checked = True

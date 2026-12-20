@@ -72,6 +72,7 @@ _GEOMETRY_LABELS = {
     "height_mm": "height",
     "length_mm": "length",
     "max_dimension_mm": "size",
+    "thickness_mm": "thickness",
 }
 # Relative dates are computed from "now" by both readers, so seconds apart is the same filter.
 _DATE_TOLERANCE = timedelta(days=1)
@@ -119,7 +120,7 @@ def _filler_vocabulary() -> frozenset[str]:
     words = set(
         "find show list get search all any every the a an that which who are is do does not one "
         "or more having containing including made of me my by owned created file files model "
-        "models".split()
+        "models thick thickness thin thinner thicker".split()
     )
     for phrase in (
         *features["absent_prefixes"],

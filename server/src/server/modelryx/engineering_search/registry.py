@@ -47,6 +47,7 @@ SEARCH_CAPABILITIES = {
         "height_mm": {"type": "quantity", "unit": "mm"},
         "length_mm": {"type": "quantity", "unit": "mm"},
         "max_dimension_mm": {"type": "quantity", "unit": "mm"},
+        "thickness_mm": {"type": "quantity", "unit": "mm"},
         "volume_mm3": {"type": "quantity", "unit": "mm3"},
         "surface_area_mm2": {"type": "quantity", "unit": "mm2"},
         "mass_kg": {"type": "quantity", "unit": "kg"},

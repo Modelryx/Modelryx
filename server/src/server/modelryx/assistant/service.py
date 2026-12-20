@@ -107,10 +107,13 @@ DRAWING_QUESTION = re.compile(
     re.I,
 )
 NOT_DRAWING_QUESTION = re.compile(
-    r"\b(?:find|search|look for|highlight|isolate|overall|bounding|envelope|size|"
-    r"components?|bom|revision history)\b",
+    r"\b(?:find|search|look for|highlight|isolate|components?|bom|revision history)\b",
     re.I,
 )
+# Size words mean the model's envelope, unless the question names the drawing itself
+# ("What size are the holes on this drawing?").
+SIZE_NOT_DRAWING = re.compile(r"\b(?:overall|bounding|envelope|size)\b", re.I)
+NAMES_DRAWING = re.compile(r"\b(?:on|in|of|from) (?:this|the) drawing\b|\bthis drawing\b", re.I)
 
 INSIGHTS_QUESTION = re.compile(
     r"\b(?:insights?|anything (?:unusual|odd|off|stand(?:s|ing)? out)|"
@@ -188,6 +191,7 @@ def classify_intent(message: str, context: AssistantContext | None = None) -> As
         and context.item is not None
         and DRAWING_QUESTION.search(normalized)
         and not NOT_DRAWING_QUESTION.search(normalized)
+        and (NAMES_DRAWING.search(normalized) or not SIZE_NOT_DRAWING.search(normalized))
     ):
         return "DRAWING_QUESTION"
     if re.search(r"\b(modified|changed) components?\b", normalized) and re.search(

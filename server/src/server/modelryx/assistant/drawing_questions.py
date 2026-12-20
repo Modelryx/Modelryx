@@ -35,9 +35,13 @@ _TOLERANCE_WORDS = re.compile(
 )
 _NOTES_WORDS = re.compile(r"\b(?:notes?|general notes|instructions?|remarks?)\b", re.I)
 _TITLE_WORDS = re.compile(
-    r"\b(?:title block|drawn by|checked by|drawing number|scale|sheet size)\b", re.I
+    r"\b(?:title block|drawn by|checked by|approved by|designed by|drafted by|drawing number|"
+    r"scale|sheet size|who (?:drew|drafted|checked|approved|designed|signed))\b",
+    re.I,
 )
-_DIMENSION_WORDS = re.compile(r"\b(?:dimensions?|dimensioned|diameter|radius|length|width)\b", re.I)
+_DIMENSION_WORDS = re.compile(
+    r"\b(?:dimensions?|dimensioned|diameter|radius|length|width|thickness|sizes?|holes?)\b", re.I
+)
 
 
 def question_focus(message: str) -> Focus:
