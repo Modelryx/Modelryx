@@ -1,6 +1,7 @@
+import { useRef } from 'react';
 import { FileBox } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { createsManagedItem, isDrawing, logicalPathDepth } from './model';
+import { STEP_FILE_ACCEPT, createsManagedItem, isDrawing, logicalPathDepth } from './model';
 import type { CheckinController } from './useCheckinWorkflowController';
 
 export function UploadWorkflowView({ controller }: { controller: CheckinController }) {
@@ -48,6 +49,7 @@ export function UploadWorkflowView({ controller }: { controller: CheckinControll
     resumeDisplayName,
     resumeWithFiles,
     openCadFileWithLocalAgent,
+    openStepFile,
     runValidation,
     proposeValidation,
     decideProposal,
@@ -65,6 +67,9 @@ export function UploadWorkflowView({ controller }: { controller: CheckinControll
   } = controller;
   const cadIssues = dependencyReport?.validation_issues ?? [];
   const hasCadErrors = cadIssues.some((issue) => issue.severity === 'ERROR');
+  const stepInputRef = useRef<HTMLInputElement>(null);
+  const selectionLocked =
+    cadSelectionBusy || identityBusy || files.some((entry) => entry.status === 'uploading');
   return (
     <section className="page checkin-new-page">
       <div className="checkin-header">
@@ -75,7 +80,7 @@ export function UploadWorkflowView({ controller }: { controller: CheckinControll
               ? 'Continue the saved stage by selecting its original file or folder.'
               : targetItemId
                 ? 'Upload a new version for the checked-out Item Revision.'
-                : 'Choose a project and open the root CAD file to review its references.'}
+                : 'Choose a project, then open the root CAD file or upload a STEP file.'}
           </p>
         </div>
       </div>
@@ -197,16 +202,32 @@ export function UploadWorkflowView({ controller }: { controller: CheckinControll
 
       <div className="checkin-file-select">
         <FileBox size={38} aria-hidden="true" />
-        <button
-          type="button"
-          className="file-select-button"
-          disabled={
-            cadSelectionBusy || identityBusy || files.some((entry) => entry.status === 'uploading')
-          }
-          onClick={() => void openCadFileWithLocalAgent()}
-        >
-          {cadSelectionBusy ? 'Analyzing CAD file…' : 'Open CAD File'}
-        </button>
+        <div className="file-select-actions">
+          <button
+            type="button"
+            className="file-select-button"
+            disabled={selectionLocked}
+            onClick={() => void openCadFileWithLocalAgent()}
+          >
+            {cadSelectionBusy ? 'Analyzing CAD file…' : 'Open CAD File'}
+          </button>
+          <button
+            type="button"
+            className="file-select-button file-select-step"
+            disabled={selectionLocked}
+            onClick={() => stepInputRef.current?.click()}
+          >
+            Upload STEP File
+          </button>
+          <input
+            ref={stepInputRef}
+            type="file"
+            hidden
+            accept={STEP_FILE_ACCEPT}
+            data-testid="step-file-input"
+            onChange={(event) => void openStepFile(event)}
+          />
+        </div>
         {cadSelectionBusy && cadSelectionStatus && (
           <p className="file-select-hint" role="status" aria-live="polite">
             {cadSelectionStatus}
@@ -214,8 +235,8 @@ export function UploadWorkflowView({ controller }: { controller: CheckinControll
         )}
         {files.length === 0 && (
           <p className="file-select-hint">
-            Select one root CAD document. The installed CAD system finds its referenced files
-            automatically.
+            Open a native CAD document and the installed CAD system finds its referenced files
+            automatically. STEP files (.step, .stp) are self-contained, so upload them directly.
           </p>
         )}
         {fileSelectionError && (

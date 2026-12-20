@@ -149,7 +149,13 @@ Use your configured bootstrap credentials:
 - **Username:** `MODELRYX_BOOTSTRAP_ADMIN_USERNAME` (template: `admin`)
 - **Password:** the value of `MODELRYX_BOOTSTRAP_ADMIN_PASSWORD` in `.env`
 
-### 5. Enable Open CAD File for FreeCAD
+### 5. Upload a STEP file
+
+STEP files (`.step`, `.stp`) need no local software. On **New Item**, choose
+**Upload STEP File** and pick the file in the browser dialog. The STEP service in
+the Compose stack processes it after check-in.
+
+### 6. Enable Open CAD File for FreeCAD
 
 To use **Open CAD File** with `.FCStd` files, install FreeCAD, the Local CAD Agent,
 and a registered FreeCAD preprocessor on each user's local machine. Docker worker

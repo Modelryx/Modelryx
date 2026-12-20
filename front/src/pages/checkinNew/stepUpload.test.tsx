@@ -1,0 +1,102 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CheckinWorkflow } from './CheckinWorkflow';
+import { isStepFilename, STEP_FILE_ACCEPT } from './model';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function renderNewItem() {
+  const requests = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('/workers/preflight')) {
+      return Response.json({ available: true, compatible: true, status: 'READY', message: '' });
+    }
+    if (url.endsWith('/staging') && init?.method === 'POST') {
+      const body = JSON.parse(String(init.body));
+      return Response.json({
+        id: 'stage',
+        snapshot_version: 1,
+        files: body.files.map((file: { logical_path: string }, index: number) => ({
+          id: `file-${index}`,
+          logical_path: file.logical_path,
+          state: 'PENDING',
+          duplicates: [],
+        })),
+      });
+    }
+    return Response.json([]);
+  });
+  vi.stubGlobal('fetch', requests);
+  render(
+    <MemoryRouter initialEntries={['/']}>
+      <CheckinWorkflow />
+    </MemoryRouter>
+  );
+  return requests;
+}
+
+describe('STEP upload from the browser', () => {
+  it('recognises .step and .stp files only', () => {
+    expect(STEP_FILE_ACCEPT).toBe('.step,.stp');
+    expect(isStepFilename('bracket.STEP')).toBe(true);
+    expect(isStepFilename('bracket.stp')).toBe(true);
+    expect(isStepFilename('bracket.ipt')).toBe(false);
+    expect(isStepFilename('step')).toBe(false);
+  });
+
+  it('offers an Upload STEP File button that opens a STEP-only picker', async () => {
+    const user = userEvent.setup();
+    renderNewItem();
+    const button = await screen.findByRole('button', { name: 'Upload STEP File' });
+    const input = screen.getByTestId('step-file-input') as HTMLInputElement;
+    expect(input.accept).toBe('.step,.stp');
+    const click = vi.spyOn(input, 'click');
+    await user.click(button);
+    expect(click).toHaveBeenCalled();
+  });
+
+  it('stages a selected STEP file without the Local CAD Agent', async () => {
+    const requests = renderNewItem();
+    const input = (await screen.findByTestId('step-file-input')) as HTMLInputElement;
+    const file = new File(['ISO-10303-21;'], 'bracket.step', { type: 'model/step' });
+    fireEvent.change(input, { target: { files: [file] } });
+
+    await waitFor(() =>
+      expect(
+        requests.mock.calls.some(
+          ([url, init]) => String(url).endsWith('/staging') && init?.method === 'POST'
+        )
+      ).toBe(true)
+    );
+    const urls = requests.mock.calls.map(([url]) => String(url));
+    expect(urls.some((url) => url.includes('/workers/preflight?worker_type=STEP'))).toBe(true);
+    expect(urls.some((url) => url.includes('127.0.0.1:47832'))).toBe(false);
+    const staging = requests.mock.calls.find(
+      ([url, init]) => String(url).endsWith('/staging') && init?.method === 'POST'
+    );
+    expect(JSON.parse(String(staging?.[1]?.body)).files).toEqual([
+      expect.objectContaining({ logical_path: 'bracket.step', filename: 'bracket.step' }),
+    ]);
+    expect(await screen.findByText('bracket.step')).toBeInTheDocument();
+  });
+
+  it('rejects a file that is not STEP', async () => {
+    const requests = renderNewItem();
+    const input = (await screen.findByTestId('step-file-input')) as HTMLInputElement;
+    const file = new File(['x'], 'bracket.ipt');
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Select a STEP file (.step or .stp).'
+    );
+    expect(
+      requests.mock.calls.some(
+        ([url, init]) => String(url).endsWith('/staging') && init?.method === 'POST'
+      )
+    ).toBe(false);
+  });
+});

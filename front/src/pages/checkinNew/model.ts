@@ -433,6 +433,11 @@ export type CadBundleManifest = {
   }>;
 };
 
+/** File types the browser picker offers for neutral STEP uploads. */
+export const STEP_FILE_ACCEPT = '.step,.stp';
+
+export const isStepFilename = (filename: string) => /\.(step|stp)$/i.test(filename.trim());
+
 export const cadProfile = (filename: string, documentType?: FileEntry['documentType']) => {
   const extension = filename.split('.').pop()?.toLowerCase();
   if (extension === 'step' || extension === 'stp') {
