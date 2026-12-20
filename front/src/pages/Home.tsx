@@ -16,7 +16,7 @@ import { DataTable } from '../components/DataTable';
 import { LoadState as State, useLoad } from '../components/LoadState';
 import { PageHeader } from '../components/PageHeader';
 import { permissionsFor } from '../permissions';
-import type { ReviewInboxEntry } from '../workflow-api';
+import { canDecideReview, type ReviewInboxEntry } from '../workflow-api';
 import type { StageProcessingJob } from './Stages';
 
 const itemColumns: ColumnDef<Item>[] = [
@@ -61,7 +61,7 @@ export function Home({ session }: { session: Session }) {
           : Promise.resolve([]),
         api<StageProcessingJob[]>('/processing-jobs?state=all&limit=100').catch(() => null),
       ]);
-      return { workspace, reviews, processingJobs };
+      return { workspace, reviews: reviews?.filter(canDecideReview) ?? null, processingJobs };
     }, [canReview])
   );
   const failedTasks =

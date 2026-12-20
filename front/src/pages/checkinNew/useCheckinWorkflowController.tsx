@@ -85,6 +85,7 @@ export function useCheckinWorkflowController({
   const [resumeStage, setResumeStage] = useState<StagingResult | null>(null);
   const [resumeStageLoading, setResumeStageLoading] = useState(Boolean(resumeStageId));
   const [editStaging, setEditStaging] = useState<StagingResult | null>(null);
+  const [editStagingLoading, setEditStagingLoading] = useState(editMode);
   const [editStagingError, setEditStagingError] = useState('');
   const [editBusy, setEditBusy] = useState(false);
   const [editMessage, setEditMessage] = useState('');
@@ -275,6 +276,11 @@ export function useCheckinWorkflowController({
     if (editStagingRequestKey.current === requestKey) return;
     editStagingRequestKey.current = requestKey;
     setEditOccurrences([]);
+    setEditStagingLoading(true);
+    setEditMessage('');
+    setCommittedRevisionId(null);
+    setCommittedItemId(null);
+    setShowEditReview(false);
     setEditStaging(null);
     setEditStagingError('');
     api<StagingResult>(
@@ -288,6 +294,7 @@ export function useCheckinWorkflowController({
       .then(async (staging) => {
         if (editStagingRequestKey.current !== requestKey) return;
         setEditStaging(staging);
+        setEditStagingLoading(false);
         setStagingId(staging.id);
         setStagingSnapshotVersion(staging.snapshot_version);
         setDependencyReport(staging.result?.assembly_analysis?.report ?? null);
@@ -300,7 +307,9 @@ export function useCheckinWorkflowController({
         if (editStagingRequestKey.current === requestKey) setEditOccurrences(result.occurrences);
       })
       .catch((reason: Error) => {
-        if (editStagingRequestKey.current === requestKey) setEditStagingError(reason.message);
+        if (editStagingRequestKey.current !== requestKey) return;
+        setEditStagingLoading(false);
+        setEditStagingError(reason.message);
       });
   }, [editMode, sourceSnapshotId, targetItemId, targetItemType, targetRevisionId]);
 
@@ -374,15 +383,18 @@ export function useCheckinWorkflowController({
     });
 
   const addEditFile = async (file: File) => {
-    if (!editStaging) return;
+    if (!editStaging) return false;
     setEditBusy(true);
     setEditStagingError('');
+    setEditMessage('');
     try {
       const staging = await stageCadFile(editStaging, file, targetItemType);
       setEditStaging(staging);
       setStagingSnapshotVersion(staging.snapshot_version);
+      return true;
     } catch (reason) {
       setEditStagingError((reason as Error).message);
+      return false;
     } finally {
       setEditBusy(false);
     }
@@ -428,6 +440,7 @@ export function useCheckinWorkflowController({
   const submitEdit = async () => {
     if (!editStaging) return;
     setEditBusy(true);
+    setEditMessage('');
     setEditStagingError('');
     try {
       const readyChildren: StagingResult[] = [];
@@ -487,14 +500,19 @@ export function useCheckinWorkflowController({
   const cancelEdit = async () => {
     if (!editStaging) return;
     setEditBusy(true);
+    setEditStagingError('');
+    setEditMessage('');
     try {
       await Promise.all(
         Object.values(childEditSessions).map((child) => api(`/staging/${child.id}`, 'DELETE'))
       );
       await api(`/staging/${editStaging.id}`, 'DELETE');
+      editStagingRequestKey.current = null;
       setEditMessage('Editing was cancelled and the checkout was released.');
       setChildEditSessions({});
       setEditStaging(null);
+      setStagingId(null);
+      setStagingSnapshotVersion(null);
     } catch (reason) {
       setEditStagingError((reason as Error).message);
     } finally {
@@ -861,6 +879,7 @@ export function useCheckinWorkflowController({
   const importEditCadPackage = async (packageFile: File) => {
     if (!editStaging) return;
     setCadSelectionBusy(true);
+    setEditMessage('');
     setEditStagingError('');
     try {
       const unpacked = unzipSync(new Uint8Array(await packageFile.arrayBuffer()));
@@ -918,8 +937,9 @@ export function useCheckinWorkflowController({
       if (!rootFile) throw new Error(`The manifest root file ${rootPath} is missing.`);
 
       if (!/\.(?:iam|fcstd)$/i.test(rootPath)) {
-        await addEditFile(rootFile);
-        setEditMessage(`Imported and verified ${rootFile.name} from the CAD package.`);
+        if (await addEditFile(rootFile)) {
+          setEditMessage(`Imported and verified ${rootFile.name} from the CAD package.`);
+        }
         return;
       }
 
@@ -2224,6 +2244,7 @@ export function useCheckinWorkflowController({
     workerAnalysisFiles,
     cadSelectionBusy,
     editStaging,
+    editStagingLoading,
     setEditStaging,
     editStagingError,
     editBusy,

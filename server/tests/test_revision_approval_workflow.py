@@ -177,9 +177,14 @@ def test_new_snapshot_makes_pending_request_stale() -> None:
         )
         db.commit()
 
+    reviewer = role_auth("reviewer")
+    inbox = client.get("/api/v1/approval-requests/inbox", headers=reviewer).json()
+    stale = next(row for row in inbox if row["approval"]["id"] == requested.json()["id"])
+    assert stale["approval"]["status"] == "STALE"
+    assert stale["approval"]["can_decide"] is False
     decision = client.post(
         f"/api/v1/approval-requests/{requested.json()['id']}/decision",
-        headers=role_auth("reviewer"),
+        headers=reviewer,
         json={"decision": "APPROVED", "comment": "Attempt to approve stale content"},
     )
     assert decision.status_code == 409
@@ -329,6 +334,10 @@ def test_snapshotted_policy_requires_distinct_reviewers(monkeypatch) -> None:
         assert any(row["approval"]["id"] == approval["id"] for row in inbox) is actionable
         history = client.get(f"{base}/approval-requests", headers=headers).json()
         assert history[0]["can_decide"] is actionable
+        assert history[0]["approval_count"] == 1
+        if actionable:
+            pending = next(row for row in inbox if row["approval"]["id"] == approval["id"])
+            assert pending["approval"]["approval_count"] == 1
         actions = client.get(f"{base}/action-availability", headers=headers).json()
         assert actions["can_review"] is actionable
     repeated = client.post(

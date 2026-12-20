@@ -20,9 +20,10 @@ export function EditRevisionView({ controller }: { controller: CheckinController
     workerAnalysisFiles,
     cadSelectionBusy,
     editStaging,
+    editStagingLoading,
     setEditStaging,
     editStagingError,
-    editBusy,
+    editBusy: savingEdit,
     editMessage,
     committedItemId,
     committedRevisionId,
@@ -72,15 +73,20 @@ export function EditRevisionView({ controller }: { controller: CheckinController
     prepareModifiedEditChildren,
     embedded,
   } = controller;
+  const editBusy = savingEdit || cadSelectionBusy;
+  const sourceSnapshot = editStaging?.proposal.destination?.source_snapshot_id;
+  const restoring = sourceSnapshot && sourceSnapshot !== editStaging?.base_snapshot_id;
 
   return (
     <section className={`page checkin-new-page${embedded ? ' checkin-new-page--embedded' : ''}`}>
       <div className="checkin-header">
         <div>
           {embedded ? <h2>Edit Item Revision</h2> : <h1>Edit Item Revision</h1>}
-          <p className="page-subtitle">
-            Prepare changes against a fixed content snapshot, then submit them together.
-          </p>
+          {editStaging && !committedRevisionId && (
+            <p className="page-subtitle">
+              Prepare changes against a fixed content snapshot, then submit them together.
+            </p>
+          )}
         </div>
       </div>
       <div className="target-revision-banner">
@@ -92,12 +98,29 @@ export function EditRevisionView({ controller }: { controller: CheckinController
         </div>
         {targetItemId && !embedded && <Link to={`/items/${targetItemId}`}>Back to item</Link>}
       </div>
-      {editStagingError && <p className="error">{editStagingError}</p>}
-      {editMessage && <p className="success">{editMessage}</p>}
-      {!editStaging && !editStagingError && <p>Creating the staging session and checkout…</p>}
-      {editStaging && (
+      {editStagingError && (
+        <p className="error" role="alert">
+          {editStagingError}
+        </p>
+      )}
+      {editMessage && (
+        <p className="success" role="status">
+          {editMessage}
+        </p>
+      )}
+      {editStagingLoading && <p role="status">Creating the staging session and checkout…</p>}
+      {editStaging && !committedRevisionId && (
         <section className="checkin-plan-panel">
-          {!editAssemblyAnalysis &&
+          {restoring && (
+            <p className="validation-warning">
+              Restoring snapshot {sourceSnapshot}. Committing saves the staged content as a new
+              version.
+            </p>
+          )}
+          {/* Native component suggestions come from the latest metadata only. */}
+          {!restoring &&
+            !editAssemblyAnalysis &&
+            editStaging.proposal.item?.item_type === 'ASSEMBLY' &&
             !editStaging.proposal?.artifacts?.some(
               (artifact: { is_primary?: boolean; existing_relation_id?: string | null }) =>
                 artifact.is_primary && !artifact.existing_relation_id
@@ -506,7 +529,7 @@ export function EditRevisionView({ controller }: { controller: CheckinController
               <input
                 type="file"
                 hidden
-                disabled={editBusy || cadSelectionBusy}
+                disabled={editBusy}
                 accept=".zip,application/zip"
                 onChange={(event) => {
                   const file = event.target.files?.[0];
@@ -522,7 +545,7 @@ export function EditRevisionView({ controller }: { controller: CheckinController
                   <input
                     type="file"
                     hidden
-                    disabled={editBusy || cadSelectionBusy}
+                    disabled={editBusy}
                     onChange={(event) => {
                       setExternalAssemblyRoot(event.target.files?.[0]?.name ?? '');
                       event.target.value = '';
@@ -539,7 +562,7 @@ export function EditRevisionView({ controller }: { controller: CheckinController
                       ref={(input) => {
                         if (input) input.webkitdirectory = true;
                       }}
-                      disabled={editBusy || cadSelectionBusy}
+                      disabled={editBusy}
                       onChange={(event) => {
                         const files = Array.from(event.target.files ?? []);
                         if (files.length)
@@ -942,7 +965,7 @@ export function EditRevisionView({ controller }: { controller: CheckinController
                   disabled={editBusy || editAssemblyReviewBlocked}
                   onClick={() => void submitEdit()}
                 >
-                  {editBusy ? 'Committing…' : 'Commit all changes'}
+                  {savingEdit ? 'Committing…' : 'Commit all changes'}
                 </button>
                 <button type="button" disabled={editBusy} onClick={() => setShowEditReview(false)}>
                   Back
@@ -950,63 +973,65 @@ export function EditRevisionView({ controller }: { controller: CheckinController
               </div>
             </div>
           )}
-          {committedRevisionId && (
-            <div className="commit-processing-status" aria-live="polite">
-              <div className="commit-processing-heading">
-                <div>
-                  <h3>Post-commit processing</h3>
-                  {!commitProcessingLoaded && (
-                    <span className="status-badge checking">Loading…</span>
+          <p className="muted">
+            Submit the staged files and BOM changes together. Previews are regenerated after commit.
+          </p>
+        </section>
+      )}
+      {committedRevisionId && (
+        <section className="checkin-plan-panel">
+          <div className="commit-processing-status" aria-live="polite">
+            <div className="commit-processing-heading">
+              <div>
+                <h3>Post-commit processing</h3>
+                {!commitProcessingLoaded && <span className="status-badge checking">Loading…</span>}
+                {commitProcessingJobs.some((job) => ['PENDING', 'RUNNING'].includes(job.state)) && (
+                  <span className="status-badge uploading">Processing</span>
+                )}
+                {commitProcessingJobs.length > 0 &&
+                  commitProcessingJobs.every((job) => job.state === 'SUCCEEDED') && (
+                    <span className="status-badge complete">Done</span>
                   )}
-                  {commitProcessingJobs.some((job) =>
-                    ['PENDING', 'RUNNING'].includes(job.state)
-                  ) && <span className="status-badge uploading">Processing</span>}
-                  {commitProcessingJobs.length > 0 &&
-                    commitProcessingJobs.every((job) => job.state === 'SUCCEEDED') && (
-                      <span className="status-badge complete">Done</span>
-                    )}
-                  {commitProcessingJobs.some((job) => job.state === 'FAILED') && (
-                    <span className="status-badge error">Action required</span>
-                  )}
-                </div>
-                {committedItemId && (
-                  <Link to={`/items/${committedItemId}/revisions/${committedRevisionId}`}>
-                    Open committed revision
-                  </Link>
+                {commitProcessingJobs.some((job) => job.state === 'FAILED') && (
+                  <span className="status-badge error">Action required</span>
                 )}
               </div>
-              {commitProcessingError && (
-                <p className="commit-processing-error">{commitProcessingError}</p>
+              {committedItemId && (
+                <Link to={`/items/${committedItemId}/revisions/${committedRevisionId}`}>
+                  Open committed revision
+                </Link>
               )}
-              {commitProcessingJobs.map((job) => (
-                <article className="commit-processing-job" key={job.id}>
-                  <div>
-                    <strong>{job.type.replaceAll('_', ' ')}</strong>
-                    <span>{job.progress_percent}%</span>
-                  </div>
-                  <progress max="100" value={job.progress_percent} />
-                  <p>
-                    {job.state === 'FAILED'
-                      ? (job.error_detail ?? 'Processing failed.')
-                      : job.stage.replaceAll('_', ' ')}
-                  </p>
-                  {job.state === 'FAILED' && (
-                    <button type="button" onClick={() => void retryCommitProcessing(job.id)}>
-                      Retry processing
-                    </button>
-                  )}
-                </article>
-              ))}
-              <p className="muted">
-                Retry starts a new processing job; it does not repeat the committed revision
-                changes.
-              </p>
             </div>
-          )}
-          <p className="muted">
-            Only staged CAD and attachment changes are submitted. Preview files are regenerated
-            after commit.
-          </p>
+            {commitProcessingError && (
+              <p className="commit-processing-error">{commitProcessingError}</p>
+            )}
+            {commitProcessingJobs.map((job) => (
+              <article className="commit-processing-job" key={job.id}>
+                <div>
+                  <strong>{job.type.replaceAll('_', ' ')}</strong>
+                  <span>{job.progress_percent}%</span>
+                </div>
+                <progress
+                  max="100"
+                  value={job.progress_percent}
+                  aria-label={`${job.type.replaceAll('_', ' ')} progress`}
+                />
+                <p>
+                  {job.state === 'FAILED'
+                    ? (job.error_detail ?? 'Processing failed.')
+                    : job.stage.replaceAll('_', ' ')}
+                </p>
+                {job.state === 'FAILED' && (
+                  <button type="button" onClick={() => void retryCommitProcessing(job.id)}>
+                    Retry processing
+                  </button>
+                )}
+              </article>
+            ))}
+            <p className="muted">
+              Retrying starts a new processing job. It leaves the committed revision unchanged.
+            </p>
+          </div>
         </section>
       )}
     </section>

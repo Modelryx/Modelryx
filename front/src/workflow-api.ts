@@ -67,6 +67,10 @@ export type ReviewInboxEntry = {
   revision_state: string;
   snapshot_sequence: number;
 };
+export function canDecideReview({ approval }: ReviewInboxEntry) {
+  return approval.status === 'PENDING' && approval.can_decide;
+}
+
 export type ApprovalGroupOption = {
   id: string;
   name: string;

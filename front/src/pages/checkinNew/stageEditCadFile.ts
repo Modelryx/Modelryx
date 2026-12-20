@@ -8,7 +8,10 @@ export async function stageEditCadFile(
   itemType: string,
   onRollback: (staging: StagingResult) => void
 ): Promise<StagingResult> {
-  if (!file.name.split('.').pop()) throw new Error('Choose a CAD file with a file extension.');
+  const dot = file.name.lastIndexOf('.');
+  if (dot <= 0 || !file.name.slice(dot + 1).trim()) {
+    throw new Error('Choose a CAD file with a file extension.');
+  }
   const artifacts = original.proposal.artifacts ?? [];
   const primary = artifacts.find(
     (artifact) =>

@@ -1,11 +1,98 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { render, renderHook, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { zipSync, strToU8 } from 'fflate';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { StagingResult } from './model';
+import * as model from './model';
+import { CheckinWorkflow } from './CheckinWorkflow';
 import { stageEditCadFile } from './stageEditCadFile';
 import { useCheckinWorkflowController } from './useCheckinWorkflowController';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function renderEdit() {
+  const stage = {
+    id: 'stage',
+    snapshot_version: 1,
+    base_revision_id: 'rev',
+    base_snapshot_id: 'latest',
+    files: [],
+    proposal: {
+      item: { item_type: 'ASSEMBLY', item_number: 'assembly' },
+      revision: { revision_code: 'A' },
+      destination: { base_snapshot_id: 'latest', source_snapshot_id: 'earlier' },
+      artifacts: [],
+    },
+  };
+  const requests = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/edit') || url.endsWith('/ready')) return Response.json(stage);
+    if (url.endsWith('/bom?snapshot_id=earlier')) return Response.json({ occurrences: [] });
+    if (url.endsWith('/where-used')) return Response.json({ items: [], warnings: [] });
+    if (url.endsWith('/validate')) return Response.json({ status: 'PASSED', findings: [] });
+    if (url.endsWith('/commit')) return Response.json({ item_id: 'item', revision_id: 'rev' });
+    if (url.endsWith('/files')) return Response.json({ detail: 'Staging failed' }, { status: 409 });
+    if (init.method === 'DELETE') return new Response(null, { status: 204 });
+    return Response.json([]);
+  });
+  vi.stubGlobal('fetch', requests);
+  render(
+    <MemoryRouter initialEntries={['/?mode=edit&itemId=item&revisionId=rev&itemType=ASSEMBLY']}>
+      <CheckinWorkflow />
+    </MemoryRouter>
+  );
+  return requests;
+}
+
+it('distinguishes a resumed restore from the checkout and stops loading after cancel', async () => {
+  const user = userEvent.setup();
+  const requests = renderEdit();
+  expect(await screen.findByText(/Restoring snapshot earlier/)).toBeVisible();
+  expect(screen.getByText(/Base snapshot latest/)).toBeVisible();
+  expect(requests.mock.calls.some(([url]) => url.endsWith('/metadata'))).toBe(false);
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(await screen.findByText(/checkout was released/)).toBeVisible();
+  expect(screen.queryByText(/Creating the staging session/)).toBeNull();
+  expect(screen.queryByText(/Restoring snapshot/)).toBeNull();
+});
+
+it('shows processing and removes edit actions after a successful commit', async () => {
+  const user = userEvent.setup();
+  renderEdit();
+  await user.click(await screen.findByRole('button', { name: 'Review changes' }));
+  await user.click(screen.getByRole('button', { name: 'Commit all changes' }));
+  expect(await screen.findByRole('link', { name: 'Open committed revision' })).toHaveAttribute(
+    'href',
+    '/items/item/revisions/rev'
+  );
+  expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Review changes' })).toBeNull();
+  expect(screen.queryByText(/Checkout acquired/)).toBeNull();
+});
+
+it('reports a failed CAD import without a contradictory success message', async () => {
+  const user = userEvent.setup();
+  renderEdit();
+  vi.spyOn(model, 'fileSha256').mockResolvedValue('digest');
+  const manifest = {
+    schemaVersion: 2,
+    revisionId: 'rev',
+    root: { path: 'part.step' },
+    files: [{ path: 'part.step', byteSize: 1, sha256: 'digest' }],
+  };
+  const bytes = zipSync({
+    'manifest.json': strToU8(JSON.stringify(manifest)),
+    'part.step': strToU8('a'),
+  });
+  const file = new File([bytes], 'part.zip', { type: 'application/zip' });
+  Object.defineProperty(file, 'arrayBuffer', { value: async () => bytes.buffer });
+  await user.upload(await screen.findByLabelText('Import CAD package'), file);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Staging failed');
+  expect(screen.queryByText(/Imported and verified/)).toBeNull();
+});
 
 describe('assembly edit source', () => {
   it.each([
@@ -102,6 +189,17 @@ describe('replacing staged CAD', () => {
     vi.stubGlobal('fetch', fetchMock);
     return fetchMock;
   }
+
+  it.each(['part', 'part.', '.step'])(
+    'rejects %s before staging a file without an extension',
+    async (name) => {
+      const fetchMock = mockUpload(200);
+      await expect(stageEditCadFile(stage, new File([], name), 'PART', vi.fn())).rejects.toThrow(
+        'file extension'
+      );
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  );
 
   it('uses a temporary path for the same name and only replaces the root primary', async () => {
     const fetchMock = mockUpload(200);

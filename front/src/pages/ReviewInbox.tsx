@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { api, type ReviewInboxEntry } from '../workflow-api';
+import { api, canDecideReview, type ReviewInboxEntry } from '../workflow-api';
 import { Check, Clock3, GitCompare, RefreshCw, X, Box } from 'lucide-react';
 import { Button } from '../components/Button';
 import { PageHeader } from '../components/PageHeader';
@@ -59,12 +59,16 @@ export function ReviewInbox({
 
   const [query, setQuery] = useState('');
   const [order, setOrder] = useState('inbox');
-  const overdue = (entry: ReviewInboxEntry) => Date.parse(entry.approval.due_at) < Date.now();
-  const actionable = (entry: ReviewInboxEntry) =>
-    entry.approval.can_decide && entry.approval.status !== 'STALE';
+  const now = Date.now();
+  const overdue = (entry: ReviewInboxEntry) =>
+    canDecideReview(entry) && Date.parse(entry.approval.due_at) < now;
   const visibleEntries = scopedEntries.filter(
     (entry) =>
-      (queue === 'overdue' ? overdue(entry) : queue === 'actionable' ? actionable(entry) : true) &&
+      (queue === 'overdue'
+        ? overdue(entry)
+        : queue === 'actionable'
+          ? canDecideReview(entry)
+          : true) &&
       matchesQuery(
         query,
         entry.item_number,
@@ -273,7 +277,7 @@ export function ReviewInbox({
               {
                 key: 'actionable',
                 label: 'Needs decision',
-                count: scopedEntries.filter(actionable).length,
+                count: scopedEntries.filter(canDecideReview).length,
               },
               { key: 'overdue', label: 'Overdue', count: scopedEntries.filter(overdue).length },
             ]}
@@ -327,7 +331,7 @@ export function ReviewInbox({
               '/revisions/' +
               encodeURIComponent(request.revision_id);
             const version = 'version=' + encodeURIComponent(request.snapshot_id);
-            const canDecide = actionable(entry) && !deciding;
+            const canDecide = canDecideReview(entry) && !deciding;
             const late = overdue(entry);
             return (
               <article key={request.id} className="decision-card">
@@ -358,7 +362,11 @@ export function ReviewInbox({
                   <div className="decision-time" data-late={late}>
                     <span>
                       <Clock3 size={14} />
-                      {late ? 'Overdue' : 'Due'}
+                      {request.status !== 'PENDING'
+                        ? 'Original due date'
+                        : late
+                          ? 'Overdue'
+                          : 'Due'}
                     </span>
                     <time dateTime={request.due_at}>{shortDate(request.due_at)}</time>
                     {request.reviewer_group_name && <small>{request.reviewer_group_name}</small>}

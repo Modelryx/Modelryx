@@ -8,6 +8,7 @@ import { Workspace } from './PersonalWork';
 import { RelationshipsSection, StructureSection } from './RevisionViews';
 import { Notifications } from './Notifications';
 import { ReviewInbox } from './ReviewInbox';
+import { Home } from './Home';
 
 it('opens the requested task queue and keeps CAD downloads out of check-in', async () => {
   const user = userEvent.setup();
@@ -259,6 +260,43 @@ it('opens the exact model submitted for review and blocks stale decisions', asyn
   );
   expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Reject' })).toBeDisabled();
+  expect(screen.getByText('Original due date')).toBeVisible();
+  expect(screen.queryByText('Overdue')).toBeNull();
+});
+
+it('counts only actionable requests in the home review queue', async () => {
+  const requests = ['STALE', 'EXPIRED', 'PENDING', 'PENDING'].map((status, index) => ({
+    item_id: 'item',
+    item_name: 'Review item ' + index,
+    item_number: 'M-' + index,
+    revision_code: 'A',
+    snapshot_sequence: 1,
+    approval: {
+      id: String(index),
+      revision_id: 'rev',
+      snapshot_id: 'v1',
+      status,
+      can_decide: index !== 2,
+      due_at: '2025-01-01',
+    },
+  }));
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url.endsWith('/me/home')) return Response.json({ recent: [], favorites: [], activity: [] });
+    if (url.endsWith('/me/workspace')) return Response.json({ checked_out: [], uploads: [] });
+    if (url.endsWith('/approval-requests/inbox')) return Response.json(requests);
+    return Response.json([]);
+  });
+  render(
+    <MemoryRouter>
+      <Home
+        session={{ subject: 'u', display_name: 'Reviewer', role: 'reviewer', roles: ['reviewer'] }}
+      />
+    </MemoryRouter>
+  );
+  expect(await screen.findByText(/Review item 3/)).toBeVisible();
+  const queue = screen.getByText('Pending reviews').closest('a');
+  expect(queue).toHaveTextContent(/^1\s*Pending reviews$/);
+  expect(screen.queryByText(/Review item [012]/)).toBeNull();
 });
 
 it('loads parent assemblies by scope and separates incoming from outgoing references', async () => {

@@ -5,9 +5,9 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from modelryx.api.organization import eligible_reviewer_ids
 from modelryx.api.parts import require_engineer
@@ -91,6 +91,18 @@ class ReviewInboxEntry(BaseModel):
     revision_code: str
     revision_state: str
     snapshot_sequence: int
+
+
+def _approval_count() -> ColumnElement[int]:
+    """Count approvals for the request selected by the enclosing query."""
+    return (
+        select(func.count(RevisionApprovalDecision.id))
+        .where(
+            RevisionApprovalDecision.approval_request_id == RevisionApprovalRequest.id,
+            RevisionApprovalDecision.decision == "APPROVED",
+        )
+        .scalar_subquery()
+    )
 
 
 def approval_response(
@@ -456,29 +468,18 @@ def list_approval_requests(
     snapshot = latest_snapshot(db, revision_id)
     actor = user_for_principal(db, principal)
     values = db.execute(
-        select(RevisionApprovalRequest, reviewer_has_decided(actor.id))
+        select(RevisionApprovalRequest, reviewer_has_decided(actor.id), _approval_count())
         .where(RevisionApprovalRequest.revision_id == revision_id)
         .order_by(RevisionApprovalRequest.requested_at.desc())
     )
-    approval_counts = {
-        request_id: count
-        for request_id, count in db.execute(
-            select(
-                RevisionApprovalDecision.approval_request_id,
-                func.count(RevisionApprovalDecision.id),
-            )
-            .where(RevisionApprovalDecision.decision == "APPROVED")
-            .group_by(RevisionApprovalDecision.approval_request_id)
-        )
-    }
     responses = []
-    for value, decided in values:
+    for value, decided, count in values:
         status = effective_review_status(db, revision, value, snapshot)
         responses.append(
             approval_response(
                 value,
                 status,
-                approval_count=approval_counts.get(value.id, 0),
+                approval_count=count,
                 can_withdraw=value.status == "PENDING" and value.requested_by == actor.id,
                 can_decide=(
                     status == "PENDING"
@@ -495,8 +496,24 @@ def review_inbox(db: Db, principal: Actor) -> list[ReviewInboxEntry]:
     if not principal.can("revision.review"):
         raise HTTPException(status_code=403, detail="Reviewer role required")
     actor = user_for_principal(db, principal)
+    newer = aliased(RevisionContentSnapshot)
+    superseded = (
+        select(newer.id)
+        .where(
+            newer.revision_id == RevisionContentSnapshot.revision_id,
+            newer.sequence > RevisionContentSnapshot.sequence,
+        )
+        .exists()
+    )
     rows = db.execute(
-        select(RevisionApprovalRequest, Revision, Item, RevisionContentSnapshot)
+        select(
+            RevisionApprovalRequest,
+            Revision,
+            Item,
+            RevisionContentSnapshot,
+            superseded,
+            _approval_count(),
+        )
         .join(Revision, Revision.id == RevisionApprovalRequest.revision_id)
         .join(Item, Item.id == Revision.part_id)
         .join(
@@ -506,28 +523,6 @@ def review_inbox(db: Db, principal: Actor) -> list[ReviewInboxEntry]:
         .where(RevisionApprovalRequest.status == "PENDING", ~reviewer_has_decided(actor.id))
         .order_by(RevisionApprovalRequest.requested_at.asc())
     )
-    latest_snapshot_ids = {
-        revision_id: snapshot_id
-        for revision_id, snapshot_id in db.execute(
-            select(RevisionContentSnapshot.revision_id, RevisionContentSnapshot.id).distinct(
-                RevisionContentSnapshot.revision_id
-            ).order_by(
-                RevisionContentSnapshot.revision_id,
-                RevisionContentSnapshot.sequence.desc(),
-            )
-        )
-    }
-    approval_counts = {
-        request_id: count
-        for request_id, count in db.execute(
-            select(
-                RevisionApprovalDecision.approval_request_id,
-                func.count(RevisionApprovalDecision.id),
-            )
-            .where(RevisionApprovalDecision.decision == "APPROVED")
-            .group_by(RevisionApprovalDecision.approval_request_id)
-        )
-    }
     return [
         ReviewInboxEntry(
             approval=approval_response(
@@ -536,9 +531,9 @@ def review_inbox(db: Db, principal: Actor) -> list[ReviewInboxEntry]:
                     db,
                     revision,
                     approval,
-                    snapshot if latest_snapshot_ids.get(revision.id) == snapshot.id else None,
+                    None if has_newer else snapshot,
                 ),
-                approval_count=approval_counts.get(approval.id, 0),
+                approval_count=count,
                 can_decide=True,
             ),
             item_id=item.id,
@@ -548,7 +543,7 @@ def review_inbox(db: Db, principal: Actor) -> list[ReviewInboxEntry]:
             revision_state=revision.state,
             snapshot_sequence=snapshot.sequence,
         )
-        for approval, revision, item, snapshot in rows
+        for approval, revision, item, snapshot, has_newer, count in rows
         if actor_is_eligible(approval, actor.id, principal.roles)
     ]
 
