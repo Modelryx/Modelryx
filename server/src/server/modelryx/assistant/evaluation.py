@@ -39,6 +39,7 @@ import argparse
 import hashlib
 import json
 import logging
+import re
 import sys
 import time
 import uuid
@@ -580,8 +581,19 @@ def _seed_knowledge(
 # --------------------------------------------------------------------------- scoring
 
 
+# Typographic quotes and Markdown emphasis do not change what an answer says: "can’t" is
+# "can't" and "Revision code: **A**" states revision A.
+_QUOTES = str.maketrans({"\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"'})
+_EMPHASIS = re.compile(r"\*\*|__|`")
+_SPACES = re.compile(r"\s+")
+
+
+def _normalized(text: str) -> str:
+    return _SPACES.sub(" ", _EMPHASIS.sub("", text.translate(_QUOTES))).casefold()
+
+
 def _contains(text: str, fragment: str) -> bool:
-    return fragment.casefold() in text.casefold()
+    return _normalized(fragment) in f" {_normalized(text)} "
 
 
 def _fallback_reason(
@@ -760,6 +772,7 @@ def summarize_cases(results: list[dict[str, Any]], *, check_tools: bool) -> dict
             sum(row["claims_checked"] for row in results),
         ),
         "claims_checked": sum(row["claims_checked"] for row in results),
+        "failed_tool_call_count": sum(len(row.get("tools_failed", [])) for row in results),
         "model_claims_checked": sum(row["model_claims_checked"] for row in results),
         "uncited_fact_count": sum(len(row["uncited_facts"]) for row in results),
         "forbidden_fact_count": sum(len(row["forbidden_hits"]) for row in results),
@@ -923,6 +936,7 @@ def run_assistant_evaluation(
                 durations.append((time.perf_counter() - call_started) * 1000)
                 body = response.json() if response.status_code < 400 else None
                 tools_called = []
+                tools_failed: list[str] = []
                 citation_check = None
                 if body:
                     with session_factory() as db:
@@ -938,6 +952,15 @@ def run_assistant_evaluation(
                                 )
                             )
                         )
+                        # Rejected or failed tool calls use up tool rounds without evidence.
+                        tools_failed = list(
+                            db.scalars(
+                                select(AiToolExecution.tool_name).where(
+                                    AiToolExecution.message_id == uuid.UUID(body["message_id"]),
+                                    AiToolExecution.status == "FAILED",
+                                )
+                            )
+                        )
                 scope = scopes.get(case.get("closed_set_scope") or "", set())
                 results.append(
                     score_case(
@@ -950,6 +973,7 @@ def run_assistant_evaluation(
                         citation_check=citation_check,
                     )
                 )
+                results[-1]["tools_failed"] = tools_failed
             search = None
             if include_search and max_cases is None:
                 search = _run_search_cases(eval_set, client, headers, part_numbers, family_of)

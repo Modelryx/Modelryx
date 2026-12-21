@@ -157,6 +157,27 @@ Only report usage for revisions checked by get_where_used. Disclose unchecked ma
 """
 
 
+def _argument_problems(error: Exception) -> list[str]:
+    """Up to five argument problems, by location, without the rejected values."""
+    if isinstance(error, ValidationError):
+        return [
+            f"{'.'.join(str(part) for part in entry['loc']) or 'arguments'}: {entry['msg']}"[:200]
+            for entry in error.errors(include_url=False, include_input=False, include_context=False)
+        ][:5]
+    if isinstance(error, ValueError) and str(error) in _OWN_ERRORS:
+        return [str(error)]
+    return []
+
+
+# ValueError messages raised by the tool loop itself (safe to show the model).
+_OWN_ERRORS = {
+    "arguments too large",
+    "unknown tool",
+    "where-used requires the selected scope and a search result",
+    "result too large",
+}
+
+
 @dataclass
 class ToolExecution:
     name: str
@@ -517,14 +538,21 @@ def run_tool_loop(
                         "references": [ref.model_dump(mode="json") for ref in result.references],
                     },
                 )
-            except (ValidationError, ValueError, TypeError, RecursionError):
+            except (ValidationError, ValueError, TypeError, RecursionError) as error:
+                problems = _argument_problems(error)
                 body = {
                     "status": "error",
                     "code": "invalid_tool_or_arguments",
                     "message": "Use an advertised tool and match its argument schema and limits.",
                 }
+                if problems:
+                    # Where the arguments failed (never the values), so the model can fix the
+                    # call instead of repeating it until the rounds run out.
+                    body["problems"] = problems
                 outputs.append(ToolOutput(call, body, True))
                 status, summary = "FAILED", {"error": "invalid_tool_or_arguments"}
+                if problems:
+                    summary["problems"] = problems
             except (HTTPException, SQLAlchemyError):
                 # Do not reveal whether an inaccessible item exists or raw SQL/provider errors.
                 body = {
@@ -552,10 +580,33 @@ def run_tool_loop(
             )
         ):
             return finish()
-        if round_number == settings.ai_tool_max_rounds - 1:
+        if round_number >= settings.ai_tool_max_rounds - 1:
             # The next turn is the last one: ask for the answer now, so the user gets the
             # model's cited answer instead of a list of tool summaries at the round limit.
             for output in outputs:
                 output.result["note"] = FINAL_TURN_NOTE
         messages.extend(adapter.tool_result_messages(turn, outputs))
+    if len(evidence) > grounded and remaining() > 0:
+        # The model asked for more tools on its last turn. One more turn, whose tool calls are
+        # never run, gives it the chance to answer from the evidence it already has.
+        try:
+            turn = adapter.tool_turn(
+                system=system,
+                messages=messages,
+                tools=definitions,
+                require_tool=False,
+                timeout=remaining(),
+            )
+        except (HTTPException, SQLAlchemyError):
+            turn = None
+        if turn is not None and not turn.calls and turn.text.strip():
+            used_citations = citation_keys(turn.text)
+            if used_citations and used_citations <= {key[1:] for key in citations} and not (
+                require_where_used
+                and not any(
+                    result.where_used_check and key[1:] in used_citations
+                    for key, result in zip(citations_in_order, evidence, strict=True)
+                )
+            ):
+                return finish(answer=turn.text[:16000])
     return finish(warning="Tool round limit reached; results may be incomplete.")

@@ -259,9 +259,53 @@ def test_batch_over_call_limit_executes_nothing():
 
 def test_round_limit_stops_repeated_tool_requests():
     tools = registry()
-    model = adapter(ToolTurn("", [call()]), ToolTurn("", [call("c2")]))
+    model = adapter(
+        ToolTurn("", [call()]), ToolTurn("", [call("c2")]), ToolTurn("", [call("c3")])
+    )
     run = run_tool_loop(model, tools, config(ai_tool_max_rounds=2), "question", {})
+    # The extra answer turn's tool calls never run.
     assert tools.execute.call_count == 2 and "round limit" in run.warnings[0]
+    assert model.tool_turn.call_count == 3
+
+
+def test_round_limit_gives_the_model_one_answer_turn_without_tools():
+    tools = registry()
+    model = adapter(
+        ToolTurn("", [call()]), ToolTurn("", [call("c2")]), ToolTurn("One match [T1].")
+    )
+    run = run_tool_loop(model, tools, config(ai_tool_max_rounds=2), "question", {})
+    assert run.answer == "One match [T1]." and not run.warnings
+    assert tools.execute.call_count == 2
+    assert model.tool_turn.call_args.kwargs["require_tool"] is False
+
+
+def test_round_limit_answer_turn_still_needs_valid_citations():
+    model = adapter(ToolTurn("", [call()]), ToolTurn("", [call("c2")]), ToolTurn("Invented [T9]"))
+    run = run_tool_loop(model, registry(), config(ai_tool_max_rounds=2), "question", {})
+    assert "round limit" in run.warnings[0] and "Invented" not in run.answer
+
+
+def test_round_limit_without_evidence_gets_no_answer_turn():
+    model = adapter(ToolTurn("", [call(name="bad")]), ToolTurn("", [call("c2", name="bad")]))
+    run = run_tool_loop(model, registry(), config(ai_tool_max_rounds=2), "question", {})
+    assert model.tool_turn.call_count == 2 and "No verified" in run.answer
+
+
+def test_rejected_arguments_tell_the_model_where_without_the_values():
+    tools = registry()
+    model = adapter(
+        ToolTurn("", [call(query=123, secret_field="classified")]), ToolTurn("No results")
+    )
+    run = run_tool_loop(model, tools, config(), "question", {})
+    output = model.tool_result_messages.call_args.args[1][0]
+    problems = output.result["problems"]
+    assert any(problem.startswith("query:") for problem in problems)
+    assert any(problem.startswith("secret_field:") for problem in problems)
+    assert "123" not in json.dumps(problems) and "classified" not in json.dumps(problems)
+    assert run.executions[0].summary["problems"] == problems
+    unknown = adapter(ToolTurn("", [call(name="delete_item")]), ToolTurn("No results"))
+    run_tool_loop(unknown, registry(), config(), "question", {})
+    assert unknown.tool_result_messages.call_args.args[1][0].result["problems"] == ["unknown tool"]
 
 
 def test_tool_results_before_the_last_round_ask_for_the_answer():
