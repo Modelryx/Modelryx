@@ -3,6 +3,7 @@ confirm. Model arguments never carry a principal or SQL."""
 
 import hashlib
 import json
+import re
 import uuid
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -11,7 +12,7 @@ from typing import Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -47,7 +48,8 @@ from modelryx.core.roles import AUTHOR
 from modelryx.engineering_search.models import SearchRequest
 from modelryx.engineering_search.service import execute_search
 from modelryx.knowledge.models import KnowledgeSourceType
-from modelryx.models import Item, Revision
+from modelryx.metadata.array_quality import has_unverified_array_geometry
+from modelryx.models import Item, MetadataExtraction, Revision
 from modelryx.services.ai import build_revision_documents, retrieve
 from modelryx.services.ai_tool_protocol import ToolDefinition
 from modelryx.services.artifact_content import latest_content_snapshot_id
@@ -187,6 +189,29 @@ class EvidenceResult:
     proposals: list[AssistantProposal] = field(default_factory=list)
 
 
+# "FLC-2003", "OSP-1001": the shape of a part number typed in a question.
+_PART_NUMBER = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b")
+
+
+def _recorded_size(db: Session, revision: Revision) -> tuple[float | None, list[float] | None]:
+    """Mass and bounding box of the revision's current extraction; None when not recorded.
+
+    Zero values are the columns' defaults for "not measured", and unverified array geometry is
+    left out, as in search results.
+    """
+    extraction = (
+        db.get(MetadataExtraction, revision.current_metadata_extraction_id)
+        if revision.current_metadata_extraction_id
+        else None
+    )
+    if extraction is None or has_unverified_array_geometry(extraction.metadata_json or {}):
+        return None, None
+    mass = extraction.mass_kg if extraction.mass_kg and extraction.mass_kg > 0 else None
+    sides = [extraction.bbox_x_mm, extraction.bbox_y_mm, extraction.bbox_z_mm]
+    dimensions = sides if all(side and side > 0 for side in sides) else None
+    return mass, dimensions
+
+
 # Recorded metadata already returned in their own fields, or too large for a search row.
 _NOT_UPLOADED_PROPERTIES = {
     "material",
@@ -315,7 +340,8 @@ class EngineeringToolRegistry:
             "get_item_properties": RegisteredTool(
                 ToolDefinition(
                     "get_item_properties",
-                    "Get the recorded material of an exact readable revision and, when features "
+                    "Get the recorded material, mass (kg) and bounding box dimensions (mm) of "
+                    "an exact readable revision and, when features "
                     "are listed, the extracted CAD feature counts (for example holes, fillets, "
                     "chamfers). Reports unknown when extraction is missing or incomplete; unknown "
                     "never means zero.",
@@ -1112,9 +1138,19 @@ class EngineeringToolRegistry:
         warnings = list(response.warnings)
         if response.coverage.excluded_unknown:
             warnings.append("Search omitted revisions with unknown values for a requested filter.")
+        hint = None
+        if not rows:
+            # Smaller models stop at a search that found nothing because of a filter the user
+            # never asked for, or a part number split into text terms.
+            hint = (
+                "Nothing matched. Before answering that nothing exists, check that every filter "
+                "comes from the question (no added lifecycle, type or text terms) and search a "
+                "part number as one exact text term, or use resolved_parts."
+            )
         return EvidenceResult(
             data={
                 "applied_request": response.interpretation.model_dump(mode="json"),
+                **({"hint": hint} if hint else {}),
                 "results": rows,
                 "total": response.total,
                 "returned": len(rows),
@@ -1128,6 +1164,34 @@ class EngineeringToolRegistry:
             actions=actions,
             versions=versions,
         )
+
+    def resolve_part_numbers(self, text: str, limit: int = 5) -> list[dict]:
+        """Readable active items whose part number the text names exactly, with their current
+        revision: identities for the model, so it can read them without a search first."""
+        numbers = list(dict.fromkeys(_PART_NUMBER.findall(text)))[:limit]
+        if not numbers:
+            return []
+        resolved = []
+        for item in self.db.scalars(
+            select(Item).where(Item.part_number.in_(numbers), Item.status == "ACTIVE")
+        ):
+            if item.current_revision_id is None:
+                continue
+            try:
+                revision = readable_item_revision(
+                    self.db, item.id, item.current_revision_id, self.principal
+                )
+            except HTTPException:
+                continue
+            resolved.append(
+                {
+                    "item_number": item.part_number,
+                    "item_id": str(item.id),
+                    "revision_id": str(revision.id),
+                    "revision_code": revision.revision_code,
+                }
+            )
+        return sorted(resolved, key=lambda row: numbers.index(row["item_number"]))
 
     # Tools that reuse the deterministic assistant's read-only handlers. Each one resolves an
     # explicit, authorized item/revision first; model arguments never widen access.
@@ -1262,6 +1326,18 @@ class EngineeringToolRegistry:
             "material": material.summary["material"],
         }
         answer = material.answer
+        mass_kg, dimensions_mm = _recorded_size(self.db, revision)
+        # None means not recorded: a missing or zero mass is never reported as 0 kg.
+        data["mass_kg"] = mass_kg
+        data["dimensions_mm"] = dimensions_mm
+        answer += (
+            f" Recorded mass: {mass_kg:g} kg."
+            if mass_kg is not None
+            else " No mass is recorded for this revision."
+        )
+        if dimensions_mm is not None:
+            answer += " Bounding box: " + " x ".join(f"{value:g}" for value in dimensions_mm)
+            answer += " mm."
         if arguments.features:
             requested = list(dict.fromkeys(arguments.features))
             features = gateway._item_features(item, revision, requested)
