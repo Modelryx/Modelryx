@@ -357,3 +357,80 @@ def check_citations(
             )
         )
     return check
+
+
+def _evidence_identifiers(result: Any) -> set[str]:
+    raw = json.dumps(result.data, default=str, ensure_ascii=False) + "\n" + result.summary
+    raw += "\n" + "\n".join(
+        [ref.label for ref in result.references]
+        + [ref.item_number for ref in result.references if ref.item_number]
+    )
+    return set(_IDENTIFIER.findall(raw))
+
+
+def _prefix_typo(written: str, known: str) -> bool:
+    """Whether ``written`` is ``known`` with one letter of its prefix added, dropped or changed.
+
+    Only the part before the first hyphen may differ ("OP-2001" for OSP-2001), so a different
+    number such as FLC-1003 for FLC-1002 is never treated as a typo.
+    """
+    head, _, tail = written.partition("-")
+    known_head, _, known_tail = known.partition("-")
+    if tail != known_tail or head == known_head or abs(len(head) - len(known_head)) > 1:
+        return False
+    if len(head) == len(known_head):
+        return sum(a != b for a, b in zip(head, known_head, strict=True)) == 1
+    short, long = sorted((head, known_head), key=len)
+    return any(long[:index] + long[index + 1 :] == short for index in range(len(long)))
+
+
+def tidy_answer(answer: str, evidence: Iterable[tuple[str, Any]], question: str = "") -> str:
+    """Correct part number typos and drop uncited mentions of parts from unused evidence.
+
+    - A part number that neither the evidence nor the question contains, but that matches
+      exactly one evidence part number except for one letter of its prefix ("OP-2001" for
+      OSP-2001), is rewritten to the evidence's spelling.
+    - An uncited sentence that names a part number found only in knowledge passages the answer
+      never cites (the model explaining a passage it did not use) is removed: that part is not
+      part of the answer, and naming it reads as if it were.
+    """
+    evidence = list(evidence)
+    pairs = [(key, _evidence_identifiers(result)) for key, result in evidence]
+    passages = {key for key, result in evidence if result.sources}
+    if not pairs:
+        return answer
+    asked = set(_IDENTIFIER.findall(question))
+    everywhere = set().union(*(identifiers for _key, identifiers in pairs))
+    known = everywhere | asked
+
+    def correct(match: re.Match[str]) -> str:
+        written = match.group()
+        if written in known:
+            return written
+        candidates = [identifier for identifier in everywhere if _prefix_typo(written, identifier)]
+        return candidates[0] if len(candidates) == 1 else written
+
+    answer = _IDENTIFIER.sub(correct, answer)
+
+    cited_keys = {f"T{number}" for number in citation_keys(answer)}
+    if not cited_keys:
+        return answer
+    used = set().union(
+        *(identifiers for key, identifiers in pairs if key in cited_keys or key not in passages)
+    )
+    unused_only = everywhere - used - asked
+    if not unused_only:
+        return answer
+    lines = []
+    for line in answer.split("\n"):
+        sentences = _SENTENCE.split(line)
+        kept = [
+            sentence
+            for sentence in sentences
+            if citation_keys(sentence) or not set(_IDENTIFIER.findall(sentence)) & unused_only
+        ]
+        if len(kept) == len(sentences):
+            lines.append(line)
+        elif any(part.strip() for part in kept):
+            lines.append(" ".join(kept))
+    return "\n".join(lines)

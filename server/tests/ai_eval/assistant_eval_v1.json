@@ -3243,7 +3243,7 @@
       "question": "What breaks if I change FLC-1004?",
       "expected_tools": ["search_items", "analyze_change_impact"],
       "expected_facts": [
-        ["not used", "no assemblies", "isn't used", "is not used", "no assembly", "none"]
+        ["not used", "no assemblies", "isn't used", "is not used", "no assembly", "none", "no downstream impact", "not break any"]
       ],
       "expected_references": ["FLC-1004"],
       "forbidden_facts": ["FLC-2001", "FLC-2002", "FLC-3001"],

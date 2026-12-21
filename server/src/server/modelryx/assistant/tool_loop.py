@@ -16,6 +16,7 @@ from modelryx.assistant.citation_check import (
     check_citations,
     citation_keys,
     is_uncited_empty_result,
+    tidy_answer,
 )
 from modelryx.assistant.claim_verifier import verify_claims
 from modelryx.assistant.models import (
@@ -86,7 +87,10 @@ searched as text terms together with other words (for example "osprey" and "anod
 Always call a tool before answering an engineering question: an answer without tool evidence is
 replaced by a generic message. Answer only what was asked: do not run where-used, BOM or other
 lookups the question did not ask for, and do not name the parts they return. Never name items a
-search returned that you then excluded; their count is enough. search_items rows already carry
+search returned that you then excluded; their count is enough. For a change impact question
+("what breaks", "what is affected"), name the assemblies analyze_change_impact reports (up to
+ten) together with the requested answer; when it reports none, say plainly that the part is not
+used in any assembly. search_items rows already carry
 lifecycle_state and uploaded properties (finish, supplier): read those instead of calling
 get_item_revision for each item.
 Only summarize successful tool evidence; tool errors are not evidence of an item's existence.
@@ -304,6 +308,7 @@ def run_tool_loop(
         citation_check = None
         if model_answer is not None and answer == model_answer:
             pairs = list(zip(citations_in_order, evidence, strict=True))
+            answer = model_answer = tidy_answer(answer, pairs, message)
             check = check_citations(answer, pairs, message)
             citation_check = check.stored()
             unsupported = len(check.unsupported)

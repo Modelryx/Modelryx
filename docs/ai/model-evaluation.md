@@ -332,3 +332,13 @@ every single-revision tool result carries the revision's lifecycle state (answer
 never record a material); `search_items` rows carry uploaded properties such as finish and
 supplier, so the model needs no read per item; prompt: no unrequested where-used or BOM
 lookups, and never name excluded search results.
+
+Rerun after those fixes (2026-12-21): pass 96.9% (123 of 127), facts 99.1%, tools 100%,
+refs 99.5%, citations 100%, supported claims 99.6% of 246, proposal accuracy 100%, p50 5.6 s,
+p95 11.8 s; forbidden facts 1 (was 10), the only gate missed. Follow-up fixes: the model's
+answer is tidied before the citation check. A part number with one wrong prefix letter that
+matches exactly one evidence part number ("OP-2001" for OSP-2001, written by the model) is
+rewritten, and an uncited sentence that names a part found only in an uncited knowledge
+passage (the model explaining a passage it did not use) is dropped. Prompt: change impact
+answers name the affected assemblies, or say plainly that the part is used in none. The
+`impact-flc-1004-unused` case also accepts "no downstream impact".
