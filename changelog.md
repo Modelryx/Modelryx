@@ -9,6 +9,17 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- Classification suggestions (part classification phase C3). The item's Classification section
+  has **Suggest class**, which proposes a class and attribute values from the item's name,
+  description, category and CAD metadata and from similarly named classified items, and says
+  where each value came from. With a chat provider the AI model refines the suggestion and
+  handles standard numbers and synonyms ("ISO 4762 M6x20"). **Standard parts > Classify items**
+  lists unclassified items with suggestions to accept one by one or all high-confidence ones.
+  Nothing is saved until a designer accepts. New `POST /api/v1/items/{id}/classification/suggest`
+  and `GET /api/v1/classification/suggestions`, setting
+  `MODELRYX_AI_CLASSIFICATION_SUGGESTIONS_ENABLED`, and an evaluation runner
+  (`python -m modelryx.classification_eval`). See
+  [part classification](docs/architecture/part-classification.md#classification-suggestions-c3).
 - Standard parts library (part classification phase C2). A **Standard parts** page lists
   classified parts by class and attribute values (list values with counts, number ranges, text),
   Preferred first and Obsolete last, backed by `POST /api/v1/classification/library/search`.

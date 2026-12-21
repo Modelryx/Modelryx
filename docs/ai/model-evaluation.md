@@ -348,3 +348,13 @@ forbidden facts 3, all from `search-kestrel-titanium` (Haiku listed the three Ke
 assemblies and asked which one was meant). Prompt: a product or family name in a question
 about part attributes is the search scope, not an assembly to pick. The
 `compare-osp-1003-hrn-1003-material` case also accepts "they are not".
+
+## Classification suggestions (C3, 2026-12-21)
+
+`python -m modelryx.classification_eval` (from `server/`) scores class and attribute-value
+suggestions on `tests/ai_eval/classification_eval_v1.json` (35 items, 16-class starter tree,
+five "hard" items that need standard numbers or synonyms). Add `--model` to include the
+configured chat model and `--set my_set.json` for your own items. With rules only, all 30
+plain and no-class items are right and 0 of 5 hard items. A model run has not been recorded
+yet; it should lift the hard items without losing plain ones. Details:
+[part classification](../architecture/part-classification.md#classification-suggestions-c3).

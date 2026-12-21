@@ -1,7 +1,12 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClassificationSection, toPayloadValue } from './ClassificationSection';
-import type { ClassAttribute, ItemClassification, PartClass } from './types';
+import type {
+  ClassAttribute,
+  ClassificationSuggestion,
+  ItemClassification,
+  PartClass,
+} from './types';
 
 const attribute = (key: string, extra: Partial<ClassAttribute> = {}): ClassAttribute => ({
   id: `a-${key}`,
@@ -153,6 +158,53 @@ describe('Item classification', () => {
     render(<ClassificationSection itemId="i1" />);
     await screen.findByText('This item has no class yet.');
     expect(screen.queryByRole('button', { name: 'Classify item' })).toBeNull();
+  });
+
+  it('fills the form from a suggestion and records the acceptance', async () => {
+    const suggestion: ClassificationSuggestion = {
+      item_id: 'i1',
+      item_number: 'P-1',
+      name: 'Hex screw M6x20',
+      description: null,
+      class_id: 'c-screw',
+      class_path: screw.path,
+      confidence: 'high',
+      values: [
+        { key: 'thread', label: 'Thread', value: 'M6', source: '"M6" appears in the item text' },
+        { key: 'length', label: 'Length', value: 20, source: 'length from "M6x20"' },
+      ],
+      candidates: [],
+      method: 'rules',
+      model_status: 'not_configured',
+      reason: '"Screw" appears in the item text',
+    };
+    const calls = serve(empty);
+    const fetchMock = vi.mocked(fetch);
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/classification/suggest')) {
+        calls.push({ method: 'POST', url: String(input) });
+        return new Response(JSON.stringify(suggestion), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return original(input, init);
+    });
+    render(<ClassificationSection itemId="i1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Suggest class' }));
+    expect(await screen.findByText('Suggested by rules')).toBeInTheDocument();
+    expect(screen.getByText('High confidence')).toBeInTheDocument();
+    expect(screen.getByLabelText('Class')).toHaveValue('c-screw');
+    expect(screen.getByLabelText(/Thread/)).toHaveValue('M6');
+    expect(screen.getByLabelText(/Length \(mm\)/)).toHaveValue(20);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Classification saved.');
+    expect(calls.find((call) => call.method === 'PUT')?.body).toEqual({
+      class_id: 'c-screw',
+      attribute_values: { material: null, thread: 'M6', length: 20 },
+      accepted_suggestion: 'rules',
+    });
   });
 
   it('converts typed values for the API', () => {

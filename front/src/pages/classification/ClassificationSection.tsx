@@ -1,18 +1,27 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api } from '../../api';
 import {
+  CONFIDENCE_LABELS,
   STANDARD_STATUS_HELP,
   STANDARD_STATUS_LABELS,
   classPathLabel,
   formatAttributeValue,
+  suggestionOrigin,
   type ClassAttribute,
+  type ClassificationSuggestion,
   type ItemClassification,
   type PartClass,
   type StandardStatus,
 } from './types';
 import './classification.css';
 
-type Draft = { classId: string; values: Record<string, string>; status: StandardStatus | '' };
+type Draft = {
+  classId: string;
+  values: Record<string, string>;
+  status: StandardStatus | '';
+  /** Set while the class and values are the ones a suggestion filled in. */
+  suggestion?: ClassificationSuggestion;
+};
 
 const toDraftValue = (value: unknown) =>
   value === undefined || value === null ? '' : String(value);
@@ -43,6 +52,7 @@ export function ClassificationSection({ itemId }: { itemId: string }) {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
 
   const load = useCallback(async () => {
     setError('');
@@ -96,6 +106,41 @@ export function ClassificationSection({ itemId }: { itemId: string }) {
     });
   };
 
+  /** Fill the form from a suggestion: its class, and its values over the empty fields. */
+  const suggest = async () => {
+    const base = draft ?? {
+      classId: current.class_id ?? '',
+      values: Object.fromEntries(
+        Object.entries(current.attribute_values).map(([key, value]) => [key, toDraftValue(value)])
+      ),
+      status: current.standard_status ?? '',
+    };
+    setSuggesting(true);
+    setError('');
+    setMessage('');
+    try {
+      const suggestion = await api<ClassificationSuggestion>(
+        `/items/${encodeURIComponent(itemId)}/classification/suggest`,
+        'POST',
+        { use_model: true }
+      );
+      if (!suggestion.class_id) {
+        setDraft(base);
+        setMessage('No class matches this item. Choose one from the list.');
+        return;
+      }
+      const keep = suggestion.class_id === base.classId ? base.values : {};
+      const values = { ...keep };
+      for (const row of suggestion.values)
+        if (!values[row.key]?.trim()) values[row.key] = toDraftValue(row.value);
+      setDraft({ ...base, classId: suggestion.class_id, values, suggestion });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to suggest a classification');
+    } finally {
+      setSuggesting(false);
+    }
+  };
+
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (!draft?.classId) return;
@@ -110,6 +155,8 @@ export function ClassificationSection({ itemId }: { itemId: string }) {
       );
       const body: Record<string, unknown> = { class_id: draft.classId, attribute_values };
       if (current.can_set_status) body.standard_status = draft.status || null;
+      if (draft.suggestion && draft.suggestion.class_id === draft.classId)
+        body.accepted_suggestion = draft.suggestion.method;
       const saved = await api<ItemClassification>(
         `/items/${encodeURIComponent(itemId)}/classification`,
         'PUT',
@@ -151,9 +198,21 @@ export function ClassificationSection({ itemId }: { itemId: string }) {
           <p>Class, class attributes and standard library status of this item.</p>
         </div>
         {!draft && canChange && (
-          <button className="button secondary" type="button" onClick={startEdit}>
-            {current.class_id ? 'Edit classification' : 'Classify item'}
-          </button>
+          <div className="classification-actions">
+            {current.can_edit && !current.class_id && (
+              <button
+                className="button secondary"
+                type="button"
+                disabled={suggesting}
+                onClick={() => void suggest()}
+              >
+                {suggesting ? 'Suggesting…' : 'Suggest class'}
+              </button>
+            )}
+            <button className="button secondary" type="button" onClick={startEdit}>
+              {current.class_id ? 'Edit classification' : 'Classify item'}
+            </button>
+          </div>
         )}
       </div>
       {message && <p role="status">{message}</p>}
@@ -202,6 +261,9 @@ export function ClassificationSection({ itemId }: { itemId: string }) {
       )}
       {draft && (
         <form className="classification-form" onSubmit={save}>
+          {draft.suggestion && draft.suggestion.class_id === draft.classId && (
+            <SuggestionNote suggestion={draft.suggestion} />
+          )}
           <label>
             Class
             <select
@@ -250,6 +312,16 @@ export function ClassificationSection({ itemId }: { itemId: string }) {
             <button className="button primary" type="submit" disabled={busy || !draft.classId}>
               Save
             </button>
+            {current.can_edit && (
+              <button
+                className="button secondary"
+                type="button"
+                disabled={busy || suggesting}
+                onClick={() => void suggest()}
+              >
+                {suggesting ? 'Suggesting…' : 'Suggest'}
+              </button>
+            )}
             <button
               className="button secondary"
               type="button"
@@ -272,6 +344,32 @@ export function ClassificationSection({ itemId }: { itemId: string }) {
         </form>
       )}
     </section>
+  );
+}
+
+export function SuggestionNote({ suggestion }: { suggestion: ClassificationSuggestion }) {
+  return (
+    <div className="classification-suggestion" role="note">
+      <p>
+        <strong>{suggestionOrigin(suggestion)}</strong>
+        {suggestion.confidence && (
+          <span className={`suggestion-confidence suggestion-confidence-${suggestion.confidence}`}>
+            {CONFIDENCE_LABELS[suggestion.confidence]} confidence
+          </span>
+        )}
+      </p>
+      {suggestion.reason && <p className="muted">{suggestion.reason}</p>}
+      {suggestion.values.length > 0 && (
+        <ul>
+          {suggestion.values.map((row) => (
+            <li key={row.key}>
+              {row.label}: {String(row.value)} <span className="muted">({row.source})</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="muted">Check the class and values, then save to accept.</p>
+    </div>
   );
 }
 

@@ -12,7 +12,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -22,6 +22,7 @@ from modelryx.api.admin import require_admin
 from modelryx.core.access import can_read_revision, can_see_unreleased
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
+from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
 from modelryx.core.roles import ADMINISTER, AUTHOR, REVIEW
 from modelryx.models import (
@@ -31,6 +32,7 @@ from modelryx.models import (
     PartClassAttribute,
     Revision,
 )
+from modelryx.services.ai import AiGateway
 from modelryx.services.classification import (
     RECOMMENDED_STATUSES,
     ClassificationError,
@@ -42,6 +44,12 @@ from modelryx.services.classification import (
     normalize_values,
     values_in_use,
 )
+from modelryx.services.classification_suggest import (
+    Suggestion,
+    classified_neighbours,
+    suggest_classification,
+    unclassified_items,
+)
 from modelryx.services.standard_library import (
     AttributeFilter,
     LibraryQuery,
@@ -51,6 +59,7 @@ from modelryx.services.standard_library import (
 router = APIRouter(prefix="/api/v1", tags=["classification"])
 Db = Annotated[Session, Depends(get_db)]
 Actor = Annotated[Principal, Depends(current_principal)]
+Config = Annotated[Settings, Depends(get_settings)]
 DataType = Literal["TEXT", "NUMBER", "INTEGER", "BOOLEAN", "ENUM"]
 StandardStatus = Literal["PREFERRED", "APPROVED", "RESTRICTED", "OBSOLETE"]
 CODE = re.compile(r"^[A-Z0-9][A-Z0-9._-]{0,63}$")
@@ -173,6 +182,8 @@ class ItemClassificationUpdate(BaseModel):
     class_id: uuid.UUID
     attribute_values: dict = Field(default_factory=dict)
     standard_status: StandardStatus | None = None
+    # Set when the values come from an accepted suggestion; recorded in the audit log.
+    accepted_suggestion: Literal["rules", "model"] | None = None
 
 
 def _attribute(row: PartClassAttribute) -> AttributeResponse:
@@ -616,6 +627,7 @@ def set_item_classification(
                 "attribute_values": values,
                 "standard_status": status_value,
             },
+            "accepted_suggestion": payload.accepted_suggestion,
         },
     )
     db.commit()
@@ -738,4 +750,129 @@ def search_standard_library(payload: LibrarySearch, db: Db, principal: Actor) ->
         attributes=[_attribute(attribute) for attribute in result.attributes],
         facets=result.facets,
         applied=result.applied,
+    )
+
+
+class ValueSuggestionResponse(BaseModel):
+    key: str
+    label: str
+    value: str | float | int | bool
+    source: str
+
+
+class ClassCandidateResponse(BaseModel):
+    class_id: uuid.UUID
+    class_path: list[ClassRef]
+    score: float
+    reasons: list[str]
+
+
+class SuggestionResponse(BaseModel):
+    item_id: uuid.UUID
+    item_number: str
+    name: str
+    description: str | None
+    class_id: uuid.UUID | None
+    class_path: list[ClassRef]
+    confidence: Literal["high", "medium", "low"] | None
+    values: list[ValueSuggestionResponse]
+    candidates: list[ClassCandidateResponse]
+    method: Literal["rules", "model"]
+    model_status: Literal["used", "not_configured", "disabled", "unavailable", "skipped"]
+    reason: str
+
+
+class SuggestRequest(BaseModel):
+    use_model: bool = True
+
+
+class SuggestionQueueResponse(BaseModel):
+    items: list[SuggestionResponse]
+    total: int
+
+
+def _suggestion(tree: ClassTree, suggestion: Suggestion) -> SuggestionResponse:
+    item = suggestion.item
+    return SuggestionResponse(
+        item_id=item.id,
+        item_number=item.part_number,
+        name=item.name,
+        description=item.description,
+        class_id=suggestion.class_id,
+        class_path=[_ref(row) for row in tree.path(suggestion.class_id)]
+        if suggestion.class_id
+        else [],
+        confidence=suggestion.confidence,
+        values=[
+            ValueSuggestionResponse(
+                key=row.key, label=row.label, value=row.value, source=row.source
+            )
+            for row in suggestion.values
+        ],
+        candidates=[
+            ClassCandidateResponse(
+                class_id=row.part_class.id,
+                class_path=[_ref(entry) for entry in tree.path(row.part_class.id)],
+                score=row.score,
+                reasons=row.reasons,
+            )
+            for row in suggestion.candidates
+        ],
+        method=suggestion.method,
+        model_status=suggestion.model_status,
+        reason=suggestion.reason,
+    )
+
+
+def _require_author(principal: Principal) -> None:
+    if not principal.can(AUTHOR):
+        raise HTTPException(403, "Designer role required to classify items")
+
+
+@router.post("/items/{item_id}/classification/suggest", response_model=SuggestionResponse)
+def suggest_item_classification(
+    item_id: uuid.UUID,
+    db: Db,
+    principal: Actor,
+    settings: Config,
+    payload: SuggestRequest | None = None,
+) -> SuggestionResponse:
+    """A proposed class and attribute values; nothing is stored until a designer accepts it."""
+    item = _readable_item(db, item_id, principal)
+    _require_author(principal)
+    tree = ClassTree.load(db)
+    use_model = payload.use_model if payload is not None else True
+    suggestion = suggest_classification(
+        db,
+        principal,
+        item,
+        tree=tree,
+        gateway=AiGateway(settings),
+        model_enabled=use_model and settings.ai_classification_suggestions_enabled,
+    )
+    return _suggestion(tree, suggestion)
+
+
+@router.get("/classification/suggestions", response_model=SuggestionQueueResponse)
+def classification_review_queue(
+    db: Db,
+    principal: Actor,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+    text: Annotated[str | None, Query(max_length=200)] = None,
+) -> SuggestionQueueResponse:
+    """Unclassified items you can read, each with a rule-based suggestion (no model calls)."""
+    _require_author(principal)
+    tree = ClassTree.load(db)
+    items, total = unclassified_items(db, principal, limit=limit, offset=offset, text=text)
+    neighbours = classified_neighbours(db, principal) if items else []
+    return SuggestionQueueResponse(
+        items=[
+            _suggestion(
+                tree,
+                suggest_classification(db, principal, item, tree=tree, neighbours=neighbours),
+            )
+            for item in items
+        ],
+        total=total,
     )

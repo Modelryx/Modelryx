@@ -70,7 +70,7 @@ export function libraryFilters(attributes: ClassAttribute[], drafts: Record<stri
  * Standard Components library (C2): browse the class tree and find classified parts by
  * attribute values. Preferred parts come first and obsolete ones last.
  */
-export function StandardComponents() {
+export function StandardComponents({ canClassify = false }: { canClassify?: boolean }) {
   const [classes, setClasses] = useState<PartClass[]>([]);
   const [classId, setClassId] = useState('');
   const [drafts, setDrafts] = useState<Record<string, FilterDraft>>({});
@@ -140,6 +140,13 @@ export function StandardComponents() {
       <PageHeader
         title="Standard components"
         description="Classified parts to reuse. Preferred parts are listed first and obsolete ones last."
+        actions={
+          canClassify && (
+            <Link className="button secondary" to="/standard-parts/review">
+              Classify items
+            </Link>
+          )
+        }
       />
       {error && (
         <p className="error" role="alert">

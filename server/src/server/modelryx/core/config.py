@@ -306,6 +306,10 @@ class Settings(BaseSettings):
     # is applied until the user confirms the proposal. Set false to keep the assistant
     # strictly read-only.
     ai_assistant_actions_enabled: bool = True
+    # C3: with a chat provider, classification suggestions for one item let the model pick
+    # among the rule-based candidate classes and fill attribute values. The review queue
+    # always uses the rules only. Set false to keep suggestions rule-based everywhere.
+    ai_classification_suggestions_enabled: bool = True
     require_release_approval: bool = False
     approval_required_count: int = 1
     approval_assembly_required_count: int = 1

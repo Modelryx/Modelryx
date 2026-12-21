@@ -565,6 +565,10 @@ matches no class, or several, the tool returns the class list so the answer can 
 was meant. See [part classification](../architecture/part-classification.md). The search
 filter `classification` also matches part classes.
 
+Classification suggestions (C3) are not an Ask Modelryx tool: they run from the item's
+Classification section and the **Classify items** queue, and use the chat model only to refine
+the rule result (`MODELRYX_AI_CLASSIFICATION_SUGGESTIONS_ENABLED`).
+
 ## Explicit feedback and candidate review
 
 Each new revision-assistant answer can be reported as incorrect, missing evidence,
