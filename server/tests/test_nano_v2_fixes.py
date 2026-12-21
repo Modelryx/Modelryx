@@ -12,7 +12,7 @@ from modelryx.core.db import SessionLocal
 from modelryx.models import MetadataExtraction, Revision
 from modelryx.services.ai_tool_protocol import ToolTurn
 
-from tests.test_ai_tools import adapter, call, config, registry
+from test_ai_tools import adapter, call, config, registry
 
 EVAL_SET = Path(__file__).parent / "ai_eval" / "assistant_eval_v1.json"
 ADMIN = Principal("modelryx-evaluation", "Modelryx Evaluation", ("administrator",))
