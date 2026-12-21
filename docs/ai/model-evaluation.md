@@ -342,3 +342,9 @@ rewritten, and an uncited sentence that names a part found only in an uncited kn
 passage (the model explaining a passage it did not use) is dropped. Prompt: change impact
 answers name the affected assemblies, or say plainly that the part is used in none. The
 `impact-flc-1004-unused` case also accepts "no downstream impact".
+
+Run with those fixes (2026-12-21): pass 98.4% (125 of 127), supported claims 100% of 259,
+forbidden facts 3, all from `search-kestrel-titanium` (Haiku listed the three Kestrel gearbox
+assemblies and asked which one was meant). Prompt: a product or family name in a question
+about part attributes is the search scope, not an assembly to pick. The
+`compare-osp-1003-hrn-1003-material` case also accepts "they are not".

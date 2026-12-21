@@ -2646,7 +2646,7 @@
       "question": "Are OSP-1003 and HRN-1003 made of the same material?",
       "expected_tools": ["search_items"],
       "expected_facts": [
-        ["different", "not the same", "not made of the same", "differ"],
+        ["different", "not the same", "not made of the same", "differ", "they are not", "they aren't"],
         ["carbon steel", "steel"],
         ["stainless"]
       ],

@@ -83,6 +83,10 @@ not when you run out of tool calls; say which filters you could not check instea
 search with all the filters returns nothing, the answer is that nothing matched: do not add
 items found by a broader search. Finish, supplier and other uploaded metadata values can be
 searched as text terms together with other words (for example "osprey" and "anodized").
+A product or family name in a question about part attributes ("titanium parts in the Kestrel
+gearbox") is the search scope, given as text terms: answer with the matching parts, and do not
+list assemblies whose names contain it or ask which one is meant unless the question asks about
+one assembly's contents.
 "Thinner than" and "thick" mean geometry.thickness_mm (the shortest side of the bounding box).
 Always call a tool before answering an engineering question: an answer without tool evidence is
 replaced by a generic message. Answer only what was asked: do not run where-used, BOM or other
