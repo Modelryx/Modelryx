@@ -371,3 +371,17 @@ configured chat model and `--set my_set.json` for your own items. With rules onl
 plain and no-class items are right and 0 of 5 hard items. A model run has not been recorded
 yet; it should lift the hard items without losing plain ones. Details:
 [part classification](../architecture/part-classification.md#classification-suggestions-c3).
+
+Second nano run with those fixes (2026-12-21, about $0.52): pass 84.3%, round-limit
+fallbacks 0 (was 10), citations 100%, forbidden facts 9; 37 rejected search_items calls.
+Follow-up fixes:
+- Part numbers the question names are resolved up front (`resolved_parts`: item and current
+  revision IDs, readable items only), so the model can call revision tools without a search.
+- A search with no results carries a `hint` to drop filters the question did not ask for
+  and to search a part number as one exact term.
+- A tool's 400/422 rejection goes back to the model as a fixable argument error with its
+  problem (403/404 stay "unavailable" so inaccessible items are not revealed).
+- `get_item_properties` returns mass and bounding box; a missing or zero mass is "not
+  recorded", never 0 kg.
+- When the model's answer to a change request is not used, the fallback still opens with the
+  read-only notice instead of only the evidence summary.
