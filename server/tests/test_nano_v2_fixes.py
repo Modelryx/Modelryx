@@ -1,21 +1,55 @@
 """Fixes from the second gpt-5.4-nano run of assistant eval set v2 (2026-12-21)."""
 
 from pathlib import Path
+from unittest.mock import Mock
 
 from fastapi import HTTPException
 from modelryx.assistant.evaluation import load_eval_set, seed_dataset
 from modelryx.assistant.tool_loop import NO_EVIDENCE_ANSWER, run_tool_loop
-from modelryx.assistant.tools import EngineeringToolRegistry
+from modelryx.assistant.tools import EngineeringToolRegistry, EvidenceResult, RegisteredTool
 from modelryx.core.auth import Principal
-from modelryx.core.config import get_settings
+from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import SessionLocal
 from modelryx.models import MetadataExtraction, Revision
-from modelryx.services.ai_tool_protocol import ToolTurn
-
-from tests.test_ai_tools import adapter, call, config, registry
+from modelryx.services.ai_tool_protocol import ToolCall, ToolDefinition, ToolTurn
+from pydantic import BaseModel, ConfigDict
 
 EVAL_SET = Path(__file__).parent / "ai_eval" / "assistant_eval_v1.json"
 ADMIN = Principal("modelryx-evaluation", "Modelryx Evaluation", ("administrator",))
+
+
+class _Arguments(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    query: str
+
+
+def config() -> Settings:
+    return Settings(
+        _env_file=None, ai_chat_provider="openai", ai_chat_model="test-model", ai_chat_api_key="key"
+    )
+
+
+def registry():
+    result = Mock(spec=EngineeringToolRegistry)
+    definition = ToolDefinition("search_items", "Search records", _Arguments.model_json_schema())
+    result.tools = {"search_items": RegisteredTool(definition, _Arguments, Mock())}
+    result.definitions = [definition]
+    result.execute.return_value = EvidenceResult({"count": 1}, "One matching revision.")
+    result.validate_context.return_value = {}
+    result.resolve_part_numbers.return_value = []
+    return result
+
+
+def call(call_id="c1"):
+    return ToolCall(id=call_id, name="search_items", arguments={"query": "housing"})
+
+
+def adapter(*turns):
+    result = Mock()
+    result.initial_tool_messages.return_value = [{"role": "user", "content": "question"}]
+    result.tool_turn.side_effect = list(turns)
+    result.tool_result_messages.return_value = [{"role": "tool", "content": "result"}]
+    return result
 
 
 def test_part_numbers_in_the_question_are_resolved_for_the_model():
