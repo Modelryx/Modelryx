@@ -26,6 +26,9 @@ export type Item = {
   workspace_revision_id?: string | null;
   workspace_revision_code?: string | null;
   checkout_scope?: string | null;
+  class_id?: string | null;
+  class_name?: string | null;
+  standard_status?: string | null;
 };
 export type Revision = {
   id: string;

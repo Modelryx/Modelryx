@@ -125,6 +125,7 @@ Inspect the OpenAPI tags and modules under `server/src/server/modelryx/api` for 
 | Files/snapshots | `artifacts.py`, `artifact_commits.py`, `attachments.py` |
 | Staging/validation | `staging.py`, `staging_workflows.py`, `validation.py` |
 | Managed structures | `assemblies.py`, `relationships.py`, `bom_analysis.py` |
+| Part classification | `classification.py` ([rules and routes](../architecture/part-classification.md)) |
 | Checkout/approvals | `checkouts.py`, `revision_approvals.py`, `approval_delegations.py` |
 | Search/AI | `search.py`, `engineering_search.py`, `ai.py`, `assistant.py`, `knowledge.py` |
 | Personal state/views | `personal.py`, `ui_views.py` |

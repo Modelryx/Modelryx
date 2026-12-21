@@ -28,6 +28,8 @@ import type { ProcessingJob as StageJob } from './revisionProperties/types';
 import { StagesPanel } from './Stages';
 import { BOMIntelligenceSection } from './revisionProperties/BOMIntelligenceSection';
 import { PropertiesSection } from './revisionProperties/PropertiesSection';
+import { ClassificationSection } from './classification/ClassificationSection';
+import { STANDARD_STATUS_LABELS, type StandardStatus } from './classification/types';
 import { VersionHistory } from './VersionHistory';
 import {
   REVISION_TASKS,
@@ -76,6 +78,16 @@ function OverviewProperties({ item }: { item: Item }) {
     ['Name', item.name],
     ['Type', item.item_type],
     ['Item status', item.status],
+    ...(item.class_name
+      ? [
+          [
+            'Class',
+            item.standard_status
+              ? `${item.class_name} (${STANDARD_STATUS_LABELS[item.standard_status as StandardStatus] ?? item.standard_status} standard part)`
+              : item.class_name,
+          ],
+        ]
+      : []),
     ['Description', item.description || 'Not provided'],
   ];
   return (
@@ -1151,6 +1163,7 @@ export function ItemWorkspace({
                 {pageSection === 'intelligence' && (
                   <BOMIntelligenceSection key={revisionId} revisionId={revisionId} />
                 )}
+                {pageSection === 'properties' && <ClassificationSection itemId={itemId} />}
                 {pageSection === 'properties' && versionReady && (
                   <MetadataSection
                     key={revisionId}

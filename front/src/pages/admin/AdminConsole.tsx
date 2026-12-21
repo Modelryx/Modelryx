@@ -4,6 +4,7 @@ import {
   Folders,
   Boxes,
   Hash,
+  Shapes,
   History,
   MessageSquareText,
   Network,
@@ -16,6 +17,7 @@ import { BLANK_FILTER_VALUE } from '../../components/DataTable';
 import { OperationsPanel } from './OperationsPanel';
 import { FeedbackPanel } from './FeedbackPanel';
 import { GlossaryPanel } from './GlossaryPanel';
+import { ClassificationPanel } from './ClassificationPanel';
 import { ProjectsPanel } from './ProjectsPanel';
 import { UsersPanel } from './UsersPanel';
 import { OrganizationPanel, groupPath, groupsLoadError, roleLabel } from './OrganizationPanel';
@@ -45,6 +47,7 @@ const sections = {
   projects: { label: 'Projects', icon: Folders },
   items: { label: 'Items', icon: Boxes },
   numbering: { label: 'Numbering', icon: Hash },
+  classification: { label: 'Classification', icon: Shapes },
   audit: { label: 'Audit', icon: History },
   feedback: { label: 'AI feedback', icon: MessageSquareText },
 };
@@ -1459,6 +1462,7 @@ export function AdminConsole({
             </>
           )}
           {activeTab === 'projects' && <ProjectsPanel />}
+          {activeTab === 'classification' && <ClassificationPanel />}
           {activeTab === 'organization' && (
             <OrganizationPanel
               currentUsername={currentUsername}

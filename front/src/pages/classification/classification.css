@@ -1,0 +1,176 @@
+.classification-section {
+  display: grid;
+  gap: 0.75rem;
+  margin-bottom: 1.5rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+}
+
+.classification-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.classification-heading h2,
+.classification-heading p {
+  margin: 0;
+}
+
+.classification-heading p,
+.classification-admin .muted,
+.classification-tree .muted {
+  color: var(--muted);
+}
+
+.classification-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+}
+
+.standard-status {
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.standard-status-preferred,
+.standard-status-approved {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.standard-status-restricted {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.standard-status-obsolete {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.classification-values {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 0.5rem 1.5rem;
+  margin: 0;
+}
+
+.classification-values > div {
+  display: grid;
+  grid-template-columns: minmax(6rem, 0.5fr) minmax(0, 1fr);
+  gap: 0.75rem;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.classification-values dt {
+  color: var(--muted);
+}
+
+.classification-values dd {
+  margin: 0;
+}
+
+.classification-missing {
+  margin: 0;
+  color: var(--warning);
+}
+
+.classification-form,
+.classification-class-form,
+.classification-new-class,
+.classification-new-attribute {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  align-items: end;
+  gap: 0.75rem;
+}
+
+.classification-form label,
+.classification-class-form label,
+.classification-new-class label,
+.classification-new-attribute label {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.classification-form label.checkbox,
+.classification-new-class label.checkbox,
+.classification-new-attribute label.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.classification-new-class h4,
+.classification-new-attribute h4,
+.classification-actions {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.classification-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.classification-admin-layout {
+  display: grid;
+  grid-template-columns: minmax(16rem, 0.4fr) minmax(0, 1fr);
+  gap: 1.5rem;
+}
+
+.classification-tree ul {
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.classification-tree-node {
+  width: 100%;
+  padding: 0.35rem 0.5rem;
+  border: 0;
+  border-radius: 0.35rem;
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+}
+
+.classification-tree-node[aria-pressed='true'],
+.classification-tree-node:hover {
+  background: var(--tint);
+}
+
+.classification-attributes {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.classification-attributes th,
+.classification-attributes td {
+  padding: 0.4rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+  text-align: start;
+}
+
+.classification-enum-edit {
+  display: flex;
+  gap: 0.4rem;
+}
+
+@media (max-width: 900px) {
+  .classification-admin-layout {
+    grid-template-columns: 1fr;
+  }
+}

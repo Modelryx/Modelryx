@@ -33,6 +33,7 @@ from modelryx.models import (
     Checkout,
     Favorite,
     Item,
+    ItemClassification,
     ItemProject,
     ProcessingJob,
     RecentlyViewedItem,
@@ -58,6 +59,11 @@ from modelryx.models.schemas import (
     RevisionCreate,
 )
 from modelryx.services.cad_systems import cad_system_id_expression, cad_system_identity
+from modelryx.services.classification import (
+    STANDARD_STATUSES,
+    ClassTree,
+    apply_class_labels,
+)
 from modelryx.services.release_evidence import (
     actor_is_eligible,
     bom_view_at_snapshot,
@@ -235,6 +241,8 @@ def list_items(
     cad_systems: Annotated[list[str] | None, Query()] = None,
     item_statuses: Annotated[list[str] | None, Query()] = None,
     include_facets: bool = False,
+    class_id: Annotated[uuid.UUID | None, Query()] = None,
+    standard_statuses: Annotated[list[str] | None, Query()] = None,
 ) -> ItemListResponse:
     if include_archived and not principal.can("system.administer"):
         raise HTTPException(status_code=403, detail="Administrator role required")
@@ -270,6 +278,38 @@ def list_items(
                 cad_system_id_expression(Revision.cad_system) == cad_system_identity(cad_system).id
             )
         )
+    if class_id is not None:
+        tree = ClassTree.load(db)
+        if class_id not in tree.classes:
+            raise HTTPException(status_code=422, detail="Class not found")
+        predicate &= Item.id.in_(
+            select(ItemClassification.item_id).where(
+                ItemClassification.class_id.in_(tree.subtree_ids(class_id))
+            )
+        )
+    if standard_statuses is not None:
+        wanted = {value.upper() for value in standard_statuses}
+        unknown = wanted - set(STANDARD_STATUSES) - {"NONE"}
+        if unknown:
+            raise HTTPException(
+                status_code=422, detail="Unknown standard status: " + ", ".join(sorted(unknown))
+            )
+        matches = [
+            Item.id.in_(
+                select(ItemClassification.item_id).where(
+                    ItemClassification.standard_status.in_(wanted - {"NONE"})
+                )
+            )
+        ]
+        if "NONE" in wanted:
+            matches.append(
+                ~Item.id.in_(
+                    select(ItemClassification.item_id).where(
+                        ItemClassification.standard_status.is_not(None)
+                    )
+                )
+            )
+        predicate &= or_(*matches)
     # Facets reflect the permitted, text-filtered population, before the multi-select
     # filters, so options remain available across pages and can be reselected.
     facet_predicate = predicate
@@ -349,6 +389,7 @@ def list_items(
         responses.append(
             item_response(item, checkout_status, revisions_by_id.get(item.current_revision_id))
         )
+    apply_class_labels(db, responses)
     return ItemListResponse(items=responses, total=total, limit=limit, offset=offset, facets=facets)
 
 
@@ -408,6 +449,7 @@ def read_item(item_id: uuid.UUID, db: Db, principal: Actor) -> ItemResponse:
     db.commit()
     response = item_response(item, checkout_status, revision)
     response.project_ids = item_project_ids(db, item.id)
+    apply_class_labels(db, [response])
     return response
 
 
