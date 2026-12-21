@@ -9,6 +9,14 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- Part classification (phase C1). Administrators build a class tree with typed attributes under
+  **Administration > Classification**; subclasses inherit their parents' attributes. Designers
+  classify an item and fill in its attribute values on the item's **Properties** tab, and
+  reviewers or administrators mark standard parts as Preferred, Approved, Restricted or
+  Obsolete. Preferred and Approved parts need every required attribute, and only reviewers or
+  administrators change a standard part's classification. `GET /api/v1/items` filters by
+  `class_id` (with subclasses) and `standard_statuses`. Migration `0012`; see
+  [part classification](docs/architecture/part-classification.md).
 - The web app in `front/` now has every feature of the retired `front-end/` app: Ask Modelryx action
   proposal cards (Confirm/Cancel), **More > Edit CAD dimensions** and the CAD result review page,
   revision insights on the Overview, the search glossary under **Administration > AI feedback**,
