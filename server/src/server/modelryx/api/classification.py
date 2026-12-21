@@ -42,6 +42,11 @@ from modelryx.services.classification import (
     normalize_values,
     values_in_use,
 )
+from modelryx.services.standard_library import (
+    AttributeFilter,
+    LibraryQuery,
+    search_library,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["classification"])
 Db = Annotated[Session, Depends(get_db)]
@@ -651,3 +656,86 @@ def remove_item_classification(
     )
     db.delete(row)
     db.commit()
+
+
+class LibraryFilter(BaseModel):
+    key: str = Field(min_length=1, max_length=120)
+    equals: str | float | bool | None = None
+    one_of: list[str] = Field(default_factory=list, max_length=50)
+    min: float | None = None
+    max: float | None = None
+    contains: str | None = Field(default=None, max_length=200)
+
+
+class LibrarySearch(BaseModel):
+    class_id: uuid.UUID | None = None
+    filters: list[LibraryFilter] = Field(default_factory=list, max_length=20)
+    standard_statuses: list[StandardStatus] | None = None
+    standard_only: bool = True
+    text: str | None = Field(default=None, max_length=200)
+    limit: int = Field(default=25, ge=1, le=100)
+    offset: int = Field(default=0, ge=0, le=10000)
+
+
+class LibraryItem(BaseModel):
+    item_id: uuid.UUID
+    item_number: str
+    name: str
+    description: str | None
+    revision_id: uuid.UUID | None
+    revision_code: str | None
+    class_id: uuid.UUID
+    class_path: list[ClassRef]
+    standard_status: StandardStatus | None
+    attribute_values: dict
+
+
+class LibraryResponse(BaseModel):
+    items: list[LibraryItem]
+    total: int
+    attributes: list[AttributeResponse]
+    facets: dict[str, dict]
+    applied: list[str]
+
+
+def library_query(payload: LibrarySearch) -> LibraryQuery:
+    return LibraryQuery(
+        class_id=payload.class_id,
+        filters=[AttributeFilter(**rule.model_dump()) for rule in payload.filters],
+        standard_statuses=payload.standard_statuses,
+        standard_only=payload.standard_only,
+        text=payload.text,
+        limit=payload.limit,
+        offset=payload.offset,
+    )
+
+
+def library_item(tree: ClassTree, hit) -> LibraryItem:
+    return LibraryItem(
+        item_id=hit.item.id,
+        item_number=hit.item.part_number,
+        name=hit.item.name,
+        description=hit.item.description,
+        revision_id=hit.revision.id if hit.revision else None,
+        revision_code=hit.revision.revision_code if hit.revision else None,
+        class_id=hit.classification.class_id,
+        class_path=[_ref(entry) for entry in tree.path(hit.classification.class_id)],
+        standard_status=hit.classification.standard_status,
+        attribute_values=hit.classification.attribute_values or {},
+    )
+
+
+@router.post("/classification/library/search", response_model=LibraryResponse)
+def search_standard_library(payload: LibrarySearch, db: Db, principal: Actor) -> LibraryResponse:
+    """Classified parts by class (with subclasses), attribute values and standard status."""
+    try:
+        result = search_library(db, principal, library_query(payload))
+    except ClassificationError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return LibraryResponse(
+        items=[library_item(result.tree, hit) for hit in result.hits],
+        total=result.total,
+        attributes=[_attribute(attribute) for attribute in result.attributes],
+        facets=result.facets,
+        applied=result.applied,
+    )

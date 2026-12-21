@@ -51,6 +51,14 @@ from modelryx.models import Item, Revision
 from modelryx.services.ai import build_revision_documents, retrieve
 from modelryx.services.ai_tool_protocol import ToolDefinition
 from modelryx.services.artifact_content import latest_content_snapshot_id
+from modelryx.services.classification import ClassificationError, ClassTree
+from modelryx.services.standard_library import (
+    AttributeFilter,
+    LibraryQuery,
+    formatted_value,
+    resolve_class,
+    search_library,
+)
 
 
 class RevisionArguments(BaseModel):
@@ -98,6 +106,28 @@ class KnowledgeSearchArguments(BaseModel):
     source_types: list[KnowledgeSourceType] = Field(default_factory=list, max_length=10)
     item_id: uuid.UUID | None = None
     limit: int = Field(default=5, ge=1, le=10)
+
+
+class StandardPartFilter(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    attribute: str = Field(min_length=1, max_length=120)
+    equals: str | float | bool | None = None
+    one_of: list[str] = Field(default_factory=list, max_length=20)
+    min: float | None = None
+    max: float | None = None
+    contains: str | None = Field(default=None, max_length=200)
+
+
+class StandardPartsArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    class_name: str | None = Field(default=None, max_length=120)
+    filters: list[StandardPartFilter] = Field(default_factory=list, max_length=10)
+    standard_statuses: list[Literal["PREFERRED", "APPROVED", "RESTRICTED", "OBSOLETE"]] = Field(
+        default_factory=list, max_length=4
+    )
+    include_non_standard: bool = False
+    text: str | None = Field(default=None, max_length=200)
+    limit: int = Field(default=10, ge=1, le=20)
 
 
 @dataclass(frozen=True)
@@ -372,6 +402,22 @@ class EngineeringToolRegistry:
                 ),
                 RevisionArguments,
                 self.analyze_change_impact,
+            ),
+            "find_standard_parts": RegisteredTool(
+                ToolDefinition(
+                    "find_standard_parts",
+                    "Search the standard component library: classified parts by class (code "
+                    "or name, subclasses included), class attribute values and standard status "
+                    "(PREFERRED, APPROVED, RESTRICTED, OBSOLETE). filters take an attribute key "
+                    "or label with equals, one_of, min/max (numbers, in the attribute's unit) "
+                    "or contains (text). Preferred parts come first. Without class_name, or "
+                    "when it matches no class, returns the class tree to choose from. Use it "
+                    "for 'is there a standard ...', reuse and 'which screw should I use' "
+                    "questions; recommend PREFERRED or APPROVED parts, never OBSOLETE ones.",
+                    StandardPartsArguments.model_json_schema(),
+                ),
+                StandardPartsArguments,
+                self.find_standard_parts,
             ),
         }
         if settings is not None:
@@ -804,6 +850,113 @@ class EngineeringToolRegistry:
         return EvidenceResult(
             data=search.data(),
             summary=render_shape_search(search),
+            references=references,
+            actions=[
+                AssistantAction(
+                    type="OPEN_REVISION", item_id=ref.item_id, revision_id=ref.revision_id
+                )
+                for ref in references
+            ],
+            versions=[
+                (ref.item_id, ref.revision_id, latest_content_snapshot_id(self.db, ref.revision_id))
+                for ref in references
+            ],
+        )
+
+    def find_standard_parts(self, arguments: StandardPartsArguments) -> EvidenceResult:
+        tree = ClassTree.load(self.db)
+        part_class, candidates = (
+            resolve_class(tree, arguments.class_name) if arguments.class_name else (None, [])
+        )
+        if arguments.class_name and part_class is None:
+            choices = candidates or sorted(tree.classes.values(), key=lambda row: row.code)
+            listed = [
+                {"code": row.code, "path": " › ".join(entry.name for entry in tree.path(row.id))}
+                for row in choices[:50]
+            ]
+            reason = (
+                f'"{arguments.class_name}" matches several classes'
+                if candidates
+                else f'No class is named "{arguments.class_name}"'
+            )
+            return EvidenceResult(
+                data={"found": False, "reason": reason, "classes": listed},
+                summary=f"{reason}. Classes: "
+                + ("; ".join(entry["path"] for entry in listed) or "none defined")
+                + ".",
+            )
+        query = LibraryQuery(
+            class_id=part_class.id if part_class else None,
+            filters=[
+                AttributeFilter(
+                    key=rule.attribute,
+                    equals=rule.equals,
+                    one_of=rule.one_of,
+                    min=rule.min,
+                    max=rule.max,
+                    contains=rule.contains,
+                )
+                for rule in arguments.filters
+            ],
+            standard_statuses=arguments.standard_statuses or None,
+            standard_only=not arguments.include_non_standard,
+            text=arguments.text,
+            limit=arguments.limit,
+        )
+        try:
+            result = search_library(self.db, self.principal, query)
+        except ClassificationError as error:
+            return EvidenceResult(
+                data={"found": False, "reason": str(error)}, summary=f"{error}."
+            )
+        rows = []
+        lines = []
+        references = []
+        for hit in result.hits:
+            attributes = tree.effective_attributes(hit.classification.class_id)
+            values = {
+                attribute.label: formatted_value(attribute, hit.classification.attribute_values)
+                for attribute in attributes
+                if attribute.key in (hit.classification.attribute_values or {})
+            }
+            status = hit.classification.standard_status
+            path = " › ".join(entry.name for entry in tree.path(hit.classification.class_id))
+            rows.append(
+                {
+                    "item_id": str(hit.item.id),
+                    "item_number": hit.item.part_number,
+                    "name": hit.item.name,
+                    "revision_id": str(hit.revision.id) if hit.revision else None,
+                    "revision_code": hit.revision.revision_code if hit.revision else None,
+                    "class": path,
+                    "standard_status": status,
+                    "attributes": values,
+                }
+            )
+            described = ", ".join(f"{label} {value}" for label, value in values.items())
+            lines.append(
+                f"{hit.item.part_number} {hit.item.name} ({path}; "
+                f"{status.title() if status else 'not a standard part'})"
+                + (f": {described}" if described else "")
+            )
+            if hit.revision is not None:
+                references.append(self._reference(hit.item, hit.revision, "SEARCH_RESULT"))
+        scope = "; ".join(result.applied) or "all classified parts"
+        summary = (
+            f"{result.total} part(s) match ({scope})"
+            + (f", showing {len(rows)}" if result.total > len(rows) else "")
+            + (":\n- " + "\n- ".join(lines) if lines else ".")
+        )
+        if not tree.classes:
+            summary = "No part classes are defined yet, so there is no standard library."
+        return EvidenceResult(
+            data={
+                "found": bool(rows),
+                "total": result.total,
+                "applied": result.applied,
+                "parts": rows,
+            },
+            summary=summary,
             references=references,
             actions=[
                 AssistantAction(

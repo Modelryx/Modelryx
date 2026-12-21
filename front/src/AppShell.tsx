@@ -23,6 +23,11 @@ const CheckinWorkflow = lazy(() =>
     default: module.CheckinWorkflow,
   }))
 );
+const StandardComponents = lazy(() =>
+  import('./pages/classification/StandardComponents').then((module) => ({
+    default: module.StandardComponents,
+  }))
+);
 const AdvancedSearch = lazy(() =>
   import('./pages/AdvancedSearch').then((module) => ({ default: module.AdvancedSearch }))
 );
@@ -211,6 +216,14 @@ export function AppShell({
                       isAdmin={isAdmin}
                       canCreate={canEdit}
                     />
+                  }
+                />
+                <Route
+                  path="/standard-parts"
+                  element={
+                    <LazyPage label="Loading standard components…">
+                      <StandardComponents />
+                    </LazyPage>
                   }
                 />
                 <Route
