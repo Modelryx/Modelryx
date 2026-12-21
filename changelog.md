@@ -9,6 +9,12 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- Standard parts library (part classification phase C2). A **Standard parts** page lists
+  classified parts by class and attribute values (list values with counts, number ranges, text),
+  Preferred first and Obsolete last, backed by `POST /api/v1/classification/library/search`.
+  Engineering search's `classification` filter now also matches part classes and their
+  subclasses, and Ask Modelryx has a `find_standard_parts` tool. See
+  [part classification](docs/architecture/part-classification.md#standard-parts-library-c2).
 - Part classification (phase C1). Administrators build a class tree with typed attributes under
   **Administration > Classification**; subclasses inherit their parents' attributes. Designers
   classify an item and fill in its attribute values on the item's **Properties** tab, and

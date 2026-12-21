@@ -554,6 +554,17 @@ show up to 10. `coverage` is `partial` when a list or traversal hit its limit or
 could not be checked, and the answer says so. The analysis reports facts only: it does not
 judge whether a change is safe or propose any action.
 
+## Standard parts (classification C2)
+
+With an AI provider, Ask Modelryx answers reuse questions such as "Is there a standard M6
+socket screw up to 25 mm long?" or "Which bearings are preferred?" with the
+`find_standard_parts` tool. It searches classified parts by class (code or name, subclasses
+included), attribute values and standard status, Preferred first. The answer should recommend
+Preferred or Approved parts and say when a match is Restricted or Obsolete. When the class name
+matches no class, or several, the tool returns the class list so the answer can ask which one
+was meant. See [part classification](../architecture/part-classification.md). The search
+filter `classification` also matches part classes.
+
 ## Explicit feedback and candidate review
 
 Each new revision-assistant answer can be reported as incorrect, missing evidence,

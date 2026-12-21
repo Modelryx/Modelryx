@@ -128,6 +128,7 @@ KNOWN_TOOLS = {
     "get_revision_insights",
     "find_similar_shapes",
     "analyze_change_impact",
+    "find_standard_parts",
     # Recorded when the open item's metadata question is answered without the model.
     "get_item_metadata",
     # Recorded when "how do I fix this?" about the open item is answered without the model.

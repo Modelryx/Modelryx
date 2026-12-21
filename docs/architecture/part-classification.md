@@ -2,8 +2,9 @@
 
 Part classification gives every item an optional **class** from a managed class tree, typed
 **attribute values** for that class, and an optional **standard status** that puts the item in
-the standard component library. It is phase C1 of the classification plan; the library page,
-search filters, AI suggestions and reuse hints build on it.
+the standard component library. Phase C1 added classes and item
+classification; phase C2 added the Standard parts page, attribute search, the search class
+filter and Ask Modelryx's `find_standard_parts` tool. AI suggestions and reuse hints come next.
 
 ## Concepts
 
@@ -54,6 +55,49 @@ The free-text item `category` is unchanged and independent of the class.
 `GET /api/v1/items` accepts `class_id` (the class and all subclasses) and repeated
 `standard_statuses` (`PREFERRED`, `APPROVED`, `RESTRICTED`, `OBSOLETE`, or `NONE` for items
 without a status). Item responses carry `class_id`, `class_name` and `standard_status`.
+
+## Standard parts library (C2)
+
+**Standard parts** in the navigation lists classified parts. Pick a class in the tree (its
+subclasses are included) and filter by its attributes: a value for list and yes/no attributes
+(with counts of each value), a from/to range for numbers (with the class's lowest and highest
+value as hints), and "contains" for text. Status checkboxes narrow to Preferred, Approved,
+Restricted or Obsolete; by default only parts with a status are shown, and **Include parts
+without a status** shows every classified part. Results are ordered Preferred, Approved, no
+status, Restricted, Obsolete, then by part number, and only include parts the user can read.
+
+`POST /api/v1/classification/library/search` serves the page:
+
+```json
+{
+  "class_id": "…",
+  "filters": [
+    {"key": "thread", "equals": "M6"},
+    {"key": "length", "min": 16, "max": 30},
+    {"key": "material", "contains": "stainless"}
+  ],
+  "standard_statuses": ["PREFERRED", "APPROVED"],
+  "standard_only": true,
+  "text": "socket",
+  "limit": 25,
+  "offset": 0
+}
+```
+
+A filter names an attribute by key or label and uses `equals`, `one_of` (list attributes),
+`min`/`max` (numbers, in the attribute's unit) or `contains` (text). Attribute filters need a
+class. The response has `items` (part, current revision, class path, status, values), `total`,
+the class's `attributes`, `facets` (value counts and number ranges, computed before attribute
+filters) and `applied` (the filters in words). A bad filter returns 422 with the reason.
+
+**Engineering search.** The existing `filters.classification` ("classified as screw") now
+matches the free-text category or a part class by code or name, singular or plural, including
+subclasses.
+
+**Ask Modelryx.** The `find_standard_parts` tool runs the same search for questions such as
+"Is there a standard M6 socket screw up to 25 mm long?". It takes a class code or name, attribute
+filters and statuses; when the class is unknown or ambiguous it returns the classes to choose
+from. The tool is used when an AI provider is configured; it has no provider-free intent yet.
 
 ## Storage
 

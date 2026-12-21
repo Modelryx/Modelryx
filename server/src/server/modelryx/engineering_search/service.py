@@ -50,6 +50,7 @@ from modelryx.models import (
     BomViewRevision,
     Checkout,
     Item,
+    ItemClassification,
     MetadataExtraction,
     Revision,
     RevisionApprovalRequest,
@@ -65,6 +66,7 @@ from modelryx.services.release_evidence import (
     effective_review_status,
     reviewer_has_decided,
 )
+from modelryx.services.standard_library import class_subtree_for_text
 from modelryx.services.vectors import cosine_distance as vector_distance
 from modelryx.services.vectors import same_size
 
@@ -400,7 +402,21 @@ def execute_search(
     if filters.name_regex:
         conditions.append(Item.name.op("~*")(filters.name_regex))
     if filters.classification:
-        conditions.append(func.lower(Item.category) == filters.classification.casefold())
+        # The free-text category, or a part class (code or name) including its subclasses.
+        classes = class_subtree_for_text(db, filters.classification)
+        category = func.lower(Item.category) == filters.classification.casefold()
+        conditions.append(
+            or_(
+                category,
+                Item.id.in_(
+                    select(ItemClassification.item_id).where(
+                        ItemClassification.class_id.in_(classes)
+                    )
+                ),
+            )
+            if classes
+            else category
+        )
     if filters.cad_system:
         # Treat the requested value as a CAD product family. For example, the
         # A system filter must include qualified variants of the recorded name.
