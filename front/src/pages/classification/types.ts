@@ -75,3 +75,28 @@ export function formatAttributeValue(
   if (attribute.data_type === 'BOOLEAN') return value ? 'Yes' : 'No';
   return attribute.unit ? `${value} ${attribute.unit}` : String(value);
 }
+
+export type ClassificationSuggestion = {
+  item_id: string;
+  item_number: string;
+  name: string;
+  description: string | null;
+  class_id: string | null;
+  class_path: ClassRef[];
+  confidence: 'high' | 'medium' | 'low' | null;
+  values: { key: string; label: string; value: string | number | boolean; source: string }[];
+  candidates: { class_id: string; class_path: ClassRef[]; score: number; reasons: string[] }[];
+  method: 'rules' | 'model';
+  model_status: 'used' | 'not_configured' | 'disabled' | 'unavailable' | 'skipped';
+  reason: string;
+};
+
+export const CONFIDENCE_LABELS = { high: 'High', medium: 'Medium', low: 'Low' } as const;
+
+/** One line on where a suggestion came from, for the person deciding whether to accept it. */
+export function suggestionOrigin(suggestion: ClassificationSuggestion) {
+  if (suggestion.method === 'model') return 'Suggested by the AI model from the rule candidates';
+  if (suggestion.model_status === 'unavailable')
+    return 'Suggested by rules (the AI model was unavailable)';
+  return 'Suggested by rules';
+}

@@ -361,3 +361,13 @@ rejected call only said "match the argument schema"). General fixes, for every m
 - Reports count failed tool calls (`failed_tool_call_count`, per case `tools_failed`).
 - Fact matching ignores typographic quotes ("can’t") and Markdown emphasis ("**A**").
 The other failures (mangled part numbers, wrong tool, missing refusal) are the model's.
+
+## Classification suggestions (C3, 2026-12-21)
+
+`python -m modelryx.classification_eval` (from `server/`) scores class and attribute-value
+suggestions on `tests/ai_eval/classification_eval_v1.json` (35 items, 16-class starter tree,
+five "hard" items that need standard numbers or synonyms). Add `--model` to include the
+configured chat model and `--set my_set.json` for your own items. With rules only, all 30
+plain and no-class items are right and 0 of 5 hard items. A model run has not been recorded
+yet; it should lift the hard items without losing plain ones. Details:
+[part classification](../architecture/part-classification.md#classification-suggestions-c3).

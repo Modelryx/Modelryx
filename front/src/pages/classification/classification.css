@@ -234,3 +234,51 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* C3: classification suggestions */
+.classification-suggestion {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.6rem 0.8rem;
+}
+
+.classification-suggestion p {
+  margin: 0.2rem 0;
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.classification-suggestion ul {
+  margin: 0.3rem 0;
+  padding-inline-start: 1.2rem;
+}
+
+.suggestion-confidence {
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.suggestion-confidence-high {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.suggestion-confidence-medium {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.suggestion-confidence-low {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.suggestion-value {
+  display: inline-block;
+  margin-inline-end: 0.6rem;
+  white-space: nowrap;
+}
