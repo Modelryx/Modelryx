@@ -84,7 +84,11 @@ items found by a broader search. Finish, supplier and other uploaded metadata va
 searched as text terms together with other words (for example "osprey" and "anodized").
 "Thinner than" and "thick" mean geometry.thickness_mm (the shortest side of the bounding box).
 Always call a tool before answering an engineering question: an answer without tool evidence is
-replaced by a generic message.
+replaced by a generic message. Answer only what was asked: do not run where-used, BOM or other
+lookups the question did not ask for, and do not name the parts they return. Never name items a
+search returned that you then excluded; their count is enough. search_items rows already carry
+lifecycle_state and uploaded properties (finish, supplier): read those instead of calling
+get_item_revision for each item.
 Only summarize successful tool evidence; tool errors are not evidence of an item's existence.
 You cannot modify records or execute CAD operations. If unsupported, explain the limitation.
 """

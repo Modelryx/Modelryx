@@ -565,6 +565,9 @@ def execute_search(
     if filters.material_presence == "missing":
         conditions.append(
             and_(
+                # Assemblies never record a material of their own, so they are not
+                # "parts without a material".
+                Item.part_type == "PART",
                 MetadataExtraction.id.is_not(None),
                 or_(
                 MetadataExtraction.material.is_(None),
