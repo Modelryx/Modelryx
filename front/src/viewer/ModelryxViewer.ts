@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import { unzipSync } from 'fflate';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { displayProfiles } from './profiles';
 import { createGltfLoader } from './createGltfLoader';
+import { FIELD_OF_VIEW, framingDistance, viewDirection } from './camera';
+import { ContactShading } from './contactShading';
+import { SMOOTH_TRIANGLE_LIMIT, withCreasedNormals } from './normals';
+import { createStudioEnvironment, GroundShadow, STUDIO_TONE_MAPPING } from './studio';
 import type {
   ComparisonMode,
   DisplayProfileName,
@@ -15,8 +18,10 @@ import type {
   ModelryxBomItem,
   ModelryxMetadata,
   ModelryxViewerOptions,
+  Projection,
   RenderMode,
   StandardView,
+  UpAxis,
   ViewerEventName,
   ViewerEvents,
 } from './types';
@@ -25,12 +30,16 @@ type Listener<T> = (event: T) => void;
 
 const SELECTABLE = 'modelryxSelectable';
 const EDGE_OBJECT = 'modelryxEdges';
+/** Finding edges in a mesh is slow, so above this size it waits until edges are chosen. */
+const EDGE_SEARCH_TRIANGLE_LIMIT = 400_000;
+/** Wait for the view to settle before computing contact shading. */
+const SHADING_DELAY_MS = 120;
 
 export class ModelryxViewer {
-  private readonly scene: THREE.Scene & { environmentIntensity?: number } = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(40, 1, 0.01, 10_000);
+  private readonly scene = new THREE.Scene();
+  private readonly camera = new THREE.PerspectiveCamera(FIELD_OF_VIEW.perspective, 1, 0.01, 10_000);
   private readonly renderer: THREE.WebGLRenderer;
-  private readonly controls: OrbitControls;
+  private controls: OrbitControls;
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
   private readonly modelRoot = new THREE.Group();
@@ -44,9 +53,21 @@ export class ModelryxViewer {
   private readonly resizeObserver: ResizeObserver;
   private readonly pmrem: THREE.PMREMGenerator;
   private readonly keyLight = new THREE.DirectionalLight(0xffffff);
-  private readonly fillLight = new THREE.DirectionalLight(0xdbe8ff);
-  private readonly rimLight = new THREE.DirectionalLight(0xd7e4ff);
-  private readonly headLight = new THREE.DirectionalLight(0xffffff);
+  private readonly fillLight = new THREE.DirectionalLight(0xeef3ff);
+  private readonly rimLight = new THREE.DirectionalLight(0xffffff);
+  private readonly groundShadow = new GroundShadow();
+  private readonly contactShading: ContactShading;
+  private environment: THREE.WebGLRenderTarget | undefined;
+  private readonly modelSphere = new THREE.Sphere();
+  private shadowOutdated = true;
+  private shadingTimer: number | undefined;
+  private projection: Projection;
+  private upAxis: UpAxis;
+  private readonly edgeMaterial = new THREE.LineBasicMaterial({
+    color: 0x1f2730,
+    transparent: true,
+    opacity: 0.8,
+  });
   private readonly selectionMaterial = new THREE.MeshBasicMaterial({
     color: 0xffa000,
     transparent: true,
@@ -137,9 +158,11 @@ export class ModelryxViewer {
     this.renderMode = options.renderMode ?? 'shaded-edges';
     this.edgeThresholdAngle = options.edgeThresholdAngle ?? 20;
     this.transparency = this.normalizeTransparency(options.transparency ?? 0);
+    this.projection = options.projection ?? 'perspective';
+    this.upAxis = options.upAxis ?? 'z';
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMapping = STUDIO_TONE_MAPPING;
     this.renderer.toneMappingExposure = 1;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, options.maxPixelRatio ?? 2));
     this.renderer.domElement.className = 'modelryx-viewer-canvas';
@@ -150,11 +173,11 @@ export class ModelryxViewer {
       .forEach((canvas) => canvas.remove());
     this.container.prepend(this.renderer.domElement);
 
-    this.camera.position.set(3, 2.4, 4.2);
-    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.enableDamping = true;
-    this.controls.addEventListener('change', this.invalidate);
+    this.camera.fov = FIELD_OF_VIEW[this.projection];
+    this.camera.position.copy(viewDirection('iso', this.upAxis)).multiplyScalar(5);
+    this.controls = this.createControls();
     this.scene.add(
+      this.groundShadow.object,
       this.modelRoot,
       this.jointMarkers,
       this.measurementRoot,
@@ -163,7 +186,8 @@ export class ModelryxViewer {
     );
     this.setupLighting();
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = this.pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.updateEnvironment();
+    this.contactShading = new ContactShading(this.scene, this.camera);
     this.setDisplayProfile(this.profile);
     this.setRenderMode(this.renderMode);
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
@@ -190,6 +214,7 @@ export class ModelryxViewer {
         throw new DOMException('Model loading was aborted.', 'AbortError');
       this.modelRoot.add(gltf.scene);
       gltf.scene.updateMatrixWorld(true);
+      this.prepareSurfaces(gltf.scene);
       this.indexParts(gltf.scene);
       this.measurementMarkerSize = Math.max(
         new THREE.Box3().setFromObject(this.modelRoot).getSize(new THREE.Vector3()).length() *
@@ -248,6 +273,7 @@ export class ModelryxViewer {
       this.comparisonFromRoot.add(fromGltf.scene);
       this.comparisonToRoot.add(toGltf.scene);
       this.modelRoot.add(this.comparisonFromRoot, this.comparisonToRoot);
+      this.prepareSurfaces(this.modelRoot);
       this.styleComparisonRoot(this.comparisonFromRoot, 0xd65a5a, 0.48);
       this.styleComparisonRoot(this.comparisonToRoot, 0x36a269, 0.48);
       this.indexParts(this.comparisonFromRoot);
@@ -288,7 +314,7 @@ export class ModelryxViewer {
     this.comparisonMode = mode;
     this.comparisonFromRoot.visible = mode !== 'to';
     this.comparisonToRoot.visible = mode !== 'from';
-    this.invalidate();
+    this.modelChanged();
   }
 
   getComparisonMode(): ComparisonMode {
@@ -372,7 +398,7 @@ export class ModelryxViewer {
       })
     );
     this.rebuildSelectionOverlays();
-    this.invalidate();
+    this.modelChanged();
   }
 
   dispose(): void {
@@ -380,8 +406,12 @@ export class ModelryxViewer {
     this.disposed = true;
     this.clear();
     this.resizeObserver.disconnect();
+    window.clearTimeout(this.shadingTimer);
     this.controls.removeEventListener('change', this.invalidate);
     this.controls.dispose();
+    this.groundShadow.dispose();
+    this.contactShading.dispose();
+    this.edgeMaterial.dispose();
     this.gltfLoaders.dracoLoader.dispose();
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.removeEventListener('pointermove', this.handlePointerMove);
@@ -400,7 +430,7 @@ export class ModelryxViewer {
     this.measurementPointGeometry.dispose();
     this.measurementPointMaterial.dispose();
     this.measurementLineMaterial.dispose();
-    this.scene.environment?.dispose();
+    this.environment?.dispose();
     this.pmrem.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
@@ -493,21 +523,59 @@ export class ModelryxViewer {
 
   setView(view: StandardView): void {
     const distance = this.camera.position.distanceTo(this.controls.target) || 5;
-    const positions: Record<StandardView, THREE.Vector3> = {
-      front: new THREE.Vector3(0, 0, 1),
-      back: new THREE.Vector3(0, 0, -1),
-      left: new THREE.Vector3(-1, 0, 0),
-      right: new THREE.Vector3(1, 0, 0),
-      top: new THREE.Vector3(0, 1, 0),
-      bottom: new THREE.Vector3(0, -1, 0),
-      iso: new THREE.Vector3(1, 0.8, 1),
-    };
-    this.camera.position.copy(
-      positions[view].normalize().multiplyScalar(distance).add(this.controls.target)
-    );
+    this.camera.position
+      .copy(viewDirection(view, this.upAxis))
+      .multiplyScalar(distance)
+      .add(this.controls.target);
     this.camera.lookAt(this.controls.target);
     this.controls.update();
     this.invalidate();
+  }
+
+  getProjection(): Projection {
+    return this.projection;
+  }
+  setProjection(projection: Projection): void {
+    // Keep the model the same size on screen while the lens changes.
+    const before = this.framingScale(this.camera.aspect);
+    this.projection = projection;
+    this.camera.fov = FIELD_OF_VIEW[projection];
+    const target = this.controls.target;
+    this.camera.position
+      .sub(target)
+      .multiplyScalar(this.framingScale(this.camera.aspect) / before)
+      .add(target);
+    this.camera.updateProjectionMatrix();
+    this.controls.update();
+    this.invalidate();
+  }
+
+  getUpAxis(): UpAxis {
+    return this.upAxis;
+  }
+  setUpAxis(upAxis: UpAxis): void {
+    if (upAxis === this.upAxis) return;
+    this.upAxis = upAxis;
+    // OrbitControls reads the up direction only when it is created.
+    const target = this.controls.target.clone();
+    this.controls.removeEventListener('change', this.invalidate);
+    this.controls.dispose();
+    this.controls = this.createControls();
+    this.controls.target.copy(target);
+    this.updateEnvironment();
+    this.modelChanged();
+    this.setView('iso');
+    this.fitAll();
+  }
+
+  /** True when edges can be drawn without a noticeable wait. */
+  canShowEdgesQuickly(): boolean {
+    let search = 0;
+    this.modelRoot.traverse((object) => {
+      if (object instanceof THREE.Mesh && !this.findMetadata(object)?.edgeSegments?.length)
+        search += this.triangleCount(object.geometry);
+    });
+    return search <= EDGE_SEARCH_TRIANGLE_LIMIT;
   }
 
   select(partIds: string[]): void {
@@ -526,7 +594,7 @@ export class ModelryxViewer {
       })
     );
     this.rebuildSelectionOverlays();
-    this.invalidate();
+    this.modelChanged();
   }
   isolate(partIds: string[]): void {
     const keep = new Set(partIds);
@@ -536,7 +604,7 @@ export class ModelryxViewer {
       })
     );
     this.rebuildSelectionOverlays();
-    this.invalidate();
+    this.modelChanged();
   }
 
   setDisplayProfile(profile: DisplayProfileName): void {
@@ -546,11 +614,11 @@ export class ModelryxViewer {
       value.backgroundTop,
       value.backgroundBottom
     );
-    this.scene.environmentIntensity = value.environmentIntensity;
     this.keyLight.intensity = value.keyIntensity;
     this.fillLight.intensity = value.fillIntensity;
     this.rimLight.intensity = value.rimIntensity;
-    this.headLight.intensity = value.headlightIntensity;
+    this.applyEnvironmentIntensity();
+    this.shadowOutdated = true;
     this.invalidate();
   }
 
@@ -580,13 +648,102 @@ export class ModelryxViewer {
     return () => collection.delete(listener as Listener<never>);
   }
 
+  private createControls(): OrbitControls {
+    this.camera.up.set(0, this.upAxis === 'y' ? 1 : 0, this.upAxis === 'z' ? 1 : 0);
+    const controls = new OrbitControls(this.camera, this.renderer.domElement);
+    controls.enableDamping = true;
+    controls.zoomToCursor = true;
+    controls.addEventListener('change', this.invalidate);
+    return controls;
+  }
+
   private setupLighting(): void {
-    this.keyLight.position.set(-4, 5, 6);
-    this.fillLight.position.set(5, 2, 3);
-    this.rimLight.position.set(0, 5, -5);
-    this.headLight.position.set(0, 0, 1);
-    this.camera.add(this.headLight);
-    this.scene.add(this.keyLight, this.fillLight, this.rimLight, this.camera);
+    // The lights travel with the camera, so the side being looked at is always well lit.
+    this.keyLight.position.set(-1.1, 1, 0.9);
+    this.fillLight.position.set(1, 0.1, 0.7);
+    this.rimLight.position.set(0.4, 0.8, -1);
+    [this.keyLight, this.fillLight, this.rimLight].forEach((light) =>
+      this.camera.add(light, light.target)
+    );
+    this.scene.add(this.camera);
+  }
+
+  private updateEnvironment(): void {
+    this.environment?.dispose();
+    this.environment = createStudioEnvironment(this.pmrem, this.upAxis);
+    this.scene.environment = this.environment.texture;
+  }
+
+  /** This three.js release has no scene-wide setting, so each material carries it. */
+  private applyEnvironmentIntensity(): void {
+    const intensity = displayProfiles[this.profile].environmentIntensity;
+    this.modelRoot.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      (Array.isArray(object.material) ? object.material : [object.material]).forEach((material) => {
+        if (material instanceof THREE.MeshStandardMaterial) material.envMapIntensity = intensity;
+      });
+    });
+  }
+
+  private triangleCount(geometry: THREE.BufferGeometry): number {
+    return (geometry.index?.count ?? geometry.getAttribute('position')?.count ?? 0) / 3;
+  }
+
+  /** Give worker output smooth curves and a neutral finish where the file defines none. */
+  private prepareSurfaces(root: THREE.Object3D): void {
+    const meshes: THREE.Mesh[] = [];
+    const flat = new Set<THREE.BufferGeometry>();
+    root.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      meshes.push(object);
+      if (!object.geometry.getAttribute('normal')) flat.add(object.geometry);
+    });
+    let triangles = 0;
+    flat.forEach((geometry) => (triangles += this.triangleCount(geometry)));
+    const smooth = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
+    if (triangles <= SMOOTH_TRIANGLE_LIMIT)
+      flat.forEach((geometry) => {
+        if (geometry.getAttribute('position')) smooth.set(geometry, withCreasedNormals(geometry));
+      });
+    meshes.forEach((mesh) => {
+      const geometry = smooth.get(mesh.geometry);
+      if (geometry) mesh.geometry = geometry;
+      (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((material) => {
+        if (!(material instanceof THREE.MeshStandardMaterial)) return;
+        if (geometry) material.flatShading = false;
+        // A glTF material that says nothing about its finish means rough bare metal,
+        // which looks dull and chalky. Use a satin finish instead.
+        if (material.metalness === 1 && material.roughness === 1 && !material.metalnessMap) {
+          material.metalness = 0.1;
+          material.roughness = 0.45;
+        }
+        // Push faces back slightly so that edge lines stay unbroken.
+        material.polygonOffset = true;
+        material.polygonOffsetFactor = 1;
+        material.polygonOffsetUnits = 1;
+        material.needsUpdate = true;
+      });
+    });
+    smooth.forEach((_, geometry) => geometry.dispose());
+    this.modelChanged();
+  }
+
+  /** Shadows and contact shading depend on which geometry is visible. */
+  private modelChanged(): void {
+    this.shadowOutdated = true;
+    this.contactShading.invalidate();
+    this.invalidate();
+  }
+
+  private visibleBounds(): THREE.Box3 {
+    const box = new THREE.Box3();
+    this.modelRoot.updateMatrixWorld(true);
+    this.modelRoot.traverseVisible((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      if (!object.geometry.boundingBox) object.geometry.computeBoundingBox();
+      box.union(object.geometry.boundingBox!.clone().applyMatrix4(object.matrixWorld));
+    });
+    return box;
   }
 
   private async loadGltf(source: string | Blob | ArrayBuffer, options: LoadOptions): Promise<GLTF> {
@@ -922,6 +1079,7 @@ export class ModelryxViewer {
           roughness: renderMaterial.roughness,
         };
         this.sourceMaterialState.set(material, source);
+        renderMaterial.envMapIntensity = displayProfiles[this.profile].environmentIntensity;
         renderMaterial.wireframe = this.renderMode === 'wireframe';
         if (renderMaterial.isMeshStandardMaterial) {
           renderMaterial.metalness = this.renderMode === 'metal' ? 0.9 : source.metalness;
@@ -939,15 +1097,15 @@ export class ModelryxViewer {
         mesh.getObjectByName(EDGE_OBJECT)!.visible = true;
       } else if (existing) existing.visible = false;
     });
+    this.modelChanged();
   }
 
   private addEdges(mesh: THREE.Mesh): void {
     const edgeGeometry = this.edgeGeometry(mesh);
-    const edges = new THREE.LineSegments(
-      edgeGeometry,
-      new THREE.LineBasicMaterial({ color: 0x29313a })
-    );
+    const edges = new THREE.LineSegments(edgeGeometry, this.edgeMaterial);
     edges.name = EDGE_OBJECT;
+    // Edges are never picked. Testing them made every pointer move slow on large models.
+    edges.raycast = () => undefined;
     edges.renderOrder = 1;
     mesh.add(edges);
   }
@@ -974,7 +1132,7 @@ export class ModelryxViewer {
       })
     );
     this.rebuildSelectionOverlays();
-    this.invalidate();
+    this.modelChanged();
   }
 
   private setOccurrenceVisible(occurrenceId: string, visible: boolean): void {
@@ -982,7 +1140,7 @@ export class ModelryxViewer {
       object.visible = visible;
     });
     this.rebuildSelectionOverlays();
-    this.invalidate();
+    this.modelChanged();
   }
 
   private objectsForOccurrence(occurrenceId: string): THREE.Object3D[] {
@@ -1104,18 +1262,17 @@ export class ModelryxViewer {
     (Array.isArray(value) ? value : [value]).forEach((object) => box.expandByObject(object));
     if (box.isEmpty()) return;
     const center = box.getCenter(new THREE.Vector3());
-    const radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 0.01);
-    const distance = radius * this.framingScale(this.camera.aspect);
     // Keep the user's current viewing direction. Fit is a framing action, not
     // a request to reset the camera to the default isometric orientation.
     const direction = this.camera.position.clone().sub(this.controls.target);
-    if (direction.lengthSq() < Number.EPSILON) direction.set(1, 0.75, 1);
+    if (direction.lengthSq() < Number.EPSILON) direction.copy(viewDirection('iso', this.upAxis));
     direction.normalize();
+    const distance = Math.max(
+      framingDistance(box, direction, this.camera.up, this.camera.fov, this.camera.aspect),
+      1e-4
+    );
     this.controls.target.copy(center);
     this.camera.position.copy(direction.multiplyScalar(distance).add(center));
-    this.camera.near = Math.max(distance / 1000, 0.001);
-    this.camera.far = distance * 100;
-    this.camera.updateProjectionMatrix();
     this.controls.update();
     this.invalidate();
   }
@@ -1199,7 +1356,14 @@ export class ModelryxViewer {
   private renderNow(): void {
     if (this.disposed) return;
     this.controls.update();
+    this.updateShadow();
+    this.updateDepthRange();
     this.renderer.render(this.scene, this.camera);
+    if (this.canShadeContacts()) {
+      if (this.contactShading.isCurrent(this.renderer, this.camera))
+        this.contactShading.draw(this.renderer);
+      else this.scheduleContactShading();
+    }
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.measurementLabels.forEach(({ position, element }) => {
       const projected = position.clone().project(this.camera);
@@ -1207,6 +1371,54 @@ export class ModelryxViewer {
       element.style.left = `${(projected.x * 0.5 + 0.5) * rect.width}px`;
       element.style.top = `${(-projected.y * 0.5 + 0.5) * rect.height}px`;
     });
+  }
+
+  private updateShadow(): void {
+    if (!this.shadowOutdated) return;
+    this.shadowOutdated = false;
+    const box = this.visibleBounds();
+    box.getBoundingSphere(this.modelSphere);
+    this.groundShadow.update(
+      this.renderer,
+      this.scene,
+      this.modelRoot,
+      box,
+      this.upAxis,
+      this.isSolidDisplay() ? displayProfiles[this.profile].shadowStrength : 0
+    );
+  }
+
+  private isSolidDisplay(): boolean {
+    return !this.comparisonFromRoot && this.renderMode !== 'wireframe' && this.transparency === 0;
+  }
+
+  /** A tight depth range keeps thin gaps and edge lines clean at every zoom level. */
+  private updateDepthRange(): void {
+    if (this.modelSphere.isEmpty()) return;
+    const radius = Math.max(this.modelSphere.radius, 1e-4) * 2.2;
+    const distance = this.camera.position.distanceTo(this.modelSphere.center);
+    this.camera.near = Math.max(distance - radius, radius / 500);
+    this.camera.far = distance + radius;
+    this.camera.updateProjectionMatrix();
+  }
+
+  private canShadeContacts(): boolean {
+    return this.isSolidDisplay() && !this.modelSphere.isEmpty();
+  }
+
+  private scheduleContactShading(): void {
+    window.clearTimeout(this.shadingTimer);
+    this.shadingTimer = window.setTimeout(() => {
+      if (this.disposed || !this.canShadeContacts()) return;
+      this.contactShading.compute(this.renderer, this.camera, this.modelSphere.radius * 0.12, [
+        this.groundShadow.object,
+        this.jointMarkers,
+        this.measurementRoot,
+        this.hoverOverlays,
+        this.selectionOverlays,
+      ]);
+      this.invalidate();
+    }, SHADING_DELAY_MS);
   }
 
   private renderAfterLayoutSettles(): void {
@@ -1247,6 +1459,8 @@ export class ModelryxViewer {
   }
 
   private handleContextRestored = (): void => {
+    this.updateEnvironment();
+    this.modelChanged();
     this.resize();
     this.renderAfterLayoutSettles();
     this.warmUpAfterLoad();

@@ -11,7 +11,9 @@ export type {
   ModelryxBomItem,
   ModelryxMetadata,
   ModelryxViewerOptions,
+  Projection,
   RenderMode,
   SelectionChangedEvent,
   StandardView,
+  UpAxis,
 } from './types';

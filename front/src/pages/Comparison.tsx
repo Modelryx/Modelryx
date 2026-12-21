@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAssistantPage } from '../assistant/AssistantProvider';
+import { readUpAxis } from '../viewer/upAxisPreference';
 import { ResourceState, useResource } from '../components/ResourceState';
 import {
   api,
@@ -1244,7 +1245,18 @@ export function ComparisonViewer({
     const load = async () => {
       try {
         const { ModelryxViewer } = await import('../viewer');
-        const viewer = new ModelryxViewer(container);
+        // Only sets which way is up, so a failure here must not stop the comparison.
+        const cadSystem = await authorizedFetch(serverApiUrl(`/revisions/${toId}`), {
+          signal: controller.signal,
+        })
+          .then(async (response) =>
+            response.ok
+              ? ((await response.json()) as { cad_system?: string }).cad_system
+              : undefined
+          )
+          .catch(() => undefined);
+        if (controller.signal.aborted) return;
+        const viewer = new ModelryxViewer(container, { upAxis: readUpAxis(cadSystem) });
         viewerRef.current = viewer;
         const fetchPreview = async (revisionId: string, snapshotId?: string) => {
           for (const suffix of snapshotId

@@ -156,6 +156,12 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Changed
 
+- The 3D viewer draws parts more clearly. Curved faces are smooth, holes and joints have contact
+  shading, parts have a soft ground shadow, and lights follow the camera. Colors stay closer to the
+  CAD colors, and models open with edges shown when that is quick. Models stand upright: Z is up,
+  or Y for Inventor and SolidWorks, and **View** can switch it. **View** also has a parallel
+  (orthographic) camera. Moving the pointer over large models with edges shown is no longer slow.
+  Existing previews get all of this without being generated again.
 - Controlled CAD editing is now on by default: `MODELRYX_CAD_EDITING_ENABLED` (server) and
   `MODELRYX_FREECAD_EDITING_ENABLED` (FreeCAD worker) default to true, as do the Inventor and AutoCAD
   worker editing settings. Set any of them to false to switch editing off there. Re-register an

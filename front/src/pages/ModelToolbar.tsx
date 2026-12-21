@@ -1,5 +1,5 @@
 import { Box, Eye, EyeOff, Focus, PanelLeft, PanelRight, Ruler, Scan, Trash2 } from 'lucide-react';
-import type { ModelryxViewer, RenderMode, StandardView } from '../viewer';
+import type { ModelryxViewer, Projection, RenderMode, StandardView, UpAxis } from '../viewer';
 
 export const views: [StandardView, string][] = [
   ['iso', 'Isometric'],
@@ -16,12 +16,24 @@ export const modes: [RenderMode, string][] = [
   ['metal', 'Metal'],
   ['wireframe', 'Wireframe'],
 ];
+export const projections: [Projection, string][] = [
+  ['perspective', 'Perspective'],
+  ['parallel', 'Parallel'],
+];
+export const upAxes: [UpAxis, string][] = [
+  ['z', 'Z axis up'],
+  ['y', 'Y axis up'],
+];
 export function ModelToolbar({
   viewer,
   selected,
   refresh,
   changeMode,
   mode,
+  projection,
+  changeProjection,
+  upAxis,
+  changeUpAxis,
   structure,
   details,
   toggleStructure,
@@ -32,6 +44,10 @@ export function ModelToolbar({
   refresh: () => void;
   changeMode: (mode: RenderMode) => void;
   mode: RenderMode;
+  projection: Projection;
+  changeProjection: (projection: Projection) => void;
+  upAxis: UpAxis;
+  changeUpAxis: (upAxis: UpAxis) => void;
   structure: boolean;
   details: boolean;
   toggleStructure: () => void;
@@ -72,7 +88,12 @@ export function ModelToolbar({
           title="Standard view"
           value=""
           disabled={!viewer}
-          onChange={(event) => viewer?.setView(event.target.value as StandardView)}
+          onChange={(event) => {
+            const [kind, value] = event.target.value.split(':');
+            if (kind === 'projection') changeProjection(value as Projection);
+            else if (kind === 'up') changeUpAxis(value as UpAxis);
+            else viewer?.setView(kind as StandardView);
+          }}
         >
           <option value="" disabled>
             View
@@ -82,6 +103,20 @@ export function ModelToolbar({
               {label}
             </option>
           ))}
+          <optgroup label="Camera">
+            {projections.map(([id, label]) => (
+              <option key={id} value={`projection:${id}`}>
+                {label + (id === projection ? ' ✓' : '')}
+              </option>
+            ))}
+          </optgroup>
+          <optgroup label="Up direction">
+            {upAxes.map(([id, label]) => (
+              <option key={id} value={`up:${id}`}>
+                {label + (id === upAxis ? ' ✓' : '')}
+              </option>
+            ))}
+          </optgroup>
         </select>
         <select
           aria-label="Display style"
