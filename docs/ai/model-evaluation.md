@@ -348,3 +348,16 @@ forbidden facts 3, all from `search-kestrel-titanium` (Haiku listed the three Ke
 assemblies and asked which one was meant). Prompt: a product or family name in a question
 about part attributes is the search scope, not an assembly to pick. The
 `compare-osp-1003-hrn-1003-material` case also accepts "they are not".
+
+## gpt-5.4-nano on eval set v2 (2026-12-21)
+
+A full run cost about $0.50 (2.1M input, 55k output tokens): pass 80.3%, six gates missed.
+Ten cases ended at the tool round limit; in six of them no tool call ever completed (each
+rejected call only said "match the argument schema"). General fixes, for every model:
+- A rejected tool call now tells the model where its arguments failed (field and problem,
+  never the rejected values), and the stored tool execution keeps the same list.
+- When the model still asks for tools after its last round, it gets one more turn whose tool
+  calls never run; a cited answer from that turn is used instead of the round-limit summary.
+- Reports count failed tool calls (`failed_tool_call_count`, per case `tools_failed`).
+- Fact matching ignores typographic quotes ("can’t") and Markdown emphasis ("**A**").
+The other failures (mangled part numbers, wrong tool, missing refusal) are the model's.
