@@ -323,3 +323,12 @@ passed. The only gate missed was forbidden facts (8, gate 0). Fixes that followe
   the tool budget runs out; always call a tool before answering.
 - Citation check: a part number the user mistyped and no evidence contains is a quote, not a
   claim; search results now carry each revision's lifecycle state.
+
+Rerun after those fixes (2026-12-21): pass 92.1%, facts 99.6%, tools 100%, refs 100%,
+supported claims 98.0% of 256, p50 6.6 s, p95 11.4 s; six of the eight failures fixed, eight
+others failed (run variance plus four causes), forbidden facts 10. Follow-up fixes:
+every single-revision tool result carries the revision's lifecycle state (answers cited
+"working" to results without it); `material_presence: missing` matches parts only (assemblies
+never record a material); `search_items` rows carry uploaded properties such as finish and
+supplier, so the model needs no read per item; prompt: no unrequested where-used or BOM
+lookups, and never name excluded search results.

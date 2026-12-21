@@ -157,6 +157,48 @@ class EvidenceResult:
     proposals: list[AssistantProposal] = field(default_factory=list)
 
 
+# Recorded metadata already returned in their own fields, or too large for a search row.
+_NOT_UPLOADED_PROPERTIES = {
+    "material",
+    "mass_kg",
+    "bounding_box_mm",
+    "hole_count",
+    "quality",
+    "extraction",
+    "drawings",
+}
+MAX_ROW_PROPERTIES = 8
+
+
+def _uploaded_properties(revision: Revision) -> dict[str, str]:
+    properties = {}
+    for key, value in (revision.metadata_json or {}).items():
+        if key in _NOT_UPLOADED_PROPERTIES or not isinstance(value, str | int | float):
+            continue
+        if isinstance(value, bool) or len(str(value)) > 120:
+            continue
+        properties[str(key)[:64]] = str(value)
+        if len(properties) == MAX_ROW_PROPERTIES:
+            break
+    return properties
+
+
+def _add_lifecycle(db: Session, data: dict) -> None:
+    """Give a result about one revision that revision's lifecycle state.
+
+    Answers state it next to the facts they cite ("revision A, working: 6 fillets [T2]"), so
+    the evidence they cite must carry it too.
+    """
+    if "lifecycle_state" in data or not isinstance(data.get("revision_id"), str):
+        return
+    try:
+        revision = db.get(Revision, uuid.UUID(data["revision_id"]))
+    except ValueError:
+        return
+    if revision is not None:
+        data["lifecycle_state"] = revision.lifecycle_state
+
+
 @dataclass(frozen=True)
 class RegisteredTool:
     definition: ToolDefinition
@@ -550,7 +592,9 @@ class EngineeringToolRegistry:
 
     def execute(self, name: str, arguments: BaseModel, remaining: float) -> EvidenceResult:
         with self._statement_timeout(remaining):
-            return self.tools[name].handler(arguments)
+            result = self.tools[name].handler(arguments)
+            _add_lifecycle(self.db, result.data)
+            return result
 
     def verify(self, results: list[EvidenceResult], *, remaining: float = 10) -> None:
         # Expire the identity map to avoid using stale ACL/state from earlier calls.
@@ -904,6 +948,9 @@ class EngineeringToolRegistry:
                     "name": item.name[:500],
                     "revision_code": revision.revision_code,
                     "lifecycle_state": revision.lifecycle_state,
+                    # Uploaded fields such as finish and supplier, so a question about them
+                    # needs no extra read per item.
+                    "properties": _uploaded_properties(revision),
                     "material": row.material,
                     "mass_kg": row.mass_kg,
                     "dimensions_mm": row.dimensions_mm,

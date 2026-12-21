@@ -101,3 +101,55 @@ def test_a_part_number_the_user_mistyped_is_not_an_unsupported_claim():
         "OSP-1003 is used in OSP-9999 [T1].", [("T1", evidence)], "Where is OSP-1003 used?"
     )
     assert [claim.facts for claim in invented.unsupported] == [["OSP-9999"]]
+
+
+def test_search_rows_carry_uploaded_properties_and_material_missing_skips_assemblies():
+    data = load_eval_set(EVAL_SET)
+    with SessionLocal() as db:
+        seed_dataset(db, data["dataset"])
+        registry = EngineeringToolRegistry(db, ADMIN, get_settings())
+        tool = registry.tools["search_items"]
+        found = tool.handler(
+            tool.arguments.model_validate(
+                {"request": {"filters": {"identifiers": ["OSP-1002"]}, "limit": 5}}
+            )
+        )
+        missing = tool.handler(
+            tool.arguments.model_validate(
+                {
+                    "request": {
+                        "text": {"terms": ["heron"]},
+                        "filters": {"material_presence": "missing"},
+                        "limit": 20,
+                    }
+                }
+            )
+        )
+    assert found.data["results"][0]["properties"] == {
+        "finish": "anodized",
+        "supplier": "Apex Castings",
+    }
+    # Assemblies never record a material, so only the gasket lacks one.
+    assert [row["item_number"] for row in missing.data["results"]] == ["HRN-1007"]
+
+
+def test_every_revision_result_states_its_lifecycle():
+    data = load_eval_set(EVAL_SET)
+    with SessionLocal() as db:
+        ids = seed_dataset(db, data["dataset"])
+        registry = EngineeringToolRegistry(db, ADMIN, get_settings())
+        item_id, revision_id = ids["KST-1001"]
+        arguments = registry.tools["get_item_properties"].arguments.model_validate(
+            {"item_id": str(item_id), "revision_id": str(revision_id), "features": ["fillet"]}
+        )
+        properties = registry.execute("get_item_properties", arguments, 10)
+        drawing_ids = ids["FLC-4001"]
+        drawing = registry.execute(
+            "get_drawing_annotations",
+            registry.tools["get_drawing_annotations"].arguments.model_validate(
+                {"item_id": str(drawing_ids[0]), "revision_id": str(drawing_ids[1])}
+            ),
+            10,
+        )
+    assert properties.data["lifecycle_state"] == "RELEASED"
+    assert drawing.data["lifecycle_state"] == "WORKING"
