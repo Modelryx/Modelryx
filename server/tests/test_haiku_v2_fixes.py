@@ -3,7 +3,7 @@
 import uuid
 from pathlib import Path
 
-from modelryx.assistant.citation_check import check_citations
+from modelryx.assistant.citation_check import check_citations, tidy_answer
 from modelryx.assistant.drawing_questions import question_focus
 from modelryx.assistant.evaluation import load_eval_set, seed_dataset
 from modelryx.assistant.models import AssistantContext
@@ -153,3 +153,50 @@ def test_every_revision_result_states_its_lifecycle():
         )
     assert properties.data["lifecycle_state"] == "RELEASED"
     assert drawing.data["lifecycle_state"] == "WORKING"
+
+
+def _evidence(data: dict, summary: str, passage: bool = False) -> EvidenceResult:
+    return EvidenceResult(
+        data=data,
+        summary=summary,
+        references=[],
+        actions=[],
+        versions=[],
+        sources=[object()] if passage else [],
+    )
+
+
+def test_tidy_answer_fixes_part_number_prefix_typos_only():
+    bom = _evidence(
+        {"assembly": "OSP-2001", "revision_code": "C", "lines": [{"item_number": "OSP-1005"}]},
+        "BOM",
+    )
+    answer = "OP-2001 revision C uses 4 of OSP-1005 [T1]."
+    question = "How many OSP-1005 are used in the OSP-2001 assembly?"
+    tidied = tidy_answer(answer, [("T1", bom)], question)
+    assert tidied == "OSP-2001 revision C uses 4 of OSP-1005 [T1]."
+    assert check_citations(tidied, [("T1", bom)], question).unsupported == []
+    # A different number is never rewritten, and neither is a part number the user typed.
+    assert tidy_answer("OSP-2002 is related [T1].", [("T1", bom)]) == "OSP-2002 is related [T1]."
+    assert tidy_answer("OP-2001 [T1].", [("T1", bom)], "Is OP-2001 used?") == "OP-2001 [T1]."
+
+
+def test_tidy_answer_drops_uncited_mentions_of_unused_passages():
+    passage = _evidence({"passages": [{"text": "HRN-1010 bracket material change"}]}, "", True)
+    search = _evidence({"results": [{"item_number": "HRN-1003"}]}, "1 result")
+    answer = (
+        "One Heron part has no holes: HRN-1003 [T2]. Sixteen items have unknown hole counts. "
+        "The knowledge passage about the HRN-1010 bracket does not address holes, so I did not "
+        "use it."
+    )
+    tidied = tidy_answer(answer, [("T1", passage), ("T2", search)], "Which have no holes?")
+    assert "HRN-1010" not in tidied
+    assert tidied == (
+        "One Heron part has no holes: HRN-1003 [T2]. Sixteen items have unknown hole counts."
+    )
+    # An uncited sentence about a part from tool evidence is kept (the citation check
+    # reports it), and so is the passage when the answer cites it.
+    kept = "HRN-1003 has no holes. See [T1]."
+    assert tidy_answer(kept, [("T1", passage), ("T2", search)]) == kept
+    cited = "HRN-1010 changed material [T1]. Its holes are unchanged."
+    assert tidy_answer(cited, [("T1", passage)]) == cited
