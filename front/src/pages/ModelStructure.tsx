@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Box,
+  BoxDashed,
   Boxes,
   ChevronDown,
   ChevronRight,
@@ -14,6 +15,13 @@ import {
 } from 'lucide-react';
 import type { ModelryxBomItem, ModelryxViewer } from '../viewer';
 import type { PreviewRecord } from './PreviewPanels';
+
+/** Why an item in the structure cannot be shown, hidden or fitted in the 3D view. */
+export function missingShapeReason(item?: ModelryxBomItem) {
+  return item?.display?.visible === false
+    ? 'Hidden in the CAD file, so not included in the 3D preview'
+    : 'No shape in the 3D preview';
+}
 
 export function ModelStructure({
   nodes,
@@ -35,6 +43,7 @@ export function ModelStructure({
   refresh: () => void;
 }) {
   const [query, setQuery] = useState('');
+  const [shapesOnly, setShapesOnly] = useState(false);
   const [expanded, setExpanded] = useState(new Set<string>());
   const tree = useRef<HTMLDivElement>(null);
   const byParent = useMemo(() => {
@@ -78,9 +87,13 @@ export function ModelStructure({
     );
     return () => cancelAnimationFrame(frame);
   }, [selected, nodes]);
+  const withShape = viewer?.occurrencesWithShape();
+  const missing = withShape?.size ? [...nodes.keys()].filter((id) => !withShape.has(id)).length : 0;
+  const listed = (items: ModelryxBomItem[] = []) =>
+    shapesOnly && missing ? items.filter((item) => withShape?.has(item.occurrenceId)) : items;
   const term = query.trim().toLowerCase();
   const matches = term
-    ? [...nodes.values()].filter((item) => {
+    ? listed([...nodes.values()]).filter((item) => {
         const linked = links.get(item.occurrenceId)?.node;
         return [
           item.name,
@@ -95,13 +108,15 @@ export function ModelStructure({
     <ul>
       {items.map((item) => {
         const id = item.occurrenceId;
-        const children = !matches && byParent.get(id);
+        const below = listed(byParent.get(id));
+        const children = !matches && below.length > 0 && below;
         const open = expanded.has(id);
         const visible = viewer?.isOccurrenceVisible(id);
+        const noShape = !!viewer && visible === undefined;
         const chosen = selected.includes(id);
         const link = links.get(id)?.node;
         const label = link?.child_item.name || item.name;
-        const Icon = byParent.has(id) ? Boxes : Box;
+        const Icon = noShape ? BoxDashed : below.length ? Boxes : Box;
         const menu = (button: HTMLElement) => {
           const rect = button.getBoundingClientRect();
           openMenu(item, rect.left, rect.bottom, button);
@@ -131,11 +146,13 @@ export function ModelStructure({
                 className={'node-label' + (chosen ? ' is-selected' : '')}
                 aria-pressed={chosen}
                 data-hidden={visible === false}
+                data-no-shape={noShape}
                 title={[
                   item.name,
                   link?.child_item.item_number,
                   link?.reference_designator,
                   item.revision && 'Rev ' + item.revision,
+                  noShape && missingShapeReason(item),
                 ]
                   .filter(Boolean)
                   .join(' · ')}
@@ -166,7 +183,7 @@ export function ModelStructure({
               <button
                 disabled={visible === undefined}
                 aria-label={(visible === false ? 'Show ' : 'Hide ') + label}
-                title={visible === undefined ? 'No mapped geometry' : visible ? 'Hide' : 'Show'}
+                title={visible === undefined ? missingShapeReason(item) : visible ? 'Hide' : 'Show'}
                 onClick={() => {
                   if (visible) viewer?.hideOccurrence(id);
                   else viewer?.showOccurrence(id);
@@ -223,11 +240,21 @@ export function ModelStructure({
           onChange={(event) => setQuery(event.target.value)}
         />
       </label>
+      {missing > 0 && (
+        <label className="model-shapes-only">
+          <input
+            type="checkbox"
+            checked={shapesOnly}
+            onChange={(event) => setShapesOnly(event.target.checked)}
+          />
+          Hide items without a 3D shape ({missing})
+        </label>
+      )}
       <div ref={tree} className="model-nodes">
         {matches && !matches.length ? (
           <p className="muted">No matching components.</p>
         ) : byParent.has('') ? (
-          renderList(matches ?? byParent.get('')!)
+          renderList(matches ?? listed(byParent.get('')))
         ) : (
           <button className="panel-action" onClick={() => viewer?.fitAll()}>
             <Box />

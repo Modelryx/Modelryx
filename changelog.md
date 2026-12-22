@@ -9,6 +9,14 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- Drawing viewer. Drawing PDFs on a revision's preview now open in a PDF.js viewer that looks the
+  same in every browser: pan, zoom at the pointer, fit page or width, rotate, page navigation and
+  text search. The original can still be opened in the browser's PDF viewer to print, or
+  downloaded. Web servers must serve the new `assets/pdfjs-<version>/` files; IIS needs the added
+  types in `front/deploy/web.config`.
+- The 3D preview's structure tree marks items that have no shape in the preview with a dashed
+  cube, says why their view actions are unavailable (for example, hidden in the CAD file), and
+  can hide them with **Hide items without a 3D shape**.
 - Classification suggestions (part classification phase C3). The item's Classification section
   has **Suggest class**, which proposes a class and attribute values from the item's name,
   description, category and CAD metadata and from similarly named classified items, and says

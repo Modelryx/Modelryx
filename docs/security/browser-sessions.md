@@ -92,8 +92,10 @@ worker-src 'self' blob:; frame-src 'self' blob:; object-src blob:; base-uri 'sel
 form-action 'self'
 ```
 
-No inline or remote script can run. `'wasm-unsafe-eval'` and `blob:` workers are for the Draco
-mesh decoder in 3D previews; `blob:` frames, objects and images show PDF and PNG previews.
+No inline or remote script can run. `'wasm-unsafe-eval'` is for the Draco mesh decoder in 3D
+previews and the PDF.js image decoders in drawings, and `blob:` workers are for Draco. `blob:`
+images show PNG previews; `blob:` frames and objects let the browser's own PDF viewer show a
+drawing opened in a new tab. The drawing viewer does not run scripts contained in PDFs.
 `connect-src` allows any http(s) origin because the API address is typed into the sign-in form.
 
 #### Web app host headers

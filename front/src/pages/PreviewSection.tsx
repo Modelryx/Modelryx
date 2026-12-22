@@ -3,6 +3,7 @@ import { Box, FileImage, Maximize2, Minimize2 } from 'lucide-react';
 import { api, fetchPreviewBlob, type AssistantViewerCommand, type Item } from '../api';
 import { Button } from '../components/Button';
 import { ResourceState, useResource } from '../components/ResourceState';
+import { DrawingViewer } from '../drawing/DrawingViewer';
 import { ModelPreview } from './ModelPreview';
 import { revisionLink, type Bom } from './RevisionViews';
 import './Preview.css';
@@ -21,6 +22,7 @@ type Representation = {
   retry_url?: string | null;
 };
 function RepresentationViewer({ representation }: { representation: Representation }) {
+  const [file, setFile] = useState<Blob>();
   const [url, setUrl] = useState<string>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -37,6 +39,7 @@ function RepresentationViewer({ representation }: { representation: Representati
         const blob = await fetchPreviewBlob(representation.preview_url, controller.signal);
         if (controller.signal.aborted) return;
         objectUrl = URL.createObjectURL(blob);
+        setFile(blob);
         setUrl(objectUrl);
       } catch (reason) {
         if (!controller.signal.aborted)
@@ -62,12 +65,8 @@ function RepresentationViewer({ representation }: { representation: Representati
           </Button>
         </div>
       )}
-      {url && representation.media_type === 'application/pdf' ? (
-        <iframe
-          className="document-preview"
-          title={`Preview ${representation.filename}`}
-          src={url}
-        />
+      {url && file && representation.media_type === 'application/pdf' ? (
+        <DrawingViewer file={file} url={url} filename={representation.filename} />
       ) : url && representation.media_type === 'image/png' ? (
         <img
           onError={() => {

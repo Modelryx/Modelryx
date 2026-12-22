@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ComponentPanel, PreviewDock, type PreviewRecord } from './PreviewPanels';
 import { ModelStructure } from './ModelStructure';
 import { PanelResize, usePanelWidth } from '../components/PanelResize';
-import type { ModelryxBomItem } from '../viewer';
+import type { ModelryxBomItem, ModelryxViewer } from '../viewer';
 
 const path = '/items/i1/revisions/r1';
 const nodes = new Map<string, ModelryxBomItem>(
@@ -169,6 +169,66 @@ describe('Engineering preview', () => {
     expect(screen.getByRole('button', { name: /^Shaft × 2 · Da/ })).toBeVisible();
     await user.clear(filter);
     expect(screen.queryByRole('button', { name: /^Shaft × 2 · Da/ })).not.toBeInTheDocument();
+  });
+
+  it('marks and can hide items that have no shape in the model', async () => {
+    const user = userEvent.setup();
+    const item = (id: string, name: string, parent?: string, visible = true) =>
+      [
+        id,
+        {
+          occurrenceId: id,
+          partId: id,
+          name,
+          parentOccurrenceId: parent,
+          display: { visible },
+        },
+      ] as [string, ModelryxBomItem];
+    const shapes = new Set(['block', 'crankcase']);
+    const viewer = {
+      isOccurrenceVisible: (id: string) => (shapes.has(id) ? true : undefined),
+      occurrencesWithShape: () => shapes,
+    } as unknown as ModelryxViewer;
+    render(
+      <ModelStructure
+        nodes={
+          new Map([
+            item('block', 'Block'),
+            item('crankcase', 'Crankcase', 'block'),
+            item('carvers', 'Box carvers', 'crankcase', false),
+            item('carve', 'Box carve 1', 'carvers', false),
+            item('empty', 'Empty group', 'block'),
+          ])
+        }
+        links={new Map()}
+        viewer={viewer}
+        selected={[]}
+        modelName="Block"
+        close={vi.fn()}
+        openMenu={vi.fn()}
+        refresh={vi.fn()}
+      />
+    );
+    const hidden = 'Hidden in the CAD file, so not included in the 3D preview';
+    const carvers = screen.getByRole('button', { name: 'Box carvers' });
+    expect(carvers).toHaveAttribute('data-no-shape', 'true');
+    expect(carvers.title).toContain(hidden);
+    expect(carvers.querySelector('.lucide-box-dashed')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Hide Box carvers' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Empty group' }).title).toContain(
+      'No shape in the 3D preview'
+    );
+    const crankcase = screen.getByRole('button', { name: 'Crankcase' });
+    expect(crankcase).toHaveAttribute('data-no-shape', 'false');
+    expect(crankcase.title).not.toContain(hidden);
+    expect(crankcase.querySelector('.lucide-boxes')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('checkbox', { name: 'Hide items without a 3D shape (3)' }));
+    expect(screen.queryByRole('button', { name: 'Box carvers' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Empty group' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Collapse Crankcase' })).not.toBeInTheDocument();
+    await user.type(screen.getByRole('searchbox'), 'carve');
+    expect(screen.getByText('No matching components.')).toBeVisible();
   });
 
   it('lets keyboard users resize, restore, and reset the inspector', async () => {

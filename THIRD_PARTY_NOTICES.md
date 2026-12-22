@@ -47,6 +47,7 @@ runtime list. Regenerate this list and its notices when the lockfile changes.
 | `fflate` | 0.8.3 | [MIT notice](front/licenses/third-party/npm-fflate-LICENSE.txt) |
 | `js-tokens` | 4.0.0 | [MIT notice](front/licenses/third-party/npm-js-tokens-LICENSE.txt) |
 | `loose-envify` | 1.4.0 | [MIT notice](front/licenses/third-party/npm-loose-envify-LICENSE.txt) |
+| `pdfjs-dist` | 6.5.438 | [Apache-2.0 notice](front/licenses/third-party/npm-pdfjs-dist-LICENSE.txt) |
 | `react` | 18.3.1 | [MIT notice](front/licenses/third-party/npm-react-LICENSE.txt) |
 | `react-dom` | 18.3.1 | [MIT notice](front/licenses/third-party/npm-react-dom-LICENSE.txt) |
 | `react-router` | 7.18.5 | [MIT notice](front/licenses/third-party/npm-react-router-LICENSE.txt) |
@@ -75,6 +76,15 @@ locked npm runtime notices, and the Draco reference notices. Its license links
 are available on the login screen and application header. This improves notice
 delivery; it does not certify that all native or bundled components have been
 inventoried.
+
+## Bundled PDF.js assets
+
+The frontend build copies character maps, fonts, WebAssembly image decoders and a color profile
+from `pdfjs-dist`. They have separate terms, saved from the same npm archive as
+`front/licenses/third-party/npm-pdfjs-dist-*-LICENSE.txt`: Adobe character maps, Foxit and
+Liberation fonts, the JBIG2, OpenJPEG and QCMS decoders with their PDF.js wrappers, and the ICC
+profile. The package's optional Node.js dependency `@napi-rs/canvas` is not part of the browser
+bundle.
 
 ## Scope and provenance
 

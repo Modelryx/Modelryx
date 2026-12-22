@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PanelResize, usePanelWidth } from '../components/PanelResize';
-import { ModelStructure } from './ModelStructure';
+import { missingShapeReason, ModelStructure } from './ModelStructure';
 import {
   ComponentPanel,
   PreviewDock,
@@ -543,6 +543,7 @@ export function ModelPreview({
           ref={menuRef}
           className="preview-context-menu"
           role="menu"
+          aria-describedby="preview-menu-note"
           aria-label={menu.kind === 'canvas' ? '3D display actions' : 'Model navigation actions'}
         >
           {menu.kind === 'canvas' ? (
@@ -767,6 +768,13 @@ export function ModelPreview({
               >
                 Fit selection
               </button>
+              {!validSelection && !!menu.ids.length && (
+                <p id="preview-menu-note" className="preview-menu-note">
+                  {menu.ids.length === 1
+                    ? missingShapeReason(viewerRef.current?.getBomItem(menu.ids[0]))
+                    : 'The selection includes items without a 3D shape'}
+                </p>
+              )}
             </>
           )}
         </div>

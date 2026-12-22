@@ -387,6 +387,38 @@ export class ModelryxViewer {
     const objects = this.objectsForOccurrence(occurrenceId);
     return objects.length ? objects.some((object) => object.visible) : undefined;
   }
+  /** Structure items that have a shape in the model, their own or through an item below them. */
+  occurrencesWithShape(): Set<string> {
+    const result = new Set<string>();
+    const parents = new Map(
+      this.bom?.items.map((item) => [item.occurrenceId, item.parentOccurrenceId])
+    );
+    const add = (occurrenceId: string) => {
+      let id: string | undefined = occurrenceId;
+      while (id && !result.has(id)) {
+        result.add(id);
+        id = parents.get(id);
+      }
+    };
+    this.bom?.items.forEach((item) => {
+      const renderIds = item.renderOccurrenceIds?.length
+        ? item.renderOccurrenceIds
+        : [item.renderOccurrenceId ?? item.occurrenceId];
+      if (renderIds.some((id) => this.occurrenceIndex.has(id))) add(item.occurrenceId);
+    });
+    // Solids can be indexed below their component, as in `model/335/328/2F4`.
+    this.occurrenceIndex.forEach((_objects, indexedId) => {
+      for (
+        let end = indexedId.lastIndexOf('/');
+        end > 0;
+        end = indexedId.lastIndexOf('/', end - 1)
+      ) {
+        const id = indexedId.slice(0, end);
+        if (parents.has(id)) add(id);
+      }
+    });
+    return result;
+  }
   isolateOccurrence(occurrenceId: string): void {
     this.isolateOccurrences([occurrenceId]);
   }

@@ -65,9 +65,23 @@ Open **Model** on a revision, or use **Open preview** from a Library row menu. S
 
 Select geometry, a tree entry, or a linked row to inspect it. Ctrl-click or Cmd-click adds to the selection. Double-click a tree entry to fit the selection. Filter the tree by name, item number, or reference. Drag a divider or focus it and press the arrow keys to resize a panel. Double-click or press Enter to restore its original width. Narrow screens use the Structure and Component details buttons to open one panel at a time.
 
+A dashed cube marks an item without a shape in the preview, usually because it is hidden in the CAD file (for example, a cutting body that was subtracted from the part). It has properties but cannot be shown, hidden or fitted. **Hide items without a 3D shape** removes these items from the tree.
+
 **BOM** totals direct components by referenced revision. **Occurrences** lists each direct reference. **Validation** shows ambiguous or missing links and revision differences. Only uniquely mapped direct occurrences link to the model. Use **Full structure** to explore additional levels. The component panel shows the selected component's current usage and history. The bottom panel shows usage and history for the open revision.
 
-The 3D renderer lives in `src/viewer`. PDF previews use the browser PDF viewer.
+The 3D renderer lives in `src/viewer`.
+
+### Drawings
+
+Drawing PDFs open in the PDF.js viewer in `src/drawing`. Drag to pan, or choose **Select text** to
+copy text. Ctrl+wheel zooms at the pointer; with the drawing focused, `+`, `-` and `0` zoom in, zoom
+out and fit the page. Search finds only text stored as text: CAD fonts exported as lines, and scans,
+have none. **Open original to print** shows the file in the browser's own PDF viewer.
+
+PDF.js loads on demand. The build copies its character maps, fonts and image decoders to
+`dist/assets/pdfjs-<version>/`; the web server must serve them, including `.bcmap`, `.pfb` and
+`.icc` files (see `deploy/web.config` for IIS). When updating `pdfjs-dist`, also update its notices
+in `licenses/third-party`.
 
 The 3D preview includes an occurrence navigation list and a right-click menu; changes to selection and visibility affect the viewer only. The hierarchy is shown when the preview package or metadata provides it.
 

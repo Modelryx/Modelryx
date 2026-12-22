@@ -143,7 +143,7 @@ body:has(.preview-frame[data-focus='true']) {
   margin-left: auto;
   max-width: 48%;
 }
-.preview-frame :is(.image-preview, .document-preview) {
+.preview-frame .image-preview {
   width: 100%;
   height: 0;
   min-height: 0;
@@ -357,6 +357,31 @@ body:has(.preview-frame[data-focus='true']) {
 }
 .node-label[data-hidden='true'] {
   opacity: 0.55;
+}
+.node-label[data-no-shape='true'] {
+  opacity: 0.6;
+  font-style: italic;
+}
+.model-shapes-only {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 10px 8px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.model-shapes-only input {
+  margin: 0;
+  flex: none;
+}
+.preview-menu-note {
+  max-width: 230px;
+  margin: 4px 0 0;
+  padding: 8px 12px 6px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
 }
 .model-node svg {
   width: 14px;
