@@ -10,6 +10,7 @@ Nothing is inferred: a dimension that is not recorded is reported as not found, 
 tolerance count is "unknown" when the worker did not report complete drawing coverage.
 """
 
+import math
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -66,18 +67,44 @@ def requested_values_mm(message: str) -> list[float]:
     return values[:5]
 
 
+def _tolerance_number(value) -> float | None:
+    """A finite number, also when a worker sent it as text; None for anything else."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _signed(value: float) -> str:
+    return f"{value:+g}" if value else "0"
+
+
+def _tolerance_limits(upper, lower) -> str | None:
+    """Upper and lower limits; text that is not a number, such as "H7", is quoted unchanged."""
+    high, low = _tolerance_number(upper), _tolerance_number(lower)
+    if high is not None and low is not None:
+        return f"±{abs(high):g}" if abs(high + low) < 1e-12 else f"{_signed(high)}/{_signed(low)}"
+    if high is not None and lower is None:
+        return f"±{abs(high):g}"
+    parts = []
+    for value, number in ((upper, high), (lower, low)):
+        text = _signed(number) if number is not None else str(value if value is not None else "")
+        if text.strip():
+            parts.append(text.strip()[:40])
+    return "/".join(parts) or None
+
+
 def _tolerance_text(entity: dict) -> str | None:
     tolerance = entity.get("tolerance")
     if isinstance(tolerance, dict):
         if tolerance.get("enabled") is False:
             return None
-        upper, lower = tolerance.get("upper"), tolerance.get("lower")
-        if upper is not None and lower is not None:
-            if abs(float(upper) + float(lower)) < 1e-12:
-                return f"±{abs(float(upper)):g}"
-            return f"+{float(upper):g}/{float(lower):g}"
-        if upper is not None:
-            return f"±{abs(float(upper)):g}"
+        limits = _tolerance_limits(tolerance.get("upper"), tolerance.get("lower"))
+        if limits is not None:
+            return limits
         text = tolerance.get("text") or tolerance.get("value")
         return str(text) if text not in (None, "") else None
     if isinstance(tolerance, (int, float)) and not isinstance(tolerance, bool):

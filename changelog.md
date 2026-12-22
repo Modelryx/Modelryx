@@ -196,6 +196,9 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- Drawing questions no longer fail when a CAD worker records a tolerance as text, such as `H7`,
+  `0.05 mm` or an empty value. The text is shown as recorded.
+
 - AI search with a chat provider keeps the parser's critical constraints (AI-07). When the model's
   reading of a question misses or contradicts what the parser extracts with high confidence
   (identifiers, material and "no material", feature presence and counts, sizes and mass in

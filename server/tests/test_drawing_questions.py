@@ -3,10 +3,15 @@
 import uuid
 from datetime import UTC, datetime
 
+import pytest
 from auth_helpers import AUTH
 from fastapi.testclient import TestClient
 from modelryx.api.main import app
-from modelryx.assistant.drawing_questions import question_focus, requested_values_mm
+from modelryx.assistant.drawing_questions import (
+    _tolerance_text,
+    question_focus,
+    requested_values_mm,
+)
 from modelryx.assistant.models import AssistantContext
 from modelryx.assistant.service import UnsupportedQuestion, classify_intent
 from modelryx.assistant.suggestions import CATALOG
@@ -184,6 +189,40 @@ def test_assistant_checks_a_requested_dimension() -> None:
     assert "Dimensions matching 8 mm" in found and "view Front" in found
     missing = _ask(ids, "Is there a 9 mm dimension?")["answer"]
     assert "No recorded dimension equals 9 mm" in missing
+
+
+@pytest.mark.parametrize(
+    ("tolerance", "expected"),
+    [
+        ({"upper": 0.1, "lower": -0.1}, "±0.1"),
+        ({"upper": 0.1, "lower": 0}, "+0.1/0"),
+        ({"upper": -0.01, "lower": -0.03}, "-0.01/-0.03"),
+        ({"upper": 0.1, "lower": None}, "±0.1"),
+        ({"upper": "+0.05", "lower": "-0.02"}, "+0.05/-0.02"),
+        ({"upper": "0.05 mm", "lower": "-0.02 mm"}, "0.05 mm/-0.02 mm"),
+        ({"upper": "H7", "lower": ""}, "H7"),
+        ({"upper": "+0.05", "lower": ""}, "+0.05"),
+        ({"upper": None, "lower": "-0.02"}, "-0.02"),
+        ({"upper": "nan", "lower": "-0.02"}, "nan/-0.02"),
+        ({"upper": "", "lower": " "}, None),
+        ({"enabled": False, "upper": "0.05", "lower": "0.05"}, None),
+        ({"enabled": True}, None),
+        ("H7/g6", "H7/g6"),
+    ],
+)
+def test_text_tolerances_are_described_without_failing(tolerance, expected) -> None:
+    assert _tolerance_text({"tolerance": tolerance}) == expected
+
+
+def test_assistant_answers_when_a_tolerance_is_text() -> None:
+    dimension = {"type": "DIMENSION", "page": 1, "unit": "mm"}
+    entities = [
+        {**dimension, "stable_id": "fit", "value": 20, "tolerance": {"upper": "H7", "lower": ""}},
+        {**dimension, "stable_id": "blank", "value": 30, "tolerance": {"upper": "", "lower": ""}},
+    ]
+    ids = _revision(drawings=[{**DRAWINGS[0], "entities": entities}])
+    answer = _ask(ids, "What tolerances are on the drawing?")["answer"]
+    assert "dimension 20 mm H7" in answer and "30 mm" not in answer
 
 
 def test_tolerance_count_is_unknown_when_coverage_is_partial() -> None:
