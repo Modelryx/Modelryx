@@ -7,11 +7,19 @@ import {
   engineeringDetails,
   type AssemblyLinks,
 } from './PreviewPanels';
-import { ModelToolbar, modes, views } from './ModelToolbar';
+import { ModelToolbar, modes, projections, upAxes, views } from './ModelToolbar';
+import { readUpAxis, saveUpAxis } from '../viewer/upAxisPreference';
 import { fetchPreviewBlob, type AssistantViewerCommand } from '../api';
 import { Button } from '../components/Button';
 import { Link } from 'react-router-dom';
-import type { ModelryxBom, ModelryxBomItem, ModelryxViewer, RenderMode } from '../viewer';
+import type {
+  ModelryxBom,
+  ModelryxBomItem,
+  ModelryxViewer,
+  Projection,
+  RenderMode,
+  UpAxis,
+} from '../viewer';
 
 type ViewerMenu = {
   kind: 'canvas' | 'tree';
@@ -23,6 +31,7 @@ type ViewerMenu = {
 export function ModelPreview({
   revisionId,
   revisionCode,
+  cadSystem,
   filename,
   modelName,
   modelUrl,
@@ -36,6 +45,7 @@ export function ModelPreview({
 }: {
   revisionId: string;
   revisionCode: string;
+  cadSystem?: string | null;
   filename: string;
   modelName: string;
   modelUrl: string;
@@ -70,6 +80,17 @@ export function ModelPreview({
   const changeMode = (value: RenderMode) => {
     viewerRef.current?.setRenderMode(value);
     setMode(value);
+  };
+  const [projection, setProjection] = useState<Projection>('perspective');
+  const changeProjection = (value: Projection) => {
+    viewerRef.current?.setProjection(value);
+    setProjection(value);
+  };
+  const [upAxis, setUpAxis] = useState<UpAxis>(() => readUpAxis(cadSystem));
+  const changeUpAxis = (value: UpAxis) => {
+    viewerRef.current?.setUpAxis(value);
+    setUpAxis(value);
+    saveUpAxis(cadSystem, value);
   };
   const left = usePanelWidth('front-model-left', 242, 200, 380);
   const right = usePanelWidth('front-model-right', 252, 220, 420);
@@ -123,6 +144,9 @@ export function ModelPreview({
     setLoading(true);
     setTransparency(0);
     setMode('shaded');
+    setProjection('perspective');
+    const initialUpAxis = readUpAxis(cadSystem);
+    setUpAxis(initialUpAxis);
     setMeasurement('');
     setMenu(null);
     setPropertiesItem(undefined);
@@ -139,7 +163,7 @@ export function ModelPreview({
       try {
         const { ModelryxViewer } = await import('../viewer');
         if (controller.signal.aborted || !container) return;
-        viewer = new ModelryxViewer(container, { renderMode: 'shaded' });
+        viewer = new ModelryxViewer(container, { renderMode: 'shaded', upAxis: initialUpAxis });
         viewerRef.current = viewer;
         const app = container.closest('[data-theme]');
         if (app) {
@@ -204,6 +228,10 @@ export function ModelPreview({
           }
         }
         if (!loaded) throw lastError ?? new Error('Unable to load the model.');
+        if (viewer.canShowEdgesQuickly()) {
+          viewer.setRenderMode('shaded-edges');
+          setMode('shaded-edges');
+        }
         // A standalone GLB cannot read its matching sidecar from a browser File.
         if (!viewer.getBom()) {
           try {
@@ -230,7 +258,7 @@ export function ModelPreview({
       viewer?.dispose();
       if (viewerRef.current === viewer) viewerRef.current = null;
     };
-  }, [revisionId, revisionCode, filename, modelUrl, snapshotId, attempt]);
+  }, [revisionId, revisionCode, cadSystem, filename, modelUrl, snapshotId, attempt]);
   useEffect(() => {
     if (
       !viewerCommand ||
@@ -392,6 +420,10 @@ export function ModelPreview({
           refresh={refreshVisibility}
           mode={mode}
           changeMode={changeMode}
+          projection={projection}
+          changeProjection={changeProjection}
+          upAxis={upAxis}
+          changeUpAxis={changeUpAxis}
           structure={treeVisible}
           details={detailsVisible}
           toggleStructure={toggleTree}
@@ -542,6 +574,31 @@ export function ModelPreview({
                         onClick={() => perform(() => viewerRef.current?.setView(view))}
                       >
                         {name}
+                      </button>
+                    ))}
+                    <span className="preview-menu-label preview-menu-divider">Camera</span>
+                    {projections.map(([value, name]) => (
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={projection === value}
+                        key={value}
+                        onClick={() => perform(() => changeProjection(value))}
+                      >
+                        {name}
+                        {projection === value && <span aria-hidden="true">&nbsp;✓</span>}
+                      </button>
+                    ))}
+                    {upAxes.map(([value, name]) => (
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={upAxis === value}
+                        key={value}
+                        onClick={() => perform(() => changeUpAxis(value))}
+                      >
+                        {name}
+                        {upAxis === value && <span aria-hidden="true">&nbsp;✓</span>}
                       </button>
                     ))}
                   </div>

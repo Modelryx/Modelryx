@@ -88,6 +88,7 @@ function AssemblyModelPreview({
   item,
   revisionId,
   revisionCode,
+  cadSystem,
   representation,
   snapshotId,
   onManagedSelection,
@@ -96,6 +97,7 @@ function AssemblyModelPreview({
   item: Item;
   revisionId: string;
   revisionCode: string;
+  cadSystem?: string | null;
   representation: Representation;
   snapshotId?: string;
   onManagedSelection?: (id?: string) => void;
@@ -168,6 +170,7 @@ function AssemblyModelPreview({
       <ModelPreview
         revisionId={revisionId}
         revisionCode={revisionCode}
+        cadSystem={cadSystem}
         filename={representation.filename}
         modelName={item.name}
         revisionPath={revisionLink(item.id, revisionId)}
@@ -190,6 +193,7 @@ export function PreviewSection({
   version,
   revisionId,
   revisionCode,
+  cadSystem,
   item,
   snapshotId,
   onManagedSelection,
@@ -198,6 +202,7 @@ export function PreviewSection({
   version?: number;
   revisionId: string;
   revisionCode: string;
+  cadSystem?: string | null;
   item: Item;
   snapshotId?: string;
   onManagedSelection?: (id?: string) => void;
@@ -269,6 +274,7 @@ export function PreviewSection({
                     item={item}
                     revisionId={revisionId}
                     revisionCode={revisionCode}
+                    cadSystem={cadSystem}
                     representation={current}
                     snapshotId={snapshotId}
                     onManagedSelection={onManagedSelection}
@@ -279,6 +285,7 @@ export function PreviewSection({
                     key={current.id}
                     revisionId={revisionId}
                     revisionCode={revisionCode}
+                    cadSystem={cadSystem}
                     filename={current.filename}
                     modelName={item.name}
                     revisionPath={revisionLink(item.id, revisionId)}

@@ -1,6 +1,8 @@
 export type DisplayProfileName = 'cad' | 'technical' | 'studio';
 export type RenderMode = 'shaded' | 'shaded-edges' | 'wireframe' | 'metal';
 export type StandardView = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | 'iso';
+export type Projection = 'perspective' | 'parallel';
+export type UpAxis = 'y' | 'z';
 export type MeasurementUnit = 'mm' | 'cm' | 'm' | 'in';
 export type MeasurementType = 'distance' | 'edge' | 'angle' | 'point';
 export type ComparisonMode = 'from' | 'to' | 'overlay';
@@ -36,6 +38,9 @@ export interface ModelryxViewerOptions {
   edgeThresholdAngle?: number;
   maxPixelRatio?: number;
   transparency?: number;
+  projection?: Projection;
+  /** Model axis that points up on the screen. */
+  upAxis?: UpAxis;
 }
 
 export interface LoadOptions {

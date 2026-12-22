@@ -1131,6 +1131,7 @@ export function ItemWorkspace({
                       key={`${revisionId}:${historicalSnapshotId ?? 'current'}`}
                       revisionId={revisionId}
                       revisionCode={revision.data.revision_code}
+                      cadSystem={revision.data.cad_system}
                       item={item.data}
                       snapshotId={historicalSnapshotId}
                       onManagedSelection={onManagedSelection}
