@@ -6,7 +6,13 @@ import { revisionLink, type Occurrence } from './RevisionViews';
 import { revisionViewPath } from './RevisionNavigation';
 import { References, RecentHistory } from './RevisionReferences';
 
-export type PreviewRecord = { node: Occurrence; previewId?: string; ambiguous: boolean };
+export type PreviewRecord = {
+  node: Occurrence;
+  previewId?: string;
+  ambiguous: boolean;
+  /** Linked by its name, because the CAD file has no ID for it. */
+  byName?: boolean;
+};
 export type AssemblyLinks = { records: PreviewRecord[]; pending: boolean; unavailable: boolean };
 
 export function engineeringDetails(node: Occurrence) {
@@ -157,6 +163,9 @@ export function ComponentPanel({
                       )
                   )}
                 </dl>
+                {record?.byName && (
+                  <p className="muted">Linked to the BOM by its name; the model has no CAD ID.</p>
+                )}
                 {!selected.length && (
                   <p className="muted">
                     Select a component in the model or structure to inspect it.

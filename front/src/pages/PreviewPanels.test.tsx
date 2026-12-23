@@ -118,6 +118,29 @@ describe('Engineering preview', () => {
     );
   });
 
+  it('says when a component is linked to the BOM only by its name', () => {
+    const panel = (byName: boolean) => (
+      <MemoryRouter>
+        <ComponentPanel
+          path={path}
+          number="MX-01"
+          name="Assembly"
+          revision="A"
+          nodes={nodes}
+          links={new Map([['a', { ...records[0], byName }]])}
+          selected={['a']}
+          clear={vi.fn()}
+          close={vi.fn()}
+          openProperties={vi.fn()}
+        />
+      </MemoryRouter>
+    );
+    const { rerender } = render(panel(false));
+    expect(screen.queryByText(/by its name/)).toBeNull();
+    rerender(panel(true));
+    expect(screen.getByText(/Linked to the BOM by its name/)).toBeVisible();
+  });
+
   it('preserves the version on model shortcuts and opens the actual referenced revision for a selection', () => {
     const panel = (selected: string[]) => (
       <MemoryRouter>

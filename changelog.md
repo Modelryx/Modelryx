@@ -234,6 +234,9 @@ summaries, not evidence of a shipped 1.0.0 release.
 - The 3D comparison colors parts that have their own CAD color, too.
 - Assemblies with many equal parts open faster in the 3D viewer, because their edge lines are
   found only once.
+- Components of FreeCAD and SolidWorks assemblies are linked to their BOM lines again in the 3D
+  preview, so that a selected component shows its item, revision and quantity. A component without a
+  CAD ID is linked by its name if no other has the same one, and the panel says so.
 - The structure tree of an older version's 3D preview shows part names instead of internal IDs.
 - Measuring recognizes small round edges far from the model's origin. It could follow only part of
   the circle.

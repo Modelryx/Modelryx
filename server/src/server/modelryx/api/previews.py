@@ -8,6 +8,7 @@ import threading
 import uuid
 import zipfile
 from collections import OrderedDict
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
@@ -44,6 +45,7 @@ from modelryx.services.artifact_content import (
     latest_content_snapshot_id,
 )
 from modelryx.services.glb_thumbnail import THUMBNAIL_NAME, render_glb_thumbnail
+from modelryx.services.preview_links import link_preview
 from modelryx.services.storage import StorageProvider, get_storage, work_root
 
 router = APIRouter(prefix="/api/v1", tags=["processing"])
@@ -741,7 +743,7 @@ def preview_occurrence_map(
     settings: Config,
     snapshot_id: uuid.UUID | None = None,
 ) -> dict:
-    """Map managed BOM occurrences to preview IDs only when exact identifiers agree uniquely."""
+    """Map managed BOM occurrences to preview IDs, by their CAD ID or a unique name."""
     # Root occurrences belong to the selected snapshot. Child content snapshots
     # are not recorded in this BOM, so nested matches would imply false provenance.
     bom = read_item_bom(item_id, revision_id, db, principal, 1, snapshot_id)
@@ -752,48 +754,10 @@ def preview_occurrence_map(
         raise HTTPException(
             status_code=409, detail="Preview navigation data is unavailable"
         ) from error
-    raw_items = document.get("items", []) if isinstance(document, dict) else []
-    preview_values: dict[str, set[str]] = {}
-    preview_id_counts: dict[str, int] = {}
-    for item in raw_items if isinstance(raw_items, list) else []:
-        if not isinstance(item, dict) or not isinstance(item.get("occurrenceId"), str):
-            continue
-        preview_id = item["occurrenceId"]
-        preview_id_counts[preview_id] = preview_id_counts.get(preview_id, 0) + 1
-        for key in (preview_id, item.get("sourceObjectId")):
-            if isinstance(key, str) and key:
-                preview_values.setdefault(key, set()).add(preview_id)
-    managed = []
-
-    def visit(nodes: list) -> None:
-        for node in nodes:
-            managed.append(node)
-            visit(node.children)
-
-    visit(bom.occurrences)
-    candidates: dict[str, set[str]] = {}
-    for node in managed:
-        keys = {str(node.id), node.occurrence_key, node.source_reference}
-        candidates[str(node.id)] = set().union(
-            *(preview_values.get(key, set()) for key in keys if key)
-        )
-    reverse: dict[str, int] = {}
-    for options in candidates.values():
-        if len(options) == 1:
-            preview_id = next(iter(options))
-            reverse[preview_id] = reverse.get(preview_id, 0) + 1
-    matches = {}
-    ambiguous = []
-    unmapped = []
-    for managed_id, options in candidates.items():
-        preview_id = next(iter(options)) if len(options) == 1 else None
-        if preview_id and reverse[preview_id] == 1 and preview_id_counts[preview_id] == 1:
-            matches[managed_id] = preview_id
-        elif options:
-            ambiguous.append(managed_id)
-        else:
-            unmapped.append(managed_id)
-    return {"matches": matches, "ambiguous": ambiguous, "unmapped": unmapped}
+    links = link_preview(
+        bom.occurrences, document.get("items") if isinstance(document, dict) else None
+    )
+    return asdict(links)
 
 
 @router.get("/revisions/{revision_id}/preview/drawing", response_class=FileResponse)

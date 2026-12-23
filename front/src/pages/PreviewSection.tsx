@@ -113,6 +113,7 @@ function AssemblyModelPreview({
   );
   const mapping = useResource<{
     matches: Record<string, string>;
+    by_name?: string[];
     ambiguous: string[];
     unmapped: string[];
   }>(
@@ -140,10 +141,12 @@ function AssemblyModelPreview({
     viewerCommand && mapping.data ? viewerCommand.occurrence_ids.length - mappedIds.length : 0;
   const records = useMemo(() => {
     const ambiguous = new Set(mapping.data?.ambiguous);
+    const byName = new Set(mapping.data?.by_name);
     return (structure.data?.occurrences ?? []).map((node) => ({
       node,
       previewId: mapping.data?.matches[node.id],
       ambiguous: ambiguous.has(node.id),
+      byName: byName.has(node.id),
     }));
   }, [structure.data, mapping.data]);
   return (
