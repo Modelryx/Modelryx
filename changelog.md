@@ -9,6 +9,9 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- Comparison colors. The 3D comparison of two revisions or versions shows which parts were added,
+  removed, changed or moved, marks the changed surface of a part, and lists the differences. Click
+  one to find it in the model. The two models can still be laid over each other.
 - Saved 3D views. **Views** in the 3D preview saves the camera, section, exploded view, hidden parts,
   selection and measurements under a name, private or shared, and gives a link that opens exactly
   that picture. A view keeps its content version and can be tried on the current one. Migration `0013` adds the `model_views` table. See
@@ -209,6 +212,11 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- Older previews converted from STEP are shown and measured in their real size. They were 1,000
+  times too large, and content versions keep their preview, so the viewer now corrects them.
+- The 3D comparison colors parts that have their own CAD color, too.
+- Assemblies with many equal parts open faster in the 3D viewer, because their edge lines are
+  found only once.
 - The structure tree of an older version's 3D preview shows part names instead of internal IDs.
 - Measuring recognizes small round edges far from the model's origin. It could follow only part of
   the circle.

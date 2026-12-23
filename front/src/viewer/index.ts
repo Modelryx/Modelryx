@@ -1,4 +1,5 @@
 export { ModelryxViewer } from './ModelryxViewer';
+export type { PartStatus } from './partComparison';
 export type { ModelViewState, ViewMeasurement, ViewStateResult } from './viewState';
 export type {
   ComparisonMode,
@@ -12,6 +13,7 @@ export type {
   ModelryxBomItem,
   ModelryxMetadata,
   ModelryxViewerOptions,
+  PartChange,
   Projection,
   RenderMode,
   SectionAxis,

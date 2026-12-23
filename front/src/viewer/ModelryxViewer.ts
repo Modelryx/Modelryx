@@ -4,13 +4,22 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { displayProfiles } from './profiles';
 import { CadEdges, edgeLength, type CadEdge } from './cadEdges';
+import { EdgeShapes } from './edgeShapes';
 import { createGltfLoader } from './createGltfLoader';
 import { FIELD_OF_VIEW, framingDistance, viewDirection } from './camera';
 import { ContactShading } from './contactShading';
 import { SMOOTH_TRIANGLE_LIMIT, withCreasedNormals } from './normals';
 import { explodeOffsets, explodePaths, structureChains } from './explode';
 import { sectionCap, sectionMaterial, sectionSegments } from './section';
+import { correctStepUnits } from './legacyUnits';
 import { PartBatches } from './partBatches';
+import {
+  compareParts,
+  withMarkedTriangles,
+  type ComparedPart,
+  type PartDifference,
+  type PartStatus,
+} from './partComparison';
 import { createStudioEnvironment, GroundShadow, STUDIO_TONE_MAPPING } from './studio';
 import {
   describeParts,
@@ -25,6 +34,7 @@ import {
   type ViewStateResult,
 } from './viewState';
 import type {
+  ComparisonLoadOptions,
   ComparisonMode,
   DisplayProfileName,
   LoadOptions,
@@ -34,6 +44,7 @@ import type {
   ModelryxBomItem,
   ModelryxMetadata,
   ModelryxViewerOptions,
+  PartChange,
   Projection,
   RenderMode,
   SectionAxis,
@@ -47,6 +58,28 @@ import type {
 type Listener<T> = (event: T) => void;
 
 const SELECTABLE = 'modelryxSelectable';
+export const PART_STATUSES: PartStatus[] = [
+  'added',
+  'removed',
+  'changed',
+  'moved',
+  'similar',
+  'unchanged',
+];
+/** Colors of the comparison, also used by the legend on the page. */
+const COMPARISON_LOOKS: Record<string, { color: number; opacity: number }> = {
+  before: { color: 0xd65a5a, opacity: 0.48 },
+  after: { color: 0x36a269, opacity: 0.48 },
+  added: { color: 0x36a269, opacity: 1 },
+  removed: { color: 0xd65a5a, opacity: 0.6 },
+  changed: { color: 0xf0a020, opacity: 1 },
+  'changed-away': { color: 0xd65a5a, opacity: 0.45 },
+  moved: { color: 0x4a86e8, opacity: 1 },
+  'moved-away': { color: 0x4a86e8, opacity: 0.2 },
+  rest: { color: 0xc3cad4, opacity: 1 },
+  ghost: { color: 0x9aa5b3, opacity: 0.16 },
+  nothing: { color: 0, opacity: 0 },
+};
 const EDGE_OBJECT = 'modelryxEdges';
 /** Set on a cut face and on an overlay: the mesh that it belongs to. */
 const SOURCE_MESH = 'modelryxSourceMesh';
@@ -71,7 +104,16 @@ export class ModelryxViewer {
   private readonly modelRoot = new THREE.Group();
   private comparisonFromRoot: THREE.Group | undefined;
   private comparisonToRoot: THREE.Group | undefined;
-  private comparisonMode: ComparisonMode = 'overlay';
+  private comparisonMode: ComparisonMode = 'changes';
+  private differences: PartDifference[] = [];
+  private shownStatuses: ReadonlySet<PartStatus> = new Set(PART_STATUSES);
+  private readonly comparisonLooks = new Map<string, THREE.Material>();
+  /** Geometry of a mesh as loaded, and the one with its changed triangles in a group. */
+  private readonly comparisonShapes = new Map<
+    THREE.Mesh,
+    { plain: THREE.BufferGeometry; marked?: THREE.BufferGeometry }
+  >();
+  private readonly comparisonWithoutEdges = new Set<THREE.Mesh>();
   private readonly jointMarkers = new THREE.Group();
   private readonly partIndex = new Map<string, THREE.Object3D[]>();
   private readonly occurrenceIndex = new Map<string, THREE.Object3D[]>();
@@ -185,6 +227,7 @@ export class ModelryxViewer {
   private measurementType: MeasurementType = 'distance';
   private measurementUnit: MeasurementUnit = 'mm';
   private measurementMarkerSize = 0.01;
+  private readonly edgeShapes = new EdgeShapes();
   private readonly outlines = new WeakMap<THREE.Mesh, THREE.BufferGeometry>();
   private readonly edgeIndex = new WeakMap<THREE.Mesh, CadEdges>();
   private readonly snapPreview = new THREE.Group();
@@ -311,7 +354,7 @@ export class ModelryxViewer {
   async loadComparison(
     fromSource: string | Blob | ArrayBuffer,
     toSource: string | Blob | ArrayBuffer,
-    options: LoadOptions = {}
+    options: ComparisonLoadOptions = {}
   ): Promise<void> {
     this.assertActive();
     this.clear();
@@ -339,11 +382,18 @@ export class ModelryxViewer {
       this.comparisonToRoot.add(toGltf.scene);
       this.modelRoot.add(this.comparisonFromRoot, this.comparisonToRoot);
       this.prepareSurfaces(this.modelRoot);
-      this.styleComparisonRoot(this.comparisonFromRoot, 0xd65a5a, 0.48);
-      this.styleComparisonRoot(this.comparisonToRoot, 0x36a269, 0.48);
       this.indexParts(this.comparisonFromRoot);
       this.indexParts(this.comparisonToRoot);
-      this.setComparisonMode('overlay');
+      this.modelRoot.updateMatrixWorld(true);
+      this.modelRoot.traverse((object) => {
+        if (object instanceof THREE.Mesh)
+          this.comparisonShapes.set(object, { plain: object.geometry });
+      });
+      this.differences = compareParts(
+        this.comparedParts(this.comparisonFromRoot, fromPfg?.bom ?? options.structures?.[0]),
+        this.comparedParts(this.comparisonToRoot, toPfg?.bom ?? options.structures?.[1])
+      );
+      this.setComparisonMode('changes');
       this.measurementMarkerSize = Math.max(
         new THREE.Box3().setFromObject(this.modelRoot).getSize(new THREE.Vector3()).length() *
           0.006,
@@ -381,7 +431,131 @@ export class ModelryxViewer {
     this.comparisonMode = mode;
     this.comparisonFromRoot.visible = mode !== 'to';
     this.comparisonToRoot.visible = mode !== 'from';
-    this.modelChanged();
+    this.showComparison();
+  }
+
+  /** What happened to each part, in the order in which it was found. */
+  getPartChanges(): PartChange[] {
+    return this.differences.map(({ status, before, after, within }) => ({
+      status,
+      name: (after ?? before)!.name,
+      occurrenceIds: [...new Set([before?.id, after?.id])].filter((id): id is string => !!id),
+      within,
+    }));
+  }
+  /** Shows only parts to which one of these things happened. For the `changes` mode. */
+  setShownStatuses(statuses: Iterable<PartStatus>): void {
+    this.shownStatuses = new Set(statuses);
+    if (this.comparisonFromRoot) this.showComparison();
+  }
+  /** Highlights one entry of `getPartChanges` and brings it into the picture. */
+  showPartChange(index: number): void {
+    const difference = this.differences[index];
+    if (!difference) return;
+    const part = (difference.after ?? difference.before)!;
+    this.setSelectionObjects(part.meshes, [part.partId], 'api', [part.id]);
+    this.fitObject([...(difference.before?.meshes ?? []), ...(difference.after?.meshes ?? [])]);
+  }
+
+  private comparedParts(root: THREE.Object3D, structure: string | undefined): ComparedPart[] {
+    const names = new Map<string, string>();
+    if (structure)
+      try {
+        this.parseBom(structure).items.forEach((item) =>
+          [item.occurrenceId, ...(item.renderOccurrenceIds ?? [item.renderOccurrenceId])].forEach(
+            (id) => id && !names.has(id) && names.set(id, item.name)
+          )
+        );
+      } catch {
+        /* Without names the parts are listed by their IDs. */
+      }
+    const parts = new Map<string, ComparedPart>();
+    root.traverse((object) => {
+      if (!(object instanceof THREE.Mesh) || !object.visible) return;
+      if (!object.geometry.getAttribute('position')?.count) return;
+      const metadata = this.findMetadata(object);
+      const id = metadata?.occurrenceId ?? metadata?.partId ?? (object.name || 'model');
+      const part = parts.get(id);
+      if (part) part.meshes.push(object);
+      else
+        parts.set(id, {
+          id,
+          // A plain STEP part has no name of its own.
+          name:
+            names.get(id) ??
+            (metadata?.partId === 'step-model' ? 'Part' : (metadata?.partId ?? id)),
+          partId: metadata?.partId ?? id,
+          meshes: [object],
+        });
+    });
+    return [...parts.values()];
+  }
+
+  private comparisonLook(name: string, mesh: THREE.Mesh): THREE.Material {
+    const flat = !mesh.geometry.getAttribute('normal');
+    const key = `${name}${flat ? ' flat' : ''}`;
+    let look = this.comparisonLooks.get(key);
+    if (!look) {
+      const { color, opacity } = COMPARISON_LOOKS[name];
+      look = new THREE.MeshStandardMaterial({
+        color,
+        opacity,
+        transparent: opacity < 1,
+        depthWrite: opacity === 1,
+        visible: opacity > 0,
+        metalness: 0.1,
+        roughness: 0.5,
+        side: THREE.DoubleSide,
+        flatShading: flat,
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
+      });
+      this.comparisonLooks.set(key, look);
+    }
+    return look;
+  }
+
+  private showComparison(): void {
+    this.comparisonWithoutEdges.clear();
+    const plain = (mesh: THREE.Mesh, look: string, visible = true) => {
+      mesh.geometry = this.comparisonShapes.get(mesh)!.plain;
+      mesh.material = this.comparisonLook(look, mesh);
+      mesh.visible = visible;
+    };
+    const marked = (mesh: THREE.Mesh, areas: boolean[], look: string, rest: string) => {
+      const shape = this.comparisonShapes.get(mesh)!;
+      shape.marked ??= withMarkedTriangles(shape.plain, areas);
+      mesh.geometry = shape.marked;
+      mesh.material = [this.comparisonLook(rest, mesh), this.comparisonLook(look, mesh)];
+      mesh.visible = areas.includes(true) || rest !== 'nothing';
+    };
+    if (this.comparisonMode !== 'changes') {
+      this.differences.forEach(({ before, after }) => {
+        before?.meshes.forEach((mesh) => plain(mesh, 'before'));
+        after?.meshes.forEach((mesh) => plain(mesh, 'after'));
+      });
+    } else {
+      // With nothing to point out, or only one part, the model is easier to read when solid.
+      const same = (status: PartStatus) => status === 'unchanged' || status === 'similar';
+      const quiet = this.differences.every(({ status }) => same(status)) ? 'rest' : 'ghost';
+      this.differences.forEach(({ status, before, after, areas }) => {
+        const shown = this.shownStatuses.has(status);
+        after?.meshes.forEach((mesh, i) => {
+          if (areas && shown) marked(mesh, areas.after[i], 'changed', 'rest');
+          else plain(mesh, same(status) ? quiet : status, shown);
+          if (same(status) && quiet === 'ghost') this.comparisonWithoutEdges.add(mesh);
+        });
+        before?.meshes.forEach((mesh, i) => {
+          if (areas && shown) marked(mesh, areas.before[i], 'changed-away', 'nothing');
+          else if (status === 'removed') plain(mesh, 'removed', shown);
+          else plain(mesh, 'moved-away', shown && status === 'moved');
+          if (status !== 'removed') this.comparisonWithoutEdges.add(mesh);
+        });
+      });
+    }
+    this.applyRenderMode();
+    this.rebuildSelectionOverlays();
   }
 
   getComparisonMode(): ComparisonMode {
@@ -404,6 +578,17 @@ export class ModelryxViewer {
     this.occurrenceIndex.clear();
     this.comparisonFromRoot = undefined;
     this.comparisonToRoot = undefined;
+    this.differences = [];
+    this.edgeShapes.clear();
+    this.comparisonShapes.forEach(({ plain, marked }) => {
+      plain.dispose();
+      marked?.dispose();
+    });
+    this.comparisonShapes.clear();
+    this.comparisonWithoutEdges.clear();
+    this.comparisonLooks.forEach((look) => look.dispose());
+    this.comparisonLooks.clear();
+    this.shownStatuses = new Set(PART_STATUSES);
     this.jointMarkers.clear();
     if (this.bom) {
       this.bom = undefined;
@@ -1252,9 +1437,11 @@ export class ModelryxViewer {
   }
 
   private async parseGltf(buffer: ArrayBuffer): Promise<GLTF> {
-    return await new Promise<GLTF>((resolve, reject) => {
+    const gltf = await new Promise<GLTF>((resolve, reject) => {
       this.loader.parse(buffer, '', resolve, reject);
     });
+    correctStepUnits(gltf.scene);
+    return gltf;
   }
 
   private async fetchArrayBuffer(url: string, options: LoadOptions): Promise<ArrayBuffer> {
@@ -1536,24 +1723,6 @@ export class ModelryxViewer {
     });
   }
 
-  private styleComparisonRoot(root: THREE.Object3D, color: number, opacity: number): void {
-    root.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return;
-      const materials = (Array.isArray(object.material) ? object.material : [object.material]).map(
-        (source) => {
-          const material = source.clone() as THREE.MeshStandardMaterial;
-          material.color.setHex(color);
-          material.vertexColors = false;
-          material.transparent = true;
-          material.opacity = opacity;
-          material.depthWrite = false;
-          return material;
-        }
-      );
-      object.material = materials.length === 1 ? materials[0] : materials;
-    });
-  }
-
   private countParts(root: THREE.Object3D): number {
     const partIds = new Set<string>();
     root.traverse((object) => {
@@ -1595,7 +1764,7 @@ export class ModelryxViewer {
         renderMaterial.needsUpdate = true;
       });
       const existing = mesh.getObjectByName(EDGE_OBJECT);
-      if (this.renderMode === 'shaded-edges') {
+      if (this.renderMode === 'shaded-edges' && !this.comparisonWithoutEdges.has(mesh)) {
         if (!existing) this.addEdges(mesh);
         mesh.getObjectByName(EDGE_OBJECT)!.visible = true;
       } else if (existing) existing.visible = false;
@@ -1637,7 +1806,7 @@ export class ModelryxViewer {
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(segments, 3));
       return geometry;
     }
-    return new THREE.EdgesGeometry(mesh.geometry, this.edgeThresholdAngle);
+    return this.edgeShapes.find(mesh.geometry, this.edgeThresholdAngle);
   }
 
   private setVisible(partIds: string[], visible: boolean): void {
@@ -1760,15 +1929,20 @@ export class ModelryxViewer {
     this.disposeOverlayGeometry(this.selectionOverlays);
     this.selectionOverlays.clear();
     const meshes = this.selectedObjects.filter(
-      (object): object is THREE.Mesh => object.visible && object instanceof THREE.Mesh
+      (object): object is THREE.Mesh =>
+        object instanceof THREE.Mesh && this.isVisibleInScene(object)
     );
     meshes.forEach((mesh) => {
-      const overlay = new THREE.Mesh(mesh.geometry, this.selectionMaterial);
-      overlay.userData[SOURCE_MESH] = mesh;
-      overlay.matrixAutoUpdate = false;
-      overlay.matrix.copy(mesh.matrixWorld);
-      this.selectionOverlays.add(overlay);
       const outline = this.outlineGeometry(mesh, meshes.length <= OUTLINE_SEARCH_LIMIT);
+      // A tint would hide the color that tells what changed.
+      const outlineOnly = outline && this.comparisonFromRoot && this.comparisonMode === 'changes';
+      if (!outlineOnly) {
+        const overlay = new THREE.Mesh(mesh.geometry, this.selectionMaterial);
+        overlay.userData[SOURCE_MESH] = mesh;
+        overlay.matrixAutoUpdate = false;
+        overlay.matrix.copy(mesh.matrixWorld);
+        this.selectionOverlays.add(overlay);
+      }
       if (!outline) return;
       const edges = new THREE.LineSegments(outline, this.selectionEdgeMaterial);
       edges.userData[SOURCE_MESH] = mesh;

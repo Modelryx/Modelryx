@@ -455,11 +455,117 @@
 
 .comparison-viewer-toolbar {
   flex-wrap: wrap;
+  margin-bottom: 0.75rem;
 }
 .comparison-viewer-toolbar button.active {
   border-color: var(--accent);
   background: var(--accent);
-  color: #111708;
+  color: var(--surface);
+}
+.comparison-viewer-body {
+  display: grid;
+  gap: 0.75rem;
+}
+.comparison-viewer-body[data-list='true'] {
+  grid-template-columns: minmax(0, 1fr) 250px;
+}
+.comparison-parts {
+  display: flex;
+  flex-direction: column;
+  max-height: 520px;
+  min-height: 0;
+}
+.comparison-parts h3 {
+  margin: 0 0 0.4rem;
+  font-size: 14px;
+}
+.comparison-parts ul {
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+.comparison-parts button {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  align-items: center;
+  gap: 0 0.5rem;
+  width: 100%;
+  padding: 0.35rem 0.5rem;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.comparison-parts button:is(:hover, [aria-pressed='true']) {
+  background: var(--tint);
+}
+.comparison-parts button > span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.comparison-parts small {
+  grid-column: 2;
+  color: var(--text-muted);
+}
+.comparison-statuses {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1.1rem;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  border: 0;
+  font-size: 13px;
+}
+.comparison-statuses legend {
+  float: left;
+  padding: 0;
+  font-weight: 600;
+}
+.comparison-statuses label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+}
+.comparison-statuses small {
+  flex-basis: 100%;
+  color: var(--text-muted);
+}
+/* The same colors as in the 3D model. */
+.status-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: #c3cad4;
+}
+.status-swatch[data-status='added'] {
+  background: #36a269;
+}
+.status-swatch[data-status='removed'] {
+  background: #d65a5a;
+}
+.status-swatch[data-status='changed'] {
+  background: #f0a020;
+}
+.status-swatch[data-status='moved'] {
+  background: #4a86e8;
+}
+.status-swatch[data-status='similar'] {
+  border: 2px solid #f0a020;
+}
+@media (max-width: 900px) {
+  .comparison-viewer-body[data-list='true'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .comparison-parts {
+    max-height: 240px;
+  }
 }
 .comparison-viewer {
   position: relative;

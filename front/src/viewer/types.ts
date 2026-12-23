@@ -1,3 +1,5 @@
+import type { PartStatus } from './partComparison';
+
 export type DisplayProfileName = 'cad' | 'technical' | 'studio';
 export type RenderMode = 'shaded' | 'shaded-edges' | 'wireframe' | 'metal';
 export type StandardView = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | 'iso';
@@ -6,7 +8,8 @@ export type UpAxis = 'y' | 'z';
 export type MeasurementUnit = 'mm' | 'cm' | 'm' | 'in';
 export type MeasurementType = 'distance' | 'edge' | 'diameter' | 'angle' | 'point';
 export type SectionAxis = 'x' | 'y' | 'z';
-export type ComparisonMode = 'from' | 'to' | 'overlay';
+/** `changes` colors every part by what happened to it. */
+export type ComparisonMode = 'changes' | 'from' | 'to' | 'overlay';
 
 export interface ModelryxMetadata {
   partId: string;
@@ -56,6 +59,20 @@ export interface SectionView {
 export interface LoadOptions {
   signal?: AbortSignal;
   onProgress?: (loaded: number, total?: number) => void;
+}
+
+export interface ComparisonLoadOptions extends LoadOptions {
+  /** Structure files with the part names, for models that do not bring their own. */
+  structures?: [string | undefined, string | undefined];
+}
+
+/** What happened to one part between the two models of a comparison. */
+export interface PartChange {
+  status: PartStatus;
+  name: string;
+  occurrenceIds: string[];
+  /** For `similar`: all differences are smaller than this, in meters. */
+  within?: number;
 }
 
 export interface SelectionChangedEvent {
