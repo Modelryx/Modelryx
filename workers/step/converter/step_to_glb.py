@@ -19,7 +19,12 @@ try:
     from OCC.Core.STEPControl import STEPControl_Reader
     from OCC.Core.IFSelect import IFSelect_RetDone
     from OCC.Core.BRepMesh import BRepMesh_IncrementalMesh
-    from OCC.Core.TopExp import TopExp_Explorer
+    from OCC.Core.TopExp import TopExp_Explorer, topexp
+    from OCC.Core.TopoDS import topods
+    from OCC.Core.TopTools import (
+        TopTools_IndexedDataMapOfShapeListOfShape,
+        TopTools_IndexedMapOfShape,
+    )
     from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_EDGE
     from OCC.Core.BRep import BRep_Tool
     from OCC.Core.TopLoc import TopLoc_Location
@@ -326,140 +331,100 @@ class StepToGlbConverter:
         logger.info("Tessellated solids=%s meshes=%s", solid_count, len(solids_meshes))
         return solids_meshes
 
+    def surface_edge_points(self, edge, faces):
+        """Points of an edge on the surface mesh of a face next to it, or None without a mesh.
+
+        They lie on the true curve, and lines drawn through them sit exactly on the surface.
+        """
+        for face in faces:
+            location = TopLoc_Location()
+            surface = BRep_Tool.Triangulation(face, location)
+            if surface is None:
+                continue
+            polygon = BRep_Tool.PolygonOnTriangulation(edge, surface, location)
+            if polygon is None:
+                continue
+            transform = location.Transformation()
+            points = []
+            for index in range(1, polygon.NbNodes() + 1):
+                point = surface.Node(polygon.Node(index)).Transformed(transform)
+                points.append([point.X(), point.Y(), point.Z()])
+            if np.isfinite(points).all():
+                return points
+        return None
+
     def extract_edges(self, shape):
         """
-        Extract edges from a shape as line segments.
-        
+        Extract edges from a tessellated shape as line segments, each edge once.
+
         Args:
-            shape: The TopoDS_Shape to extract edges from.
-            
+            shape: The TopoDS_Shape to extract edges from. Tessellate it first; edges without a
+                surface mesh are sampled on their curve.
+
         Returns:
             tuple: (edge_vertices, edge_indices) arrays for line geometry.
                   edge_indices contains pairs of vertex indices forming line segments.
         """
-        if not self.export_edges:
-            return np.array([], dtype=np.float64).reshape(0, 3), np.array([], dtype=np.int32).reshape(0, 2)
-        
-        logger.info("Extracting edges")
-        
         edge_vertices = []
         edge_indices = []
-        vertex_offset = 0
-        edge_count = 0
-        
-        # Explore all edges in the shape
-        edge_explorer = TopExp_Explorer(shape, TopAbs_EDGE)
-        
-        while edge_explorer.More():
-            edge = edge_explorer.Current()
-            edge_count += 1
-            
+        edges = TopTools_IndexedMapOfShape()
+        if self.export_edges:
+            topexp.MapShapes(shape, TopAbs_EDGE, edges)
+        faces_of = TopTools_IndexedDataMapOfShapeListOfShape()
+        topexp.MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, faces_of)
+
+        for number in range(1, edges.Size() + 1):
             try:
-                segment_vertices = self.discretize_edge(edge)
-                if len(segment_vertices) < 2:
-                    edge_explorer.Next()
+                edge = topods.Edge(edges.FindKey(number))
+                if BRep_Tool.Degenerated(edge):
                     continue
-                
-                # Add vertices and create line segments
-                start_idx = vertex_offset
-                edge_vertices.extend(segment_vertices)
-                
-                # Create line segments connecting consecutive points
-                for i in range(len(segment_vertices) - 1):
-                    edge_indices.append([start_idx + i, start_idx + i + 1])
-                
-                vertex_offset = len(edge_vertices)
-                
-            except Exception as e:
+                faces = faces_of.FindFromKey(edge) if faces_of.Contains(edge) else []
+                points = self.surface_edge_points(edge, [topods.Face(face) for face in faces])
+                if points is None:
+                    points = self.discretize_edge(edge)
+            except Exception as exc:
                 warn_once(
                     "edge-extraction",
                     "Could not process at least one edge during extraction: %s",
-                    e,
+                    exc,
                 )
                 continue
-            
-            edge_explorer.Next()
-        
+            if len(points) < 2:
+                continue
+            start = len(edge_vertices)
+            edge_vertices.extend(points)
+            edge_indices.extend([start + i, start + i + 1] for i in range(len(points) - 1))
+
         logger.info(
             "Edge extraction complete edges=%s vertices=%s segments=%s",
-            edge_count,
+            edges.Size(),
             len(edge_vertices),
             len(edge_indices),
         )
-        
-        if len(edge_vertices) == 0:
-            return np.array([], dtype=np.float64).reshape(0, 3), np.array([], dtype=np.int32).reshape(0, 2)
-        
-        return np.array(edge_vertices, dtype=np.float64), np.array(edge_indices, dtype=np.int32)
+        return (
+            np.array(edge_vertices, dtype=np.float64).reshape(-1, 3),
+            np.array(edge_indices, dtype=np.int32).reshape(-1, 2),
+        )
 
     def extract_edges_per_solid(self, shape):
         """
         Extract edges from each solid separately.
-        
+
         Returns:
             list: List of (edge_vertices, edge_indices) tuples, one per solid.
         """
         from OCC.Core.TopAbs import TopAbs_SOLID
-        
+
         if not self.export_edges:
             return []
-        
+
         solids_edges = []
         solid_explorer = TopExp_Explorer(shape, TopAbs_SOLID)
-        solid_count = 0
-        
         while solid_explorer.More():
-            solid = solid_explorer.Current()
-            solid_count += 1
-            
-            edge_vertices = []
-            edge_indices = []
-            vertex_offset = 0
-            
-            # Explore edges in this solid
-            edge_exp = TopExp_Explorer(solid, TopAbs_EDGE)
-            
-            while edge_exp.More():
-                edge = edge_exp.Current()
-                
-                try:
-                    segment_vertices = self.discretize_edge(edge)
-                    if len(segment_vertices) < 2:
-                        edge_exp.Next()
-                        continue
-                    
-                    start_idx = vertex_offset
-                    edge_vertices.extend(segment_vertices)
-                    
-                    for i in range(len(segment_vertices) - 1):
-                        edge_indices.append([start_idx + i, start_idx + i + 1])
-                    
-                    vertex_offset = len(edge_vertices)
-                    
-                except Exception as exc:
-                    warn_once(
-                        "edge-discretization",
-                        "Failed to discretize at least one STEP edge; skipping edge segment(s): %s",
-                        exc,
-                    )
-                    continue
-                
-                edge_exp.Next()
-            
-            if len(edge_vertices) > 0 and len(edge_indices) > 0:
-                solids_edges.append((
-                    np.array(edge_vertices, dtype=np.float64),
-                    np.array(edge_indices, dtype=np.int32)
-                ))
-            else:
-                solids_edges.append((
-                    np.array([], dtype=np.float64).reshape(0, 3),
-                    np.array([], dtype=np.int32).reshape(0, 2)
-                ))
-            
+            solids_edges.append(self.extract_edges(solid_explorer.Current()))
             solid_explorer.Next()
-        
-        logger.info("Extracted edges for solids=%s", solid_count)
+
+        logger.info("Extracted edges for solids=%s", len(solids_edges))
         return solids_edges
 
     @staticmethod
@@ -467,7 +432,8 @@ class StepToGlbConverter:
         """Flatten indexed native B-Rep edges into XYZ segment pairs for glTF extras."""
         if len(edge_vertices) == 0 or len(edge_indices) == 0:
             return []
-        return np.asarray(edge_vertices, dtype=np.float64)[
+        # A millionth of a millimeter is enough, and keeps the text in the GLB short.
+        return np.asarray(edge_vertices, dtype=np.float64).round(6)[
             np.asarray(edge_indices, dtype=np.int64).reshape(-1)
         ].reshape(-1).tolist()
 

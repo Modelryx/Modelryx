@@ -16,6 +16,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+import numpy as np
 import trimesh
 from metadata_contract import validate_part_metadata
 import fcstd_to_modelryx_glb as converter
@@ -1035,7 +1036,30 @@ def make_face_color_fixture(path: Path) -> None:
         )
 
 
+def assert_curves_are_round(profile: str, minimum: int) -> None:
+    """Small holes keep their shape, and edge lines lie on the surface mesh."""
+    settings = converter.TESSELLATION_PROFILES[profile]
+    linear, angular = settings["linear_deflection"], settings["angular_deflection"]
+    hole = Part.makeCylinder(0.75, 12, FreeCAD.Vector(10, 10, -1))
+    plate = Part.makeBox(40, 20, 10).cut(hole)
+    vertices, _ = converter.mesh_for_shape(plate, linear, angular)
+    segments = np.array(converter.topological_edge_segments(plate, linear, angular))
+    points = segments.reshape(-1, 3)
+
+    def rim(values):
+        radius = np.hypot(values[:, 0] - 0.01, values[:, 1] - 0.01)
+        on_rim = (abs(radius - 0.00075) < 1e-7) & (abs(values[:, 2] - 0.01) < 1e-9)
+        return len(np.unique(values[on_rim].round(8), axis=0))
+
+    assert rim(vertices) >= minimum, (profile, rim(vertices))
+    assert rim(points) == rim(vertices), (profile, rim(points), rim(vertices))
+    distances = np.linalg.norm(points[:, None] - vertices[None], axis=2).min(axis=1)
+    assert distances.max() < 1e-7, (profile, distances.max())
+
+
 def main() -> int:
+    for profile, minimum in (("draft", 24), ("standard", 40), ("fine", 80)):
+        assert_curves_are_round(profile, minimum)
     with tempfile.TemporaryDirectory(prefix="modelryx-golden-") as directory:
         root = Path(directory)
         reference_doc = FreeCAD.newDocument("DimensionReferenceValidation")

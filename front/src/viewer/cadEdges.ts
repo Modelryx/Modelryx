@@ -78,7 +78,12 @@ export class CadEdges {
     for (let i = 0; i + 2 < positions.length; i += 3)
       box.expandByPoint(point.set(positions[i], positions[i + 1], positions[i + 2]));
     const extent = box.isEmpty() ? 0 : box.getSize(point).length();
-    this.slack = extent * 2e-6;
+    const reach = Math.max(
+      0,
+      ...box.min.toArray().map(Math.abs),
+      ...box.max.toArray().map(Math.abs)
+    );
+    this.slack = box.isEmpty() ? 0 : Math.max(extent * 2e-6, reach * 2.5e-7);
     const grid = extent * 5e-6 || 1;
     const known = new Map<string, number>();
     const seen = new Set<string>();
@@ -249,9 +254,9 @@ export class CadEdges {
     segment: number,
     from: number,
     to: number,
-    circle: Omit<EdgeCircle, 'sweep'>
+    start: Omit<EdgeCircle, 'sweep'>
   ): CadEdge | undefined {
-    const tolerance = circle.radius * FIT + this.slack;
+    let circle = start;
     const path = [from, to];
     const segments = [segment];
     const chords = [turn(circle, this.nodes[from], this.nodes[to])];
@@ -260,18 +265,31 @@ export class CadEdges {
     // A wide piece without proof can still be half of a small rounding; see below.
     let proven = chords[0] <= WIDE_CHORD || bulges(from, to);
     if (!proven && chords[0] > 60 * DEGREES) return undefined;
-    const off = (node: number): number => {
-      const radial = this.nodes[node].clone().sub(circle.center);
-      return Math.max(
-        Math.abs(radial.dot(circle.normal)),
-        Math.abs(radial.length() - circle.radius)
-      );
+    // Three neighbouring points give only a rough circle when they are close together. It gets
+    // better with every point, as long as all points so far still lie on it.
+    const refine = (next: number[], chord: number): Omit<EdgeCircle, 'sweep'> | undefined => {
+      const at = (share: number) => this.nodes[next[Math.floor((next.length - 1) * share)]];
+      const covered = chords.reduce((sum, value) => sum + value, chord);
+      const better =
+        covered > 240 * DEGREES
+          ? circleThrough(at(0), at(1 / 3), at(2 / 3))
+          : circleThrough(at(0), at(1 / 2), at(1));
+      return better && next.every((node) => off(node, better) <= allowed(better))
+        ? better
+        : undefined;
+    };
+    const allowed = (on: Omit<EdgeCircle, 'sweep'>) => on.radius * FIT + this.slack;
+    const off = (node: number, on = circle): number => {
+      const radial = this.nodes[node].clone().sub(on.center);
+      return Math.max(Math.abs(radial.dot(on.normal)), Math.abs(radial.length() - on.radius));
     };
     for (const forward of [true, false]) {
       while (path[0] !== path[path.length - 1]) {
         const node = forward ? path[path.length - 1] : path[0];
         const last = forward ? segments[segments.length - 1] : segments[0];
         const widest = Math.max(...chords);
+        // The next point is judged by a circle that is still rough; `refine` checks it again.
+        const tolerance = circle.radius * FIT + this.slack * 8;
         const found = this.steps(node, last)
           .map((step) => ({
             ...step,
@@ -299,6 +317,10 @@ export class CadEdges {
           })
           .sort((x, y) => x.off - y.off)[0];
         if (!found || segments.includes(found.segment)) break;
+        const next = forward ? [...path, found.node] : [found.node, ...path];
+        const refined = next.length > 3 ? refine(next, found.chord) : circle;
+        if (!refined) break;
+        circle = refined;
         proven &&= found.proven;
         chords[forward ? 'push' : 'unshift'](found.chord);
         path[forward ? 'push' : 'unshift'](found.node);
@@ -318,13 +340,36 @@ export class CadEdges {
     if (segments.length < 2 || sweep < 20 * DEGREES) return undefined;
     // Any three points lie on a circle. Two pieces count only as a rounding between tangents.
     if (segments.length === 2 && !this.isRounding(path, segments, chords, circle)) return undefined;
+    if (!closed && [true, false].some((atEnd) => this.runsOn(path, segments, circle, atEnd)))
+      return undefined;
     const points = path.map((node) => this.nodes[node]);
-    // Points far apart give the most exact circle.
-    const last = points.length - 1;
-    const exact = closed
-      ? circleThrough(points[0], points[Math.floor(last / 3)], points[Math.floor((2 * last) / 3)])
-      : circleThrough(points[0], points[Math.floor(last / 2)], points[last]);
-    return { kind: 'arc', points, segments, circle: { ...(exact ?? circle), sweep } };
+    return { kind: 'arc', points, segments, circle: { ...circle, sweep } };
+  }
+
+  /**
+   * Whether an arc ends in the middle of a smooth curve, so that it is only a part of a freeform
+   * edge that happens to look round. Edges of a solid end where other edges meet, except that a
+   * rounding can change into a straight side.
+   */
+  private runsOn(
+    path: number[],
+    segments: number[],
+    circle: Omit<EdgeCircle, 'sweep'>,
+    atEnd: boolean
+  ): boolean {
+    const node = atEnd ? path[path.length - 1] : path[0];
+    const last = atEnd ? segments[segments.length - 1] : segments[0];
+    const steps = this.steps(node, last);
+    if (steps.length !== 1) return false;
+    const [next] = steps;
+    const tangent = new THREE.Vector3()
+      .crossVectors(circle.normal, this.nodes[node].clone().sub(circle.center))
+      .multiplyScalar(atEnd ? 1 : -1);
+    const turned = this.angle(tangent, node, next.node);
+    const straight = turned < DEGREES || this.length(next.segment) > 2.5 * this.length(last);
+    // A corner turns by more than the pieces of the arc do.
+    const chord = this.length(last) / circle.radius;
+    return !straight && turned < 1.5 * chord;
   }
 
   private isRounding(

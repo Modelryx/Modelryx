@@ -205,6 +205,14 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- Measuring recognizes small round edges far from the model's origin. It could follow only part of
+  the circle.
+- Curves in FreeCAD previews are round. The worker gave FreeCAD its angle limit in degrees instead
+  of radians, so a small hole could have as few as 5 sides. Edge lines now follow the surface.
+  Rebuild the FreeCAD worker and generate a preview again to see this.
+- Edge lines on models converted from STEP follow the surface exactly. Small holes look round
+  instead of angular, and previews of large parts are smaller. Rebuild the STEP worker and generate
+  a preview again to see this.
 - Selecting a large assembly no longer freezes the 3D preview for several seconds.
 - Measurements on models converted directly from STEP were 1,000 times too large, because the STEP
   worker wrote millimeters where the 3D format uses meters. Rebuild the STEP worker, then generate

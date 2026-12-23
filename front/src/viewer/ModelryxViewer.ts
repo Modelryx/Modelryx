@@ -2096,8 +2096,11 @@ export class ModelryxViewer {
         this.triangleCount(mesh.geometry) > EDGE_SEARCH_TRIANGLE_LIMIT;
       if (slow && !wait) return undefined;
       const geometry = drawn?.geometry ?? this.edgeGeometry(mesh);
+      const drawnPoints = geometry.getAttribute('position').array;
+      const exact = this.findMetadata(mesh)?.edgeSegments;
       edges = new CadEdges(
-        geometry.getAttribute('position').array,
+        // Prefer the points from the CAD system; the drawn ones are rounded for graphics.
+        exact?.length === drawnPoints.length ? exact : drawnPoints,
         mesh.geometry.getAttribute('position')
       );
       if (!drawn) geometry.dispose();

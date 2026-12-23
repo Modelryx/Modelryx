@@ -122,7 +122,7 @@ def _stage_timeout_seconds() -> float | None:
 class FreeCADWorkerAdapter:
     worker_id = "freecad-controlled"
     worker_type = "FREECAD"
-    worker_version = os.environ.get("MODELRYX_CONVERTER_VERSION", "modelryx-fcstd-29")
+    worker_version = os.environ.get("MODELRYX_CONVERTER_VERSION", "modelryx-fcstd-30")
     generator = "modelryx-freecad-worker"
 
     def application_version(self) -> str | None:

@@ -18,6 +18,20 @@ const pick = (edges: CadEdges, x: number, y: number) =>
   edges.edgeAt(edges.nearest(new THREE.Vector3(x, y, 0))!.segment);
 
 describe('CAD edges', () => {
+  it.each([48, 96, 180])('follows a small hole far from the origin with %s pieces', (count) => {
+    // Graphics coordinates are rounded to about a ten-millionth of their size.
+    const rim = pairs(
+      circle(0.0041, count).map(([x, y]): P => [x - 1.2, y * 0.6 + 0.9, y * 0.8 - 1.1]),
+      true
+    );
+    const edges = new CadEdges(new Float32Array(rim));
+    for (let i = 0; i < 12; i += 1) {
+      const edge = edges.edgeAt(Math.floor((i * count) / 12));
+      expect([edge.kind, edge.segments.length]).toEqual(['arc', count]);
+      expect(edge.circle!.radius).toBeCloseTo(0.0041, 6);
+    }
+  });
+
   it('gives the exact circumference and center of a round hole', () => {
     const edge = pick(new CadEdges(pairs(circle(5, 16), true)), 5, 1);
     expect(edge.kind).toBe('arc');
@@ -101,6 +115,20 @@ describe('CAD edges', () => {
     expect(edge.segments).toHaveLength(40);
     const ellipse = circle(1, 48).map(([x, y]): P => [3 * x, y, 0]);
     expect(pick(new CadEdges(pairs(ellipse, true)), 3, 0).kind).toBe('curve');
+  });
+
+  it('does not take the round part of a freeform curve for an arc', () => {
+    // Nearly circular around its middle, like a spline.
+    const points: P[] = Array.from({ length: 61 }, (_, i) => {
+      const angle = (i - 30) / 12;
+      const radius = 5 + 0.02 * angle ** 4;
+      return [radius * Math.cos(angle), radius * Math.sin(angle), 0];
+    });
+    const edges = new CadEdges(pairs(points));
+    [2, 20, 30, 45, 58].forEach((segment) => {
+      const edge = edges.edgeAt(segment);
+      expect([edge.kind, edge.segments.length]).toEqual(['curve', 60]);
+    });
   });
 
   it('handles a part without edges', () => {

@@ -115,7 +115,7 @@ except ImportError:
 
 
 SCHEMA_VERSION = 1
-CONVERTER_VERSION = "modelryx-fcstd-29"
+CONVERTER_VERSION = "modelryx-fcstd-30"
 logger = logging.getLogger(__name__)
 _warned_conditions: set[str] = set()
 
@@ -127,6 +127,7 @@ def warn_once(key: str, message: str, *args: object) -> None:
     logger.warning(message, *args)
 
 
+# Linear deflection in millimetres, angular deflection in degrees.
 TESSELLATION_PROFILES = {
     "draft": {"linear_deflection": 0.5, "angular_deflection": 25.0},
     "standard": {"linear_deflection": 0.2, "angular_deflection": 15.0},
@@ -926,7 +927,7 @@ def mesh_for_shape(
     mesh = MeshPart.meshFromShape(
         Shape=local_shape(shape),
         LinearDeflection=linear_deflection,
-        AngularDeflection=angular_deflection,
+        AngularDeflection=math.radians(angular_deflection),  # FreeCAD expects radians
         Relative=False,
     )
     topology = mesh.Topology
@@ -1053,13 +1054,30 @@ def render_techdraw_pages(document: Any, output_directory: Path) -> list[dict[st
 
 
 
-def topological_edge_segments(shape: Any, linear_deflection: float) -> list[float]:
+def sample_edge(edge: Any, linear_deflection: float, angular_deflection: float) -> list[Any]:
+    """Points along an edge, matching those of the surface mesh for the same settings.
+
+    The mesher uses half the angular deflection along the edges of a face, so lines drawn
+    through these points lie on the surface instead of cutting across it.
+    """
+    return list(
+        edge.discretize(
+            Angular=math.radians(angular_deflection) / 2,
+            Curvature=max(float(linear_deflection), 0.01),
+            Minimum=2,
+        )
+    )
+
+
+def topological_edge_segments(
+    shape: Any, linear_deflection: float, angular_deflection: float
+) -> list[float]:
     """Tessellate native B-Rep edges for FreeCAD-faithful shaded-edge display."""
     segments: list[float] = []
     local = local_shape(shape)
     for edge in getattr(local, "Edges", []):
         try:
-            points = list(edge.discretize(Deflection=max(float(linear_deflection), 0.01)))
+            points = sample_edge(edge, linear_deflection, angular_deflection)
         except Exception as exc:
             warn_once(
                 "edge-discretization-fallback",
@@ -1068,15 +1086,10 @@ def topological_edge_segments(shape: Any, linear_deflection: float) -> list[floa
             )
             points = [vertex.Point for vertex in getattr(edge, "Vertexes", [])]
         for start, end in zip(points, points[1:]):
+            # Metres, to a millionth of a millimetre.
             segments.extend(
-                (
-                    float(start.x) / 1000.0,
-                    float(start.y) / 1000.0,
-                    float(start.z) / 1000.0,
-                    float(end.x) / 1000.0,
-                    float(end.y) / 1000.0,
-                    float(end.z) / 1000.0,
-                )
+                round(float(value) / 1000.0, 9)
+                for value in (start.x, start.y, start.z, end.x, end.y, end.z)
             )
     return segments
 
@@ -1110,7 +1123,9 @@ def mesh_for_colored_faces(
     )
 
 
-def mesh_for_edges_and_points(shape: Any, linear_deflection: float) -> tuple[Any, Any] | None:
+def mesh_for_edges_and_points(
+    shape: Any, linear_deflection: float, angular_deflection: float
+) -> tuple[Any, Any] | None:
     """Create thin renderable geometry for shapes that have no tessellated faces."""
     local = local_shape(shape)
     radius = max(float(linear_deflection) / 2000.0, 0.00005)
@@ -1118,7 +1133,7 @@ def mesh_for_edges_and_points(shape: Any, linear_deflection: float) -> tuple[Any
     represented_vertices: set[tuple[float, float, float]] = set()
     for edge in getattr(local, "Edges", []):
         try:
-            samples = edge.discretize(Deflection=max(float(linear_deflection), 0.05))
+            samples = sample_edge(edge, max(linear_deflection, 0.05), angular_deflection)
         except Exception:  # noqa: BLE001 - FreeCAD curve implementations vary
             samples = [vertex.Point for vertex in getattr(edge, "Vertexes", [])]
         points = (
@@ -2636,7 +2651,9 @@ class ModelryxExporter:
                         break
             if edge_segments is None:
                 edge_started = time.monotonic()
-                edge_segments = topological_edge_segments(edge_shape, self.linear_deflection)
+                edge_segments = topological_edge_segments(
+                    edge_shape, self.linear_deflection, self.angular_deflection
+                )
                 self.edge_discretization_seconds += time.monotonic() - edge_started
                 if linked_object is not None:
                     self.link_edge_cache.setdefault(part_id, []).append((edge_shape, edge_segments))
@@ -2746,7 +2763,9 @@ class ModelryxExporter:
                     else mesh_for_native_mesh(native_mesh)
                 )
                 if mesh_data is None and shape is not None and trimesh is not None:
-                    mesh_data = mesh_for_edges_and_points(shape, self.linear_deflection)
+                    mesh_data = mesh_for_edges_and_points(
+                        shape, self.linear_deflection, self.angular_deflection
+                    )
                 if not self.metadata_only and shape is not None:
                     self.tessellation_seconds += time.monotonic() - tessellation_started
                 if not self.metadata_only and shape is not None and linked_object is not None:

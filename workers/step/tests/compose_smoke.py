@@ -11,7 +11,9 @@ from pathlib import Path
 
 import numpy as np
 import trimesh
-from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCC.Core.gp import gp_Ax2, gp_Dir, gp_Pnt
 from OCC.Core.IFSelect import IFSelect_RetDone
 from OCC.Core.STEPControl import STEPControl_AsIs, STEPControl_Writer
 from OCC.Core.STEPCAFControl import STEPCAFControl_Writer
@@ -94,6 +96,33 @@ print(
     "STEP worker smoke passed: "
     f"{len(outputs['glb'])} GLB bytes and all metadata outputs"
 )
+
+# A 1.5 mm hole must look round, and its edge must lie on the surface mesh.
+drilled_step = root / "smoke-drilled.step"
+drill = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(50, 50, -1), gp_Dir(0, 0, 1)), 0.75, 12).Shape()
+drilled_writer = STEPControl_Writer()
+drilled_writer.Transfer(
+    BRepAlgoAPI_Cut(BRepPrimAPI_MakeBox(100, 100, 10).Shape(), drill).Shape(), STEPControl_AsIs
+)
+assert drilled_writer.Write(str(drilled_step)) == IFSelect_RetDone
+drilled_job = submit_and_wait("smoke-drilled.step", drilled_step.read_bytes())
+request = urllib.request.Request(f"{base_url}/api/v1/jobs/{drilled_job['id']}/glb", headers=headers)
+with urllib.request.urlopen(request) as response:
+    drilled_glb = response.read()
+drilled = json.loads(drilled_glb[20:20 + struct.unpack_from("<I", drilled_glb, 12)[0]])
+segments = np.array(next(
+    node["extras"]["modelryx"]["edgeSegments"] for node in drilled["nodes"]
+    if "modelryx" in node.get("extras", {})
+)).reshape(-1, 2, 3)
+in_hole = np.abs(np.hypot(segments[..., 0] - 50, segments[..., 1] - 50) - 0.75) < 1e-4
+rim = segments[in_hole.all(axis=1) & (np.abs(segments[..., 2] - 10) < 1e-6).all(axis=1)]
+assert len(rim) >= 30, len(rim)
+assert len(segments) < 200, len(segments)
+surface = trimesh.load(io.BytesIO(drilled_glb), file_type="glb", force="scene")
+corners = np.concatenate([mesh.vertices for mesh in surface.geometry.values()])
+distances = np.linalg.norm(segments.reshape(-1, 1, 3) - corners[None], axis=2).min(axis=1)
+assert distances.max() < 1e-4, distances.max()
+print(f"STEP edge smoke passed: a small hole has {len(rim)} edge pieces, all on the surface mesh")
 
 # One blue solid with a red face proves face styles survive the real STEP-to-GLB path.
 colored_step = root / "smoke-colored.step"
