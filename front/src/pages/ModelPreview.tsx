@@ -12,6 +12,7 @@ import { ModelToolbar, modes, projections, upAxes, views } from './ModelToolbar'
 import { readUpAxis, saveUpAxis } from '../viewer/upAxisPreference';
 import { fetchPreviewBlob, type AssistantViewerCommand } from '../api';
 import { Button } from '../components/Button';
+import { FullScreenButton } from '../components/FullScreenButton';
 import { Link } from 'react-router-dom';
 import type {
   ModelryxBom,
@@ -185,9 +186,17 @@ export function ModelPreview({
             setMeasurement(
               event.measurementType === 'edge'
                 ? 'Select an edge'
-                : 'Pick point ' + ((event.pointCount ?? 0) + 1) + ' of ' + count
+                : event.measurementType === 'diameter'
+                  ? 'Select a hole, shaft or rounded edge'
+                  : 'Pick point ' + ((event.pointCount ?? 0) + 1) + ' of ' + count
             );
-          } else if (event.state === 'completed')
+          } else if (event.state === 'not-found')
+            setMeasurement(
+              event.measurementType === 'diameter'
+                ? 'No round edge found here. Try another place'
+                : 'No edge found here. Try another place'
+            );
+          else if (event.state === 'completed')
             setMeasurement(
               event.formattedValue || event.formattedDistance || 'Measurement complete.'
             );
@@ -484,6 +493,7 @@ export function ModelPreview({
                 </Button>
               </div>
             )}
+            <FullScreenButton className="model-full-screen" />
             {ready && (
               <div className="model-status" role="status">
                 {measurement ? (
@@ -672,6 +682,13 @@ export function ModelPreview({
                       onClick={() => perform(() => viewerRef.current?.startEdgeMeasurement())}
                     >
                       Edge length
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => perform(() => viewerRef.current?.startDiameterMeasurement())}
+                    >
+                      Diameter or radius
                     </button>
                     <button
                       type="button"

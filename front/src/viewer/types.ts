@@ -4,7 +4,7 @@ export type StandardView = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom
 export type Projection = 'perspective' | 'parallel';
 export type UpAxis = 'y' | 'z';
 export type MeasurementUnit = 'mm' | 'cm' | 'm' | 'in';
-export type MeasurementType = 'distance' | 'edge' | 'angle' | 'point';
+export type MeasurementType = 'distance' | 'edge' | 'diameter' | 'angle' | 'point';
 export type SectionAxis = 'x' | 'y' | 'z';
 export type ComparisonMode = 'from' | 'to' | 'overlay';
 
@@ -74,7 +74,8 @@ export interface HoverChangedEvent {
 }
 
 export interface MeasurementChangedEvent {
-  state: 'started' | 'point-picked' | 'completed' | 'cancelled' | 'cleared';
+  /** `not-found`: the click was not near anything that this tool can measure. */
+  state: 'started' | 'point-picked' | 'not-found' | 'completed' | 'cancelled' | 'cleared';
   pointCount?: number;
   distance?: number;
   unit?: MeasurementUnit;

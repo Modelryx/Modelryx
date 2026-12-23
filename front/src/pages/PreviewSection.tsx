@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Box, FileImage, Maximize2, Minimize2 } from 'lucide-react';
+import { Box, FileImage } from 'lucide-react';
+import { FullScreenButton, FullScreenContext } from '../components/FullScreenButton';
 import { api, fetchPreviewBlob, type AssistantViewerCommand, type Item } from '../api';
 import { Button } from '../components/Button';
 import { ResourceState, useResource } from '../components/ResourceState';
@@ -382,45 +383,38 @@ function PreviewFrame({
     setFocus(true);
   };
   return (
-    <div className="preview-frame" ref={frame} data-focus={focus}>
-      <header className="preview-title">
-        {current.kind === '3D' ? <Box size={17} /> : <FileImage size={17} />}
-        <strong>{item.item_number}</strong>
-        <span>Rev {revisionCode}</span>
-        {version != null && (
-          <span className="preview-version" data-historical={historical}>
-            {historical ? 'Historical ' : ''}v{version}
-          </span>
-        )}
-        <select
-          aria-label="Representation"
-          title={current.filename}
-          value={current.id}
-          onChange={(event) => select(event.target.value)}
-        >
-          {ready.map((entry) => (
-            <option key={entry.id} value={entry.id}>
-              {entry.kind} · {entry.display_name || entry.filename}
-            </option>
-          ))}
-        </select>
-        <button
-          className="preview-expand"
-          type="button"
-          title={expanded ? 'Exit full screen' : 'Full screen'}
-          aria-label={expanded ? 'Exit full screen' : 'Full screen'}
-          aria-pressed={expanded}
-          onClick={() => void toggle()}
-        >
-          {expanded ? <Minimize2 /> : <Maximize2 />}
-        </button>
-      </header>
-      {current.warnings?.map((warning, index) => (
-        <p className="mapping-notice" key={index}>
-          {warning}
-        </p>
-      ))}
-      {children}
-    </div>
+    <FullScreenContext.Provider value={{ expanded, toggle: () => void toggle() }}>
+      <div className="preview-frame" ref={frame} data-focus={focus}>
+        <header className="preview-title">
+          {current.kind === '3D' ? <Box size={17} /> : <FileImage size={17} />}
+          <strong>{item.item_number}</strong>
+          <span>Rev {revisionCode}</span>
+          {version != null && (
+            <span className="preview-version" data-historical={historical}>
+              {historical ? 'Historical ' : ''}v{version}
+            </span>
+          )}
+          <select
+            aria-label="Representation"
+            title={current.filename}
+            value={current.id}
+            onChange={(event) => select(event.target.value)}
+          >
+            {ready.map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {entry.kind} · {entry.display_name || entry.filename}
+              </option>
+            ))}
+          </select>
+          <FullScreenButton className="preview-expand" />
+        </header>
+        {current.warnings?.map((warning, index) => (
+          <p className="mapping-notice" key={index}>
+            {warning}
+          </p>
+        ))}
+        {children}
+      </div>
+    </FullScreenContext.Provider>
   );
 }

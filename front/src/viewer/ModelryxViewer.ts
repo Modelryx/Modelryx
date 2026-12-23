@@ -3,6 +3,7 @@ import { unzipSync } from 'fflate';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { displayProfiles } from './profiles';
+import { CadEdges, edgeLength, type CadEdge } from './cadEdges';
 import { createGltfLoader } from './createGltfLoader';
 import { FIELD_OF_VIEW, framingDistance, viewDirection } from './camera';
 import { ContactShading } from './contactShading';
@@ -36,6 +37,8 @@ const SELECTABLE = 'modelryxSelectable';
 const EDGE_OBJECT = 'modelryxEdges';
 /** Set on a cut face and on an overlay: the mesh that it belongs to. */
 const SOURCE_MESH = 'modelryxSourceMesh';
+/** Set on a cut face: the line pairs around it. */
+const CUT_OUTLINE = 'modelryxCutOutline';
 /** Finding edges in a mesh is slow, so above this size it waits until edges are chosen. */
 const EDGE_SEARCH_TRIANGLE_LIMIT = 400_000;
 /** Wait for the view to settle before computing contact shading. */
@@ -145,6 +148,7 @@ export class ModelryxViewer {
     position: THREE.Vector3;
     kind: MeasurementType;
     value: number | THREE.Vector3;
+    prefix: string;
     element: HTMLSpanElement;
   }> = [];
   private measurementDraft: THREE.Group | undefined;
@@ -153,6 +157,10 @@ export class ModelryxViewer {
   private measurementType: MeasurementType = 'distance';
   private measurementUnit: MeasurementUnit = 'mm';
   private measurementMarkerSize = 0.01;
+  private readonly edgeIndex = new WeakMap<THREE.Mesh, CadEdges>();
+  private readonly snapPreview = new THREE.Group();
+  /** Center of the last round edge under the pointer, which can be picked as well. */
+  private snapCenter: THREE.Vector3 | undefined;
   private hoveredObject: THREE.Mesh | undefined;
   private hoveredOccurrenceId: string | undefined;
   private readonly gltfLoaders = createGltfLoader();
@@ -200,6 +208,7 @@ export class ModelryxViewer {
       this.sectionFaces,
       this.jointMarkers,
       this.measurementRoot,
+      this.snapPreview,
       this.hoverOverlays,
       this.selectionOverlays
     );
@@ -613,6 +622,11 @@ export class ModelryxViewer {
     this.startMeasurement('edge');
   }
 
+  /** Diameter of a hole or shaft, or the radius of a rounding. */
+  startDiameterMeasurement(): void {
+    this.startMeasurement('diameter');
+  }
+
   startPointMeasurement(): void {
     this.startMeasurement('point');
   }
@@ -638,6 +652,7 @@ export class ModelryxViewer {
       this.measurementDraft = undefined;
     }
     this.measurementPoints.length = 0;
+    this.clearSnap();
     const wasActive = this.measurementActive;
     this.measurementActive = false;
     this.renderer.domElement.style.cursor = '';
@@ -665,7 +680,8 @@ export class ModelryxViewer {
   setMeasurementUnit(unit: MeasurementUnit): void {
     this.measurementUnit = unit;
     this.measurementLabels.forEach((measurement) => {
-      measurement.element.textContent = this.formatMeasurement(measurement.kind, measurement.value);
+      measurement.element.textContent =
+        measurement.prefix + this.formatMeasurement(measurement.kind, measurement.value);
     });
     this.invalidate();
   }
@@ -948,6 +964,7 @@ export class ModelryxViewer {
         face.userData = { modelryx: this.findMetadata(mesh) };
         face.userData[SELECTABLE] = Boolean(mesh.userData[SELECTABLE]);
         face.userData[SOURCE_MESH] = mesh;
+        face.userData[CUT_OUTLINE] = segments;
         this.sectionFaces.add(face);
       })
     );
@@ -1688,6 +1705,7 @@ export class ModelryxViewer {
         this.groundShadow.object,
         this.jointMarkers,
         this.measurementRoot,
+        this.snapPreview,
         this.hoverOverlays,
         this.selectionOverlays,
       ]);
@@ -1742,14 +1760,20 @@ export class ModelryxViewer {
 
   private handlePointerDown = (event: PointerEvent): void => {
     if (event.button !== 0) return;
-    const hit = this.pick(event.clientX, event.clientY);
     if (this.measurementActive) {
-      if (hit) {
-        if (this.measurementType === 'edge') this.addEdgeMeasurement(hit);
-        else this.addMeasurementPoint(hit.point);
-      }
+      const target = this.measurementTarget(event.clientX, event.clientY, event.shiftKey);
+      const byEdge = this.measurementType === 'edge' || this.measurementType === 'diameter';
+      if (!byEdge && target.point) this.addMeasurementPoint(target.point);
+      else if (byEdge && target.edge) this.addEdgeMeasurement(target.edge);
+      else if (byEdge && this.pick(event.clientX, event.clientY, true))
+        this.emit('measurementChanged', {
+          state: 'not-found',
+          unit: this.measurementUnit,
+          measurementType: this.measurementType,
+        });
       return;
     }
+    const hit = this.pick(event.clientX, event.clientY);
     const metadata = hit ? this.findMetadata(hit.object) : undefined;
     if (!metadata?.occurrenceId) {
       this.setSelection([], 'viewer');
@@ -1760,7 +1784,10 @@ export class ModelryxViewer {
   };
 
   private handlePointerMove = (event: PointerEvent): void => {
-    if (this.measurementActive) return;
+    if (this.measurementActive) {
+      if (event.buttons === 0) this.showSnap(event.clientX, event.clientY, event.shiftKey);
+      return;
+    }
     if (event.buttons !== 0) {
       this.clearHover();
       return;
@@ -1833,7 +1860,8 @@ export class ModelryxViewer {
     });
   }
 
-  private pick(clientX: number, clientY: number): THREE.Intersection | undefined {
+  /** `any` also finds shapes without a part ID, which can be measured but not selected. */
+  private pick(clientX: number, clientY: number, any = false): THREE.Intersection | undefined {
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.pointer.set(
       ((clientX - rect.left) / rect.width) * 2 - 1,
@@ -1845,17 +1873,15 @@ export class ModelryxViewer {
       .intersectObjects([...this.modelRoot.children, ...this.sectionFaces.children], true)
       .find(
         ({ object, point }) =>
-          object.userData[SELECTABLE] &&
+          (any || object.userData[SELECTABLE]) &&
+          object instanceof THREE.Mesh &&
           this.isVisibleInScene(object) &&
           (!cut || object.parent === this.sectionFaces || cut.distanceToPoint(point) >= 0)
       );
   }
 
   private addMeasurementPoint(point: THREE.Vector3): void {
-    const marker = new THREE.Mesh(this.measurementPointGeometry, this.measurementPointMaterial);
-    marker.position.copy(point);
-    marker.scale.setScalar(this.measurementMarkerSize);
-    marker.renderOrder = 20;
+    const marker = this.measurementMarker(point);
     if (!this.measurementDraft) {
       this.measurementDraft = new THREE.Group();
       this.measurementRoot.add(this.measurementDraft);
@@ -1893,87 +1919,185 @@ export class ModelryxViewer {
       value = point.clone();
       labelPosition = point.clone();
     }
-    const label = document.createElement('span');
-    label.className = 'measurement-label';
-    const formattedValue = this.formatMeasurement(this.measurementType, value);
-    label.textContent = formattedValue;
-    this.container.append(label);
-    this.measurementLabels.push({
-      position: labelPosition,
-      kind: this.measurementType,
-      value,
-      element: label,
-    });
+    this.finishMeasurement(labelPosition, value, requiredPoints);
+  }
+
+  private addEdgeMeasurement(edge: CadEdge): void {
+    const { points, circle, kind } = edge;
+    const across = this.measurementType === 'diameter' && circle;
+    const group = new THREE.Group();
+    const closed = points[0].equals(points[points.length - 1]);
+    this.addMeasurementLine(group, points);
+    if (across)
+      this.addMeasurementLine(group, [
+        points[0],
+        closed ? circle.center.clone().multiplyScalar(2).sub(points[0]) : circle.center,
+      ]);
+    else if (!closed)
+      [points[0], points[points.length - 1]].forEach((point) =>
+        group.add(this.measurementMarker(point))
+      );
+    this.measurementRoot.add(group);
+    // A rounding is known by its radius, and a hole or shaft by its diameter.
+    const isRound = !!circle && circle.sweep > Math.PI * 0.99;
+    const value = across ? circle.radius * (isRound ? 2 : 1) : edgeLength(edge);
+    const prefix = across ? (isRound ? '⌀ ' : 'R ') : kind === 'curve' ? '≈ ' : '';
+    const middle = points[Math.floor(points.length / 2)];
+    const position =
+      across && closed
+        ? circle.center.clone()
+        : points.length === 2
+          ? points[0].clone().lerp(points[1], 0.5)
+          : middle.clone();
+    this.finishMeasurement(position, value, 1, prefix);
+  }
+
+  private finishMeasurement(
+    position: THREE.Vector3,
+    value: number | THREE.Vector3,
+    pointCount: number,
+    prefix = ''
+  ): void {
+    const kind = this.measurementType;
+    const formattedValue = prefix + this.formatMeasurement(kind, value);
+    const element = document.createElement('span');
+    element.className = 'measurement-label';
+    element.textContent = formattedValue;
+    this.container.append(element);
+    this.measurementLabels.push({ position, kind, value, prefix, element });
     this.measurementDraft = undefined;
     this.measurementPoints.length = 0;
     this.measurementActive = false;
+    this.clearSnap();
     this.renderer.domElement.style.cursor = '';
     this.emit('measurementChanged', {
       state: 'completed',
-      pointCount: requiredPoints,
+      pointCount,
       unit: this.measurementUnit,
-      measurementType: this.measurementType,
-      distance: this.measurementType === 'distance' ? (value as number) : undefined,
-      formattedDistance: this.measurementType === 'distance' ? formattedValue : undefined,
+      measurementType: kind,
+      distance: typeof value === 'number' && kind !== 'angle' ? value : undefined,
+      formattedDistance: kind === 'distance' ? formattedValue : undefined,
       formattedValue,
     });
     this.invalidate();
   }
 
-  private addEdgeMeasurement(hit: THREE.Intersection): void {
-    if (!(hit.object instanceof THREE.Mesh) || !hit.face) return;
-    const positions = hit.object.geometry.getAttribute('position');
-    if (!positions) return;
-    const vertices = [hit.face.a, hit.face.b, hit.face.c].map((index) =>
-      new THREE.Vector3().fromBufferAttribute(positions, index).applyMatrix4(hit.object.matrixWorld)
-    );
-    const candidates: Array<[THREE.Vector3, THREE.Vector3]> = [
-      [vertices[0], vertices[1]],
-      [vertices[1], vertices[2]],
-      [vertices[2], vertices[0]],
-    ];
-    let edge = candidates[0];
-    let nearestDistance = Number.POSITIVE_INFINITY;
-    candidates.forEach((candidate) => {
-      const closest = new THREE.Line3(candidate[0], candidate[1]).closestPointToPoint(
-        hit.point,
-        true,
-        new THREE.Vector3()
-      );
-      const distance = closest.distanceToSquared(hit.point);
-      if (distance < nearestDistance) {
-        nearestDistance = distance;
-        edge = candidate;
-      }
-    });
+  private measurementMarker(point: THREE.Vector3): THREE.Mesh {
+    const marker = new THREE.Mesh(this.measurementPointGeometry, this.measurementPointMaterial);
+    marker.position.copy(point);
+    marker.scale.setScalar(this.measurementMarkerSize);
+    marker.renderOrder = 20;
+    return marker;
+  }
 
-    const group = new THREE.Group();
-    edge.forEach((point) => {
-      const marker = new THREE.Mesh(this.measurementPointGeometry, this.measurementPointMaterial);
-      marker.position.copy(point);
-      marker.scale.setScalar(this.measurementMarkerSize);
-      marker.renderOrder = 20;
-      group.add(marker);
+  /** The edges drawn on a mesh or cut face, put back together. They are prepared once. */
+  private cadEdges(mesh: THREE.Mesh, wait: boolean): CadEdges | undefined {
+    const known = this.edgeIndex.get(mesh);
+    if (known) return known;
+    const outline = mesh.userData[CUT_OUTLINE] as number[] | undefined;
+    let edges: CadEdges;
+    if (outline) edges = new CadEdges(outline);
+    else {
+      const drawn = mesh.getObjectByName(EDGE_OBJECT) as THREE.LineSegments | undefined;
+      const slow =
+        !drawn &&
+        !this.findMetadata(mesh)?.edgeSegments?.length &&
+        this.triangleCount(mesh.geometry) > EDGE_SEARCH_TRIANGLE_LIMIT;
+      if (slow && !wait) return undefined;
+      const geometry = drawn?.geometry ?? this.edgeGeometry(mesh);
+      edges = new CadEdges(
+        geometry.getAttribute('position').array,
+        mesh.geometry.getAttribute('position')
+      );
+      if (!drawn) geometry.dispose();
+    }
+    this.edgeIndex.set(mesh, edges);
+    return edges;
+  }
+
+  private edgeInScene(edge: CadEdge, mesh: THREE.Mesh): CadEdge {
+    const points = edge.points.map((point) => point.clone().applyMatrix4(mesh.matrixWorld));
+    if (!edge.circle) return { ...edge, points };
+    const center = edge.circle.center.clone().applyMatrix4(mesh.matrixWorld);
+    return {
+      ...edge,
+      points,
+      circle: { ...edge.circle, center, radius: center.distanceTo(points[0]) },
+    };
+  }
+
+  private pixelsFrom(point: THREE.Vector3, clientX: number, clientY: number): number {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const at = point.clone().project(this.camera);
+    return Math.hypot(
+      (at.x * 0.5 + 0.5) * rect.width + rect.left - clientX,
+      (-at.y * 0.5 + 0.5) * rect.height + rect.top - clientY
+    );
+  }
+
+  /** What a click at this place would measure or pick. */
+  private measurementTarget(
+    clientX: number,
+    clientY: number,
+    free: boolean
+  ): { point?: THREE.Vector3; edge?: CadEdge; snapped?: boolean } {
+    const byEdge = this.measurementType === 'edge' || this.measurementType === 'diameter';
+    if (
+      !byEdge &&
+      !free &&
+      this.snapCenter &&
+      this.pixelsFrom(this.snapCenter, clientX, clientY) < 12
+    )
+      return { point: this.snapCenter.clone(), snapped: true };
+    const hit = this.pick(clientX, clientY, true);
+    if (!(hit?.object instanceof THREE.Mesh)) return {};
+    const mesh = hit.object as THREE.Mesh;
+    const edges = free && !byEdge ? undefined : this.cadEdges(mesh, byEdge);
+    const local = mesh.worldToLocal(hit.point.clone());
+    if (this.measurementType === 'diameter') {
+      const arc = edges?.nearestArc(local);
+      return arc ? { edge: this.edgeInScene(arc, mesh) } : {};
+    }
+    const near = edges?.nearest(local);
+    if (byEdge) return near ? { edge: this.edgeInScene(edges!.edgeAt(near.segment), mesh) } : {};
+    if (!near) return { point: hit.point };
+    const onEdge = mesh.localToWorld(near.point);
+    const removed = this.section && this.sectionPlane.distanceToPoint(onEdge) < 0;
+    if (removed || this.pixelsFrom(onEdge, clientX, clientY) > 10) return { point: hit.point };
+    const edge = this.edgeInScene(edges!.edgeAt(near.segment), mesh);
+    const corner = [edge.points[0], edge.points[edge.points.length - 1]].find(
+      (point) =>
+        !edge.points[0].equals(edge.points[edge.points.length - 1]) &&
+        this.pixelsFrom(point, clientX, clientY) < 12
+    );
+    return { point: corner?.clone() ?? onEdge, edge, snapped: true };
+  }
+
+  private showSnap(clientX: number, clientY: number, free: boolean): void {
+    const { point, edge, snapped } = this.measurementTarget(clientX, clientY, free);
+    const byEdge = this.measurementType === 'edge' || this.measurementType === 'diameter';
+    if (edge?.circle && !byEdge) this.snapCenter = edge.circle.center;
+    this.emptySnapPreview();
+    if (edge) this.addMeasurementLine(this.snapPreview, edge.points);
+    if (snapped && point) this.snapPreview.add(this.measurementMarker(point));
+    if (this.snapCenter) {
+      const center = this.measurementMarker(this.snapCenter);
+      center.scale.multiplyScalar(0.7);
+      this.snapPreview.add(center);
+    }
+    this.invalidate();
+  }
+
+  private emptySnapPreview(): void {
+    this.snapPreview.children.forEach((child) => {
+      if (child instanceof THREE.Line) child.geometry.dispose();
     });
-    this.addMeasurementLine(group, edge);
-    this.measurementRoot.add(group);
-    const distance = edge[0].distanceTo(edge[1]);
-    const position = edge[0].clone().add(edge[1]).multiplyScalar(0.5);
-    const label = document.createElement('span');
-    label.className = 'measurement-label';
-    label.textContent = this.formatMeasurement('edge', distance);
-    this.container.append(label);
-    this.measurementLabels.push({ position, kind: 'edge', value: distance, element: label });
-    this.measurementActive = false;
-    this.renderer.domElement.style.cursor = '';
-    this.emit('measurementChanged', {
-      state: 'completed',
-      pointCount: 1,
-      distance,
-      unit: this.measurementUnit,
-      measurementType: 'edge',
-      formattedValue: this.formatDistance(distance),
-    });
+    this.snapPreview.clear();
+  }
+
+  private clearSnap(): void {
+    this.snapCenter = undefined;
+    this.emptySnapPreview();
     this.invalidate();
   }
 

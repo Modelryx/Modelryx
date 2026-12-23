@@ -205,6 +205,24 @@ body:has(.preview-frame[data-focus='true']) {
   height: 100%;
   display: block;
 }
+.measurement-label {
+  position: absolute;
+  transform: translate(-50%, calc(-100% - 6px));
+  padding: 2px 7px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: 0 1px 6px #11264b18;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.measurement-label[hidden] {
+  display: none;
+}
 .model-stage:focus-within {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
@@ -269,6 +287,17 @@ body:has(.preview-frame[data-focus='true']) {
   color: var(--muted);
   font-size: 11px;
 }
+.preview-frame .model-layout .model-full-screen:not(.button) {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 1;
+  width: 34px;
+  height: 34px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 6px #11264b18;
+}
 .model-status {
   position: absolute;
   bottom: 10px;
@@ -282,7 +311,7 @@ body:has(.preview-frame[data-focus='true']) {
   padding: 5px 10px;
   border-radius: 5px;
   color: var(--muted);
-  max-width: 95%;
+  max-width: calc(100% - 108px);
   width: max-content;
   pointer-events: none;
   box-shadow: 0 1px 6px #11264b18;

@@ -228,6 +228,9 @@ export function ModelToolbar({
               case 'edge':
                 viewer?.startEdgeMeasurement();
                 break;
+              case 'diameter':
+                viewer?.startDiameterMeasurement();
+                break;
               case 'angle':
                 viewer?.startAngleMeasurement();
                 break;
@@ -242,6 +245,7 @@ export function ModelToolbar({
           </option>
           <option value="distance">Distance</option>
           <option value="edge">Edge length</option>
+          <option value="diameter">Diameter or radius</option>
           <option value="angle">Angle</option>
           <option value="point">Point coordinates</option>
         </select>

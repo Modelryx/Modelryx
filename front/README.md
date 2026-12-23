@@ -61,13 +61,15 @@ Press `/` to focus Library search or `Ctrl+K` to open Ask Modelryx. Select a Lib
 
 ### Model workspace
 
-Open **Model** on a revision, or use **Open preview** from a Library row menu. Switch between ready representations in the preview header. Full screen keeps the revision and version visible.
+Open **Model** on a revision, or use **Open preview** from a Library row menu. Switch between ready representations in the preview header. Full screen, in the preview header and at the bottom right of the 3D view, keeps the revision and version visible.
 
 Select geometry, a tree entry, or a linked row to inspect it. Ctrl-click or Cmd-click adds to the selection. Double-click a tree entry to fit the selection. Filter the tree by name, item number, or reference. Drag a divider or focus it and press the arrow keys to resize a panel. Double-click or press Enter to restore its original width. Narrow screens use the Structure and Component details buttons to open one panel at a time.
 
 A dashed cube marks an item without a shape in the preview, usually because it is hidden in the CAD file (for example, a cutting body that was subtracted from the part). It has properties but cannot be shown, hidden or fitted. **Hide items without a 3D shape** removes these items from the tree.
 
 **Section** cuts the model across its X, Y or Z axis and fills the cut faces with the color of each part. Drag the slider to move the cut, or flip it to keep the other side. Parts can be selected and measured on the cut face. Flat shapes without thickness, and parts whose surface has gaps, are cut but not filled. **Explode** moves the components of an assembly apart; subassemblies move as a group and also come apart, and the bodies of one part stay together. Changing the distance clears measurements. Both affect only the open view and are not saved.
+
+**Measure** shows what it will measure before you click. Distance, angle and point coordinates snap to corners and edges; point at a round edge to show its center, which can be picked too. Hold Shift to pick a place without snapping. **Edge length** measures the whole CAD edge, including around a circle, and marks the length of a freeform curve as approximate (≈). **Diameter or radius** gives the diameter of a hole or shaft and the radius of a rounding. Edges and circles are recognized from the lines drawn on the model, so a very small rounding can be taken for a straight edge.
 
 **BOM** totals direct components by referenced revision. **Occurrences** lists each direct reference. **Validation** shows ambiguous or missing links and revision differences. Only uniquely mapped direct occurrences link to the model. Use **Full structure** to explore additional levels. The component panel shows the selected component's current usage and history. The bottom panel shows usage and history for the open revision.
 
