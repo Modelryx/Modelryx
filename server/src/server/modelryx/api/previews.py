@@ -19,7 +19,11 @@ from sqlalchemy.orm import Session
 
 from modelryx.api.assemblies import read_item_bom
 from modelryx.api.items import readable_item_revision, revision_worker_capabilities
-from modelryx.core.access import require_readable_revision
+from modelryx.core.access import (
+    can_access_item,
+    item_scope_condition,
+    require_readable_revision,
+)
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
@@ -57,7 +61,16 @@ def _can_control_processing(db: Session, revision: Revision, principal: Principa
     return item is not None and item.created_by == user.id
 
 
+def _can_see_processing(db: Session, revision: Revision | None, principal: Principal) -> bool:
+    """Jobs name the item and its files. Whoever can open the item may watch them, also while the
+    revision is not ready."""
+    item = db.get(Part, revision.part_id) if revision is not None else None
+    return item is not None and can_access_item(db, item, principal)
+
+
 def _require_processing_control(db: Session, revision: Revision, principal: Principal) -> None:
+    if not _can_see_processing(db, revision, principal):
+        raise HTTPException(status_code=404, detail="Processing job not found")
     if not _can_control_processing(db, revision, principal):
         raise HTTPException(
             status_code=403,
@@ -176,7 +189,7 @@ def list_processing_jobs(
 ) -> list[ProcessingJobResponse]:
     """List processing work for the global Stages page, scoped to the current owner."""
     user = user_for_principal(db, principal)
-    conditions = []
+    conditions = [item_scope_condition(db, principal, Part)]
     if not principal.can("system.administer"):
         conditions.append(Part.created_by == user.id)
     elif owner_id is not None:
@@ -209,8 +222,8 @@ def read_processing_job(job_id: uuid.UUID, db: Db, principal: Actor) -> Processi
     if job is None:
         raise HTTPException(status_code=404, detail="Processing job not found")
     revision = db.get(Revision, job.revision_id)
-    if revision is None:
-        raise HTTPException(status_code=404, detail="Revision not found")
+    if not _can_see_processing(db, revision, principal):
+        raise HTTPException(status_code=404, detail="Processing job not found")
     return _job_response_with_files(
         db, job, can_control=_can_control_processing(db, revision, principal)
     )
@@ -224,7 +237,7 @@ def revision_processing_jobs(
     revision_id: uuid.UUID, db: Db, principal: Actor
 ) -> list[ProcessingJobResponse]:
     revision = db.get(Revision, revision_id)
-    if revision is None:
+    if not _can_see_processing(db, revision, principal):
         raise HTTPException(status_code=404, detail="Revision not found")
     can_control = _can_control_processing(db, revision, principal)
     jobs = list(
@@ -250,7 +263,7 @@ def reprocess_revision_preview(
     model_state: Annotated[str | None, Body(embed=True, max_length=128)] = None,
 ) -> ProcessingJob:
     revision = db.get(Revision, revision_id, with_for_update=True)
-    if revision is None:
+    if not _can_see_processing(db, revision, principal):
         raise HTTPException(status_code=404, detail="Revision not found")
     if not principal.can("item.author"):
         raise HTTPException(

@@ -216,6 +216,10 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- Attachments, processing jobs and checkouts follow project access. Anyone signed in who knew the ID
+  could list and download the attachments of a restricted item, and designers could change them.
+  Check-in no longer names restricted items as duplicates, adds revisions to items the uploader
+  cannot open, or hands out stored content to someone who only knows its checksum.
 - Approval requests follow project access. Reviewers outside an item's projects saw its requests in
   the review inbox and could decide them, and anyone signed in could read the requests of a revision
   by its ID. A restricted item now needs enough reviewers in its projects; otherwise the request is

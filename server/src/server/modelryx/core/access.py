@@ -222,6 +222,19 @@ def can_read_revision(
     return item.created_by == _user_id(db, principal)
 
 
+def can_follow_revision(db: Session, revision: Revision, principal: Principal) -> bool:
+    """:func:`can_read_revision`, and authors may see the files of their own revision before it
+    is ready, also on an item that someone else created."""
+    if can_read_revision(db, revision, principal):
+        return True
+    item = db.get(Item, revision.part_id)
+    return (
+        item is not None
+        and revision.created_by == _user_id(db, principal)
+        and can_access_item(db, item, principal)
+    )
+
+
 def readable_revision_condition(
     db: Session,
     principal: Principal,
@@ -373,9 +386,8 @@ def apply_reuse_access(
 def reuse_restriction(db: Session, item: Item, principal: Principal) -> dict:
     """What an uploader is shown about an exact duplicate's projects.
 
-    Exact duplicates are offered even when the uploader cannot read the item: they
-    already hold the identical file. They see the project keys so they can choose to
-    add their upload's project or, when allowed, make the item General.
+    Only items that the uploader can read are offered. They see the project keys so they
+    can choose to add their upload's project or, when allowed, make the item General.
     """
     projects = item_projects(db, item.id)
     return {

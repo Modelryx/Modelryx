@@ -11,7 +11,12 @@ from sqlalchemy.orm import Session
 
 from modelryx.api.parts import require_engineer
 from modelryx.api.staging import StagingProposalUpdate
-from modelryx.core.access import apply_reuse_access, item_project_ids, require_member_project
+from modelryx.core.access import (
+    apply_reuse_access,
+    can_access_item,
+    item_project_ids,
+    require_member_project,
+)
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
@@ -265,6 +270,7 @@ def _commit_edit(
     if (
         revision is None
         or item is None
+        or not can_access_item(db, item, principal)
         or revision.part_id != item.id
         or checkout is None
         or latest_snapshot is None
@@ -975,6 +981,7 @@ def commit_staging_upload(
         )
         if (
             destination_item is None
+            or not can_access_item(db, destination_item, principal)
             or destination_revision is None
             or destination_revision.part_id != destination_item.id
             or destination_item.current_revision_id != destination_revision.id
