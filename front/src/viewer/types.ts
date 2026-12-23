@@ -100,6 +100,8 @@ export interface ViewerEvents {
   selectionChanged: SelectionChangedEvent;
   hoverChanged: HoverChangedEvent;
   measurementChanged: MeasurementChangedEvent;
+  /** The view direction changed. World to camera rotation as a column-major 4 by 4 matrix. */
+  cameraChanged: { rotation: number[] };
   loadError: Error;
   loaded: { partCount: number };
   bomLoaded: { itemCount: number };

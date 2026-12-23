@@ -49,6 +49,20 @@ def warn_once(key: str, message: str, *args: object) -> None:
     logger.warning(message, *args)
 
 
+# Common glTF readers call their own base frame "world". A node of that name below the unit scale
+# would replace it.
+BASE_FRAME = "modelryx-step"
+
+
+def save_step_glb(value, output_path):
+    """Open CASCADE reads every STEP unit as millimeters; glTF world coordinates are meters."""
+    if isinstance(value, trimesh.Trimesh):
+        scene = trimesh.Scene(base_frame=BASE_FRAME)
+        scene.add_geometry(value, node_name="mesh")
+        value = scene
+    export_double_sided_glb(value, output_path, source_units="millimeter")
+
+
 class StepToGlbConverter:
     """Convert STEP files to GLB format using OpenCASCADE."""
     
@@ -462,7 +476,7 @@ class StepToGlbConverter:
         Build a GLB from a list of (vertices, faces) solids, applying colors
         from a sidecar `.colors.json` if present.
         """
-        scene = trimesh.Scene()
+        scene = trimesh.Scene(base_frame=BASE_FRAME)
 
         side_objects = []
         if sidecar_path is not None and Path(sidecar_path).exists():
@@ -561,7 +575,7 @@ class StepToGlbConverter:
             scene.add_geometry(mesh, node_name=safe_name, metadata={"modelryx": metadata})
 
         # Export scene to GLB
-        export_double_sided_glb(scene, output_path)
+        save_step_glb(scene, output_path)
 
         total_vertices = sum(len(g.vertices) for g in scene.geometry.values())
         total_faces = sum(len(g.faces) for g in scene.geometry.values())
@@ -610,7 +624,7 @@ class StepToGlbConverter:
         mesh.fix_normals()
         
         # Export as GLB
-        export_double_sided_glb(mesh, output_path)
+        save_step_glb(mesh, output_path)
         
         logger.info(
             "Saved GLB output=%s vertices=%s faces=%s",
@@ -675,9 +689,9 @@ class StepToGlbConverter:
             return False
         metadata = self.preview_metadata(root, {"partId": "step-model"})
         mesh.metadata["extras"] = {"modelryx": metadata}
-        scene = trimesh.Scene()
+        scene = trimesh.Scene(base_frame=BASE_FRAME)
         scene.add_geometry(mesh, node_name="mesh", metadata={"modelryx": metadata})
-        export_double_sided_glb(scene, output_path)
+        save_step_glb(scene, output_path)
         return True
 
     def styled_mesh(self, root, color_tool, *, allow_unstyled=False):
@@ -745,7 +759,7 @@ class StepToGlbConverter:
         """Export XCAF component placements and stable occurrence paths into the GLB scene."""
         from OCC.Core.TDF import TDF_Label, TDF_LabelSequence
 
-        scene = trimesh.Scene()
+        scene = trimesh.Scene(base_frame=BASE_FRAME)
 
         def components_of(label):
             components = TDF_LabelSequence()
@@ -798,7 +812,7 @@ class StepToGlbConverter:
         add_occurrence(root_label, "step-root", None, np.eye(4))
         if not scene.geometry:
             return False
-        export_double_sided_glb(scene, output_path)
+        save_step_glb(scene, output_path)
         return True
     
     def convert(self, step_file_path, output_glb_path=None):
@@ -857,7 +871,7 @@ class StepToGlbConverter:
             edge_verts, edge_indices = self.extract_edges(shape)
             if len(edge_verts) > 0:
                 # Create a scene with mesh and edges
-                scene = trimesh.Scene()
+                scene = trimesh.Scene(base_frame=BASE_FRAME)
                 mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=True)
                 metadata = {
                     "partId": "step-model",
@@ -867,7 +881,7 @@ class StepToGlbConverter:
                 scene.add_geometry(
                     mesh, node_name='mesh', metadata={"modelryx": metadata}
                 )
-                export_double_sided_glb(scene, output_glb_path)
+                save_step_glb(scene, output_glb_path)
                 logger.info("Saved GLB with native edge metadata: %s", output_glb_path)
                 return str(output_glb_path)
         

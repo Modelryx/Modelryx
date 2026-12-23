@@ -309,7 +309,31 @@ export async function downloadManagedFile(path: string, filename: string): Promi
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }
 
-export async function fetchPreviewBlob(path: string, signal: AbortSignal): Promise<Blob> {
+/** `total` is missing when the server does not say how large the file is. */
+export type DownloadProgress = (loaded: number, total?: number) => void;
+
+async function readWithProgress(response: Response, onProgress: DownloadProgress): Promise<Blob> {
+  const reader = response.body?.getReader();
+  if (!reader) return response.blob();
+  // The length counts compressed bytes, which the browser has already unpacked here.
+  const total = response.headers.get('content-encoding')
+    ? undefined
+    : Number(response.headers.get('content-length')) || undefined;
+  const chunks: BlobPart[] = [];
+  let loaded = 0;
+  for (let part = await reader.read(); !part.done; part = await reader.read()) {
+    chunks.push(part.value as BlobPart);
+    loaded += part.value.byteLength;
+    onProgress(loaded, total && loaded <= total ? total : undefined);
+  }
+  return new Blob(chunks, { type: response.headers.get('content-type') ?? '' });
+}
+
+export async function fetchPreviewBlob(
+  path: string,
+  signal: AbortSignal,
+  onProgress?: DownloadProgress
+): Promise<Blob> {
   const base = new URL(getServerUrl());
   const apiPath = path.startsWith('/api/v1/') ? path : `/api/v1${path}`;
   const url = new URL(apiPath, base);
@@ -324,5 +348,5 @@ export async function fetchPreviewBlob(path: string, signal: AbortSignal): Promi
       typeof body.detail === 'string' ? body.detail : `Preview request failed (${response.status})`
     );
   }
-  return response.blob();
+  return onProgress ? readWithProgress(response, onProgress) : response.blob();
 }

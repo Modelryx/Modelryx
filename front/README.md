@@ -67,6 +67,8 @@ Select geometry, a tree entry, or a linked row to inspect it. Ctrl-click or Cmd-
 
 A dashed cube marks an item without a shape in the preview, usually because it is hidden in the CAD file (for example, a cutting body that was subtracted from the part). It has properties but cannot be shown, hidden or fitted. **Hide items without a 3D shape** removes these items from the tree.
 
+The **view cube** at the top right turns with the model. Click a face, edge or corner to look from that side. It is hidden when the 3D view is narrow; the View menu has the standard views.
+
 **Section** cuts the model across its X, Y or Z axis and fills the cut faces with the color of each part. Drag the slider to move the cut, or flip it to keep the other side. Parts can be selected and measured on the cut face. Flat shapes without thickness, and parts whose surface has gaps, are cut but not filled. **Explode** moves the components of an assembly apart; subassemblies move as a group and also come apart, and the bodies of one part stay together. Changing the distance clears measurements. Both affect only the open view and are not saved.
 
 **Measure** shows what it will measure before you click. Distance, angle and point coordinates snap to corners and edges; point at a round edge to show its center, which can be picked too. Hold Shift to pick a place without snapping. **Edge length** measures the whole CAD edge, including around a circle, and marks the length of a freeform curve as approximate (≈). **Diameter or radius** gives the diameter of a hole or shaft and the radius of a rounding. Edges and circles are recognized from the lines drawn on the model, so a very small rounding can be taken for a straight edge.

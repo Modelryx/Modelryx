@@ -9,6 +9,8 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- View cube in the 3D preview: click a face, edge or corner to look from that side. Opening a model
+  shows how much of it has been downloaded.
 - **Diameter or radius** in the 3D measuring tools. Measuring points also snap to corners, edges and
   the centers of round edges, and the edge that will be measured is highlighted.
 - Section and exploded views in the 3D preview. **Section** cuts the model across X, Y or Z with
@@ -201,6 +203,9 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- Measurements on models converted directly from STEP were 1,000 times too large, because the STEP
+  worker wrote millimeters where the 3D format uses meters. Rebuild the STEP worker, then generate
+  existing STEP previews again; until then, an old and a new preview cannot be compared by size.
 - **Edge length** measures the whole CAD edge. On a round hole it returned one short straight piece
   instead of the circumference. Measured values are shown on the model again, and models without
   part IDs can be measured.

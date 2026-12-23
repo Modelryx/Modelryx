@@ -82,6 +82,14 @@ assert metadata["schema"] == "modelryx.part-metadata"
 assert metadata["identity"]["name"] == "smoke-box"
 assert preview["items"][0]["source"]["filename"] == "smoke-box.step"
 assert raw_metadata == metadata
+
+
+def assert_box_in_meters(data: bytes) -> None:
+    loaded = trimesh.load(io.BytesIO(data), file_type="glb", force="scene")
+    np.testing.assert_allclose(loaded.bounds, [[0, 0, 0], [0.01, 0.02, 0.03]], atol=1e-7)
+
+
+assert_box_in_meters(outputs["glb"])
 print(
     "STEP worker smoke passed: "
     f"{len(outputs['glb'])} GLB bytes and all metadata outputs"
@@ -106,6 +114,7 @@ colored_job = submit_and_wait("smoke-colored.step", colored_step.read_bytes())
 request = urllib.request.Request(f"{base_url}/api/v1/jobs/{colored_job['id']}/glb", headers=headers)
 with urllib.request.urlopen(request) as response:
     colored_glb = response.read()
+assert_box_in_meters(colored_glb)
 json_length, json_type = struct.unpack_from("<II", colored_glb, 12)
 assert json_type == 0x4E4F534A
 document = json.loads(colored_glb[20:20 + json_length])

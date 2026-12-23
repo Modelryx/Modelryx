@@ -194,6 +194,7 @@ body:has(.preview-frame[data-focus='true']) {
   flex: 1;
   background: var(--soft);
   overflow: hidden;
+  container: model-stage / inline-size;
 }
 .model-preview {
   position: absolute;
@@ -240,12 +241,57 @@ body:has(.preview-frame[data-focus='true']) {
   text-align: center;
   background: var(--soft);
 }
+.model-message progress {
+  width: min(240px, 80%);
+  height: 6px;
+  accent-color: var(--accent);
+}
+.model-message small {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.view-cube {
+  position: absolute;
+  top: 26px;
+  right: 30px;
+  z-index: 1;
+  width: 64px;
+  height: 64px;
+  pointer-events: none;
+}
+.view-cube > div,
+.view-cube-face {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+}
+.view-cube-face {
+  display: grid;
+  grid-template: 13px 1fr 13px / 13px 1fr 13px;
+  backface-visibility: hidden;
+  background: var(--surface);
+  outline: 1px solid var(--muted);
+}
+.preview-frame .model-layout .view-cube button:not(.button) {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border-radius: 0;
+  font-size: 10.5px;
+  font-weight: 650;
+  backface-visibility: hidden;
+  pointer-events: auto;
+}
+.preview-frame .model-layout .view-cube button:not(.button):hover {
+  background: var(--accent);
+  color: var(--surface);
+}
 .model-view-tools {
   position: absolute;
   top: 8px;
   left: 8px;
   z-index: 1;
-  max-width: calc(100% - 16px);
+  max-width: calc(100% - 130px);
   padding: 4px 6px 4px 10px;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -603,6 +649,15 @@ body:has(.preview-frame[data-focus='true']) {
 .preview-frame .preview-dock td button:not(.button) {
   min-height: 22px;
   padding: 1px;
+}
+/* The View menu has the same standard views. */
+@container model-stage (max-width: 520px) {
+  .view-cube {
+    display: none;
+  }
+  .model-view-tools {
+    max-width: calc(100% - 16px);
+  }
 }
 @container (max-width:940px) {
   .tool-strip button span {

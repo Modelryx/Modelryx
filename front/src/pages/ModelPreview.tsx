@@ -7,6 +7,7 @@ import {
   engineeringDetails,
   type AssemblyLinks,
 } from './PreviewPanels';
+import { ViewCube } from './ViewCube';
 import { ModelViewTools, useViewTools } from './ModelViewTools';
 import { ModelToolbar, modes, projections, upAxes, views } from './ModelToolbar';
 import { readUpAxis, saveUpAxis } from '../viewer/upAxisPreference';
@@ -30,6 +31,9 @@ type ViewerMenu = {
   ids: string[];
   trigger: HTMLElement | null;
 };
+type LoadProgress = { step: string; percent?: number; size?: string };
+const megabytes = (bytes: number) => `${(bytes / 1_048_576).toFixed(1)} MB`;
+
 export function ModelPreview({
   revisionId,
   revisionCode,
@@ -134,6 +138,7 @@ export function ModelPreview({
     return () => document.removeEventListener('keydown', escape);
   }, [compact, drawer, measurement, menu, propertiesItem]);
   const [loading, setLoading] = useState(true);
+  const [progress, setProgress] = useState<LoadProgress>({ step: 'Loading' });
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const refreshVisibility = () => setVisibilityVersion((value) => value + 1);
@@ -146,6 +151,7 @@ export function ModelPreview({
     selectedRef.current = [];
     setError('');
     setLoading(true);
+    setProgress({ step: 'Loading' });
     setTransparency(0);
     setMode('shaded');
     setProjection('perspective');
@@ -223,7 +229,19 @@ export function ModelPreview({
           ? [modelUrl]
           : [`/revisions/${encodeURIComponent(revisionId)}/preview`, modelUrl]) {
           try {
-            const blob = await fetchPreviewBlob(candidate, controller.signal);
+            let shown = '';
+            const blob = await fetchPreviewBlob(candidate, controller.signal, (loaded, total) => {
+              const percent = total && Math.floor((loaded / total) * 100);
+              const size = total
+                ? `${megabytes(loaded)} of ${megabytes(total)}`
+                : megabytes(loaded);
+              // Data arrives in many small pieces; redraw only when the text changes.
+              if (shown === `${percent} ${size}` || controller.signal.aborted) return;
+              shown = `${percent} ${size}`;
+              setProgress({ step: 'Downloading', percent, size });
+            });
+            if (controller.signal.aborted) return;
+            setProgress({ step: 'Preparing' });
             await viewer.load(
               new File(
                 [blob],
@@ -480,9 +498,19 @@ export function ModelPreview({
               }}
             />
             <ModelViewTools viewer={viewer} tools={tools} />
+            <ViewCube viewer={viewer} upAxis={upAxis} />
             {loading && (
-              <div className="model-message" role="status">
-                Loading model…
+              <div className="model-message">
+                <span role="status">{progress.step} model…</span>
+                {progress.size && (
+                  <>
+                    <progress aria-label="Download progress" max={100} value={progress.percent} />
+                    <small>
+                      {progress.percent !== undefined && `${progress.percent}% · `}
+                      {progress.size}
+                    </small>
+                  </>
+                )}
               </div>
             )}
             {error && (

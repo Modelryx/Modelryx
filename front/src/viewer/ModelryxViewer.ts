@@ -71,6 +71,7 @@ export class ModelryxViewer {
   private shadowOutdated = true;
   private shadingTimer: number | undefined;
   private projection: Projection;
+  private readonly reportedView = new THREE.Quaternion();
   private upAxis: UpAxis;
   private readonly edgeMaterial = new THREE.LineBasicMaterial({
     color: 0x1f2730,
@@ -687,11 +688,22 @@ export class ModelryxViewer {
   }
 
   setView(view: StandardView): void {
+    this.lookFrom(viewDirection(view, this.upAxis));
+  }
+  /** Looks at the current target from any direction, given in model axes. */
+  setViewDirection(direction: [number, number, number]): void {
+    const from = new THREE.Vector3(...direction);
+    if (from.lengthSq() > 0) this.lookFrom(from.normalize());
+  }
+  getViewRotation(): number[] {
+    return new THREE.Matrix4()
+      .makeRotationFromQuaternion(this.camera.quaternion.clone().invert())
+      .toArray();
+  }
+
+  private lookFrom(direction: THREE.Vector3): void {
     const distance = this.camera.position.distanceTo(this.controls.target) || 5;
-    this.camera.position
-      .copy(viewDirection(view, this.upAxis))
-      .multiplyScalar(distance)
-      .add(this.controls.target);
+    this.camera.position.copy(direction).multiplyScalar(distance).add(this.controls.target);
     this.camera.lookAt(this.controls.target);
     this.controls.update();
     this.invalidate();
@@ -1646,6 +1658,10 @@ export class ModelryxViewer {
   private renderNow(): void {
     if (this.disposed) return;
     this.controls.update();
+    if (this.reportedView.angleTo(this.camera.quaternion) > 1e-4) {
+      this.reportedView.copy(this.camera.quaternion);
+      this.emit('cameraChanged', { rotation: this.getViewRotation() });
+    }
     this.updateSectionFaces();
     this.updateShadow();
     this.updateDepthRange();

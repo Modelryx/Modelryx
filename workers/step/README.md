@@ -38,6 +38,10 @@ Component ZIP bundles may declare `geometryUnits: "millimeter"` in `manifest.jso
 contract, every component needs explicit `partId`/`occurrenceId`, `transformUnits: "millimeter"`
 and a finite row-major world affine transform. Conversion preserves placement identities and adds
 a meter-scale scene parent so mesh coordinates, translations and local edge metadata scale together.
+
+STEP files need no declaration: they are read in millimeters whatever unit they use,
+and their GLB is in meters.
+
 Legacy bundles without `geometryUnits` retain their previous unit behavior.
 
 Authenticated `/capabilities` advertises `component_bundle_input_units: ["millimeter"]` alongside
