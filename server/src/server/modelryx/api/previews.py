@@ -11,7 +11,7 @@ from collections import OrderedDict
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, Response
@@ -734,6 +734,23 @@ def revision_preview_metadata(
     )
 
 
+def preview_items(
+    db: Session,
+    revision_id: uuid.UUID,
+    settings: Settings,
+    snapshot_id: uuid.UUID | None = None,
+) -> Any:
+    """The structure of a 3D preview, as its worker wrote it: normally a list of items."""
+    metadata = preview_artifact(db, revision_id, "METADATA", snapshot_id)
+    try:
+        document = json.loads(get_storage(settings).read_bytes(metadata.storage_key))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise HTTPException(
+            status_code=409, detail="Preview navigation data is unavailable"
+        ) from error
+    return document.get("items") if isinstance(document, dict) else None
+
+
 @router.get("/items/{item_id}/revisions/{revision_id}/preview/occurrence-map")
 def preview_occurrence_map(
     item_id: uuid.UUID,
@@ -747,17 +764,8 @@ def preview_occurrence_map(
     # Root occurrences belong to the selected snapshot. Child content snapshots
     # are not recorded in this BOM, so nested matches would imply false provenance.
     bom = read_item_bom(item_id, revision_id, db, principal, 1, snapshot_id)
-    metadata = preview_artifact(db, revision_id, "METADATA", snapshot_id)
-    try:
-        document = json.loads(get_storage(settings).read_bytes(metadata.storage_key))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise HTTPException(
-            status_code=409, detail="Preview navigation data is unavailable"
-        ) from error
-    links = link_preview(
-        bom.occurrences, document.get("items") if isinstance(document, dict) else None
-    )
-    return asdict(links)
+    items = preview_items(db, revision_id, settings, snapshot_id)
+    return asdict(link_preview(bom.occurrences, items))
 
 
 @router.get("/revisions/{revision_id}/preview/drawing", response_class=FileResponse)

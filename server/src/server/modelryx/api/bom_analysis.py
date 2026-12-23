@@ -1,4 +1,5 @@
 import uuid
+from dataclasses import asdict
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -35,10 +36,10 @@ from modelryx.models import (
     Attachment,
     DuplicateCandidate,
     DuplicateCheck,
-    MetadataExtraction,
     Revision,
 )
 from modelryx.services.artifact_content import revisions_with_current_artifact_types
+from modelryx.services.part_data import physical_by_revision
 
 router = APIRouter(prefix="/api/v1", tags=["bom-analysis"])
 Db = Annotated[Session, Depends(get_db)]
@@ -71,24 +72,10 @@ def _snapshot(
             .distinct()
         )
     )
-    metadata_by_revision = {}
-    metadata_rows = db.scalars(
-        select(MetadataExtraction)
-        .where(
-            MetadataExtraction.revision_id.in_(revision_ids),
-            MetadataExtraction.status.in_(["READY", "PARTIAL"]),
-        )
-        .order_by(MetadataExtraction.created_at.desc(), MetadataExtraction.id.desc())
-    )
-    for extraction in metadata_rows:
-        metadata_by_revision.setdefault(
-            extraction.revision_id,
-            {
-                "material": extraction.material,
-                "mass_kg": extraction.mass_kg,
-                "status": extraction.status,
-            },
-        )
+    metadata_by_revision = {
+        revision_id: asdict(facts)
+        for revision_id, facts in physical_by_revision(db, revision_ids).items()
+    }
     return BOMAnalysisService.snapshot(
         bom,
         artifact_drawings | item_drawings,

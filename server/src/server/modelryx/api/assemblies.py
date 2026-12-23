@@ -70,7 +70,10 @@ def build_occurrences(
     ancestors: set[uuid.UUID],
     snapshot: RevisionContentSnapshot | None = None,
     pinned_revisions: dict | None = None,
+    readable: dict[uuid.UUID, bool] | None = None,
 ) -> list[BomOccurrenceResponse]:
+    """``readable`` remembers the access checks, as an assembly often uses a part many times."""
+    readable = {} if readable is None else readable
     if revision_id in ancestors:
         raise HTTPException(status_code=409, detail="Stored assembly BOM contains a cycle")
     if pinned_revisions is not None:
@@ -89,13 +92,24 @@ def build_occurrences(
             .order_by(BomLine.sequence, BomLine.occurrence_key, BomLine.id)
         )
     )
+    components = {
+        revision.id: (revision, part)
+        for revision, part in db.execute(
+            select(Revision, Part)
+            .join(Part, Part.id == Revision.part_id)
+            .where(Revision.id.in_({line.child_revision_id for line in lines}))
+        )
+    }
     result: list[BomOccurrenceResponse] = []
     for line in lines:
-        child_revision = db.get(Revision, line.child_revision_id)
-        child_part = db.get(Part, child_revision.part_id) if child_revision else None
-        if child_revision is None or child_part is None:
+        if line.child_revision_id not in components:
             raise HTTPException(status_code=409, detail="BOM references a missing Item Revision")
-        if not can_read_revision(db, child_revision, principal):
+        child_revision, child_part = components[line.child_revision_id]
+        if child_revision.id not in readable:
+            readable[child_revision.id] = can_read_revision(
+                db, child_revision, principal, child_part
+            )
+        if not readable[child_revision.id]:
             raise HTTPException(status_code=403, detail="A referenced component is not authorized")
         children = []
         if remaining_depth > 1 and child_part.part_type == "ASSEMBLY":
@@ -111,6 +125,7 @@ def build_occurrences(
                 remaining_depth - 1,
                 ancestors | {revision_id},
                 pinned_revisions=child_pins,
+                readable=readable,
             )
         result.append(
             BomOccurrenceResponse(

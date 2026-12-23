@@ -1,7 +1,7 @@
 # Coloring a 3D model by data
 
 **Status:** the decisions below are agreed. The links (step 1) are built in
-`services/preview_links.py`; the data and the colors are not yet.
+`services/preview_links.py`, and the data (step 2) in `api/part_data.py`; the colors are not yet.
 
 **Color by** in the 3D preview paints every part by what Modelryx knows about it: which parts are
 steel, which are not released yet, which standard parts are obsolete. A legend counts each value and
@@ -78,8 +78,12 @@ chosen, and says why.
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /api/v1/revisions/{id}/preview/part-data?snapshot_id=…` | For each linked 3D part: item, revision, material, class, standard status, release state, and how it was linked. Also the number of lines without a link |
+| `GET /api/v1/revisions/{id}/preview/part-data?snapshot_id=…` | `links`: each linked 3D part (`preview_id`), its revision, and whether the link rests on a name. `parts`: each of these revisions once, with item, material, class with the classes above it, standard status and release state. `unlinked`: the number of lines without a link. `whole`: for a single part, the revision that the whole model belongs to |
 | `GET …/preview/occurrence-map` (changed) | Uses the new rules |
+
+The material inside the 3D file is not part of the answer, because the viewer has it already. An older
+version of an assembly that is not released only has links for its direct lines, as its subassemblies
+may have changed since.
 
 There is no new table. The stored state of a view gets an optional field `colorBy`.
 
@@ -90,7 +94,7 @@ is not in, the answer is `403`. The model can then only be colored by the materi
 
 1. Better links between the parts list and the 3D parts. Useful without the colors. **Done** for the
    direct lines of an assembly in the preview; the rules already cover lines of subassemblies.
-2. The data for each part, on the server.
+2. The data for each part, on the server. **Done.**
 3. Colors and legend in the viewer, also in saved views and notes.
 
 Each step can be committed on its own.

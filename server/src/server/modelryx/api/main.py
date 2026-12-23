@@ -45,6 +45,7 @@ from modelryx.api.model_notes import router as model_notes_router
 from modelryx.api.model_views import router as model_views_router
 from modelryx.api.operations import router as operations_router
 from modelryx.api.organization import router as organization_router
+from modelryx.api.part_data import router as part_data_router
 from modelryx.api.parts import router as parts_router
 from modelryx.api.personal import router as personal_router
 from modelryx.api.previews import router as previews_router
@@ -124,6 +125,7 @@ app.include_router(duplicate_checks_router)
 app.include_router(engineering_changes_router)
 app.include_router(engineering_search_router)
 app.include_router(previews_router)
+app.include_router(part_data_router)
 app.include_router(model_views_router)
 app.include_router(model_notes_router)
 app.include_router(revision_approvals_router)
