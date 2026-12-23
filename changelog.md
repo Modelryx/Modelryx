@@ -9,6 +9,10 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- 3D views in approval requests. Whoever requests an approval can choose saved 3D views, and
+  reviewers open them from the review inbox. The request keeps copies, so a view that is changed or
+  deleted later does not change what was submitted. Migration `0014`. See
+  [notes and approval requests](docs/architecture/model-notes.md).
 - Comparison colors. The 3D comparison of two revisions or versions shows which parts were added,
   removed, changed or moved, marks the changed surface of a part, and lists the differences. Click
   one to find it in the model. The two models can still be laid over each other.

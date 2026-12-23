@@ -172,7 +172,7 @@ function LinkDialog({
   onClose: () => void;
 }) {
   const { busy, error, run } = useRequest();
-  const isPrivate = view.scope !== 'SHARED';
+  const isPrivate = view.scope === 'PERSONAL';
   return (
     <ActionDialog title={isPrivate ? 'Share this view?' : 'Link to this view'} onClose={onClose}>
       {isPrivate ? (
@@ -228,7 +228,7 @@ function ViewRow({
       <button className="model-view-open" aria-current={isOpen || undefined} onClick={select}>
         <span>{view.name}</span>
         <small>
-          {view.scope === 'SHARED' && `${view.owner_name} · `}v{view.version_number} ·{' '}
+          {view.scope !== 'PERSONAL' && `${view.owner_name} · `}v{view.version_number} ·{' '}
           {new Date(view.updated_at).toLocaleDateString()}
         </small>
       </button>
@@ -327,13 +327,14 @@ export function ModelViewsPanel({ views }: { views: ModelViews }) {
   const { list, listOpen, open, error } = views;
   const close = () => setDialog(undefined);
   const copy = async (view: SavedView) => {
-    const shared = view.scope === 'SHARED';
-    setDialog({ kind: 'link', view, copied: shared && (await copyText(views.linkTo(view))) });
+    const linked = view.scope !== 'PERSONAL';
+    setDialog({ kind: 'link', view, copied: linked && (await copyText(views.linkTo(view))) });
   };
   const all = list.data?.views ?? [];
   const groups = [
     ['Shared', all.filter((view) => view.scope === 'SHARED')],
-    ['Only for you', all.filter((view) => view.scope !== 'SHARED')],
+    ['Only for you', all.filter((view) => view.scope === 'PERSONAL')],
+    ['In approval requests', all.filter((view) => view.scope === 'REVIEW')],
   ] as const;
   return (
     <>

@@ -30,7 +30,13 @@ class ModelView(Base):
     owner_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id"), index=True
     )
+    # REVIEW marks the copy that an approval request keeps. It never changes.
     scope: Mapped[str] = mapped_column(String(16), default="PERSONAL")
+    approval_request_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("revision_approval_requests.id", ondelete="CASCADE"),
+        index=True,
+    )
     name: Mapped[str] = mapped_column(String(100))
     description: Mapped[str | None] = mapped_column(Text)
     state_json: Mapped[dict] = mapped_column(JSONB)
@@ -40,7 +46,11 @@ class ModelView(Base):
     )
 
     __table_args__ = (
-        CheckConstraint("scope IN ('PERSONAL', 'SHARED')", name="ck_model_views_scope"),
+        CheckConstraint("scope IN ('PERSONAL', 'SHARED', 'REVIEW')", name="ck_model_views_scope"),
+        CheckConstraint(
+            "(scope = 'REVIEW') = (approval_request_id IS NOT NULL)",
+            name="ck_model_views_review_request",
+        ),
         Index(
             "uq_model_views_shared_name",
             "revision_id",

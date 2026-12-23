@@ -23,6 +23,7 @@ router = APIRouter(prefix="/api/v1", tags=["model-views"])
 Db = Annotated[Session, Depends(get_db)]
 Actor = Annotated[Principal, Depends(current_principal)]
 
+# What a caller can choose. Copies in an approval request have the scope REVIEW.
 Scope = Literal["PERSONAL", "SHARED"]
 Name = Annotated[StorableText, Field(min_length=1, max_length=100)]
 Description = Annotated[StorableText, Field(max_length=2_000)]
@@ -99,7 +100,8 @@ def summary_fields(
     user_id: uuid.UUID,
     principal: Principal,
 ) -> dict:
-    owned = row.owner_id == user_id
+    # The copy in an approval request stays as it was submitted, also for its owner.
+    owned = row.owner_id == user_id and row.scope != "REVIEW"
     return {
         "id": row.id,
         "revision_id": row.revision_id,
@@ -149,15 +151,25 @@ def detail(db: Session, row: ModelView, user: User, principal: Principal) -> Mod
 def visible_view(
     db: Session, view_id: uuid.UUID, user: User, principal: Principal
 ) -> ModelView:
-    """A shared view of a readable revision, or the caller's own. Anything else is not disclosed."""
+    """A view of a readable revision, unless it is someone else's personal one.
+
+    Anything else is not disclosed.
+    """
     row = db.get(ModelView, view_id)
-    if row is None or (row.scope != "SHARED" and row.owner_id != user.id):
+    if row is None or (row.scope == "PERSONAL" and row.owner_id != user.id):
         raise HTTPException(status_code=404, detail="View not found")
     try:
         require_readable_revision(db, row.revision_id, principal)
     except HTTPException:
         raise HTTPException(status_code=404, detail="View not found") from None
     return row
+
+
+def require_changeable(row: ModelView) -> None:
+    if row.scope == "REVIEW":
+        raise HTTPException(
+            status_code=409, detail="A view in an approval request cannot be changed or deleted"
+        )
 
 
 def require_room(db: Session, revision_id: uuid.UUID, owner_id: uuid.UUID, scope: str) -> None:
@@ -192,9 +204,9 @@ def list_model_views(revision_id: uuid.UUID, db: Db, principal: Actor) -> ModelV
         .join(RevisionContentSnapshot, RevisionContentSnapshot.id == ModelView.snapshot_id)
         .where(
             ModelView.revision_id == revision_id,
-            or_(ModelView.scope == "SHARED", ModelView.owner_id == user.id),
+            or_(ModelView.scope != "PERSONAL", ModelView.owner_id == user.id),
         )
-        # Shared views first.
+        # Shared views first, then the copies in approval requests.
         .order_by(ModelView.scope.desc(), func.lower(ModelView.name), ModelView.id)
     ).all()
     previews = {
@@ -271,6 +283,7 @@ def update_model_view(
 ) -> ModelViewDetail:
     user = user_for_principal(db, principal)
     row = visible_view(db, view_id, user, principal)
+    require_changeable(row)
     if row.owner_id != user.id:
         raise HTTPException(status_code=403, detail="Only the owner can change this view")
     # Look things up before changing the row: a query would write the change too early.
@@ -317,6 +330,7 @@ def update_model_view(
 def delete_model_view(view_id: uuid.UUID, request: Request, db: Db, principal: Actor) -> None:
     user = user_for_principal(db, principal)
     row = visible_view(db, view_id, user, principal)
+    require_changeable(row)
     if row.owner_id != user.id and not principal.can("system.administer"):
         raise HTTPException(status_code=403, detail="Only the owner can delete this view")
     if row.scope == "SHARED":

@@ -70,7 +70,8 @@ Migration `0013` adds one table:
 | `snapshot_id` | The content version |
 | `preview_sha256` | Checksum of the preview the view was made on |
 | `owner_id` | |
-| `scope` | `PERSONAL` or `SHARED` |
+| `scope` | `PERSONAL`, `SHARED`, or `REVIEW` for the copy in an approval request |
+| `approval_request_id` | Only for `REVIEW` (migration `0014`) |
 | `name` | Up to 100 characters; unique per revision among shared views, and per owner among personal ones |
 | `description` | Optional, up to 2,000 characters |
 | `state_json` | The view itself, with a `version` number for later changes |
@@ -105,7 +106,7 @@ hidden assembly is stored as one ID instead of all its parts, so large assemblie
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /api/v1/revisions/{id}/model-views` | Shared views and the caller's own, without the state |
+| `GET /api/v1/revisions/{id}/model-views` | Shared views, copies in approval requests, and the caller's own, without the state |
 | `POST /api/v1/revisions/{id}/model-views` | `{name, description?, scope, snapshot_id, state}` |
 | `GET /api/v1/model-views/{id}` | One view with its state |
 | `PATCH /api/v1/model-views/{id}` | `{name?, description?, scope?, snapshot_id?, state?}`; a new state needs the version it was made on |
@@ -131,8 +132,8 @@ that is taken, a full list or a version without a 3D preview, and `422` for a ma
   Whoever opens it sees the view if they can read the revision. A personal view cannot be linked;
   the button offers to share it first. Browsers copy only over HTTPS or on `localhost`; otherwise the
   link is shown to be copied by hand.
-- The link can be pasted into an approval comment today. Choosing views directly in an approval
-  request comes with notes.
+- An approval request can be sent with views. It keeps its own copies, which are listed under
+  **In approval requests**; see [notes and approval requests](model-notes.md).
 
 ## Not included yet
 

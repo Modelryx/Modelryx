@@ -23,6 +23,7 @@ Core platform architecture and data model documentation.
 - **[partmetadata-v1.md](./architecture/partmetadata-v1.md)** - CAD-neutral metadata specification for parts and assemblies
 - **[cad-processing-framework.md](./architecture/cad-processing-framework.md)** - CAD processing pipelines, worker coordination, and artifact handling
 - **[model-views.md](./architecture/model-views.md)** - Saved 3D views: contents, versions, sharing, API
+- **[model-notes.md](./architecture/model-notes.md)** - 3D views in approval requests, and the design for notes on parts
 - **[part-classification.md](./architecture/part-classification.md)** - Class tree, class attributes, item classes and standard part status
 
 ### [AI Subsystem](./ai/)

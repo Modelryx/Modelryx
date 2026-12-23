@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { api, type Revision } from '../api';
 import { Button } from '../components/Button';
 import { ResourceState, useResource } from '../components/ResourceState';
+import { ApprovalViewPicker } from './ApprovalViews';
 import { RevisionImpactPanel } from './RevisionImpactPanel';
 import './RevisionLifecycle.css';
 
@@ -119,6 +120,8 @@ export function RevisionLifecyclePanel({
   const [group, setGroup] = useState('');
   const [comment, setComment] = useState('');
   const [incident, setIncident] = useState('');
+  const [viewIds, setViewIds] = useState<string[]>([]);
+  const [refusals, setRefusals] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [completed, setCompleted] = useState(false);
@@ -156,6 +159,7 @@ export function RevisionLifecyclePanel({
         comment: comment.trim() || null,
         reviewer_group_id: group || null,
         expected_snapshot_id: current?.id,
+        view_ids: viewIds,
       };
     }
     if (action === 'emergency') {
@@ -166,6 +170,7 @@ export function RevisionLifecyclePanel({
         emergency: true,
         incident_reference: incident.trim(),
         expected_snapshot_id: current?.id,
+        view_ids: viewIds,
       };
     }
     if (action === 'release') {
@@ -184,6 +189,7 @@ export function RevisionLifecyclePanel({
       onChanged();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to update revision lifecycle');
+      setRefusals((count) => count + 1);
     } finally {
       setBusy(false);
     }
@@ -284,6 +290,17 @@ export function RevisionLifecyclePanel({
                 />
               </label>
             </>
+          )}
+          {(action === 'approval' || action === 'emergency') && current && (
+            <ApprovalViewPicker
+              // Loads the views again after a refusal, as one of them may be gone.
+              key={refusals}
+              revisionPath={path}
+              revisionId={revision.id}
+              snapshotId={current.id}
+              chosen={viewIds}
+              onChange={setViewIds}
+            />
           )}
           {action === 'release' && (
             <p>

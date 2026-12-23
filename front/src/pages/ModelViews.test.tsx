@@ -126,6 +126,21 @@ describe('3D views', () => {
     expect(address()).toEqual({ section: 'preview' });
   });
 
+  it('lists the copies in approval requests, which can only be opened and linked', async () => {
+    stored.push(view('sent', { scope: 'REVIEW', can_edit: false, can_delete: false }));
+    const user = start();
+    await user.click(screen.getByRole('button', { name: 'Views' }));
+    const row = (await screen.findByText('View sent')).closest('li')!;
+    expect(
+      within(screen.getByRole('region', { name: '3D views' }))
+        .getAllByRole('heading')
+        .map((entry) => entry.textContent)
+    ).toEqual(['3D views', 'Shared', 'Only for you', 'In approval requests']);
+    expect(within(row).getAllByRole('button')).toHaveLength(2);
+    await user.click(within(row).getByRole('button', { name: 'Copy link to View sent' }));
+    expect(await screen.findByRole('dialog', { name: 'Link to this view' })).toBeInTheDocument();
+  });
+
   it('closes the list after a choice when there is little room', async () => {
     const user = start('/', 'v2', true);
     await user.click(screen.getByRole('button', { name: 'Views' }));

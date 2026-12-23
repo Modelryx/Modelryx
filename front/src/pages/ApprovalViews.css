@@ -1,0 +1,77 @@
+.approval-views {
+  min-width: 0;
+  margin: 16px 0 0;
+  padding: 0;
+  border: 0;
+  font-size: 13px;
+}
+.approval-views legend {
+  padding: 0;
+  font-weight: 600;
+}
+.approval-views p {
+  margin: 8px 0 0;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.approval-view-choices {
+  display: grid;
+  max-height: 220px;
+  margin-top: 8px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.approval-view-choices label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  cursor: pointer;
+}
+.approval-view-choices label + label {
+  border-top: 1px solid var(--border);
+}
+.approval-view-choices label:has(:disabled) {
+  cursor: default;
+  opacity: 0.6;
+}
+.approval-view-choices input {
+  width: auto;
+  min-height: 0;
+  margin: 0;
+}
+.approval-view-choices span {
+  overflow-wrap: anywhere;
+}
+.approval-view-choices small {
+  color: var(--muted);
+}
+.approval-view-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 9px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.approval-view-links li {
+  min-width: 0;
+  max-width: 100%;
+}
+.approval-view-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--accent);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.approval-view-links svg {
+  flex: none;
+}

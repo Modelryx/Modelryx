@@ -11,7 +11,8 @@ export interface SavedView {
   version_number: number;
   name: string;
   description: string | null;
-  scope: 'PERSONAL' | 'SHARED';
+  /** REVIEW is the copy that an approval request keeps; nobody can change it. */
+  scope: 'PERSONAL' | 'SHARED' | 'REVIEW';
   owner_name: string;
   can_edit: boolean;
   can_delete: boolean;

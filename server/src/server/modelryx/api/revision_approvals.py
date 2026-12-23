@@ -5,12 +5,13 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import ColumnElement, func, select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
 from modelryx.api.organization import eligible_reviewer_ids
 from modelryx.api.parts import require_engineer
+from modelryx.core.access import readable_revision_condition, require_readable_revision
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
@@ -19,6 +20,7 @@ from modelryx.core.roles import holds_permission_condition
 from modelryx.models import (
     ApprovalReviewerDelegation,
     Item,
+    ModelView,
     Revision,
     RevisionApprovalDecision,
     RevisionApprovalRequest,
@@ -45,6 +47,8 @@ Db = Annotated[Session, Depends(get_db)]
 Actor = Annotated[Principal, Depends(current_principal)]
 Config = Annotated[Settings, Depends(get_settings)]
 
+MAX_REQUEST_VIEWS = 10
+
 
 class ApprovalRequestCreate(BaseModel):
     expected_snapshot_id: uuid.UUID | None = None
@@ -52,12 +56,20 @@ class ApprovalRequestCreate(BaseModel):
     reviewer_group_id: uuid.UUID | None = None
     emergency: bool = False
     incident_reference: str | None = Field(default=None, max_length=200)
+    # Saved 3D views to show to the reviewers. The request keeps copies of them.
+    view_ids: list[uuid.UUID] = Field(default_factory=list, max_length=MAX_REQUEST_VIEWS)
 
 
 class ApprovalDecision(BaseModel):
     decision: Literal["APPROVED", "REJECTED"]
     comment: str = Field(min_length=1, max_length=2000)
     warnings_acknowledged: bool = False
+
+
+class ApprovalView(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str | None
 
 
 class ApprovalResponse(BaseModel):
@@ -81,6 +93,7 @@ class ApprovalResponse(BaseModel):
     decided_at: datetime | None
     can_withdraw: bool = False
     can_decide: bool = False
+    views: list[ApprovalView] = []
 
 
 class ReviewInboxEntry(BaseModel):
@@ -112,6 +125,7 @@ def approval_response(
     approval_count: int = 0,
     can_withdraw: bool = False,
     can_decide: bool = False,
+    views: list[ApprovalView] | None = None,
 ) -> ApprovalResponse:
     return ApprovalResponse(
         id=value.id,
@@ -138,7 +152,67 @@ def approval_response(
         decided_at=value.decided_at,
         can_withdraw=can_withdraw,
         can_decide=can_decide and (effective_status or value.status) == "PENDING",
+        views=views or [],
     )
+
+
+def views_by_request(
+    db: Session, principal: Principal, approval_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, list[ApprovalView]]:
+    """The 3D views of several requests, as far as the caller may read the revisions."""
+    found: dict[uuid.UUID, list[ApprovalView]] = {}
+    if not approval_ids:
+        return found
+    rows = db.scalars(
+        select(ModelView)
+        .join(Revision, Revision.id == ModelView.revision_id)
+        .join(Item, Item.id == Revision.part_id)
+        .where(
+            ModelView.approval_request_id.in_(approval_ids),
+            readable_revision_condition(db, principal),
+        )
+        .order_by(func.lower(ModelView.name), ModelView.id)
+    )
+    for row in rows:
+        found.setdefault(row.approval_request_id, []).append(
+            ApprovalView(id=row.id, name=row.name, description=row.description)
+        )
+    return found
+
+
+def views_to_submit(
+    db: Session,
+    principal: Principal,
+    actor: User,
+    snapshot: RevisionContentSnapshot,
+    view_ids: list[uuid.UUID],
+) -> list[ModelView]:
+    """The chosen views, all of them made on the version that is submitted."""
+    wanted = set(view_ids)
+    if not wanted:
+        return []
+    require_readable_revision(db, snapshot.revision_id, principal)
+    views = list(
+        db.scalars(
+            select(ModelView).where(
+                ModelView.id.in_(wanted),
+                ModelView.snapshot_id == snapshot.id,
+                or_(
+                    ModelView.scope == "SHARED",
+                    (ModelView.scope == "PERSONAL") & (ModelView.owner_id == actor.id),
+                ),
+            )
+        )
+    )
+    if len(views) != len(wanted):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "A chosen 3D view is no longer available for this version. "
+                "Choose the views again"
+            ),
+        )
+    return views
 
 
 def revision_for_item(
@@ -198,6 +272,7 @@ class ReviewSubmission:
     snapshot: RevisionContentSnapshot
     evidence: dict
     pending: RevisionApprovalRequest | None
+    views: list[ModelView]
 
 
 def check_review_submission(
@@ -257,7 +332,8 @@ def check_review_submission(
         and review_evidence_matches(pending, review_evidence)
     ):
         raise HTTPException(status_code=409, detail="Revision already has a pending review")
-    return ReviewSubmission(actor, item, revision, snapshot, review_evidence, pending)
+    views = views_to_submit(db, principal, actor, snapshot, payload.view_ids)
+    return ReviewSubmission(actor, item, revision, snapshot, review_evidence, pending, views)
 
 
 def create_approval_request(
@@ -399,6 +475,22 @@ def create_approval_request(
     )
     db.add(approval)
     db.flush()
+    # Owners can change or delete their views at any time; reviewers must see what was submitted.
+    db.add_all(
+        ModelView(
+            revision_id=view.revision_id,
+            snapshot_id=view.snapshot_id,
+            preview_sha256=view.preview_sha256,
+            owner_id=view.owner_id,
+            scope="REVIEW",
+            approval_request_id=approval.id,
+            name=view.name,
+            description=view.description,
+            state_json=view.state_json,
+        )
+        for view in checked.views
+    )
+    db.flush()
     record_audit(
         db,
         actor_id=actor.id,
@@ -414,6 +506,7 @@ def create_approval_request(
             **(audit_details or {}),
             "revision_id": str(revision.id),
             "snapshot_id": str(snapshot.id),
+            **({"views": sorted(view.name for view in checked.views)} if checked.views else {}),
             "notified_reviewers": notify_reviewers(
                 db,
                 approval=approval,
@@ -451,7 +544,8 @@ def submit_approval_request(
         ) from exc
     db.commit()
     db.refresh(approval)
-    return approval_response(approval)
+    views = views_by_request(db, principal, [approval.id])
+    return approval_response(approval, views=views.get(approval.id))
 
 
 @router.get(
@@ -471,7 +565,8 @@ def list_approval_requests(
         select(RevisionApprovalRequest, reviewer_has_decided(actor.id), _approval_count())
         .where(RevisionApprovalRequest.revision_id == revision_id)
         .order_by(RevisionApprovalRequest.requested_at.desc())
-    )
+    ).all()
+    views = views_by_request(db, principal, [value.id for value, _, _ in values])
     responses = []
     for value, decided, count in values:
         status = effective_review_status(db, revision, value, snapshot)
@@ -486,6 +581,7 @@ def list_approval_requests(
                     and not decided
                     and actor_is_eligible(value, actor.id, principal.roles)
                 ),
+                views=views.get(value.id),
             )
         )
     return responses
@@ -522,7 +618,8 @@ def review_inbox(db: Db, principal: Actor) -> list[ReviewInboxEntry]:
         )
         .where(RevisionApprovalRequest.status == "PENDING", ~reviewer_has_decided(actor.id))
         .order_by(RevisionApprovalRequest.requested_at.asc())
-    )
+    ).all()
+    views = views_by_request(db, principal, [row[0].id for row in rows])
     return [
         ReviewInboxEntry(
             approval=approval_response(
@@ -535,6 +632,7 @@ def review_inbox(db: Db, principal: Actor) -> list[ReviewInboxEntry]:
                 ),
                 approval_count=count,
                 can_decide=True,
+                views=views.get(approval.id),
             ),
             item_id=item.id,
             item_number=item.part_number,
@@ -672,7 +770,10 @@ def decide_approval_request(
     )
     db.commit()
     db.refresh(approval)
-    return approval_response(approval, approval_count=int(approved_count))
+    views = views_by_request(db, principal, [approval.id])
+    return approval_response(
+        approval, approval_count=int(approved_count), views=views.get(approval.id)
+    )
 
 
 @router.post("/approval-requests/{approval_id}/withdraw", response_model=ApprovalResponse)
@@ -711,4 +812,5 @@ def withdraw_approval_request(
     )
     db.commit()
     db.refresh(approval)
-    return approval_response(approval)
+    views = views_by_request(db, principal, [approval.id])
+    return approval_response(approval, views=views.get(approval.id))

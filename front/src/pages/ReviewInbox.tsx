@@ -13,6 +13,7 @@ import {
   ViewOptions,
 } from '../components/ListTools';
 import { ActionDialog } from '../components/ActionDialog';
+import { ApprovalViewLinks } from './ApprovalViews';
 
 type DelegateCandidate = { id: string; display_name: string; role: string };
 type Delegation = {
@@ -345,6 +346,11 @@ export function ReviewInbox({
                     </div>
                     <h3>{entry.item_name}</h3>
                     {request.request_comment && <p>{request.request_comment}</p>}
+                    <ApprovalViewLinks
+                      revisionPath={base}
+                      snapshotId={request.snapshot_id}
+                      views={request.views}
+                    />
                   </div>
                   <div className="decision-info">
                     <span>Processing</span>

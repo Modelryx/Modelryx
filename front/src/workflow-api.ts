@@ -36,6 +36,8 @@ export type UserNotification = {
   created_at: string;
   read_at: string | null;
 };
+/** A copy of a saved 3D view that came with an approval request. */
+export type ApprovalView = { id: string; name: string; description: string | null };
 export type ApprovalRequest = {
   id: string;
   revision_id: string;
@@ -57,6 +59,7 @@ export type ApprovalRequest = {
   decided_at: string | null;
   can_withdraw: boolean;
   can_decide: boolean;
+  views?: ApprovalView[];
 };
 export type ReviewInboxEntry = {
   approval: ApprovalRequest;
