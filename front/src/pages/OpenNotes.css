@@ -1,0 +1,38 @@
+.open-notes-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 9px;
+  color: var(--warning);
+  font-size: 13px;
+  font-weight: 560;
+}
+.open-notes ul {
+  max-height: 180px;
+  margin: 12px 0 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.open-notes li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  padding: 8px 11px;
+}
+.open-notes li + li {
+  border-top: 1px solid var(--border);
+}
+.open-notes a {
+  color: var(--accent);
+  white-space: nowrap;
+}
+.open-notes span {
+  overflow-wrap: anywhere;
+}
+.open-notes small {
+  color: var(--muted);
+}

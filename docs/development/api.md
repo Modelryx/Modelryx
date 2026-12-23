@@ -91,6 +91,10 @@ For an item that is restricted to projects, only reviewers who can open it are n
 request in their inbox and can decide it; others get `404`. A request is refused (`409`) when there
 are not enough such reviewers.
 
+Open notes on the revision's 3D model do not block an approval, but the reviewer must confirm them:
+`POST /api/v1/approval-requests/{id}/decision` with `APPROVED` answers `409` until `open_note_ids`
+names every open note. The inbox lists them as `open_notes`. A rejection does not need this.
+
 Emergency approval requires an independent user with both administrator and
 reviewer permissions. After a reviewer votes, the request leaves that user's
 inbox even if another vote is required. The decision remains in the history.

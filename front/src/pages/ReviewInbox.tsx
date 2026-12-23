@@ -14,6 +14,7 @@ import {
 } from '../components/ListTools';
 import { ActionDialog } from '../components/ActionDialog';
 import { ApprovalViewLinks } from './ApprovalViews';
+import { OpenNotesConfirmation, OpenNotesLink } from './OpenNotes';
 
 type DelegateCandidate = { id: string; display_name: string; role: string };
 type Delegation = {
@@ -50,6 +51,8 @@ export function ReviewInbox({
   } | null>(null);
   const [decisionComment, setDecisionComment] = useState('');
   const [warningsAcknowledged, setWarningsAcknowledged] = useState(false);
+  /** The open notes that were confirmed. New ones need another confirmation. */
+  const [confirmedNotes, setConfirmedNotes] = useState<string[]>([]);
   const [delegating, setDelegating] = useState(false);
   const [delegations, setDelegations] = useState<Delegation[]>([]);
   const [candidates, setCandidates] = useState<DelegateCandidate[]>([]);
@@ -80,10 +83,19 @@ export function ReviewInbox({
   );
   if (order === 'due')
     visibleEntries.sort((a, b) => Date.parse(a.approval.due_at) - Date.parse(b.approval.due_at));
+  // The list is loaded again after a refusal, when there may be other open notes than before.
+  const openNotes =
+    (decisionDraft &&
+      (entries.find(({ approval }) => approval.id === decisionDraft.entry.approval.id)
+        ?.open_notes ??
+        decisionDraft.entry.open_notes)) ||
+    [];
+  const notesConfirmed = openNotes.every(({ id }) => confirmedNotes.includes(id));
   const startDecision = (entry: ReviewInboxEntry, decision: 'APPROVED' | 'REJECTED') => {
     setDecisionDraft({ entry, decision });
     setDecisionComment('');
     setWarningsAcknowledged(false);
+    setConfirmedNotes([]);
     setActionError('');
   };
   const load = useCallback(() => {
@@ -128,12 +140,14 @@ export function ReviewInbox({
         decision,
         comment: decisionComment.trim(),
         warnings_acknowledged: warningsAcknowledged || decision === 'REJECTED',
+        ...(decision === 'APPROVED' && { open_note_ids: confirmedNotes }),
       });
       setDecisionDraft(null);
       load();
       onChanged?.();
     } catch (reason) {
       setActionError(reason instanceof Error ? reason.message : 'Unable to record decision');
+      load();
     } finally {
       setDeciding(null);
     }
@@ -351,6 +365,11 @@ export function ReviewInbox({
                       snapshotId={request.snapshot_id}
                       views={request.views}
                     />
+                    <OpenNotesLink
+                      revisionPath={base}
+                      snapshotId={request.snapshot_id}
+                      notes={entry.open_notes}
+                    />
                   </div>
                   <div className="decision-info">
                     <span>Processing</span>
@@ -455,6 +474,15 @@ export function ReviewInbox({
                   I reviewed and accept the processing warnings.
                 </label>
               )}
+            {decisionDraft.decision === 'APPROVED' && (
+              <OpenNotesConfirmation
+                revisionPath={`/items/${encodeURIComponent(decisionDraft.entry.item_id)}/revisions/${encodeURIComponent(decisionDraft.entry.approval.revision_id)}`}
+                snapshotId={decisionDraft.entry.approval.snapshot_id}
+                notes={openNotes}
+                confirmed={notesConfirmed}
+                onChange={(value) => setConfirmedNotes(value ? openNotes.map(({ id }) => id) : [])}
+              />
+            )}
             {actionError && (
               <p className="error" role="alert">
                 {actionError}
@@ -470,6 +498,7 @@ export function ReviewInbox({
                 disabled={
                   !!deciding ||
                   !decisionComment.trim() ||
+                  (decisionDraft.decision === 'APPROVED' && !notesConfirmed) ||
                   (decisionDraft.decision === 'APPROVED' &&
                     decisionDraft.entry.revision_state === 'READY_WITH_WARNINGS' &&
                     !warningsAcknowledged)

@@ -160,6 +160,95 @@ def test_only_available_views_of_the_submitted_version_are_taken(review) -> None
     assert review.submit(copied).status_code == 409
 
 
+def _write_note(review, text="Too thin", headers=None):
+    response = client.post(
+        f"/api/v1/revisions/{review.revision_id}/model-notes",
+        headers=headers or review.reviewer,
+        json={
+            "body": text,
+            "snapshot_id": str(review.version_2),
+            "occurrence_id": "model/Bracket:2",
+            "part_name": "Bracket",
+            "place": {"position": [0.5, 0, 1], "size": [0.08, 0.04, 0.01]},
+            "state": STATE,
+        },
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _open_notes(review, headers):
+    rows = client.get("/api/v1/approval-requests/inbox", headers=headers).json()
+    return next(
+        row["open_notes"]
+        for row in rows
+        if row["approval"]["revision_id"] == str(review.revision_id)
+    )
+
+
+def test_an_approval_names_the_notes_that_are_still_open(review) -> None:
+    first = _write_note(review)
+    closed = _write_note(review)
+    client.post(f"/api/v1/model-notes/{closed['id']}/close", headers=review.reviewer)
+    approval = review.submitted()
+    assert _open_notes(review, review.reviewer) == [
+        {"id": first["id"], "number": 1, "part_name": "Bracket", "text": "Too thin"}
+    ]
+    third = _write_note(review, "x" * 500)
+    shown = _open_notes(review, review.reviewer)
+    assert [note["number"] for note in shown] == [1, 3]
+    assert shown[1]["text"] == "x" * 200 + "…"
+
+    def approve(*note_ids, decision="APPROVED"):
+        return client.post(
+            f"/api/v1/approval-requests/{approval['id']}/decision",
+            headers=review.reviewer,
+            json={"decision": decision, "comment": "Fine", "open_note_ids": list(note_ids)},
+        )
+
+    for known, missing in (([], "1, 3"), ([first["id"], closed["id"]], "3")):
+        refused = approve(*known)
+        assert refused.status_code == 409, refused.text
+        assert f"3D model: {missing}. Confirm" in refused.json()["detail"]
+    # Nothing was decided, and a client that does not know the field is refused too.
+    old_client = client.post(
+        f"/api/v1/approval-requests/{approval['id']}/decision",
+        headers=review.reviewer,
+        json={"decision": "APPROVED", "comment": "Fine"},
+    )
+    assert old_client.status_code == 409
+    approved = approve(first["id"], third["id"], str(uuid.uuid4()))
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "APPROVED"
+    with SessionLocal() as db:
+        details = db.scalar(
+            select(AuditLog.details_json).where(
+                AuditLog.entity_id == uuid.UUID(approval["id"]),
+                AuditLog.action == "revision.approval_approved",
+            )
+        )
+    assert details["open_notes"] == [1, 3]
+
+
+def test_open_notes_do_not_stand_in_the_way_otherwise(review) -> None:
+    note = _write_note(review)
+    rejected = client.post(
+        f"/api/v1/approval-requests/{review.submitted()['id']}/decision",
+        headers=review.reviewer,
+        json={"decision": "REJECTED", "comment": "See note 1"},
+    )
+    assert rejected.status_code == 200, rejected.text
+    client.post(f"/api/v1/model-notes/{note['id']}/close", headers=review.owner)
+    approval = review.submitted()
+    assert _open_notes(review, review.reviewer) == []
+    approved = client.post(
+        f"/api/v1/approval-requests/{approval['id']}/decision",
+        headers=review.reviewer,
+        json={"decision": "APPROVED", "comment": "Fine"},
+    )
+    assert approved.status_code == 200, approved.text
+
+
 def test_the_number_of_views_is_limited(review) -> None:
     ids = [review.view(review.owner, f"View {n}") for n in range(11)]
     assert review.submit(*ids).status_code == 422

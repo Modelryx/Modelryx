@@ -27,6 +27,7 @@ from modelryx.core.roles import holds_permission_condition
 from modelryx.models import (
     ApprovalReviewerDelegation,
     Item,
+    ModelNote,
     ModelView,
     Revision,
     RevisionApprovalDecision,
@@ -55,6 +56,8 @@ Actor = Annotated[Principal, Depends(current_principal)]
 Config = Annotated[Settings, Depends(get_settings)]
 
 MAX_REQUEST_VIEWS = 10
+# A long note is only summed up in the inbox.
+NOTE_EXCERPT = 200
 
 
 class ApprovalRequestCreate(BaseModel):
@@ -71,6 +74,8 @@ class ApprovalDecision(BaseModel):
     decision: Literal["APPROVED", "REJECTED"]
     comment: str = Field(min_length=1, max_length=2000)
     warnings_acknowledged: bool = False
+    # The open notes on the 3D model that the reviewer has seen. Only an approval needs them.
+    open_note_ids: list[uuid.UUID] = Field(default_factory=list, max_length=1_000)
 
 
 class ApprovalView(BaseModel):
@@ -103,8 +108,16 @@ class ApprovalResponse(BaseModel):
     views: list[ApprovalView] = []
 
 
+class OpenNote(BaseModel):
+    id: uuid.UUID
+    number: int
+    part_name: str
+    text: str
+
+
 class ReviewInboxEntry(BaseModel):
     approval: ApprovalResponse
+    open_notes: list[OpenNote]
     item_id: uuid.UUID
     item_number: str
     item_name: str
@@ -185,6 +198,69 @@ def views_by_request(
             ApprovalView(id=row.id, name=row.name, description=row.description)
         )
     return found
+
+
+def open_notes_by_revision(
+    db: Session, principal: Principal, revision_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, list[OpenNote]]:
+    """Open notes on the 3D models, as far as the caller may read the revisions."""
+    found: dict[uuid.UUID, list[OpenNote]] = {}
+    if not revision_ids:
+        return found
+    rows = db.execute(
+        select(
+            ModelNote.revision_id,
+            ModelNote.id,
+            ModelNote.number,
+            ModelNote.part_name,
+            func.left(ModelNote.body, NOTE_EXCERPT + 1),
+        )
+        .join(Revision, Revision.id == ModelNote.revision_id)
+        .join(Item, Item.id == Revision.part_id)
+        .where(
+            ModelNote.revision_id.in_(revision_ids),
+            ModelNote.closed_at.is_(None),
+            readable_revision_condition(db, principal),
+        )
+        .order_by(ModelNote.number)
+    )
+    for revision_id, note_id, number, part_name, text in rows:
+        found.setdefault(revision_id, []).append(
+            OpenNote(
+                id=note_id,
+                number=number,
+                part_name=part_name,
+                text=text if len(text) <= NOTE_EXCERPT else f"{text[:NOTE_EXCERPT].rstrip()}…",
+            )
+        )
+    return found
+
+
+def confirmed_open_notes(
+    db: Session, revision_id: uuid.UUID, confirmed: list[uuid.UUID]
+) -> list[int]:
+    """Numbers of the open notes, all of which an approval must name.
+
+    The caller holds the lock on the revision, so no note is added in between.
+    """
+    notes = db.execute(
+        select(ModelNote.id, ModelNote.number)
+        .where(ModelNote.revision_id == revision_id, ModelNote.closed_at.is_(None))
+        .order_by(ModelNote.number)
+    ).all()
+    known = set(confirmed)
+    unseen = [number for note_id, number in notes if note_id not in known]
+    if unseen:
+        listed = ", ".join(str(number) for number in unseen[:10])
+        more = f" and {len(unseen) - 10} more" if len(unseen) > 10 else ""
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"There are open notes on the 3D model: {listed}{more}. "
+                "Confirm them to approve, or close them first"
+            ),
+        )
+    return [number for _, number in notes]
 
 
 def views_to_submit(
@@ -669,6 +745,7 @@ def review_inbox(db: Db, principal: Actor) -> list[ReviewInboxEntry]:
         .order_by(RevisionApprovalRequest.requested_at.asc())
     ).all()
     views = views_by_request(db, principal, [row[0].id for row in rows])
+    notes = open_notes_by_revision(db, principal, {row[1].id for row in rows})
     return [
         ReviewInboxEntry(
             approval=approval_response(
@@ -689,6 +766,7 @@ def review_inbox(db: Db, principal: Actor) -> list[ReviewInboxEntry]:
             revision_code=revision.revision_code,
             revision_state=revision.state,
             snapshot_sequence=snapshot.sequence,
+            open_notes=notes.get(revision.id, []),
         )
         for approval, revision, item, snapshot, has_newer, count in rows
         if actor_is_eligible(approval, actor.id, principal.roles)
@@ -768,6 +846,11 @@ def decide_approval_request(
             status_code=409,
             detail="Approval must explicitly acknowledge revision processing warnings",
         )
+    open_notes = (
+        confirmed_open_notes(db, revision.id, payload.open_note_ids)
+        if payload.decision == "APPROVED"
+        else []
+    )
     decision = RevisionApprovalDecision(
         approval_request_id=approval.id,
         decision=payload.decision,
@@ -823,6 +906,7 @@ def decide_approval_request(
             "approval_count": int(approved_count),
             "required_approvals": approval.required_approvals,
             "requester_notified": requester_notified,
+            **({"open_notes": open_notes} if open_notes else {}),
         },
     )
     db.commit()

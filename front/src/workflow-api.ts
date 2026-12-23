@@ -61,8 +61,11 @@ export type ApprovalRequest = {
   can_decide: boolean;
   views?: ApprovalView[];
 };
+/** An open note on the 3D model, which an approval has to confirm. */
+export type OpenNote = { id: string; number: number; part_name: string; text: string };
 export type ReviewInboxEntry = {
   approval: ApprovalRequest;
+  open_notes?: OpenNote[];
   item_id: string;
   item_number: string;
   item_name: string;

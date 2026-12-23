@@ -1,7 +1,6 @@
 # Notes on 3D models, and views in approval requests
 
-**Status:** built, except for step 4: open notes in the review inbox and in the approval decision.
-The page is `front/src/pages/ModelNotes.tsx`, the server `api/model_notes.py`.
+**Status:** built. The page is `front/src/pages/ModelNotes.tsx`, the server `api/model_notes.py`.
 
 A reviewer who finds a problem in the 3D preview has to describe the place in words today: "the wall
 behind the left bracket". A note is pinned to that place instead. It has replies, and someone closes
@@ -14,7 +13,7 @@ that reviewers start with the right picture.
 | --- | --- | --- |
 | 1. Who can write notes and reply? | Designers and reviewers (`item.author` or `revision.review`), the same people who can share a view. Everyone who can read the revision sees the notes | Readers too. Useful if production or purchasing should report problems here |
 | 2. Who can close a note? | Its writer, the creator of the revision, and any reviewer. The note shows who closed it and on which version, and anyone who can write notes can reopen it | Only its writer or a reviewer. Stricter, but a note stays open while those people are away |
-| 3. Do open notes stop an approval? | No, but the reviewer must confirm "Approve with 2 open notes", and the decision records which ones | Open notes block approval. One forgotten note then holds up a release |
+| 3. Do open notes stop an approval? | No, but the reviewer must confirm "Approve with 2 open notes", and the audit log records which ones | Open notes block approval. One forgotten note then holds up a release |
 
 ## Notes
 
@@ -86,14 +85,23 @@ Several events on one note give one unread notification, not one each. It opens 
   owner at any time. Without a copy, reviewers could decide on a different picture from the one that
   was submitted.
 - Choosing a personal view shows the copy to everyone who can read the revision. The form says so.
-- The review inbox shows the views as links under the request's comment and, later, the number of
-  open notes.
+- The review inbox shows the views as links under the request's comment.
 - After the decision the copies stay under **In approval requests** in the list of 3D views. Nobody
   can change or delete them; they are deleted with the revision.
 - If a chosen view was deleted or moved to another version in the meantime, the request is refused
   with `409` instead of being sent without it.
 - People who cannot read the revision do not get the names of the views either.
 - Emergency requests can have views too. Requests made by the assistant cannot, to start with.
+
+## Open notes in an approval
+
+- The review inbox shows how many notes are open on the revision and links to the first one.
+- The approval dialog lists them, and the reviewer confirms "Approve with 2 open notes". Rejecting
+  needs no confirmation.
+- The confirmation names each note. A note that was written, or reopened, in the meantime is not
+  covered: the server answers `409`, and the dialog shows the new list.
+- The audit log keeps the numbers of the notes that were open.
+- Only notes on the revision itself count, on whichever version they were written.
 
 ## Data
 
@@ -122,7 +130,7 @@ also deletes its notes.
 | `POST /api/v1/model-notes/{id}/replies` | `{body}` |
 | `PATCH`, `DELETE /api/v1/model-note-replies/{id}` | The writer changes or deletes a reply |
 | `POST …/approval-requests` (changed) | Accepts `view_ids`. Every answer about a request has its `views` with `id`, `name` and `description` |
-| `POST /api/v1/approval-requests/{id}/decision` (changed) | Accepts `open_note_ids`, the open notes the reviewer confirmed. `409` if approving while other notes are open |
+| `POST /api/v1/approval-requests/{id}/decision` (changed) | Accepts `open_note_ids`, the open notes the reviewer confirmed. `409` if approving while other notes are open. The inbox gives each request its `open_notes` with `id`, `number`, `part_name` and the beginning of the `text` |
 
 Every change of a note or reply answers with the whole note. Notes say what the caller may do:
 `can_edit`, `can_delete`, `can_close`, `can_reopen` and `can_reply`.
@@ -140,7 +148,7 @@ until they send the new field. Approvals without open notes work as before.
 1. Views in approval requests. Small, and useful without notes. **Done.**
 2. Notes on the server, with permissions and notifications. **Done.**
 3. Pins and the notes panel in the viewer. **Done.**
-4. Open notes in the review inbox and in the approval decision.
+4. Open notes in the review inbox and in the approval decision. **Done.**
 
 Each step can be committed on its own.
 

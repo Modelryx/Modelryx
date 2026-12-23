@@ -264,6 +264,79 @@ it('opens the exact model submitted for review and blocks stale decisions', asyn
   expect(screen.queryByText('Overdue')).toBeNull();
 });
 
+it('asks to confirm open notes before approving, also ones that were written meanwhile', async () => {
+  const note = (number: number) => ({
+    id: `n${number}`,
+    number,
+    part_name: 'Bracket',
+    text: `Text ${number}`,
+  });
+  let notes = [note(1)];
+  const sent: unknown[] = [];
+  vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      sent.push(JSON.parse(String(init.body)));
+      if (sent.length > 1) return Response.json({});
+      notes = [note(1), note(3)];
+      return Response.json({ detail: 'There are open notes on the 3D model: 3.' }, { status: 409 });
+    }
+    return Response.json([
+      {
+        item_id: 'i',
+        item_number: 'M-01',
+        item_name: 'Motor',
+        revision_code: 'B',
+        snapshot_sequence: 2,
+        revision_state: 'READY',
+        open_notes: notes,
+        approval: {
+          id: 'a',
+          revision_id: 'r',
+          snapshot_id: 's2',
+          status: 'PENDING',
+          can_decide: true,
+          due_at: '2027-01-01',
+          approval_count: 0,
+          required_approvals: 1,
+        },
+      },
+    ]);
+  });
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter>
+      <ReviewInbox canReview embedded />
+    </MemoryRouter>
+  );
+  expect(await screen.findByRole('link', { name: '1 open note' })).toHaveAttribute(
+    'href',
+    '/items/i/revisions/r?section=preview&version=s2&note=n1'
+  );
+  await user.click(screen.getByRole('button', { name: 'Reject' }));
+  expect(screen.queryByRole('group', { name: /Open notes/ })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+  await user.click(screen.getByRole('button', { name: 'Approve' }));
+  await user.type(screen.getByRole('textbox', { name: 'Approval evidence' }), 'Checked');
+  const approve = screen.getByRole('button', { name: 'Record approval' });
+  expect(approve).toBeDisabled();
+  await user.click(screen.getByRole('checkbox', { name: 'Approve with 1 open note' }));
+  await user.click(approve);
+  // Another note was written since, so the confirmation starts again. The text stays.
+  const again = await screen.findByRole('checkbox', { name: 'Approve with 2 open notes' });
+  expect(again).not.toBeChecked();
+  expect(screen.getByRole('alert')).toHaveTextContent('open notes on the 3D model: 3');
+  expect(screen.getByRole('textbox', { name: 'Approval evidence' })).toHaveValue('Checked');
+  expect(approve).toBeDisabled();
+  await user.click(again);
+  await user.click(approve);
+  await vi.waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent).toMatchObject([
+    { decision: 'APPROVED', open_note_ids: ['n1'] },
+    { decision: 'APPROVED', open_note_ids: ['n1', 'n3'] },
+  ]);
+});
+
 it('counts only actionable requests in the home review queue', async () => {
   const requests = ['STALE', 'EXPIRED', 'PENDING', 'PENDING'].map((status, index) => ({
     item_id: 'item',
