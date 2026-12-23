@@ -80,7 +80,7 @@ export class GroundShadow {
   private readonly target = new THREE.WebGLRenderTarget(512, 512);
   private readonly swap = new THREE.WebGLRenderTarget(512, 512);
   private readonly camera = new THREE.OrthographicCamera();
-  private readonly depth = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide });
+  readonly depth = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide });
   private readonly blur: THREE.ShaderMaterial;
   private readonly quadScene = new THREE.Scene();
   private readonly quadCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -138,7 +138,7 @@ export class GroundShadow {
   update(
     renderer: THREE.WebGLRenderer,
     scene: THREE.Scene,
-    model: THREE.Object3D,
+    model: THREE.Object3D[],
     box: THREE.Box3,
     up: UpAxis,
     strength: number
@@ -165,11 +165,13 @@ export class GroundShadow {
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
 
-    const hidden = [...scene.children].filter((child) => child !== model && child.visible);
+    const hidden = [...scene.children].filter((child) => !model.includes(child) && child.visible);
     const lines: THREE.Object3D[] = [];
-    model.traverse((child) => {
-      if (child instanceof THREE.Line && child.visible) lines.push(child);
-    });
+    model.forEach((root) =>
+      root.traverse((child) => {
+        if (child instanceof THREE.Line && child.visible) lines.push(child);
+      })
+    );
     const background = scene.background;
     const clearAlpha = renderer.getClearAlpha();
     hidden.concat(lines).forEach((child) => (child.visible = false));

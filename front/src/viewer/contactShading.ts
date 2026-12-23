@@ -11,7 +11,7 @@ import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 export class ContactShading {
   private readonly pass: GTAOPass;
   private readonly quad: FullScreenQuad;
-  private readonly material: THREE.ShaderMaterial;
+  private readonly shadeMaterial: THREE.ShaderMaterial;
   private readonly size = new THREE.Vector2();
   private readonly view = new THREE.Matrix4();
   private ready = false;
@@ -20,7 +20,7 @@ export class ContactShading {
     this.pass = new GTAOPass(scene, camera, 1, 1);
     // The pass output is drawn by this class, on top of the normal antialiased picture.
     (this.pass.normalMaterial as THREE.MeshNormalMaterial).side = THREE.DoubleSide;
-    this.material = new THREE.ShaderMaterial({
+    this.shadeMaterial = new THREE.ShaderMaterial({
       uniforms: { shade: { value: this.pass.pdRenderTarget.texture }, strength: { value: 0.75 } },
       vertexShader: `varying vec2 vUv;
         void main() { vUv = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }`,
@@ -34,11 +34,15 @@ export class ContactShading {
       depthWrite: false,
       toneMapped: false,
     });
-    this.quad = new FullScreenQuad(this.material);
+    this.quad = new FullScreenQuad(this.shadeMaterial);
   }
 
   setClipping(planes: THREE.Plane[] | null): void {
     this.pass.normalMaterial.clippingPlanes = planes;
+  }
+
+  get material(): THREE.Material {
+    return this.pass.normalMaterial;
   }
 
   invalidate(): void {
@@ -98,6 +102,6 @@ export class ContactShading {
   dispose(): void {
     this.pass.dispose();
     this.quad.dispose();
-    this.material.dispose();
+    this.shadeMaterial.dispose();
   }
 }

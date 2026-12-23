@@ -10,6 +10,7 @@ import { ContactShading } from './contactShading';
 import { SMOOTH_TRIANGLE_LIMIT, withCreasedNormals } from './normals';
 import { explodeOffsets, explodePaths } from './explode';
 import { sectionCap, sectionMaterial, sectionSegments } from './section';
+import { PartBatches } from './partBatches';
 import { createStudioEnvironment, GroundShadow, STUDIO_TONE_MAPPING } from './studio';
 import type {
   ComparisonMode,
@@ -41,6 +42,8 @@ const SOURCE_MESH = 'modelryxSourceMesh';
 const CUT_OUTLINE = 'modelryxCutOutline';
 /** Finding edges in a mesh is slow, so above this size it waits until edges are chosen. */
 const EDGE_SEARCH_TRIANGLE_LIMIT = 400_000;
+/** In a larger selection, parts whose edges are not known yet are only colored. */
+const OUTLINE_SEARCH_LIMIT = 200;
 /** Wait for the view to settle before computing contact shading. */
 const SHADING_DELAY_MS = 120;
 
@@ -78,6 +81,13 @@ export class ModelryxViewer {
     transparent: true,
     opacity: 0.8,
   });
+  private readonly batches = new PartBatches(
+    this.edgeMaterial,
+    (mesh) => mesh.children.find((child) => child.name === EDGE_OBJECT) as THREE.LineSegments
+  );
+  private batchesOutdated = false;
+  private batchTableOutdated = false;
+  private loading = false;
   private readonly selectionMaterial = new THREE.MeshBasicMaterial({
     color: 0xffa000,
     transparent: true,
@@ -158,6 +168,7 @@ export class ModelryxViewer {
   private measurementType: MeasurementType = 'distance';
   private measurementUnit: MeasurementUnit = 'mm';
   private measurementMarkerSize = 0.01;
+  private readonly outlines = new WeakMap<THREE.Mesh, THREE.BufferGeometry>();
   private readonly edgeIndex = new WeakMap<THREE.Mesh, CadEdges>();
   private readonly snapPreview = new THREE.Group();
   /** Center of the last round edge under the pointer, which can be picked as well. */
@@ -206,6 +217,7 @@ export class ModelryxViewer {
     this.scene.add(
       this.groundShadow.object,
       this.modelRoot,
+      this.batches.root,
       this.sectionFaces,
       this.jointMarkers,
       this.measurementRoot,
@@ -217,6 +229,9 @@ export class ModelryxViewer {
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
     this.updateEnvironment();
     this.contactShading = new ContactShading(this.scene, this.camera);
+    this.batches.support(this.groundShadow.depth);
+    this.batches.support(this.contactShading.material);
+    this.raycaster.layers.enableAll();
     this.setDisplayProfile(this.profile);
     this.setRenderMode(this.renderMode);
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
@@ -232,6 +247,7 @@ export class ModelryxViewer {
   async load(source: string | Blob | ArrayBuffer, options: LoadOptions = {}): Promise<void> {
     this.assertActive();
     this.clear();
+    this.loading = true;
     this.emit('loadingChanged', { loading: true });
     try {
       if (options.signal?.aborted)
@@ -269,6 +285,8 @@ export class ModelryxViewer {
       this.emit('loadError', viewerError);
       throw viewerError;
     } finally {
+      this.loading = false;
+      this.invalidate();
       this.emit('loadingChanged', { loading: false });
     }
   }
@@ -280,6 +298,7 @@ export class ModelryxViewer {
   ): Promise<void> {
     this.assertActive();
     this.clear();
+    this.loading = true;
     this.emit('loadingChanged', { loading: true });
     try {
       if (options.signal?.aborted)
@@ -331,6 +350,8 @@ export class ModelryxViewer {
       this.emit('loadError', viewerError);
       throw viewerError;
     } finally {
+      this.loading = false;
+      this.invalidate();
       this.emit('loadingChanged', { loading: false });
     }
   }
@@ -372,6 +393,8 @@ export class ModelryxViewer {
       this.emit('bomCleared', undefined);
     }
     this.selectionOverlays.clear();
+    this.batches.clear();
+    this.batchesOutdated = true;
     while (this.modelRoot.children.length)
       this.disposeObject(this.modelRoot.remove(this.modelRoot.children[0]));
     this.invalidate();
@@ -797,6 +820,7 @@ export class ModelryxViewer {
     this.applyEnvironmentIntensity();
     this.shadowOutdated = true;
     this.sectionOutdated = true;
+    this.batchTableOutdated = true;
     this.invalidate();
   }
 
@@ -910,8 +934,37 @@ export class ModelryxViewer {
   private modelChanged(): void {
     this.shadowOutdated = true;
     this.sectionOutdated = true;
+    this.batchTableOutdated = true;
     this.contactShading.invalidate();
     this.invalidate();
+  }
+
+  /** Large models are drawn from merged copies of their parts. */
+  private updateBatches(): void {
+    // Loading changes the parts several times. Merge them once at the end.
+    if (this.loading) return;
+    // See-through parts are sorted one by one, and a comparison has two models.
+    const usable =
+      this.renderer.capabilities.isWebGL2 &&
+      !this.comparisonFromRoot &&
+      this.renderMode !== 'wireframe' &&
+      this.transparency === 0;
+    if (this.batchesOutdated && usable) {
+      this.batchesOutdated = false;
+      this.modelRoot.updateMatrixWorld(true);
+      this.batches.build(
+        this.modelRoot,
+        (material) => this.sourceMaterialState.get(material) ?? (material as never)
+      );
+      this.batchTableOutdated = true;
+    }
+    if (!this.batchTableOutdated) return;
+    this.batchTableOutdated = false;
+    this.modelRoot.updateMatrixWorld(true);
+    this.batches.setActive(usable);
+    if (!usable) return;
+    this.batches.matchDisplay(this.renderMode === 'shaded-edges');
+    this.batches.update((mesh) => this.isVisibleInScene(mesh));
   }
 
   private placeSectionPlane(): void {
@@ -1166,6 +1219,8 @@ export class ModelryxViewer {
     this.setExplosion(0);
     this.bom = navigationBom;
     this.explodeMoves = undefined;
+    // The structure can bring its own colors.
+    this.batchesOutdated = true;
     this.buildJointMarkers(navigationBom);
     this.applyBomDisplay(navigationBom);
     this.emit('bomLoaded', { itemCount: navigationBom.items.length });
@@ -1409,6 +1464,18 @@ export class ModelryxViewer {
     mesh.add(edges);
   }
 
+  /** Edges for highlighting a part. They are found once and shared by later highlights. */
+  private outlineGeometry(mesh: THREE.Mesh, search: boolean): THREE.BufferGeometry | undefined {
+    const drawn = mesh.children.find((child) => child.name === EDGE_OBJECT);
+    if (drawn instanceof THREE.LineSegments) return drawn.geometry;
+    let outline = this.outlines.get(mesh);
+    if (!outline && (search || this.findMetadata(mesh)?.edgeSegments?.length)) {
+      outline = this.edgeGeometry(mesh);
+      this.outlines.set(mesh, outline);
+    }
+    return outline;
+  }
+
   private edgeGeometry(mesh: THREE.Mesh): THREE.BufferGeometry {
     const segments = this.findMetadata(mesh)?.edgeSegments;
     if (
@@ -1543,20 +1610,23 @@ export class ModelryxViewer {
   private rebuildSelectionOverlays(): void {
     this.disposeOverlayGeometry(this.selectionOverlays);
     this.selectionOverlays.clear();
-    this.selectedObjects
-      .filter((object): object is THREE.Mesh => object.visible && object instanceof THREE.Mesh)
-      .forEach((mesh) => {
-        const overlay = new THREE.Mesh(mesh.geometry, this.selectionMaterial);
-        overlay.userData[SOURCE_MESH] = mesh;
-        overlay.matrixAutoUpdate = false;
-        overlay.matrix.copy(mesh.matrixWorld);
-        this.selectionOverlays.add(overlay);
-        const edges = new THREE.LineSegments(this.edgeGeometry(mesh), this.selectionEdgeMaterial);
-        edges.userData[SOURCE_MESH] = mesh;
-        edges.matrixAutoUpdate = false;
-        edges.matrix.copy(mesh.matrixWorld);
-        this.selectionOverlays.add(edges);
-      });
+    const meshes = this.selectedObjects.filter(
+      (object): object is THREE.Mesh => object.visible && object instanceof THREE.Mesh
+    );
+    meshes.forEach((mesh) => {
+      const overlay = new THREE.Mesh(mesh.geometry, this.selectionMaterial);
+      overlay.userData[SOURCE_MESH] = mesh;
+      overlay.matrixAutoUpdate = false;
+      overlay.matrix.copy(mesh.matrixWorld);
+      this.selectionOverlays.add(overlay);
+      const outline = this.outlineGeometry(mesh, meshes.length <= OUTLINE_SEARCH_LIMIT);
+      if (!outline) return;
+      const edges = new THREE.LineSegments(outline, this.selectionEdgeMaterial);
+      edges.userData[SOURCE_MESH] = mesh;
+      edges.matrixAutoUpdate = false;
+      edges.matrix.copy(mesh.matrixWorld);
+      this.selectionOverlays.add(edges);
+    });
   }
 
   private fitObject(value: THREE.Object3D | THREE.Object3D[]): void {
@@ -1662,6 +1732,7 @@ export class ModelryxViewer {
       this.reportedView.copy(this.camera.quaternion);
       this.emit('cameraChanged', { rotation: this.getViewRotation() });
     }
+    this.updateBatches();
     this.updateSectionFaces();
     this.updateShadow();
     this.updateDepthRange();
@@ -1688,7 +1759,7 @@ export class ModelryxViewer {
     this.groundShadow.update(
       this.renderer,
       this.scene,
-      this.modelRoot,
+      [this.modelRoot, this.batches.root],
       box,
       this.upAxis,
       this.isSolidDisplay() ? displayProfiles[this.profile].shadowStrength : 0
@@ -1852,7 +1923,8 @@ export class ModelryxViewer {
     const overlay = new THREE.Mesh(mesh.geometry, this.hoverMaterial);
     overlay.matrixAutoUpdate = false;
     overlay.matrix.copy(mesh.matrixWorld);
-    const edges = new THREE.LineSegments(this.edgeGeometry(mesh), this.hoverEdgeMaterial);
+    const edges = new THREE.LineSegments(this.outlineGeometry(mesh, true), this.hoverEdgeMaterial);
+    edges.userData[SOURCE_MESH] = mesh;
     edges.matrixAutoUpdate = false;
     edges.matrix.copy(mesh.matrixWorld);
     this.hoverOverlays.add(overlay, edges);
@@ -1872,7 +1944,10 @@ export class ModelryxViewer {
 
   private disposeOverlayGeometry(group: THREE.Group): void {
     group.children.forEach((child) => {
-      if (child instanceof THREE.LineSegments) child.geometry.dispose();
+      if (!(child instanceof THREE.LineSegments)) return;
+      // Drawn edges stay in use. For others this frees graphics memory until the next highlight.
+      const mesh = child.userData[SOURCE_MESH] as THREE.Mesh | undefined;
+      if (mesh && this.outlines.get(mesh) === child.geometry) child.geometry.dispose();
     });
   }
 

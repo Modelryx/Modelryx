@@ -9,6 +9,8 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- Large assemblies turn more smoothly in the 3D preview, because small parts are drawn together. A
+  test assembly with 2,000 parts needs 4 drawing steps instead of 4,002.
 - View cube in the 3D preview: click a face, edge or corner to look from that side. Opening a model
   shows how much of it has been downloaded.
 - **Diameter or radius** in the 3D measuring tools. Measuring points also snap to corners, edges and
@@ -203,6 +205,7 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- Selecting a large assembly no longer freezes the 3D preview for several seconds.
 - Measurements on models converted directly from STEP were 1,000 times too large, because the STEP
   worker wrote millimeters where the 3D format uses meters. Rebuild the STEP worker, then generate
   existing STEP previews again; until then, an old and a new preview cannot be compared by size.

@@ -75,7 +75,7 @@ The **view cube** at the top right turns with the model. Click a face, edge or c
 
 **BOM** totals direct components by referenced revision. **Occurrences** lists each direct reference. **Validation** shows ambiguous or missing links and revision differences. Only uniquely mapped direct occurrences link to the model. Use **Full structure** to explore additional levels. The component panel shows the selected component's current usage and history. The bottom panel shows usage and history for the open revision.
 
-The 3D renderer lives in `src/viewer`.
+The 3D renderer lives in `src/viewer`. Models with 150 or more meshes are drawn from merged copies of their parts (`partBatches.ts`). The parts themselves stay in the scene for picking and measuring but are not drawn. A new material that draws the whole scene, such as an override material, needs `PartBatches.support()`. Transparency, wireframe and comparison draw the parts separately.
 
 ### Drawings
 
