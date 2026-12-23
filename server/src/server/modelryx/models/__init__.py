@@ -48,6 +48,7 @@ from modelryx.models.knowledge import (
     KnowledgeSource,
 )
 from modelryx.models.metadata import MetadataExtraction
+from modelryx.models.model_notes import ModelNote, ModelNoteReply
 from modelryx.models.model_views import ModelView
 from modelryx.models.organization import (
     ROLE_CATALOG,
@@ -72,6 +73,8 @@ from modelryx.models.workspace import Checkout, DownloadBundle, ProcessingJob
 
 __all__ = [
     "ItemClassification",
+    "ModelNote",
+    "ModelNoteReply",
     "ModelView",
     "PartClass",
     "PartClassAttribute",

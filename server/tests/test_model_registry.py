@@ -51,6 +51,8 @@ EXPECTED_TABLES = {
     "login_attempts",
     "mcp_tokens",
     "metadata_extractions",
+    "model_note_replies",
+    "model_notes",
     "model_views",
     "parts",
     "projects",

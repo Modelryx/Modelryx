@@ -1,7 +1,7 @@
 # Notes on 3D models, and views in approval requests
 
-**Status:** the decisions below are agreed. Views in approval requests are built (step 1). Notes are
-not built yet.
+**Status:** the decisions below are agreed. Views in approval requests are built (step 1), and the
+server part of notes (step 2). Nothing of the notes is visible in the app yet.
 
 A reviewer who finds a problem in the 3D preview has to describe the place in words today: "the wall
 behind the left bracket". A note is pinned to that place instead. It has replies, and someone closes
@@ -25,7 +25,7 @@ that reviewers start with the right picture.
 | Number | 1, 2, 3 … within the revision. The pin shows it, so people can say "note 3" |
 | Text | Plain text, up to 2,000 characters |
 | Part | Occurrence ID, and the part's name for when the part is gone |
-| Place on the part | A share of the part's box, along the part's own axes. The pin moves with the part, also in the exploded view, and fits after a preview is generated again |
+| Place on the part | A share of the part's box, along the part's own axes, and the size of that box. The pin moves with the part, also in the exploded view, and fits after a preview is generated again |
 | Picture | The state of the view when the note was written, in the format of [saved 3D views](model-views.md). Opening the note restores it |
 | State | Open or closed, with who, when and on which version |
 | Replies | Text, writer and date, in one list. Replies have no replies of their own |
@@ -40,21 +40,22 @@ A note belongs to the revision and records the version it was written on.
 | Case | What happens |
 | --- | --- |
 | A newer version | Open notes stay visible, marked "written on version 2". The usual sequence is: reject, correct, commit a version, close the note |
-| The part changed shape | The pin stays at the same share of the part and is marked "the part has changed" |
+| The part changed shape | The pin stays at the same share of the part and is marked "the part has changed" when its box has another size |
 | The part is gone | The note stays in the list without a pin: "This part is not in this version" |
 | A new revision | Notes are not copied. Revision B says "2 notes are still open on revision A" and links to them |
 | A released revision | Notes can still be added. They do not change the revision |
 
 ### Changing and deleting
 
-The writer can change the text, which is then marked as edited. The writer can delete a note only
+The writer can change the text, which is then marked as edited. Closed notes can still be answered. The writer can delete a note only
 while it has no replies; administrators can delete any note. A deleted note's number is not used
 again. Creating, closing, reopening and deleting are written to the audit log as `model_note.*`.
 
 ### Notifications
 
 In the app only, as Modelryx does not send email. People are never told about their own actions, or
-about revisions they can no longer read.
+about items they can no longer open. The message names the note and the part, not the text, because
+notifications stay after someone loses access.
 
 | Event | Who is told |
 | --- | --- |
@@ -112,13 +113,20 @@ also deletes its notes.
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET`, `POST /api/v1/revisions/{id}/model-notes` | Notes without pictures and replies; add a note |
+| `GET /api/v1/revisions/{id}/model-notes` | Notes without pictures and replies, `can_write`, and `other_revisions` with the number of notes that are still open on them |
+| `POST /api/v1/revisions/{id}/model-notes` | `{body, snapshot_id, occurrence_id, part_name, place: {position, size}, state}` |
 | `GET`, `PATCH`, `DELETE /api/v1/model-notes/{id}` | One note with its picture and replies; change the text; delete |
-| `POST /api/v1/model-notes/{id}/close`, `…/reopen` | |
-| `POST /api/v1/model-notes/{id}/replies` | |
+| `POST /api/v1/model-notes/{id}/close`, `…/reopen` | Closing a closed note changes nothing |
+| `POST /api/v1/model-notes/{id}/replies` | `{body}` |
 | `PATCH`, `DELETE /api/v1/model-note-replies/{id}` | The writer changes or deletes a reply |
 | `POST …/approval-requests` (changed) | Accepts `view_ids`. Every answer about a request has its `views` with `id`, `name` and `description` |
 | `POST /api/v1/approval-requests/{id}/decision` (changed) | Accepts `open_note_ids`, the open notes the reviewer confirmed. `409` if approving while other notes are open |
+
+Every change of a note or reply answers with the whole note. Notes say what the caller may do:
+`can_edit`, `can_delete`, `can_close`, `can_reopen` and `can_reply`.
+
+Errors: `403` for a missing permission, `409` for a full list, a version without a 3D preview, or
+deleting a note that has replies, and `422` for a malformed note.
 
 As for views, every request first checks read access to the revision and answers `404` without it.
 
@@ -128,7 +136,7 @@ until they send the new field. Approvals without open notes work as before.
 ## Order of work
 
 1. Views in approval requests. Small, and useful without notes. **Done.**
-2. Notes on the server, with permissions and notifications.
+2. Notes on the server, with permissions and notifications. **Done.**
 3. Pins and the notes panel in the viewer.
 4. Open notes in the review inbox and in the approval decision.
 
