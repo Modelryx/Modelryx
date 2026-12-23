@@ -9,6 +9,9 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- API for saved 3D views of a revision's preview: private or shared, tied to a content version. The
+  interface follows. Migration `0013` adds the `model_views` table. See
+  [saved 3D views](docs/architecture/model-views.md).
 - Large assemblies turn more smoothly in the 3D preview, because small parts are drawn together. A
   test assembly with 2,000 parts needs 4 drawing steps instead of 4,002.
 - View cube in the 3D preview: click a face, edge or corner to look from that side. Opening a model

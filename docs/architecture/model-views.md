@@ -1,7 +1,8 @@
 # Saved 3D views
 
 **Status: in progress.** The viewer can save and restore a view (`front/src/viewer/viewState.ts`).
-The server and the interface are not built yet.
+The server stores
+views (`api/model_views.py`). The interface is not built yet.
 
 A saved 3D view keeps what someone is looking at in the 3D preview, so that they or a colleague
 can return to exactly that picture: "the crack is behind the left bracket, cut at 62 mm". Notes
@@ -76,11 +77,11 @@ Migration `0013` adds one table:
 | `state_json` | The view itself, with a `version` number for later changes |
 | `created_at`, `updated_at` | |
 
-Permanent deletion of an item or revision (`services/item_purge.py`, `services/revision_purge.py`)
-also deletes its views and counts them in the deletion preview. Archiving an item keeps them.
+Permanent deletion of an item or revision also deletes its views (`ON DELETE CASCADE`). Archiving
+an item keeps them.
 
 `state_json` is checked field by field and unknown fields are refused. Limits: 256 KB per view,
-2,000 part IDs, 50 measurements, 100 personal views per user and 200 shared views per revision. A
+2,000 part IDs, 50 measurements, and for each revision 100 personal views per user and 200 shared views. A
 hidden assembly is stored as one ID instead of all its parts, so large assemblies fit.
 
 ```json
@@ -108,10 +109,15 @@ hidden assembly is stored as one ID instead of all its parts, so large assemblie
 | `GET /api/v1/revisions/{id}/model-views` | Shared views and the caller's own, without the state |
 | `POST /api/v1/revisions/{id}/model-views` | `{name, description?, scope, snapshot_id, state}` |
 | `GET /api/v1/model-views/{id}` | One view with its state |
-| `PATCH /api/v1/model-views/{id}` | `{name?, description?, scope?, snapshot_id?, state?}` |
+| `PATCH /api/v1/model-views/{id}` | `{name?, description?, scope?, snapshot_id?, state?}`; a new state needs the version it was made on |
 | `DELETE /api/v1/model-views/{id}` | |
 
-The server sets `preview_sha256` from the stored preview of the given version.
+The list also says whether the caller `can_share`. Every view has the owner's name, its
+`version_number`, `can_edit`, `can_delete`, and `same_preview`, which is false when the preview of
+its version was generated again. The server sets `preview_sha256` from the stored preview.
+
+Errors: `404` for anything the caller may not see, `403` for a missing permission, `409` for a name
+that is taken, a full list or a version without a 3D preview, and `422` for a malformed view.
 
 ## Interface
 
@@ -136,7 +142,5 @@ The server sets `preview_sha256` from the stored preview of the given version.
 
 1. **Viewer** (done): `getViewState()` and `applyViewState()`, with tests that a view comes back the
    same after saving, on a rescaled preview, and with missing parts.
-2. **Server:** table, migration, API and access tests.
+2. **Server** (done): table, migration, API and access tests.
 3. **Interface:** list, save, update, link, and a browser test of the whole path.
-
-The first step needs no server and can be reviewed alone. The second and third ship together.

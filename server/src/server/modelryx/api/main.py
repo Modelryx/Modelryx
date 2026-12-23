@@ -41,6 +41,7 @@ from modelryx.api.knowledge import router as knowledge_router
 from modelryx.api.mcp import router as mcp_router
 from modelryx.api.mcp import tokens_router as mcp_tokens_router
 from modelryx.api.metadata import router as metadata_router
+from modelryx.api.model_views import router as model_views_router
 from modelryx.api.operations import router as operations_router
 from modelryx.api.organization import router as organization_router
 from modelryx.api.parts import router as parts_router
@@ -122,6 +123,7 @@ app.include_router(duplicate_checks_router)
 app.include_router(engineering_changes_router)
 app.include_router(engineering_search_router)
 app.include_router(previews_router)
+app.include_router(model_views_router)
 app.include_router(revision_approvals_router)
 app.include_router(relationships_router)
 app.include_router(revision_comparisons_router)
