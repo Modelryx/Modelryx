@@ -7,6 +7,7 @@ import {
   engineeringDetails,
   type AssemblyLinks,
 } from './PreviewPanels';
+import { ModelViewTools, useViewTools } from './ModelViewTools';
 import { ModelToolbar, modes, projections, upAxes, views } from './ModelToolbar';
 import { readUpAxis, saveUpAxis } from '../viewer/upAxisPreference';
 import { fetchPreviewBlob, type AssistantViewerCommand } from '../api';
@@ -92,6 +93,8 @@ export function ModelPreview({
     setUpAxis(value);
     saveUpAxis(cadSystem, value);
   };
+  const tools = useViewTools(() => viewerRef.current);
+  const resetTools = useRef(tools.reset);
   const left = usePanelWidth('front-model-left', 242, 200, 380);
   const right = usePanelWidth('front-model-right', 252, 220, 420);
   const layout = useRef<HTMLDivElement>(null);
@@ -145,6 +148,7 @@ export function ModelPreview({
     setTransparency(0);
     setMode('shaded');
     setProjection('perspective');
+    resetTools.current();
     const initialUpAxis = readUpAxis(cadSystem);
     setUpAxis(initialUpAxis);
     setMeasurement('');
@@ -424,6 +428,7 @@ export function ModelPreview({
           changeProjection={changeProjection}
           upAxis={upAxis}
           changeUpAxis={changeUpAxis}
+          tools={tools}
           structure={treeVisible}
           details={detailsVisible}
           toggleStructure={toggleTree}
@@ -465,6 +470,7 @@ export function ModelPreview({
                 }
               }}
             />
+            <ModelViewTools viewer={viewer} tools={tools} />
             {loading && (
               <div className="model-message" role="status">
                 Loading model…
@@ -720,6 +726,24 @@ export function ModelPreview({
                 onClick={() => perform(() => viewerRef.current?.showAll())}
               >
                 Show all
+              </button>
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={!!tools.section}
+                onClick={() => perform(tools.toggleSection)}
+              >
+                Section view{tools.section && <span aria-hidden="true">&nbsp;✓</span>}
+              </button>
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={tools.explosion !== undefined}
+                disabled={!viewer?.canExplode()}
+                onClick={() => perform(tools.toggleExplosion)}
+              >
+                Exploded view
+                {tools.explosion !== undefined && <span aria-hidden="true">&nbsp;✓</span>}
               </button>
             </>
           ) : (

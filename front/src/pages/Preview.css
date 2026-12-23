@@ -222,6 +222,53 @@ body:has(.preview-frame[data-focus='true']) {
   text-align: center;
   background: var(--soft);
 }
+.model-view-tools {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 1;
+  max-width: calc(100% - 16px);
+  padding: 4px 6px 4px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 1px 6px #11264b18;
+  font-size: 12px;
+}
+.model-view-tools > div {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.model-view-tools strong {
+  width: 50px;
+  flex: none;
+  font-weight: 620;
+}
+.section-axes {
+  display: flex;
+}
+.preview-frame .model-layout .section-axes button:not(.button) {
+  min-width: 26px;
+}
+.model-view-tools input {
+  flex: 1 1 130px;
+  width: 130px;
+  min-width: 50px;
+  accent-color: var(--accent);
+}
+.model-view-tools output {
+  min-width: 68px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.model-view-tools p {
+  margin: 2px 0 3px;
+  max-width: 330px;
+  color: var(--muted);
+  font-size: 11px;
+}
 .model-status {
   position: absolute;
   bottom: 10px;

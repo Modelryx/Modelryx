@@ -37,6 +37,10 @@ export class ContactShading {
     this.quad = new FullScreenQuad(this.material);
   }
 
+  setClipping(planes: THREE.Plane[] | null): void {
+    this.pass.normalMaterial.clippingPlanes = planes;
+  }
+
   invalidate(): void {
     this.ready = false;
   }

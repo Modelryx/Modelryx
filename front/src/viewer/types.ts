@@ -5,6 +5,7 @@ export type Projection = 'perspective' | 'parallel';
 export type UpAxis = 'y' | 'z';
 export type MeasurementUnit = 'mm' | 'cm' | 'm' | 'in';
 export type MeasurementType = 'distance' | 'edge' | 'angle' | 'point';
+export type SectionAxis = 'x' | 'y' | 'z';
 export type ComparisonMode = 'from' | 'to' | 'overlay';
 
 export interface ModelryxMetadata {
@@ -41,6 +42,15 @@ export interface ModelryxViewerOptions {
   projection?: Projection;
   /** Model axis that points up on the screen. */
   upAxis?: UpAxis;
+}
+
+/** A cut through the model, square to one of its axes. */
+export interface SectionView {
+  axis: SectionAxis;
+  /** Place of the cut between the lowest (0) and highest (1) point of the model on the axis. */
+  position: number;
+  /** Removes the side below the cut instead of the side above it. */
+  flipped: boolean;
 }
 
 export interface LoadOptions {

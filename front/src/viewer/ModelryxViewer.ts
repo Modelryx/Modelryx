@@ -7,6 +7,8 @@ import { createGltfLoader } from './createGltfLoader';
 import { FIELD_OF_VIEW, framingDistance, viewDirection } from './camera';
 import { ContactShading } from './contactShading';
 import { SMOOTH_TRIANGLE_LIMIT, withCreasedNormals } from './normals';
+import { explodeOffsets, explodePaths } from './explode';
+import { sectionCap, sectionMaterial, sectionSegments } from './section';
 import { createStudioEnvironment, GroundShadow, STUDIO_TONE_MAPPING } from './studio';
 import type {
   ComparisonMode,
@@ -20,6 +22,8 @@ import type {
   ModelryxViewerOptions,
   Projection,
   RenderMode,
+  SectionAxis,
+  SectionView,
   StandardView,
   UpAxis,
   ViewerEventName,
@@ -30,6 +34,8 @@ type Listener<T> = (event: T) => void;
 
 const SELECTABLE = 'modelryxSelectable';
 const EDGE_OBJECT = 'modelryxEdges';
+/** Set on a cut face and on an overlay: the mesh that it belongs to. */
+const SOURCE_MESH = 'modelryxSourceMesh';
 /** Finding edges in a mesh is slow, so above this size it waits until edges are chosen. */
 const EDGE_SEARCH_TRIANGLE_LIMIT = 400_000;
 /** Wait for the view to settle before computing contact shading. */
@@ -109,8 +115,19 @@ export class ModelryxViewer {
       depthWrite: boolean;
       metalness: number;
       roughness: number;
+      side: THREE.Side;
     }
   >();
+  private section: SectionView | undefined;
+  private readonly sectionPlane = new THREE.Plane();
+  /** Just past the cut, so that contact shading does not lose pixels of the cut faces. */
+  private readonly sectionShadingPlane = new THREE.Plane();
+  private readonly sectionFaces = new THREE.Group();
+  private readonly sectionEdgeMaterial = new THREE.LineBasicMaterial({ color: 0x1f2730 });
+  private sectionOutdated = false;
+  private explosion = 0;
+  private explodeMoves:
+    Array<{ mesh: THREE.Mesh; home: THREE.Vector3; offset: THREE.Vector3 }> | undefined;
   private readonly resolvedAppearanceMeshes = new WeakSet<THREE.Mesh>();
   private readonly selectionOverlays = new THREE.Group();
   private readonly hoverOverlays = new THREE.Group();
@@ -164,6 +181,7 @@ export class ModelryxViewer {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = STUDIO_TONE_MAPPING;
     this.renderer.toneMappingExposure = 1;
+    this.renderer.localClippingEnabled = true;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, options.maxPixelRatio ?? 2));
     this.renderer.domElement.className = 'modelryx-viewer-canvas';
     // The host may keep loading, tooltip, and empty-state overlays in the
@@ -179,6 +197,7 @@ export class ModelryxViewer {
     this.scene.add(
       this.groundShadow.object,
       this.modelRoot,
+      this.sectionFaces,
       this.jointMarkers,
       this.measurementRoot,
       this.hoverOverlays,
@@ -323,6 +342,12 @@ export class ModelryxViewer {
 
   clear(): void {
     this.clearMeasurements();
+    this.setSection(undefined);
+    this.disposeObject(this.sectionFaces);
+    this.sectionFaces.clear();
+    this.explosion = 0;
+    this.explodeMoves = undefined;
+    this.jointMarkers.visible = true;
     this.selected.clear();
     this.selectedOccurrenceIds.clear();
     this.selectedObjects = [];
@@ -444,6 +469,7 @@ export class ModelryxViewer {
     this.groundShadow.dispose();
     this.contactShading.dispose();
     this.edgeMaterial.dispose();
+    this.sectionEdgeMaterial.dispose();
     this.gltfLoaders.dracoLoader.dispose();
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.removeEventListener('pointermove', this.handlePointerMove);
@@ -482,6 +508,97 @@ export class ModelryxViewer {
   fitSelection(): void {
     const visibleSelection = this.selectedObjects.filter((object) => this.isVisibleInScene(object));
     if (visibleSelection.length) this.fitObject(visibleSelection);
+  }
+
+  /** Cuts the model open and fills the cut faces. Pass undefined to show it whole again. */
+  setSection(section: SectionView | undefined): void {
+    const toggled = Boolean(section) !== Boolean(this.section);
+    this.section = section && {
+      ...section,
+      position: THREE.MathUtils.clamp(section.position, 0, 1),
+    };
+    this.placeSectionPlane();
+    if (toggled) {
+      const planes = section ? [this.sectionPlane] : null;
+      [
+        this.edgeMaterial,
+        this.selectionMaterial,
+        this.selectionEdgeMaterial,
+        this.hoverMaterial,
+        this.hoverEdgeMaterial,
+      ].forEach((material) => (material.clippingPlanes = planes));
+      this.groundShadow.setClipping(planes);
+      this.contactShading.setClipping(section ? [this.sectionShadingPlane] : null);
+      this.applyRenderMode();
+    }
+    this.clearHover();
+    this.modelChanged();
+  }
+  getSection(): SectionView | undefined {
+    return this.section && { ...this.section };
+  }
+  /** Coordinate of the cut on its axis, in millimetres. */
+  getSectionCoordinate(): number | undefined {
+    return (
+      this.section &&
+      -this.sectionPlane.constant * this.sectionPlane.normal[this.section.axis] * 1000
+    );
+  }
+  /** Whether a cut on this axis must be flipped to open the side that faces the user. */
+  sectionFacesAway(axis: SectionAxis): boolean {
+    return this.camera.position[axis] < this.controls.target[axis];
+  }
+
+  /** True when the model has at least two components that can come apart. */
+  canExplode(): boolean {
+    return this.getExplodeMoves().some(({ offset }) => offset.lengthSq() > 0);
+  }
+  getExplosion(): number {
+    return this.explosion;
+  }
+  /** Moves components away from the center of their assembly. 0 is assembled, 1 the furthest. */
+  setExplosion(amount: number): void {
+    const next = THREE.MathUtils.clamp(amount, 0, 1);
+    if (next === this.explosion) return;
+    const moves = this.getExplodeMoves();
+    const before = this.visibleBounds().getBoundingSphere(new THREE.Sphere()).radius;
+    this.explosion = next;
+    // Points picked earlier would stay behind when the components move.
+    this.clearMeasurements();
+    this.clearHover();
+    const moved = new Map<THREE.Object3D, THREE.Vector3>();
+    const parentTurn = new THREE.Matrix3();
+    moves.forEach(({ mesh, home, offset }) => {
+      moved.set(mesh, offset);
+      const shift = offset.clone();
+      // A mesh inside another one already moves with it.
+      for (let above = mesh.parent; above; above = above.parent) {
+        const carried = moved.get(above);
+        if (!carried) continue;
+        shift.sub(carried);
+        break;
+      }
+      if (mesh.parent)
+        shift.applyMatrix3(parentTurn.setFromMatrix4(mesh.parent.matrixWorld).invert());
+      mesh.position.copy(home).addScaledVector(shift, next);
+      mesh.updateMatrix();
+    });
+    this.modelRoot.updateMatrixWorld(true);
+    // Joints are placed for the assembled model.
+    this.jointMarkers.visible = next === 0;
+    this.selectionOverlays.children.forEach((overlay) =>
+      overlay.matrix.copy((overlay.userData[SOURCE_MESH] as THREE.Mesh).matrixWorld)
+    );
+    const after = this.visibleBounds().getBoundingSphere(new THREE.Sphere()).radius;
+    if (before > 0 && after > 0) {
+      const { target } = this.controls;
+      this.camera.position
+        .sub(target)
+        .multiplyScalar(after / before)
+        .add(target);
+    }
+    this.placeSectionPlane();
+    this.modelChanged();
   }
 
   startDistanceMeasurement(): void {
@@ -651,6 +768,7 @@ export class ModelryxViewer {
     this.rimLight.intensity = value.rimIntensity;
     this.applyEnvironmentIntensity();
     this.shadowOutdated = true;
+    this.sectionOutdated = true;
     this.invalidate();
   }
 
@@ -763,8 +881,123 @@ export class ModelryxViewer {
   /** Shadows and contact shading depend on which geometry is visible. */
   private modelChanged(): void {
     this.shadowOutdated = true;
+    this.sectionOutdated = true;
     this.contactShading.invalidate();
     this.invalidate();
+  }
+
+  private placeSectionPlane(): void {
+    if (!this.section) return;
+    const { axis, position, flipped } = this.section;
+    // Hidden parts count too, so that hiding one does not move the cut.
+    const box = this.meshBounds(this.modelRoot);
+    const at = box.isEmpty() ? 0 : THREE.MathUtils.lerp(box.min[axis], box.max[axis], position);
+    this.sectionPlane.normal.set(0, 0, 0)[axis] = flipped ? 1 : -1;
+    this.sectionPlane.constant = flipped ? -at : at;
+    this.sectionShadingPlane.copy(this.sectionPlane);
+    if (!box.isEmpty())
+      this.sectionShadingPlane.constant += box.getSize(new THREE.Vector3()).length() * 1e-4;
+  }
+
+  private updateSectionFaces(): void {
+    if (!this.sectionOutdated) return;
+    this.sectionOutdated = false;
+    this.disposeObject(this.sectionFaces);
+    this.sectionFaces.clear();
+    if (!this.section) return;
+    this.modelRoot.updateMatrixWorld(true);
+    // One part can be several meshes, one for each face or color. Its outline closes only when
+    // they are cut together.
+    const parts = new Map<unknown, THREE.Mesh[]>();
+    const occurrences = [new Map<string, THREE.Mesh[]>(), new Map<string, THREE.Mesh[]>()];
+    const visit = (object: THREE.Object3D, owner: THREE.Object3D, revision: number): void => {
+      if (!object.visible) return;
+      const inRevision = object === this.comparisonToRoot ? 1 : revision;
+      const from = this.getMetadata(object) ? object : owner;
+      if (object instanceof THREE.Mesh) {
+        const id = this.getMetadata(from)?.occurrenceId;
+        const groups: Map<unknown, THREE.Mesh[]> = id ? occurrences[inRevision] : parts;
+        const key = id ?? (from === this.modelRoot ? object : from);
+        const group = groups.get(key);
+        if (group) group.push(object);
+        else groups.set(key, [object]);
+      }
+      object.children.forEach((child) => visit(child, from, inRevision));
+    };
+    visit(this.modelRoot, this.modelRoot, 0);
+    [parts, ...occurrences].forEach((groups) =>
+      groups.forEach((meshes: THREE.Mesh[]) => {
+        const segments: number[] = [];
+        meshes.forEach((mesh) => sectionSegments(mesh, this.sectionPlane, segments));
+        if (!segments.length) return;
+        const outline = new THREE.LineSegments(
+          new THREE.BufferGeometry().setAttribute(
+            'position',
+            new THREE.Float32BufferAttribute(segments, 3)
+          ),
+          this.sectionEdgeMaterial
+        );
+        outline.raycast = () => undefined;
+        this.sectionFaces.add(outline);
+        if (this.renderMode === 'wireframe') return;
+        const cap = sectionCap(segments, this.sectionPlane);
+        if (!cap) return;
+        const [mesh] = meshes;
+        const source = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        const face = new THREE.Mesh(cap, sectionMaterial(source as THREE.MeshStandardMaterial));
+        face.userData = { modelryx: this.findMetadata(mesh) };
+        face.userData[SELECTABLE] = Boolean(mesh.userData[SELECTABLE]);
+        face.userData[SOURCE_MESH] = mesh;
+        this.sectionFaces.add(face);
+      })
+    );
+    this.markSelectedSectionFaces();
+  }
+
+  private markSelectedSectionFaces(): void {
+    const selected = new Set(this.selectedObjects);
+    this.sectionFaces.children.forEach((face) => {
+      if (!(face instanceof THREE.Mesh)) return;
+      const material = face.material as THREE.MeshStandardMaterial;
+      material.emissive.copy(this.selectionMaterial.color);
+      material.emissiveIntensity = selected.has(face.userData[SOURCE_MESH]) ? 0.45 : 0;
+    });
+  }
+
+  private getExplodeMoves(): NonNullable<typeof this.explodeMoves> {
+    if (this.explodeMoves) return this.explodeMoves;
+    this.modelRoot.updateMatrixWorld(true);
+    const pathOf = explodePaths(this.bom?.items ?? []);
+    const meshes: THREE.Mesh[] = [];
+    this.modelRoot.traverse((object) => {
+      if (object instanceof THREE.Mesh) meshes.push(object);
+    });
+    const offsets = explodeOffsets(
+      meshes.map((mesh) => ({
+        path: pathOf(this.findMetadata(mesh)?.occurrenceId ?? mesh.uuid),
+        box: this.ownBounds(mesh),
+      }))
+    );
+    this.explodeMoves = meshes.map((mesh, i) => ({
+      mesh,
+      home: mesh.position.clone(),
+      offset: offsets[i],
+    }));
+    return this.explodeMoves;
+  }
+
+  private ownBounds(mesh: THREE.Mesh): THREE.Box3 {
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    return mesh.geometry.boundingBox!.clone().applyMatrix4(mesh.matrixWorld);
+  }
+
+  private meshBounds(root: THREE.Object3D): THREE.Box3 {
+    const box = new THREE.Box3();
+    root.updateMatrixWorld(true);
+    root.traverse((object) => {
+      if (object instanceof THREE.Mesh) box.union(this.ownBounds(object));
+    });
+    return box;
   }
 
   private visibleBounds(): THREE.Box3 {
@@ -772,8 +1005,7 @@ export class ModelryxViewer {
     this.modelRoot.updateMatrixWorld(true);
     this.modelRoot.traverseVisible((object) => {
       if (!(object instanceof THREE.Mesh)) return;
-      if (!object.geometry.boundingBox) object.geometry.computeBoundingBox();
-      box.union(object.geometry.boundingBox!.clone().applyMatrix4(object.matrixWorld));
+      box.union(this.ownBounds(object));
     });
     return box;
   }
@@ -902,7 +1134,9 @@ export class ModelryxViewer {
       ...bom,
       items: bom.items.filter((item) => this.isNavigationItem(item)),
     };
+    this.setExplosion(0);
     this.bom = navigationBom;
+    this.explodeMoves = undefined;
     this.buildJointMarkers(navigationBom);
     this.applyBomDisplay(navigationBom);
     this.emit('bomLoaded', { itemCount: navigationBom.items.length });
@@ -1109,10 +1343,14 @@ export class ModelryxViewer {
           depthWrite: renderMaterial.depthWrite,
           metalness: renderMaterial.metalness,
           roughness: renderMaterial.roughness,
+          side: renderMaterial.side,
         };
         this.sourceMaterialState.set(material, source);
         renderMaterial.envMapIntensity = displayProfiles[this.profile].environmentIntensity;
         renderMaterial.wireframe = this.renderMode === 'wireframe';
+        renderMaterial.clippingPlanes = this.section ? [this.sectionPlane] : null;
+        // Show the inside of walls where a cut face cannot be filled.
+        renderMaterial.side = this.section ? THREE.DoubleSide : source.side;
         if (renderMaterial.isMeshStandardMaterial) {
           renderMaterial.metalness = this.renderMode === 'metal' ? 0.9 : source.metalness;
           renderMaterial.roughness = this.renderMode === 'metal' ? 0.22 : source.roughness;
@@ -1262,6 +1500,7 @@ export class ModelryxViewer {
         .filter((id): id is string => Boolean(id))
     ).forEach((id) => this.selectedOccurrenceIds.add(id));
     this.selectedObjects = [...new Set(objects)];
+    this.markSelectedSectionFaces();
     this.rebuildSelectionOverlays();
     this.rebuildHoverOverlay();
     this.emit('selectionChanged', {
@@ -1279,10 +1518,12 @@ export class ModelryxViewer {
       .filter((object): object is THREE.Mesh => object.visible && object instanceof THREE.Mesh)
       .forEach((mesh) => {
         const overlay = new THREE.Mesh(mesh.geometry, this.selectionMaterial);
+        overlay.userData[SOURCE_MESH] = mesh;
         overlay.matrixAutoUpdate = false;
         overlay.matrix.copy(mesh.matrixWorld);
         this.selectionOverlays.add(overlay);
         const edges = new THREE.LineSegments(this.edgeGeometry(mesh), this.selectionEdgeMaterial);
+        edges.userData[SOURCE_MESH] = mesh;
         edges.matrixAutoUpdate = false;
         edges.matrix.copy(mesh.matrixWorld);
         this.selectionOverlays.add(edges);
@@ -1388,6 +1629,7 @@ export class ModelryxViewer {
   private renderNow(): void {
     if (this.disposed) return;
     this.controls.update();
+    this.updateSectionFaces();
     this.updateShadow();
     this.updateDepthRange();
     this.renderer.render(this.scene, this.camera);
@@ -1524,7 +1766,9 @@ export class ModelryxViewer {
       return;
     }
     const hit = this.pick(event.clientX, event.clientY);
-    const mesh = hit?.object instanceof THREE.Mesh ? hit.object : undefined;
+    const mesh: THREE.Mesh | undefined =
+      hit?.object.userData[SOURCE_MESH] ??
+      (hit?.object instanceof THREE.Mesh ? hit.object : undefined);
     const metadata = mesh ? this.findMetadata(mesh) : undefined;
     if (!mesh || !metadata) {
       this.clearHover();
@@ -1596,9 +1840,15 @@ export class ModelryxViewer {
       -((clientY - rect.top) / rect.height) * 2 + 1
     );
     this.raycaster.setFromCamera(this.pointer, this.camera);
+    const cut = this.section && this.sectionPlane;
     return this.raycaster
-      .intersectObjects(this.modelRoot.children, true)
-      .find((item) => item.object.userData[SELECTABLE] && this.isVisibleInScene(item.object));
+      .intersectObjects([...this.modelRoot.children, ...this.sectionFaces.children], true)
+      .find(
+        ({ object, point }) =>
+          object.userData[SELECTABLE] &&
+          this.isVisibleInScene(object) &&
+          (!cut || object.parent === this.sectionFaces || cut.distanceToPoint(point) >= 0)
+      );
   }
 
   private addMeasurementPoint(point: THREE.Vector3): void {
@@ -1766,6 +2016,7 @@ export class ModelryxViewer {
 
   private disposeObject(object: THREE.Object3D): void {
     object.traverse((child) => {
+      if (child instanceof THREE.LineSegments) child.geometry.dispose();
       if (!(child instanceof THREE.Mesh)) return;
       const mesh = child as THREE.Mesh;
       mesh.geometry.dispose();

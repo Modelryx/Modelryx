@@ -67,6 +67,8 @@ Select geometry, a tree entry, or a linked row to inspect it. Ctrl-click or Cmd-
 
 A dashed cube marks an item without a shape in the preview, usually because it is hidden in the CAD file (for example, a cutting body that was subtracted from the part). It has properties but cannot be shown, hidden or fitted. **Hide items without a 3D shape** removes these items from the tree.
 
+**Section** cuts the model across its X, Y or Z axis and fills the cut faces with the color of each part. Drag the slider to move the cut, or flip it to keep the other side. Parts can be selected and measured on the cut face. Flat shapes without thickness, and parts whose surface has gaps, are cut but not filled. **Explode** moves the components of an assembly apart; subassemblies move as a group and also come apart, and the bodies of one part stay together. Changing the distance clears measurements. Both affect only the open view and are not saved.
+
 **BOM** totals direct components by referenced revision. **Occurrences** lists each direct reference. **Validation** shows ambiguous or missing links and revision differences. Only uniquely mapped direct occurrences link to the model. Use **Full structure** to explore additional levels. The component panel shows the selected component's current usage and history. The bottom panel shows usage and history for the open revision.
 
 The 3D renderer lives in `src/viewer`.

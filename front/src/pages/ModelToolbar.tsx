@@ -1,4 +1,17 @@
-import { Box, Eye, EyeOff, Focus, PanelLeft, PanelRight, Ruler, Scan, Trash2 } from 'lucide-react';
+import {
+  Box,
+  Eye,
+  EyeOff,
+  Focus,
+  PanelLeft,
+  PanelRight,
+  Ruler,
+  Scan,
+  SquareSplitHorizontal,
+  Trash2,
+  Ungroup,
+} from 'lucide-react';
+import type { ViewTools } from './ModelViewTools';
 import type { ModelryxViewer, Projection, RenderMode, StandardView, UpAxis } from '../viewer';
 
 export const views: [StandardView, string][] = [
@@ -34,6 +47,7 @@ export function ModelToolbar({
   changeProjection,
   upAxis,
   changeUpAxis,
+  tools,
   structure,
   details,
   toggleStructure,
@@ -48,6 +62,7 @@ export function ModelToolbar({
   changeProjection: (projection: Projection) => void;
   upAxis: UpAxis;
   changeUpAxis: (upAxis: UpAxis) => void;
+  tools: ViewTools;
   structure: boolean;
   details: boolean;
   toggleStructure: () => void;
@@ -55,6 +70,7 @@ export function ModelToolbar({
 }) {
   const valid =
     !!selected.length && selected.every((id) => viewer?.isOccurrenceVisible(id) !== undefined);
+  const canExplode = !!viewer?.canExplode();
   return (
     <div className="model-tools" role="group" aria-label="Model controls">
       <button
@@ -165,6 +181,31 @@ export function ModelToolbar({
         >
           <Eye />
           <span>Show all</span>
+        </button>
+        <i />
+        <button
+          title="Section view: cut the model open"
+          aria-label="Section view"
+          aria-pressed={!!tools.section}
+          disabled={!viewer}
+          onClick={tools.toggleSection}
+        >
+          <SquareSplitHorizontal />
+          <span>Section</span>
+        </button>
+        <button
+          title={
+            viewer && !canExplode
+              ? 'This model has only one component'
+              : 'Exploded view: move components apart'
+          }
+          aria-label="Exploded view"
+          aria-pressed={tools.explosion !== undefined}
+          disabled={!canExplode}
+          onClick={tools.toggleExplosion}
+        >
+          <Ungroup />
+          <span>Explode</span>
         </button>
         <i />
         <button

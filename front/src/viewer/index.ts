@@ -13,6 +13,8 @@ export type {
   ModelryxViewerOptions,
   Projection,
   RenderMode,
+  SectionAxis,
+  SectionView,
   SelectionChangedEvent,
   StandardView,
   UpAxis,

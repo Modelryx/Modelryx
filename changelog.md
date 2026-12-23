@@ -9,6 +9,9 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- Section and exploded views in the 3D preview. **Section** cuts the model across X, Y or Z with
+  filled, hatched cut faces that can be selected and measured. **Explode** moves the components of
+  an assembly apart, level by level.
 - Drawing viewer. Drawing PDFs on a revision's preview now open in a PDF.js viewer that looks the
   same in every browser: pan, zoom at the pointer, fit page or width, rotate, page navigation and
   text search. The original can still be opened in the browser's PDF viewer to print, or

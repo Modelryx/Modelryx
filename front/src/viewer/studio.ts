@@ -131,6 +131,10 @@ export class GroundShadow {
     this.object.add(this.plane);
   }
 
+  setClipping(planes: THREE.Plane[] | null): void {
+    this.depth.clippingPlanes = planes;
+  }
+
   update(
     renderer: THREE.WebGLRenderer,
     scene: THREE.Scene,
