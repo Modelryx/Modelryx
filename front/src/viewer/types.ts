@@ -102,6 +102,15 @@ export interface MeasurementChangedEvent {
   formattedValue?: string;
 }
 
+/** Something with a color of its own, to be colored by `colorParts`. */
+export interface ColorShape {
+  id: string;
+  /** Structure IDs from the top down to the shape. */
+  path: string[];
+  /** Material from the CAD file. */
+  material?: string;
+}
+
 /** A place that was clicked on after `startPlacing`. */
 export interface PlacePickedEvent {
   /** Missing when the click was next to the model. */

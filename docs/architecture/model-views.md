@@ -19,6 +19,7 @@ used for table layouts in the Library (`ui_saved_views`).
 | Exploded view | Distance from 0 to 1 |
 | Parts shown | The hidden parts, or the only visible ones, whichever list is shorter |
 | Display | Shaded, edges, metal or wireframe, and transparency |
+| Colors | What the parts are [colored by](model-colors.md), not the colors: opening the view shows the data of that day |
 | Selection | The selected parts |
 | Measurements | Type and points, in meters. A round edge is kept as its center, axis and angle, and a freeform edge as up to 49 points and its length |
 

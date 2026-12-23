@@ -766,6 +766,11 @@ body:has(.preview-frame[data-focus='true']) {
     max-width: calc(100% - 16px);
   }
 }
+@container (max-width:1240px) {
+  .tool-strip .minor-label {
+    display: none;
+  }
+}
 @container (max-width:940px) {
   .tool-strip button span {
     display: none;

@@ -5,6 +5,7 @@ import {
   EyeOff,
   Focus,
   MapPin,
+  Palette,
   PanelLeft,
   PanelRight,
   Ruler,
@@ -50,6 +51,7 @@ export function ModelToolbar({
   upAxis,
   changeUpAxis,
   tools,
+  colors,
   savedViews,
   notes,
   structure,
@@ -67,6 +69,7 @@ export function ModelToolbar({
   upAxis: UpAxis;
   changeUpAxis: (upAxis: UpAxis) => void;
   tools: ViewTools;
+  colors?: { open: boolean; toggle: () => void };
   /** Missing when views cannot be saved here. */
   savedViews?: { open: boolean; toggle: () => void };
   /** Missing when this preview cannot have notes. */
@@ -97,7 +100,7 @@ export function ModelToolbar({
           onClick={() => viewer?.fitAll()}
         >
           <Scan />
-          <span>Fit all</span>
+          <span className="minor-label">Fit all</span>
         </button>
         <button
           title="Fit selection"
@@ -165,7 +168,7 @@ export function ModelToolbar({
           }}
         >
           <Box />
-          <span>Isolate</span>
+          <span className="minor-label">Isolate</span>
         </button>
         <button
           title="Hide selection"
@@ -188,7 +191,7 @@ export function ModelToolbar({
           }}
         >
           <Eye />
-          <span>Show all</span>
+          <span className="minor-label">Show all</span>
         </button>
         <i />
         <button
@@ -215,6 +218,18 @@ export function ModelToolbar({
           <Ungroup />
           <span>Explode</span>
         </button>
+        {colors && (
+          <button
+            title="Color parts by material, class or state"
+            aria-label="Color parts by data"
+            aria-pressed={colors.open}
+            disabled={!viewer}
+            onClick={colors.toggle}
+          >
+            <Palette />
+            <span>Color</span>
+          </button>
+        )}
         {savedViews && (
           <button
             title="3D views: save this picture or open a saved one"

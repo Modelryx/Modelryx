@@ -36,6 +36,8 @@ export interface ModelViewState {
   /** Structure items that are hidden, or the only ones that are shown. */
   parts: { hidden: string[] } | { visible: string[] };
   display: { mode: RenderMode; transparency: number };
+  /** What the parts are colored by. The colors follow from the data at the time of opening. */
+  colorBy?: string;
   selected: string[];
   measurements: ViewMeasurement[];
 }

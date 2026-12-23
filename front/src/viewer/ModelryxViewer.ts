@@ -42,6 +42,7 @@ import {
   type ViewStateResult,
 } from './viewState';
 import type {
+  ColorShape,
   ComparisonLoadOptions,
   ComparisonMode,
   DisplayProfileName,
@@ -127,6 +128,11 @@ export class ModelryxViewer {
     { plain: THREE.BufferGeometry; marked?: THREE.BufferGeometry }
   >();
   private readonly comparisonWithoutEdges = new Set<THREE.Mesh>();
+  private colorBy: string | undefined;
+  private shapesById: Map<string, THREE.Mesh[]> | undefined;
+  /** What the parts look like without the colors from `colorParts`. */
+  private readonly cadMaterials = new Map<THREE.Mesh, THREE.Mesh['material']>();
+  private readonly partLooks = new Map<string, THREE.Material>();
   private readonly jointMarkers = new THREE.Group();
   private readonly partIndex = new Map<string, THREE.Object3D[]>();
   private readonly occurrenceIndex = new Map<string, THREE.Object3D[]>();
@@ -172,6 +178,12 @@ export class ModelryxViewer {
     depthTest: false,
     transparent: true,
     opacity: 0.95,
+  });
+  /** Painted parts can have any color, so they are outlined in white, over their own edges. */
+  private readonly paintedSelectionEdges = new THREE.LineBasicMaterial({
+    color: 0xffffff,
+    depthTest: false,
+    transparent: true,
   });
   private readonly hoverMaterial = new THREE.MeshBasicMaterial({
     color: 0x42a5f5,
@@ -587,6 +599,8 @@ export class ModelryxViewer {
     this.clearMeasurements();
     this.stopPlacing();
     this.setPins([]);
+    this.colorParts(undefined);
+    this.shapesById = undefined;
     this.setSection(undefined);
     this.disposeObject(this.sectionFaces);
     this.sectionFaces.clear();
@@ -744,6 +758,7 @@ export class ModelryxViewer {
     this.delayedRenderTimers.clear();
     this.selectionMaterial.dispose();
     this.selectionEdgeMaterial.dispose();
+    this.paintedSelectionEdges.dispose();
     this.hoverMaterial.dispose();
     this.hoverEdgeMaterial.dispose();
     this.measurementPointGeometry.dispose();
@@ -785,6 +800,7 @@ export class ModelryxViewer {
         this.edgeMaterial,
         this.selectionMaterial,
         this.selectionEdgeMaterial,
+        this.paintedSelectionEdges,
         this.hoverMaterial,
         this.hoverEdgeMaterial,
       ].forEach((material) => (material.clippingPlanes = planes));
@@ -862,6 +878,113 @@ export class ModelryxViewer {
     this.modelChanged();
   }
 
+  /** What can have a color of its own, with what the CAD file knows about it. */
+  getColorShapes(): ColorShape[] {
+    const chainOf = structureChains(this.bom?.items ?? []);
+    return [...this.shapes()].map(([id, meshes]) => {
+      const chain = chainOf(id);
+      let material = this.findMetadata(meshes[0])?.material;
+      for (let i = chain.length - 1; !material && i >= 0; i -= 1) {
+        if (chain[i].nodeType === 'assembly') break;
+        const value = chain[i].material ?? chain[i].properties?.material;
+        if (typeof value === 'string') material = value;
+      }
+      const path = chain.length ? chain.map((item) => item.occurrenceId) : [id];
+      return { id, path, ...(material && { material }) };
+    });
+  }
+  private shapes(): Map<string, THREE.Mesh[]> {
+    if (this.shapesById) return this.shapesById;
+    const shapes = new Map<string, THREE.Mesh[]>();
+    this.modelRoot.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      const metadata = this.findMetadata(object);
+      const id = metadata?.occurrenceId ?? metadata?.partId ?? WHOLE_MODEL;
+      const known = shapes.get(id);
+      if (known) known.push(object);
+      else shapes.set(id, [object]);
+    });
+    this.shapesById = shapes;
+    return shapes;
+  }
+  /**
+   * Paints shapes instead of showing their CAD colors; without colors, the CAD colors return.
+   * `colorBy` names the choice in the view state. Glass and other see-through parts stay so.
+   */
+  colorParts(colorBy: string | undefined, colors?: ReadonlyMap<string, string>): void {
+    this.colorBy = colorBy;
+    if (!colors && !this.cadMaterials.size) return;
+    // Parts that are painted already can be painted again without merging them anew.
+    if (!colors || !this.cadMaterials.size) this.batchesOutdated = true;
+    this.cadMaterials.forEach((material, mesh) => (mesh.material = material));
+    this.cadMaterials.clear();
+    if (colors)
+      this.shapes().forEach((meshes, id) => {
+        const color = colors.get(id);
+        if (!color) return;
+        meshes.forEach((mesh) => {
+          this.cadMaterials.set(mesh, mesh.material);
+          mesh.material = this.partLook(color, mesh);
+        });
+      });
+    else {
+      this.partLooks.forEach((look) => look.dispose());
+      this.partLooks.clear();
+    }
+    this.applyRenderMode();
+    this.rebuildSelectionOverlays();
+  }
+  private partLook(color: string, mesh: THREE.Mesh): THREE.Material {
+    const cad = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    const opacity = this.sourceMaterialState.get(cad)?.opacity ?? cad.opacity;
+    const flat = !mesh.geometry.getAttribute('normal');
+    const key = `${color} ${opacity} ${flat}`;
+    let look = this.partLooks.get(key);
+    if (!look) {
+      look = new THREE.MeshStandardMaterial({
+        color,
+        opacity,
+        transparent: opacity < 1,
+        depthWrite: opacity === 1,
+        metalness: 0.1,
+        roughness: 0.5,
+        side: THREE.DoubleSide,
+        flatShading: flat,
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
+      });
+      this.partLooks.set(key, look);
+    }
+    return look;
+  }
+  selectShapes(ids: string[]): void {
+    const objects = ids.flatMap((id) => this.shapes().get(id) ?? []);
+    const partIds = objects.map((object) => this.findMetadata(object)?.partId);
+    this.setSelectionObjects(
+      objects,
+      [...new Set(partIds)].filter((id): id is string => !!id),
+      'api',
+      ids.filter((id) => id !== WHOLE_MODEL)
+    );
+  }
+  showShapes(ids: string[], visible: boolean): void {
+    ids.forEach((id) =>
+      this.shapes()
+        .get(id)
+        ?.forEach((mesh) => (mesh.visible = visible))
+    );
+    this.rebuildSelectionOverlays();
+    this.modelChanged();
+  }
+  isAnyShapeVisible(ids: string[]): boolean {
+    return ids.some((id) =>
+      this.shapes()
+        .get(id)
+        ?.some((mesh) => mesh.visible)
+    );
+  }
+
   /** What is on the screen now, to be shown again later. Undefined without a model. */
   getViewState(): ModelViewState | undefined {
     const frame = this.modelFrame();
@@ -886,6 +1009,7 @@ export class ModelryxViewer {
         this.namedShapes().map(({ object, path }) => ({ path, hidden: !object.visible }))
       ),
       display: { mode: this.renderMode, transparency: this.transparency },
+      ...(this.colorBy && { colorBy: this.colorBy }),
       selected: [...this.selectedOccurrenceIds],
       measurements: this.measurementLabels.map(({ record }) => structuredClone(record)),
     };
@@ -899,6 +1023,9 @@ export class ModelryxViewer {
     this.assertActive();
     if (state.version !== 1) throw new Error('This view was saved by a newer version.');
     this.clearMeasurements();
+    // The page knows the data, and paints the parts after this.
+    if (state.colorBy) this.colorBy = state.colorBy;
+    else this.colorParts(undefined);
     this.setUpAxis(state.camera.up);
     this.setProjection(state.camera.projection);
     this.setRenderMode(state.display.mode);
@@ -2132,8 +2259,11 @@ export class ModelryxViewer {
     );
     meshes.forEach((mesh) => {
       const outline = this.outlineGeometry(mesh, meshes.length <= OUTLINE_SEARCH_LIMIT);
-      // A tint would hide the color that tells what changed.
-      const outlineOnly = outline && this.comparisonFromRoot && this.comparisonMode === 'changes';
+      // A tint would hide the color that tells what changed, or what is known about the part.
+      const outlineOnly =
+        outline &&
+        (this.cadMaterials.size > 0 ||
+          (this.comparisonFromRoot && this.comparisonMode === 'changes'));
       if (!outlineOnly) {
         const overlay = new THREE.Mesh(mesh.geometry, this.selectionMaterial);
         overlay.userData[SOURCE_MESH] = mesh;
@@ -2142,7 +2272,12 @@ export class ModelryxViewer {
         this.selectionOverlays.add(overlay);
       }
       if (!outline) return;
-      const edges = new THREE.LineSegments(outline, this.selectionEdgeMaterial);
+      const painted = this.cadMaterials.has(mesh);
+      const edges = new THREE.LineSegments(
+        outline,
+        painted ? this.paintedSelectionEdges : this.selectionEdgeMaterial
+      );
+      if (painted) edges.renderOrder = 2;
       edges.userData[SOURCE_MESH] = mesh;
       edges.matrixAutoUpdate = false;
       edges.matrix.copy(mesh.matrixWorld);

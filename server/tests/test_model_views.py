@@ -380,6 +380,15 @@ def test_text_that_cannot_be_stored_is_refused(text) -> None:
         ModelViewStateV1.model_validate(_changed(["selected"], [text]))
 
 
+def test_a_view_keeps_what_the_parts_are_colored_by(setup) -> None:
+    state = {**STATE, "colorBy": "release"}
+    view = setup.saved(setup.owner, state=state)
+    assert _view(view["id"], setup.owner).json()["state"] == state
+    for wrong in ("supplier", "", 1):
+        refused = setup.create(setup.owner, "x", state={**STATE, "colorBy": wrong})
+        assert refused.status_code == 422, refused.text
+
+
 def test_unusual_part_ids_and_a_visible_list_are_kept(setup) -> None:
     ids = ["Gehäuse/Schraube:1", "零件/螺栓:2", "a b\\c\"d'e", "🙂"]
     state = _changed(["parts"], {"visible": ids})

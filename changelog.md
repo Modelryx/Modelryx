@@ -9,6 +9,9 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- **Color** in the 3D preview paints the parts of a model by material, class, standard status or release
+  state, with a legend that selects and hides them. Saved views and notes keep the choice. See
+  [coloring by data](docs/architecture/model-colors.md).
 - Notes on the 3D model. Designers and reviewers pin a numbered note to a place on a part, with the
   picture that shows the problem, and answer and close it. The people involved are told in the app.
   The review inbox shows the open notes, and an approval must confirm them. **Programs that approve

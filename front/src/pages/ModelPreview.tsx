@@ -8,9 +8,11 @@ import {
   type AssemblyLinks,
 } from './PreviewPanels';
 import { ViewCube } from './ViewCube';
+import { ModelColorsPanel, useModelColors } from './ModelColors';
 import { ModelNotesPanel, ModelPins } from './ModelNotes';
 import { ModelViewsPanel } from './ModelViews';
 import { useModelNotes } from './useModelNotes';
+import type { ColorBy } from './partColors';
 import { useModelViews, type PreviewVersions } from './useModelViews';
 import { ModelViewTools, useViewTools } from './ModelViewTools';
 import { ModelToolbar, modes, projections, upAxes, views } from './ModelToolbar';
@@ -137,6 +139,8 @@ export function ModelPreview({
   const refreshVisibility = () => setVisibilityVersion((value) => value + 1);
   const ready = !loading && !error;
   const viewer = ready ? viewerRef.current : null;
+  const colors = useModelColors({ viewer, revisionId, snapshotId });
+  const resetColors = colors.reset;
   const adopt = (state: ModelViewState) => {
     setMode(state.display.mode);
     setTransparency(state.display.transparency);
@@ -144,6 +148,7 @@ export function ModelPreview({
     // Only for this picture; the user's own choice for this CAD system stays.
     setUpAxis(state.camera.up);
     tools.adopt(state);
+    colors.adopt(state.colorBy as ColorBy | undefined);
     setMeasurement('');
     refreshVisibility();
   };
@@ -202,6 +207,7 @@ export function ModelPreview({
     setMode('shaded');
     setProjection('perspective');
     resetTools.current();
+    resetColors();
     const initialUpAxis = readUpAxis(cadSystem);
     setUpAxis(initialUpAxis);
     setMeasurement('');
@@ -338,7 +344,7 @@ export function ModelPreview({
       viewer?.dispose();
       if (viewerRef.current === viewer) viewerRef.current = null;
     };
-  }, [revisionId, revisionCode, cadSystem, filename, modelUrl, snapshotId, attempt]);
+  }, [revisionId, revisionCode, cadSystem, filename, modelUrl, snapshotId, attempt, resetColors]);
   useEffect(() => {
     if (
       !viewerCommand ||
@@ -503,6 +509,7 @@ export function ModelPreview({
           upAxis={upAxis}
           changeUpAxis={changeUpAxis}
           tools={tools}
+          colors={colors}
           savedViews={
             savedViews.available
               ? {
@@ -572,6 +579,12 @@ export function ModelPreview({
             {viewer && <ModelPins notes={notes} />}
             <div className="stage-panels">
               <ModelViewTools viewer={viewer} tools={tools} />
+              <ModelColorsPanel
+                colors={colors}
+                viewer={viewer}
+                selected={selected}
+                refresh={refreshVisibility}
+              />
               {viewer && <ModelViewsPanel views={savedViews} />}
               {viewer && <ModelNotesPanel notes={notes} revisionPath={revisionPath} />}
             </div>

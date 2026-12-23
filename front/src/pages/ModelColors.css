@@ -1,0 +1,79 @@
+.model-colors {
+  display: flex;
+  flex-direction: column;
+  width: 290px;
+  min-height: 74px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 1px 6px #11264b18;
+  font-size: 12px;
+}
+.model-colors > header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 4px 4px 10px;
+}
+.model-colors > header strong {
+  flex: none;
+}
+.model-colors > header select {
+  flex: 1;
+  min-width: 0;
+}
+.model-colors ul {
+  min-height: 0;
+  margin: 0;
+  padding: 2px 6px 4px 10px;
+  overflow: auto;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+.model-colors li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 5px;
+}
+.model-colors li[data-current] {
+  background: var(--tint);
+}
+.model-colors li input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.preview-frame .model-layout .model-colors li button:not(.button) {
+  flex: 1;
+  justify-content: flex-start;
+  gap: 8px;
+  min-width: 0;
+  min-height: 24px;
+  padding: 3px 5px;
+  font-weight: 400;
+  text-align: left;
+}
+.model-colors li i {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1px solid #0003;
+  border-radius: 3px;
+}
+.model-colors li span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-colors li small {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.model-colors > p {
+  margin: 0;
+  padding: 4px 10px 6px;
+  color: var(--muted);
+}

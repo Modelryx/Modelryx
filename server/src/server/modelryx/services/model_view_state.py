@@ -106,6 +106,8 @@ class ModelViewStateV1(StrictState):
     explosion: float = Field(ge=0, le=1)
     parts: HiddenParts | VisibleParts
     display: DisplayState
+    # What the parts are colored by, not the colors: opening the view shows the data of that day.
+    colorBy: Literal["material", "class", "standard", "release"] | None = None
     selected: PartIds
     measurements: list[MeasurementState] = Field(max_length=50)
 

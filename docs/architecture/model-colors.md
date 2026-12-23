@@ -1,7 +1,7 @@
 # Coloring a 3D model by data
 
-**Status:** the decisions below are agreed. The links (step 1) are built in
-`services/preview_links.py`, and the data (step 2) in `api/part_data.py`; the colors are not yet.
+**Status:** built. The links are in `services/preview_links.py`, the data in `api/part_data.py`, the
+groups and their colors in `front/src/pages/partColors.ts`, and the panel in `ModelColors.tsx`.
 
 **Color by** in the 3D preview paints every part by what Modelryx knows about it: which parts are
 steel, which are not released yet, which standard parts are obsolete. A legend counts each value and
@@ -46,7 +46,7 @@ name is marked as such in the component panel.
 | Color by | From | Values |
 | --- | --- | --- |
 | Material | The 3D part itself, if the CAD file has a material for it, or else the metadata of the linked revision | As written in the CAD file. Only upper and lower case are treated as equal |
-| Class | The item's classification | The class. With more than 10 classes, those with the same parent are put together |
+| Class | The item's classification | The class. With more than 8 classes, those with the same parent are put together |
 | Standard status | The item's classification | Preferred, approved, restricted, obsolete |
 | Release state | The revision used in the assembly | Working, in approval, approved, released, superseded, obsolete |
 
@@ -63,15 +63,19 @@ chosen, and says why.
 
 ## On the screen
 
-- **Color by** is in the toolbar next to the display mode. **CAD colors** switches it off.
+- **Color** in the toolbar opens a panel with the choice and the legend, and starts with the first
+  choice that has data. Closing the panel brings the CAD colors back.
 - The legend lists each value with its color and number of parts. A click selects these parts; a
-  checkbox hides them, as in the revision comparison.
+  checkbox hides them. The row of a selected part is marked, so that nobody has to tell the colors
+  apart to know what a part is.
 - Parts without data are light gray and counted: "No material (12)". Parts without a link are counted
   separately, so that missing data and a missing link are not confused.
 - Status and release state have fixed colors, for example red for obsolete. Materials and classes get
-  up to 10 distinct colors, the most frequent first; the rest is "Other".
-- Section, explode, measuring, notes and transparency work as before. Selected parts keep their
-  outline and are not tinted, so that the color stays readable.
+  up to 8 distinct colors, the most frequent first; the rest is "Other". More colors would only look
+  different to some people.
+- Section, explode, measuring, notes and transparency work as before. Selected parts are outlined in
+  white and not tinted, so that the color stays readable. Glass and other see-through parts stay so.
+- `ByLayer`, `Global` and similar entries from CAD files are not materials and are ignored.
 - A saved view and a note keep the choice (decision 3).
 
 ## API and data
@@ -85,7 +89,8 @@ The material inside the 3D file is not part of the answer, because the viewer ha
 version of an assembly that is not released only has links for its direct lines, as its subassemblies
 may have changed since.
 
-There is no new table. The stored state of a view gets an optional field `colorBy`.
+There is no new table. The stored state of a view has an optional field `colorBy`: `material`, `class`,
+`standard` or `release`.
 
 Read access is the same as for the parts list: if a component is restricted to projects that the caller
 is not in, the answer is `403`. The model can then only be colored by the material in the 3D file.
@@ -95,7 +100,7 @@ is not in, the answer is `403`. The model can then only be colored by the materi
 1. Better links between the parts list and the 3D parts. Useful without the colors. **Done** for the
    direct lines of an assembly in the preview; the rules already cover lines of subassemblies.
 2. The data for each part, on the server. **Done.**
-3. Colors and legend in the viewer, also in saved views and notes.
+3. Colors and legend in the viewer, also in saved views and notes. **Done.**
 
 Each step can be committed on its own.
 
