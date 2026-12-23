@@ -19,6 +19,8 @@ export interface CadEdge {
   points: THREE.Vector3[];
   segments: number[];
   circle?: EdgeCircle;
+  /** Given when `points` are only some of the points of a curve. */
+  length?: number;
 }
 
 type Step = { segment: number; node: number };
@@ -416,6 +418,7 @@ export class CadEdges {
 /** Length of an edge; exact for lines and arcs. */
 export function edgeLength(edge: CadEdge): number {
   if (edge.circle) return edge.circle.radius * edge.circle.sweep;
+  if (edge.length !== undefined) return edge.length;
   let total = 0;
   for (let i = 1; i < edge.points.length; i += 1)
     total += edge.points[i].distanceTo(edge.points[i - 1]);

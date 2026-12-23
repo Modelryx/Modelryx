@@ -8,10 +8,21 @@ import { createGltfLoader } from './createGltfLoader';
 import { FIELD_OF_VIEW, framingDistance, viewDirection } from './camera';
 import { ContactShading } from './contactShading';
 import { SMOOTH_TRIANGLE_LIMIT, withCreasedNormals } from './normals';
-import { explodeOffsets, explodePaths } from './explode';
+import { explodeOffsets, explodePaths, structureChains } from './explode';
 import { sectionCap, sectionMaterial, sectionSegments } from './section';
 import { PartBatches } from './partBatches';
 import { createStudioEnvironment, GroundShadow, STUDIO_TONE_MAPPING } from './studio';
+import {
+  describeParts,
+  fromPoint,
+  matchParts,
+  restoreEdge,
+  storeEdge,
+  toPoint,
+  type ModelViewState,
+  type ViewMeasurement,
+  type ViewStateResult,
+} from './viewState';
 import type {
   ComparisonMode,
   DisplayProfileName,
@@ -161,10 +172,12 @@ export class ModelryxViewer {
     value: number | THREE.Vector3;
     prefix: string;
     element: HTMLSpanElement;
+    record: ViewMeasurement;
   }> = [];
   private measurementDraft: THREE.Group | undefined;
   private readonly measurementPoints: THREE.Vector3[] = [];
   private measurementActive = false;
+  private restoringMeasurements = false;
   private measurementType: MeasurementType = 'distance';
   private measurementUnit: MeasurementUnit = 'mm';
   private measurementMarkerSize = 0.01;
@@ -632,6 +645,134 @@ export class ModelryxViewer {
     }
     this.placeSectionPlane();
     this.modelChanged();
+  }
+
+  /** What is on the screen now, to be shown again later. Undefined without a model. */
+  getViewState(): ModelViewState | undefined {
+    const frame = this.modelFrame();
+    if (!frame) return undefined;
+    const { target } = this.controls;
+    const direction = this.camera.position.clone().sub(target);
+    const distance = direction.length();
+    direction.normalize();
+    const offset = target.clone().sub(frame.center).divideScalar(frame.diagonal);
+    const height = 2 * distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    return {
+      version: 1,
+      camera: {
+        direction: [direction.x, direction.y, direction.z],
+        target: [offset.x, offset.y, offset.z],
+        // Like `resize`, a portrait window is measured across.
+        size: (height * Math.min(1, this.camera.aspect)) / frame.diagonal,
+        projection: this.projection,
+        up: this.upAxis,
+      },
+      ...(this.section && { section: { ...this.section } }),
+      explosion: this.explosion,
+      parts: describeParts(
+        this.namedShapes().map(({ object, path }) => ({ path, hidden: !object.visible }))
+      ),
+      display: { mode: this.renderMode, transparency: this.transparency },
+      selected: [...this.selectedOccurrenceIds],
+      measurements: this.measurementLabels.map(({ record }) => structuredClone(record)),
+    };
+  }
+
+  /**
+   * Shows a saved view. Leave out its measurements when this is not exactly the model that they
+   * were made on, because their points may no longer lie on it.
+   */
+  applyViewState(state: ModelViewState, { measurements = true } = {}): ViewStateResult {
+    this.assertActive();
+    if (state.version !== 1) throw new Error('This view was saved by a newer version.');
+    this.clearMeasurements();
+    this.setUpAxis(state.camera.up);
+    this.setProjection(state.camera.projection);
+    this.setRenderMode(state.display.mode);
+    this.setTransparency(state.display.transparency);
+    this.setExplosion(state.explosion);
+    this.setSection(state.section);
+
+    const shapes = this.namedShapes();
+    const { hidden, missing } = matchParts(
+      shapes.map(({ path }) => path),
+      state.parts
+    );
+    shapes.forEach(({ object }, i) => (object.visible = !hidden[i]));
+    const missingIds = new Set(missing);
+    state.selected.forEach((id) => {
+      if (!this.getBomItem(id) && !this.occurrenceIndex.has(id)) missingIds.add(id);
+    });
+    this.selectOccurrences(state.selected);
+    this.modelChanged();
+
+    const frame = this.modelFrame();
+    if (frame) {
+      // Stop a turn that is still running out.
+      this.controls.enableDamping = false;
+      this.controls.update();
+      const { direction, target, size } = state.camera;
+      const height = (size * frame.diagonal) / Math.min(1, this.camera.aspect);
+      const distance = height / 2 / Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+      this.controls.target
+        .set(...target)
+        .multiplyScalar(frame.diagonal)
+        .add(frame.center);
+      this.camera.position
+        .set(...direction)
+        .normalize()
+        .multiplyScalar(distance)
+        .add(this.controls.target);
+      this.controls.update();
+      this.controls.enableDamping = true;
+    }
+    if (measurements) this.restoreMeasurements(state.measurements);
+    this.invalidate();
+    return {
+      missingParts: missingIds.size,
+      measurementsLeftOut: measurements ? 0 : state.measurements.length,
+    };
+  }
+
+  private restoreMeasurements(records: ViewMeasurement[]): void {
+    const type = this.measurementType;
+    this.restoringMeasurements = true;
+    try {
+      records.forEach((record) => {
+        this.measurementType = record.type;
+        if (record.type === 'edge' || record.type === 'diameter')
+          this.addEdgeMeasurement(restoreEdge(record));
+        else record.points.forEach((point) => this.addMeasurementPoint(fromPoint(point)));
+      });
+    } finally {
+      this.restoringMeasurements = false;
+      this.measurementType = type;
+    }
+  }
+
+  /** Middle and size of the assembled model, which do not change while it is exploded. */
+  private modelFrame(): { center: THREE.Vector3; diagonal: number } | undefined {
+    this.modelRoot.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    this.getExplodeMoves().forEach(({ mesh, offset }) =>
+      box.union(this.ownBounds(mesh).translate(offset.clone().multiplyScalar(-this.explosion)))
+    );
+    const diagonal = box.getSize(new THREE.Vector3()).length();
+    return diagonal > 0 ? { center: box.getCenter(new THREE.Vector3()), diagonal } : undefined;
+  }
+
+  /** Every shape that can be hidden, with its place in the structure. */
+  private namedShapes(): Array<{ object: THREE.Object3D; path: string[] }> {
+    const chainOf = structureChains(this.bom?.items ?? []);
+    const paths = new Map<THREE.Object3D, string[]>();
+    this.partIndex.forEach((objects) => objects.forEach((object) => paths.set(object, [])));
+    this.occurrenceIndex.forEach((objects, id) => {
+      const path = chainOf(id).map((item) => item.occurrenceId);
+      // One item can have several solids that are hidden one by one.
+      if (!path.includes(id)) path.push(id);
+      objects.forEach((object) => paths.set(object, path));
+    });
+    return [...paths].map(([object, path]) => ({ object, path }));
   }
 
   startDistanceMeasurement(): void {
@@ -2010,7 +2151,10 @@ export class ModelryxViewer {
       value = point.clone();
       labelPosition = point.clone();
     }
-    this.finishMeasurement(labelPosition, value, requiredPoints);
+    this.finishMeasurement(labelPosition, value, requiredPoints, {
+      type: this.measurementType,
+      points: this.measurementPoints.map(toPoint),
+    });
   }
 
   private addEdgeMeasurement(edge: CadEdge): void {
@@ -2040,13 +2184,15 @@ export class ModelryxViewer {
         : points.length === 2
           ? points[0].clone().lerp(points[1], 0.5)
           : middle.clone();
-    this.finishMeasurement(position, value, 1, prefix);
+    const record = { type: this.measurementType, ...storeEdge(edge, edgeLength(edge)) };
+    this.finishMeasurement(position, value, 1, record, prefix);
   }
 
   private finishMeasurement(
     position: THREE.Vector3,
     value: number | THREE.Vector3,
     pointCount: number,
+    record: ViewMeasurement,
     prefix = ''
   ): void {
     const kind = this.measurementType;
@@ -2055,7 +2201,7 @@ export class ModelryxViewer {
     element.className = 'measurement-label';
     element.textContent = formattedValue;
     this.container.append(element);
-    this.measurementLabels.push({ position, kind, value, prefix, element });
+    this.measurementLabels.push({ position, kind, value, prefix, element, record });
     this.measurementDraft = undefined;
     this.measurementPoints.length = 0;
     this.measurementActive = false;
@@ -2290,6 +2436,7 @@ export class ModelryxViewer {
   }
 
   private emit<K extends ViewerEventName>(event: K, payload: ViewerEvents[K]): void {
+    if (this.restoringMeasurements && event === 'measurementChanged') return;
     this.listeners
       .get(event)
       ?.forEach((listener) => (listener as Listener<ViewerEvents[K]>)(payload));

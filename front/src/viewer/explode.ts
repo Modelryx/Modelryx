@@ -14,11 +14,10 @@ type Node = { box: THREE.Box3; children: Map<string, Node>; parts: number[] };
 
 const newNode = (): Node => ({ box: new THREE.Box3(), children: new Map(), parts: [] });
 
-/**
- * Structure path of a rendered occurrence, ending at the component that moves as one piece.
- * Bodies and features stay together with their part.
- */
-export function explodePaths(items: ModelryxBomItem[]): (occurrenceId: string) => string[] {
+/** Structure items from the top down to a rendered occurrence. Empty when it has none. */
+export function structureChains(
+  items: ModelryxBomItem[]
+): (occurrenceId: string) => ModelryxBomItem[] {
   const byId = new Map(items.map((item) => [item.occurrenceId, item]));
   const byRender = new Map<string, ModelryxBomItem>();
   items.forEach((item) =>
@@ -29,8 +28,6 @@ export function explodePaths(items: ModelryxBomItem[]): (occurrenceId: string) =
       if (!byRender.has(id)) byRender.set(id, item);
     })
   );
-  // Some files have no assembly nodes. Then every level of the structure can come apart.
-  const typed = items.some((item) => item.nodeType === 'assembly');
   return (occurrenceId) => {
     let item = byId.get(occurrenceId) ?? byRender.get(occurrenceId);
     // Solids can be indexed below their component, as in `model/335/328/2F4`.
@@ -40,12 +37,26 @@ export function explodePaths(items: ModelryxBomItem[]): (occurrenceId: string) =
       end = occurrenceId.lastIndexOf('/', end - 1)
     )
       item = byId.get(occurrenceId.slice(0, end));
-    if (!item) return [occurrenceId];
     const chain: ModelryxBomItem[] = [];
     while (item && !chain.includes(item)) {
       chain.unshift(item);
       item = item.parentOccurrenceId ? byId.get(item.parentOccurrenceId) : undefined;
     }
+    return chain;
+  };
+}
+
+/**
+ * Structure path of a rendered occurrence, ending at the component that moves as one piece.
+ * Bodies and features stay together with their part.
+ */
+export function explodePaths(items: ModelryxBomItem[]): (occurrenceId: string) => string[] {
+  const chainOf = structureChains(items);
+  // Some files have no assembly nodes. Then every level of the structure can come apart.
+  const typed = items.some((item) => item.nodeType === 'assembly');
+  return (occurrenceId) => {
+    const chain = chainOf(occurrenceId);
+    if (!chain.length) return [occurrenceId];
     const last = typed ? chain.findIndex((entry) => entry.nodeType !== 'assembly') : -1;
     return (last < 0 ? chain : chain.slice(0, last + 1)).map((entry) => entry.occurrenceId);
   };

@@ -1,4 +1,5 @@
 export { ModelryxViewer } from './ModelryxViewer';
+export type { ModelViewState, ViewMeasurement, ViewStateResult } from './viewState';
 export type {
   ComparisonMode,
   DisplayProfileName,
