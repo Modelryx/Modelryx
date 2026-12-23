@@ -23,7 +23,10 @@ export interface ModelViewState {
     direction: Vector;
     /** Offset of the target from the middle of the model, as a share of the model's diagonal. */
     target: Vector;
-    /** Height of the picture at the target, as a share of the model's diagonal. */
+    /**
+     * Diameter of the largest ball around the target that fits in the picture, as a share of the
+     * model's diagonal. It stays the same when the window changes its shape.
+     */
     size: number;
     projection: Projection;
     up: UpAxis;
@@ -90,6 +93,28 @@ export function matchParts(
   // Showing nothing would look like an error when none of the parts exist any more.
   if (only && !ids.size) return { hidden: paths.map(() => false), missing };
   return { hidden: paths.map((path) => path.some((id) => ids.has(id)) !== only), missing };
+}
+
+/** Whether two states show the same picture, apart from rounding. */
+export function sameViewState(a: ModelViewState, b: ModelViewState): boolean {
+  const same = (x: unknown, y: unknown): boolean => {
+    if (typeof x === 'number' && typeof y === 'number')
+      return Math.abs(x - y) <= 1e-4 * Math.max(1, Math.abs(x));
+    if (!x || !y || typeof x !== 'object' || typeof y !== 'object') return x === y;
+    const keys = new Set([...Object.keys(x), ...Object.keys(y)]);
+    return [...keys].every((key) =>
+      same((x as Record<string, unknown>)[key], (y as Record<string, unknown>)[key])
+    );
+  };
+  // The order in which parts were hidden or selected does not matter.
+  const sorted = (state: ModelViewState) => ({
+    ...state,
+    parts: Object.fromEntries(
+      Object.entries(state.parts).map(([key, ids]) => [key, [...(ids as string[])].sort()])
+    ),
+    selected: [...state.selected].sort(),
+  });
+  return same(sorted(a), sorted(b));
 }
 
 const round = (value: number, digits: number): number => Number(value.toFixed(digits));

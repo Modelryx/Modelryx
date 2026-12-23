@@ -31,6 +31,11 @@ export function useViewTools(viewer: () => ModelryxViewer | null) {
       setSection(undefined);
       setExplosion(undefined);
     },
+    /** For a saved view, which the viewer already shows. */
+    adopt: (view: { section?: SectionView; explosion: number }) => {
+      setSection(view.section);
+      setExplosion(view.explosion || undefined);
+    },
   };
 }
 export type ViewTools = ReturnType<typeof useViewTools>;

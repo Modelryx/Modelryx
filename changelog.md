@@ -9,8 +9,9 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
-- API for saved 3D views of a revision's preview: private or shared, tied to a content version. The
-  interface follows. Migration `0013` adds the `model_views` table. See
+- Saved 3D views. **Views** in the 3D preview saves the camera, section, exploded view, hidden parts,
+  selection and measurements under a name, private or shared, and gives a link that opens exactly
+  that picture. A view keeps its content version and can be tried on the current one. Migration `0013` adds the `model_views` table. See
   [saved 3D views](docs/architecture/model-views.md).
 - Large assemblies turn more smoothly in the 3D preview, because small parts are drawn together. A
   test assembly with 2,000 parts needs 4 drawing steps instead of 4,002.
@@ -208,6 +209,7 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- The structure tree of an older version's 3D preview shows part names instead of internal IDs.
 - Measuring recognizes small round edges far from the model's origin. It could follow only part of
   the circle.
 - Curves in FreeCAD previews are round. The worker gave FreeCAD its angle limit in degrees instead

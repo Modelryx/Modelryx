@@ -6,6 +6,7 @@ import { Button } from '../components/Button';
 import { ResourceState, useResource } from '../components/ResourceState';
 import { DrawingViewer } from '../drawing/DrawingViewer';
 import { ModelPreview } from './ModelPreview';
+import type { PreviewVersions } from './useModelViews';
 import { revisionLink, type Bom } from './RevisionViews';
 import './Preview.css';
 
@@ -91,6 +92,7 @@ function AssemblyModelPreview({
   cadSystem,
   representation,
   snapshotId,
+  versions,
   onManagedSelection,
   viewerCommand,
 }: {
@@ -100,6 +102,7 @@ function AssemblyModelPreview({
   cadSystem?: string | null;
   representation: Representation;
   snapshotId?: string;
+  versions?: PreviewVersions;
   onManagedSelection?: (id?: string) => void;
   viewerCommand?: AssistantViewerCommand;
 }) {
@@ -177,6 +180,7 @@ function AssemblyModelPreview({
         itemNumber={item.item_number}
         modelUrl={representation.preview_url!}
         snapshotId={snapshotId}
+        versions={versions}
         onSelectionChange={setSelectedPreviewIds}
         viewerCommand={mappedCommand}
         assembly={{
@@ -196,6 +200,7 @@ export function PreviewSection({
   cadSystem,
   item,
   snapshotId,
+  versions,
   onManagedSelection,
   viewerCommand,
 }: {
@@ -205,6 +210,7 @@ export function PreviewSection({
   cadSystem?: string | null;
   item: Item;
   snapshotId?: string;
+  versions?: PreviewVersions;
   onManagedSelection?: (id?: string) => void;
   viewerCommand?: AssistantViewerCommand;
 }) {
@@ -277,6 +283,7 @@ export function PreviewSection({
                     cadSystem={cadSystem}
                     representation={current}
                     snapshotId={snapshotId}
+                    versions={versions}
                     onManagedSelection={onManagedSelection}
                     viewerCommand={viewerCommand}
                   />
@@ -292,6 +299,7 @@ export function PreviewSection({
                     itemNumber={item.item_number}
                     modelUrl={current.preview_url}
                     snapshotId={snapshotId}
+                    versions={versions}
                   />
                 )
               ) : (

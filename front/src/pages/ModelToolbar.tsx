@@ -1,4 +1,5 @@
 import {
+  Bookmark,
   Box,
   Eye,
   EyeOff,
@@ -48,6 +49,7 @@ export function ModelToolbar({
   upAxis,
   changeUpAxis,
   tools,
+  savedViews,
   structure,
   details,
   toggleStructure,
@@ -63,6 +65,8 @@ export function ModelToolbar({
   upAxis: UpAxis;
   changeUpAxis: (upAxis: UpAxis) => void;
   tools: ViewTools;
+  /** Missing when views cannot be saved here. */
+  savedViews?: { open: boolean; toggle: () => void };
   structure: boolean;
   details: boolean;
   toggleStructure: () => void;
@@ -207,6 +211,18 @@ export function ModelToolbar({
           <Ungroup />
           <span>Explode</span>
         </button>
+        {savedViews && (
+          <button
+            title="3D views: save this picture or open a saved one"
+            aria-label="3D views"
+            aria-pressed={savedViews.open}
+            disabled={!viewer}
+            onClick={savedViews.toggle}
+          >
+            <Bookmark />
+            <span>Views</span>
+          </button>
+        )}
         <i />
         <button
           title="Measure distance"

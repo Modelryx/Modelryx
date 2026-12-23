@@ -102,6 +102,8 @@ export interface ViewerEvents {
   measurementChanged: MeasurementChangedEvent;
   /** The view direction changed. World to camera rotation as a column-major 4 by 4 matrix. */
   cameraChanged: { rotation: number[] };
+  /** Shortly after the picture was drawn again, at most a few times a second. */
+  redrawn: undefined;
   loadError: Error;
   loaded: { partCount: number };
   bomLoaded: { itemCount: number };

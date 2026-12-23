@@ -8,6 +8,8 @@ import {
   type AssemblyLinks,
 } from './PreviewPanels';
 import { ViewCube } from './ViewCube';
+import { ModelViewsPanel } from './ModelViews';
+import { useModelViews, type PreviewVersions } from './useModelViews';
 import { ModelViewTools, useViewTools } from './ModelViewTools';
 import { ModelToolbar, modes, projections, upAxes, views } from './ModelToolbar';
 import { readUpAxis, saveUpAxis } from '../viewer/upAxisPreference';
@@ -42,6 +44,7 @@ export function ModelPreview({
   modelName,
   modelUrl,
   snapshotId,
+  versions,
   onBomChange,
   onSelectionChange,
   viewerCommand,
@@ -56,6 +59,8 @@ export function ModelPreview({
   modelName: string;
   modelUrl: string;
   snapshotId?: string;
+  /** Needed to save and open 3D views. */
+  versions?: PreviewVersions;
   onBomChange?: (bom: ModelryxBom | undefined) => void;
   onSelectionChange?: (occurrenceIds: string[]) => void;
   viewerCommand?: AssistantViewerCommand;
@@ -122,6 +127,30 @@ export function ModelPreview({
   }, []);
   const [measurement, setMeasurement] = useState('');
   const [propertiesItem, setPropertiesItem] = useState<ModelryxBomItem>();
+  const [loading, setLoading] = useState(true);
+  const [progress, setProgress] = useState<LoadProgress>({ step: 'Loading' });
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const refreshVisibility = () => setVisibilityVersion((value) => value + 1);
+  const ready = !loading && !error;
+  const viewer = ready ? viewerRef.current : null;
+  const savedViews = useModelViews({
+    viewer,
+    revisionId,
+    versions,
+    compact,
+    adopt: (state) => {
+      setMode(state.display.mode);
+      setTransparency(state.display.transparency);
+      setProjection(state.camera.projection);
+      // Only for this picture; the user's own choice for this CAD system stays.
+      setUpAxis(state.camera.up);
+      tools.adopt(state);
+      setMeasurement('');
+      refreshVisibility();
+    },
+  });
+  const { listOpen, setListOpen } = savedViews;
   useEffect(() => {
     const escape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape' || menu || propertiesItem) return;
@@ -129,6 +158,9 @@ export function ModelPreview({
         event.preventDefault();
         viewerRef.current?.cancelMeasurement();
         setMeasurement('');
+      } else if (listOpen && !document.querySelector('dialog[open]')) {
+        event.preventDefault();
+        setListOpen(false);
       } else if (compact && drawer) {
         event.preventDefault();
         setDrawer(undefined);
@@ -136,12 +168,7 @@ export function ModelPreview({
     };
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);
-  }, [compact, drawer, measurement, menu, propertiesItem]);
-  const [loading, setLoading] = useState(true);
-  const [progress, setProgress] = useState<LoadProgress>({ step: 'Loading' });
-  const [error, setError] = useState('');
-  const [attempt, setAttempt] = useState(0);
-  const refreshVisibility = () => setVisibilityVersion((value) => value + 1);
+  }, [compact, drawer, listOpen, measurement, menu, propertiesItem, setListOpen]);
   useEffect(() => {
     const controller = new AbortController();
     let viewer: ModelryxViewer | undefined;
@@ -225,6 +252,7 @@ export function ModelPreview({
         });
         let lastError: unknown;
         let loaded = false;
+        let packaged = false;
         for (const candidate of snapshotId
           ? [modelUrl]
           : [`/revisions/${encodeURIComponent(revisionId)}/preview`, modelUrl]) {
@@ -251,6 +279,7 @@ export function ModelPreview({
               { signal: controller.signal }
             );
             loaded = true;
+            packaged = candidate.endsWith('/preview');
             lastError = undefined;
             break;
           } catch (reason) {
@@ -263,8 +292,9 @@ export function ModelPreview({
           viewer.setRenderMode('shaded-edges');
           setMode('shaded-edges');
         }
-        // A standalone GLB cannot read its matching sidecar from a browser File.
-        if (!viewer.getBom()) {
+        // A standalone GLB, as for an older version, cannot read its matching structure from a
+        // browser File. Its own hierarchy has no names.
+        if (!packaged || !viewer.getBom()) {
           try {
             const metadata = await fetchPreviewBlob(
               `/revisions/${encodeURIComponent(revisionId)}/preview/metadata${snapshotId ? `?snapshot_id=${encodeURIComponent(snapshotId)}` : ''}`,
@@ -440,8 +470,6 @@ export function ModelPreview({
   };
   const record = propertiesItem && links.get(propertiesItem.occurrenceId);
   const selectedEngineeringDetails = record && engineeringDetails(record.node);
-  const ready = !loading && !error;
-  const viewer = ready ? viewerRef.current : null;
   return (
     <>
       <div className="viewer-workspace">
@@ -456,6 +484,11 @@ export function ModelPreview({
           upAxis={upAxis}
           changeUpAxis={changeUpAxis}
           tools={tools}
+          savedViews={
+            savedViews.available
+              ? { open: listOpen, toggle: () => setListOpen(!listOpen) }
+              : undefined
+          }
           structure={treeVisible}
           details={detailsVisible}
           toggleStructure={toggleTree}
@@ -497,7 +530,10 @@ export function ModelPreview({
                 }
               }}
             />
-            <ModelViewTools viewer={viewer} tools={tools} />
+            <div className="stage-panels">
+              <ModelViewTools viewer={viewer} tools={tools} />
+              {viewer && <ModelViewsPanel views={savedViews} />}
+            </div>
             <ViewCube viewer={viewer} upAxis={upAxis} />
             {loading && (
               <div className="model-message">

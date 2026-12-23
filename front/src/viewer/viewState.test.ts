@@ -1,7 +1,14 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { edgeLength, type CadEdge } from './cadEdges';
-import { describeParts, matchParts, restoreEdge, storeEdge } from './viewState';
+import {
+  describeParts,
+  matchParts,
+  restoreEdge,
+  sameViewState,
+  storeEdge,
+  type ModelViewState,
+} from './viewState';
 
 const paths = [
   ['root', 'housing', 'body'],
@@ -109,4 +116,24 @@ describe('measured edges of a view', () => {
     expect(restoreEdge(stored).kind).toBe('curve');
     expect(edgeLength(restoreEdge(stored))).toBe(512.5);
   });
+});
+
+it('compares two states apart from rounding and order', () => {
+  const state: ModelViewState = {
+    version: 1,
+    camera: { direction: [1, 0, 0], target: [0, 0, 0], size: 1.2, projection: 'parallel', up: 'z' },
+    explosion: 0,
+    parts: { hidden: ['a', 'b'] },
+    display: { mode: 'shaded', transparency: 0 },
+    selected: ['a', 'b'],
+    measurements: [],
+  };
+  const changed = (changes: object) => sameViewState(state, { ...state, ...changes });
+  expect(changed({ selected: ['b', 'a'], parts: { hidden: ['b', 'a'] } })).toBe(true);
+  expect(changed({ camera: { ...state.camera, size: 1.20001 } })).toBe(true);
+  expect(changed({ camera: { ...state.camera, size: 1.25 } })).toBe(false);
+  expect(changed({ parts: { visible: ['a', 'b'] } })).toBe(false);
+  expect(changed({ parts: { hidden: ['a'] } })).toBe(false);
+  expect(changed({ section: { axis: 'x', position: 0.5, flipped: false } })).toBe(false);
+  expect(changed({ measurements: [{ type: 'point', points: [[0, 0, 0]] }] })).toBe(false);
 });

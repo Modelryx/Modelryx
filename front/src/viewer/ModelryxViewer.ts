@@ -17,6 +17,7 @@ import {
   fromPoint,
   matchParts,
   restoreEdge,
+  sameViewState,
   storeEdge,
   toPoint,
   type ModelViewState,
@@ -55,6 +56,8 @@ const CUT_OUTLINE = 'modelryxCutOutline';
 const EDGE_SEARCH_TRIANGLE_LIMIT = 400_000;
 /** In a larger selection, parts whose edges are not known yet are only colored. */
 const OUTLINE_SEARCH_LIMIT = 200;
+/** Listeners hear about new pictures no more often than this. */
+const REDRAWN_MS = 300;
 /** Wait for the view to settle before computing contact shading. */
 const SHADING_DELAY_MS = 120;
 
@@ -84,6 +87,7 @@ export class ModelryxViewer {
   private readonly modelSphere = new THREE.Sphere();
   private shadowOutdated = true;
   private shadingTimer: number | undefined;
+  private redrawnTimer: number | undefined;
   private projection: Projection;
   private readonly reportedView = new THREE.Quaternion();
   private upAxis: UpAxis;
@@ -510,6 +514,7 @@ export class ModelryxViewer {
     this.clear();
     this.resizeObserver.disconnect();
     window.clearTimeout(this.shadingTimer);
+    window.clearTimeout(this.redrawnTimer);
     this.controls.removeEventListener('change', this.invalidate);
     this.controls.dispose();
     this.groundShadow.dispose();
@@ -656,14 +661,12 @@ export class ModelryxViewer {
     const distance = direction.length();
     direction.normalize();
     const offset = target.clone().sub(frame.center).divideScalar(frame.diagonal);
-    const height = 2 * distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     return {
       version: 1,
       camera: {
         direction: [direction.x, direction.y, direction.z],
         target: [offset.x, offset.y, offset.z],
-        // Like `resize`, a portrait window is measured across.
-        size: (height * Math.min(1, this.camera.aspect)) / frame.diagonal,
+        size: (2 * distance * this.reach(this.camera.aspect)) / frame.diagonal,
         projection: this.projection,
         up: this.upAxis,
       },
@@ -712,8 +715,7 @@ export class ModelryxViewer {
       this.controls.enableDamping = false;
       this.controls.update();
       const { direction, target, size } = state.camera;
-      const height = (size * frame.diagonal) / Math.min(1, this.camera.aspect);
-      const distance = height / 2 / Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+      const distance = (size * frame.diagonal) / 2 / this.reach(this.camera.aspect);
       this.controls.target
         .set(...target)
         .multiplyScalar(frame.diagonal)
@@ -732,6 +734,12 @@ export class ModelryxViewer {
       missingParts: missingIds.size,
       measurementsLeftOut: measurements ? 0 : state.measurements.length,
     };
+  }
+
+  /** Whether the picture is still that of a state from `getViewState`. */
+  isShowing(state: ModelViewState): boolean {
+    const now = this.getViewState();
+    return !!now && sameViewState(now, state);
   }
 
   private restoreMeasurements(records: ViewMeasurement[]): void {
@@ -1818,8 +1826,13 @@ export class ModelryxViewer {
   // The narrower field of view limits a bounding sphere, especially when a panel
   // opens on a portrait screen. Keep the user's zoom relative to that field.
   private framingScale(aspect: number): number {
+    return 1.1 / this.reach(aspect);
+  }
+
+  /** Radius of the largest ball that fits in the picture, for each unit of distance. */
+  private reach(aspect: number): number {
     const halfAngle = THREE.MathUtils.degToRad(this.camera.fov / 2);
-    return 1.1 / Math.sin(Math.atan(Math.tan(halfAngle) * Math.min(1, aspect)));
+    return Math.sin(Math.atan(Math.tan(halfAngle) * Math.min(1, aspect)));
   }
 
   private resize(): void {
@@ -1883,6 +1896,7 @@ export class ModelryxViewer {
         this.contactShading.draw(this.renderer);
       else this.scheduleContactShading();
     }
+    this.announceRedrawn();
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.measurementLabels.forEach(({ position, element }) => {
       const projected = position.clone().project(this.camera);
@@ -1890,6 +1904,15 @@ export class ModelryxViewer {
       element.style.left = `${(projected.x * 0.5 + 0.5) * rect.width}px`;
       element.style.top = `${(-projected.y * 0.5 + 0.5) * rect.height}px`;
     });
+  }
+
+  private announceRedrawn(): void {
+    // The model glides on for seconds after a turn, so do not wait until everything stands still.
+    if (this.redrawnTimer !== undefined || !this.listeners.get('redrawn')?.size) return;
+    this.redrawnTimer = window.setTimeout(() => {
+      this.redrawnTimer = undefined;
+      this.emit('redrawn', undefined);
+    }, REDRAWN_MS);
   }
 
   private updateShadow(): void {

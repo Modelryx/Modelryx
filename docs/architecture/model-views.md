@@ -1,8 +1,7 @@
 # Saved 3D views
 
-**Status: in progress.** The viewer can save and restore a view (`front/src/viewer/viewState.ts`).
-The server stores
-views (`api/model_views.py`). The interface is not built yet.
+The viewer saves and restores the state (`front/src/viewer/viewState.ts`), the server stores it
+(`api/model_views.py`), and the page is `front/src/pages/ModelViews.tsx`.
 
 A saved 3D view keeps what someone is looking at in the 3D preview, so that they or a colleague
 can return to exactly that picture: "the crack is behind the left bracket, cut at 62 mm". Notes
@@ -15,7 +14,7 @@ used for table layouts in the Library (`ui_saved_views`).
 
 | Kept | How |
 | --- | --- |
-| Camera | Direction, up axis, perspective or parallel. The target (from the middle of the model) and the height of the picture are shares of the model's diagonal |
+| Camera | Direction, up axis, perspective or parallel. The target (from the middle of the model) and the size of the picture (the largest ball around the target that fits) are shares of the model's diagonal |
 | Section | Axis, position as a share of the model, and which side is removed |
 | Exploded view | Distance from 0 to 1 |
 | Parts shown | The hidden parts, or the only visible ones, whichever list is shorter |
@@ -126,21 +125,18 @@ that is taken, a full list or a version without a 3D preview, and `422` for a ma
   share it.
 - The open view is named above the model. After the user turns or changes something, it says
   "changed" and offers **Reset** and, for the owner, **Update**.
-- **Copy link** gives `…?section=preview&version=…&view=…`. Whoever opens it sees the view if
-  they can read the revision. A personal view cannot be linked; the button offers to share it first.
+- The page address names the open view, so reloading and the back button work. It leaves the version
+  out while the current one is shown.
+- **Copy link** gives `…?section=preview&version=…&view=…`, always with the version of the view.
+  Whoever opens it sees the view if they can read the revision. A personal view cannot be linked;
+  the button offers to share it first. Browsers copy only over HTTPS or on `localhost`; otherwise the
+  link is shown to be copied by hand.
 - The link can be pasted into an approval comment today. Choosing views directly in an approval
   request comes with notes.
 
-## Not in the first step
+## Not included yet
 
-- Notes and drawing on the view (next step of 3D review).
+- Notes pinned to a part, and drawing on the view (next step of 3D review).
 - Small pictures in the list. They need image storage and upload checks; names are enough to start.
 - Views on the revision comparison page and for drawings.
 - Ask Modelryx opening or creating views.
-
-## Order of work
-
-1. **Viewer** (done): `getViewState()` and `applyViewState()`, with tests that a view comes back the
-   same after saving, on a rescaled preview, and with missing parts.
-2. **Server** (done): table, migration, API and access tests.
-3. **Interface:** list, save, update, link, and a browser test of the whole path.

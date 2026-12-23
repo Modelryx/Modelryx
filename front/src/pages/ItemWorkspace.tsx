@@ -1134,6 +1134,12 @@ export function ItemWorkspace({
                       cadSystem={revision.data.cad_system}
                       item={item.data}
                       snapshotId={historicalSnapshotId}
+                      versions={
+                        currentVersion && {
+                          shown: historicalSnapshotId ?? currentVersion.id,
+                          current: currentVersion.id,
+                        }
+                      }
                       onManagedSelection={onManagedSelection}
                       viewerCommand={viewerCommand}
                     />
