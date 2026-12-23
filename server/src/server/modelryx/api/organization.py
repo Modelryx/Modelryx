@@ -12,10 +12,11 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import exists, func, select
+from sqlalchemy import ColumnElement, exists, func, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from modelryx.core.access import can_access_item, item_reader_condition
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.db import get_db
@@ -29,6 +30,7 @@ from modelryx.models import (
     AuditLog,
     GroupMember,
     GroupRole,
+    Item,
     Project,
     ProjectGroup,
     RevisionApprovalRequest,
@@ -294,9 +296,19 @@ def _audit(db: Session, request: Request, actor: User, action: str, group: UserG
 
 
 @router.get("/approval-groups", response_model=list[ApprovalGroupOption])
-def list_approval_group_options(db: Db, principal: Actor) -> list[ApprovalGroupOption]:
-    """Active groups with the number of reviewers in each group and its subgroups."""
-    del principal
+def list_approval_group_options(
+    db: Db, principal: Actor, item_id: uuid.UUID | None = None
+) -> list[ApprovalGroupOption]:
+    """Active groups with the number of reviewers in each group and its subgroups.
+
+    With ``item_id``, only reviewers who can open that item count.
+    """
+    may_review: ColumnElement[bool] = true()
+    if item_id is not None:
+        item = db.get(Item, item_id)
+        if item is None or not can_access_item(db, item, principal):
+            raise HTTPException(status_code=404, detail="Item not found")
+        may_review = item_reader_condition(db, item)
     groups = {group.id: group for group in db.scalars(select(UserGroup))}
     reviewers: dict[uuid.UUID, set[uuid.UUID]] = {}
     for group_id, user_id in db.execute(
@@ -305,6 +317,7 @@ def list_approval_group_options(db: Db, principal: Actor) -> list[ApprovalGroupO
         .where(
             GroupMember.role == "reviewer",
             User.is_active.is_(True),
+            may_review,
         )
     ):
         reviewers.setdefault(group_id, set()).add(user_id)

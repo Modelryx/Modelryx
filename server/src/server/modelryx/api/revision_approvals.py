@@ -11,7 +11,14 @@ from sqlalchemy.orm import Session, aliased
 
 from modelryx.api.organization import eligible_reviewer_ids
 from modelryx.api.parts import require_engineer
-from modelryx.core.access import readable_revision_condition, require_readable_revision
+from modelryx.core.access import (
+    can_access_item,
+    item_project_ids,
+    item_reader_condition,
+    item_scope_condition,
+    readable_revision_condition,
+    require_readable_revision,
+)
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
@@ -216,9 +223,15 @@ def views_to_submit(
 
 
 def revision_for_item(
-    db: Session, item_id: uuid.UUID, revision_id: uuid.UUID, *, lock: bool = False
+    db: Session,
+    item_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    principal: Principal,
+    *,
+    lock: bool = False,
 ) -> Revision:
-    if db.get(Item, item_id) is None:
+    item = db.get(Item, item_id)
+    if item is None or not can_access_item(db, item, principal):
         raise HTTPException(status_code=404, detail="Item not found")
     revision = db.get(Revision, revision_id, with_for_update=lock)
     if revision is None or revision.part_id != item_id:
@@ -302,7 +315,7 @@ def check_review_submission(
         raise HTTPException(status_code=422, detail="Emergency review requires a justification")
     if payload.emergency and payload.reviewer_group_id is not None:
         raise HTTPException(status_code=422, detail="Emergency review cannot use a reviewer group")
-    revision = revision_for_item(db, item_id, revision_id, lock=lock)
+    revision = revision_for_item(db, item_id, revision_id, principal, lock=lock)
     actor = user_for_principal(db, principal)
     if not payload.emergency and revision.created_by != actor.id:
         raise HTTPException(
@@ -379,8 +392,18 @@ def create_approval_request(
         raise HTTPException(
             status_code=422, detail="Reviewer group is not active or does not exist"
         )
+    # People outside the item's projects never see the request, so they cannot be counted on.
+    can_see_item = item_reader_condition(db, item)
     eligible_user_ids = (
-        eligible_reviewer_ids(db, reviewer_group) if reviewer_group is not None else None
+        list(
+            db.scalars(
+                select(User.id).where(
+                    User.id.in_(eligible_reviewer_ids(db, reviewer_group)), can_see_item
+                )
+            )
+        )
+        if reviewer_group is not None
+        else None
     )
     if payload.emergency:
         eligible_user_ids = list(
@@ -409,6 +432,7 @@ def create_approval_request(
                     ApprovalReviewerDelegation.ends_at > submitted_at,
                     User.is_active.is_(True),
                     holds_permission_condition("revision.review"),
+                    can_see_item,
                 )
             )
         )
@@ -432,9 +456,30 @@ def create_approval_request(
             detail=(
                 "Emergency review requires another administrator with review permission"
                 if payload.emergency
-                else "Reviewer group does not contain enough independent eligible reviewers"
+                else "Reviewer group does not contain enough independent eligible reviewers "
+                "who can open this item"
             ),
         )
+    if eligible_other_users is None and item_project_ids(db, item.id):
+        available = db.scalar(
+            select(func.count())
+            .select_from(User)
+            .where(
+                User.is_active.is_(True),
+                holds_permission_condition("revision.review"),
+                User.id != actor.id,
+                can_see_item,
+            )
+        )
+        if (available or 0) < required_approvals:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"This item is restricted to its projects, and they have {available or 0} "
+                    f"other reviewers; {required_approvals} needed. Ask an administrator to add "
+                    "a reviewer to a project"
+                ),
+            )
     approval = RevisionApprovalRequest(
         revision_id=revision.id,
         snapshot_id=snapshot.id,
@@ -558,7 +603,7 @@ def list_approval_requests(
     db: Db,
     principal: Actor,
 ) -> list[ApprovalResponse]:
-    revision = revision_for_item(db, item_id, revision_id)
+    revision = revision_for_item(db, item_id, revision_id, principal)
     snapshot = latest_snapshot(db, revision_id)
     actor = user_for_principal(db, principal)
     values = db.execute(
@@ -616,7 +661,11 @@ def review_inbox(db: Db, principal: Actor) -> list[ReviewInboxEntry]:
             RevisionContentSnapshot,
             RevisionContentSnapshot.id == RevisionApprovalRequest.snapshot_id,
         )
-        .where(RevisionApprovalRequest.status == "PENDING", ~reviewer_has_decided(actor.id))
+        .where(
+            RevisionApprovalRequest.status == "PENDING",
+            ~reviewer_has_decided(actor.id),
+            item_scope_condition(db, principal),
+        )
         .order_by(RevisionApprovalRequest.requested_at.asc())
     ).all()
     views = views_by_request(db, principal, [row[0].id for row in rows])
@@ -646,6 +695,13 @@ def review_inbox(db: Db, principal: Actor) -> list[ReviewInboxEntry]:
     ]
 
 
+def require_request_access(db: Session, revision: Revision | None, principal: Principal) -> None:
+    """Answer as if the request did not exist to people outside the item's projects."""
+    item = db.get(Item, revision.part_id) if revision is not None else None
+    if item is None or not can_access_item(db, item, principal):
+        raise HTTPException(status_code=404, detail="Approval request not found")
+
+
 @router.post("/approval-requests/{approval_id}/decision", response_model=ApprovalResponse)
 def decide_approval_request(
     approval_id: uuid.UUID,
@@ -664,6 +720,7 @@ def decide_approval_request(
     revision = db.get(Revision, revision_id, with_for_update=True)
     if revision is None:
         raise HTTPException(status_code=409, detail="Approval target no longer exists")
+    require_request_access(db, revision, principal)
     approval = db.scalar(
         select(RevisionApprovalRequest)
         .where(RevisionApprovalRequest.id == approval_id)
@@ -791,9 +848,12 @@ def withdraw_approval_request(
     )
     if approval is None:
         raise HTTPException(status_code=404, detail="Approval request not found")
+    actor = user_for_principal(db, principal)
+    # People can take back their own request, even after they left the project.
+    if approval.requested_by != actor.id:
+        require_request_access(db, db.get(Revision, approval.revision_id), principal)
     if approval.status != "PENDING":
         raise HTTPException(status_code=409, detail="Only a pending request can be withdrawn")
-    actor = user_for_principal(db, principal)
     if approval.requested_by != actor.id:
         raise HTTPException(status_code=403, detail="Only the requester can withdraw this request")
     approval.status = "WITHDRAWN"

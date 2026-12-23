@@ -92,9 +92,15 @@ The policy lives in one module, `server/src/server/modelryx/core/access.py`:
 `readable_revision_condition` for list and search queries, and `reuse_needs_choice` /
 `apply_reuse_access` for reuse during check-in. Every router uses them, including item and part
 reads, lists, history, keyword search, engineering search and AI search, duplicate detection,
-previews, metadata, artifacts and downloads, BOMs and where-used, comparisons, and the
-assistant's tools and stored history. `server/tests/test_project_access.py` checks the read
+previews, metadata, artifacts and downloads, BOMs and where-used, comparisons, approval requests,
+and the assistant's tools and stored history. `server/tests/test_project_access.py` checks the read
 paths, the reuse rules, and that the Python check and SQL predicate agree.
+
+Approval requests of a restricted item reach only reviewers who can open the item:
+`item_reader_condition` chooses them for notifications, reviewer groups and the number of available
+reviewers. Access is checked again when someone decides, so a reviewer who has left the project
+cannot approve. People can always withdraw their own request.
+`server/tests/test_approval_access.py` checks this.
 
 Assemblies: a BOM is shown only when the caller can read every component. If a component is
 restricted to projects the caller is not in, the BOM, its download bundle and its comparison

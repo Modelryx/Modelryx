@@ -216,6 +216,10 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- Approval requests follow project access. Reviewers outside an item's projects saw its requests in
+  the review inbox and could decide them, and anyone signed in could read the requests of a revision
+  by its ID. A restricted item now needs enough reviewers in its projects; otherwise the request is
+  refused with an explanation.
 - Older previews converted from STEP are shown and measured in their real size. They were 1,000
   times too large, and content versions keep their preview, so the viewer now corrects them.
 - The 3D comparison colors parts that have their own CAD color, too.

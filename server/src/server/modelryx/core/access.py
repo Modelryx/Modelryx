@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from modelryx.core.audit import user_for_principal
 from modelryx.core.auth import Principal
+from modelryx.core.roles import ADMINISTER, group_subtree_ids, holds_permission_condition
 from modelryx.models import (
     GroupMember,
     Item,
@@ -35,6 +36,7 @@ from modelryx.models import (
     ProjectGroup,
     ProjectMember,
     Revision,
+    User,
     UserGroup,
 )
 
@@ -157,6 +159,33 @@ def item_scope_condition(
     if is_administrator(principal):
         return true()
     return item_scope_condition_for_user(_user_id(db, principal), False, item_entity)
+
+
+def item_reader_condition(
+    db: Session, item: Item, user_id_column=User.id
+) -> ColumnElement[bool]:
+    """SQL: the user in ``user_id_column`` may access ``item``.
+
+    The reverse of :func:`can_access_item`, for choosing people instead of items.
+    """
+    projects = item_project_ids(db, item.id)
+    if not projects:
+        return true()
+    groups = group_subtree_ids(
+        db, db.scalars(select(ProjectGroup.group_id).where(ProjectGroup.project_id.in_(projects)))
+    )
+    return or_(
+        holds_permission_condition(ADMINISTER, user_id_column),
+        exists().where(
+            ProjectMember.user_id == user_id_column, ProjectMember.project_id.in_(projects)
+        ),
+        exists().where(
+            GroupMember.user_id == user_id_column,
+            GroupMember.group_id.in_(groups),
+            GroupMember.group_id == UserGroup.id,
+            UserGroup.is_active.is_(True),
+        ),
+    )
 
 
 def readable_item_ids(

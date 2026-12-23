@@ -35,6 +35,8 @@ type LifecycleProps = {
   releaseBlocker?: RevisionReleaseBlocker | null;
   isCreator: boolean;
 };
+/** Groups, with the number of their reviewers who can open this item. */
+const groupsPath = (itemId: string) => `/approval-groups?item_id=${encodeURIComponent(itemId)}`;
 const revisionPath = (itemId: string, revisionId: string) =>
   `/items/${encodeURIComponent(itemId)}/revisions/${encodeURIComponent(revisionId)}`;
 
@@ -55,7 +57,7 @@ export function useRevisionLifecycle({
 }: Omit<LifecycleProps, 'isAdmin'>) {
   const path = revisionPath(itemId, revision.id);
   const approvals = useResource<Approval[]>(`${path}/approval-requests`);
-  const groups = useResource<Group[]>('/approval-groups');
+  const groups = useResource<Group[]>(groupsPath(itemId));
   const versions = useResource<Snapshot[]>(
     `/item-revisions/${encodeURIComponent(revision.id)}/content-snapshots`
   );
@@ -113,7 +115,7 @@ export function RevisionLifecyclePanel({
 }) {
   const path = revisionPath(itemId, revision.id);
   const approvals = useResource<Approval[]>(`${path}/approval-requests`);
-  const groups = useResource<Group[]>(action === 'approval' ? '/approval-groups' : null);
+  const groups = useResource<Group[]>(action === 'approval' ? groupsPath(itemId) : null);
   const versions = useResource<Snapshot[]>(
     `/item-revisions/${encodeURIComponent(revision.id)}/content-snapshots`
   );

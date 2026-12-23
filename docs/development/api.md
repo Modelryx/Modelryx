@@ -63,7 +63,7 @@ also has `reader`). Roles map to permissions:
 | Add up to 100 users in one transaction | `POST /api/v1/admin/groups/{id}/members/batch` `{user_ids, role, is_group_admin?}` |
 | Change admin/default flags | `PATCH /api/v1/admin/groups/{id}/members/{user_id}/{role}` |
 | Remove a membership | `DELETE /api/v1/admin/groups/{id}/members/{user_id}/{role}` |
-| Approval routing targets | `GET /api/v1/approval-groups` |
+| Approval routing targets | `GET /api/v1/approval-groups` `?item_id=` |
 
 The session response includes `can_manage_groups` for system administrators and delegated
 group administrators. Delegates can manage memberships in their own subtrees. Ancestors
@@ -84,7 +84,12 @@ project links or approval history cannot be deleted. Admin responses include
 
 Approval requests can target a group. Eligible approvers are the members holding `reviewer`
 in that group or any active subgroup. `GET /api/v1/approval-groups` returns each active group
-with its `path` and `eligible_member_count`.
+with its `path` and `eligible_member_count`. With `item_id`, only reviewers who can open that item
+count.
+
+For an item that is restricted to projects, only reviewers who can open it are notified, see the
+request in their inbox and can decide it; others get `404`. A request is refused (`409`) when there
+are not enough such reviewers.
 
 Emergency approval requires an independent user with both administrator and
 reviewer permissions. After a reviewer votes, the request leaves that user's
