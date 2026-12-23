@@ -1,4 +1,5 @@
 import type { PartStatus } from './partComparison';
+import type { PartPlace, PinPosition } from './pins';
 
 export type DisplayProfileName = 'cad' | 'technical' | 'studio';
 export type RenderMode = 'shaded' | 'shaded-edges' | 'wireframe' | 'metal';
@@ -101,6 +102,12 @@ export interface MeasurementChangedEvent {
   formattedValue?: string;
 }
 
+/** A place that was clicked on after `startPlacing`. */
+export interface PlacePickedEvent {
+  /** Missing when the click was next to the model. */
+  target?: { occurrenceId: string; name: string; place: PartPlace };
+}
+
 export interface ModelryxBomItem extends ModelryxMetadata {
   occurrenceId: string;
   name: string;
@@ -121,6 +128,9 @@ export interface ViewerEvents {
   cameraChanged: { rotation: number[] };
   /** Shortly after the picture was drawn again, at most a few times a second. */
   redrawn: undefined;
+  /** With every picture while there are pins. */
+  pinsMoved: PinPosition[];
+  placePicked: PlacePickedEvent;
   loadError: Error;
   loaded: { partCount: number };
   bomLoaded: { itemCount: number };

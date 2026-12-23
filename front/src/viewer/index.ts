@@ -1,5 +1,6 @@
 export { ModelryxViewer } from './ModelryxViewer';
 export type { PartStatus } from './partComparison';
+export type { ModelPin, PartPlace, PinPosition, PinState } from './pins';
 export type { ModelViewState, ViewMeasurement, ViewStateResult } from './viewState';
 export type {
   ComparisonMode,
@@ -14,6 +15,7 @@ export type {
   ModelryxMetadata,
   ModelryxViewerOptions,
   PartChange,
+  PlacePickedEvent,
   Projection,
   RenderMode,
   SectionAxis,

@@ -8,7 +8,9 @@ import {
   type AssemblyLinks,
 } from './PreviewPanels';
 import { ViewCube } from './ViewCube';
+import { ModelNotesPanel, ModelPins } from './ModelNotes';
 import { ModelViewsPanel } from './ModelViews';
+import { useModelNotes } from './useModelNotes';
 import { useModelViews, type PreviewVersions } from './useModelViews';
 import { ModelViewTools, useViewTools } from './ModelViewTools';
 import { ModelToolbar, modes, projections, upAxes, views } from './ModelToolbar';
@@ -21,6 +23,7 @@ import type {
   ModelryxBom,
   ModelryxBomItem,
   ModelryxViewer,
+  ModelViewState,
   Projection,
   RenderMode,
   UpAxis,
@@ -134,23 +137,26 @@ export function ModelPreview({
   const refreshVisibility = () => setVisibilityVersion((value) => value + 1);
   const ready = !loading && !error;
   const viewer = ready ? viewerRef.current : null;
-  const savedViews = useModelViews({
-    viewer,
-    revisionId,
-    versions,
-    compact,
-    adopt: (state) => {
-      setMode(state.display.mode);
-      setTransparency(state.display.transparency);
-      setProjection(state.camera.projection);
-      // Only for this picture; the user's own choice for this CAD system stays.
-      setUpAxis(state.camera.up);
-      tools.adopt(state);
-      setMeasurement('');
-      refreshVisibility();
-    },
-  });
+  const adopt = (state: ModelViewState) => {
+    setMode(state.display.mode);
+    setTransparency(state.display.transparency);
+    setProjection(state.camera.projection);
+    // Only for this picture; the user's own choice for this CAD system stays.
+    setUpAxis(state.camera.up);
+    tools.adopt(state);
+    setMeasurement('');
+    refreshVisibility();
+  };
+  const savedViews = useModelViews({ viewer, revisionId, versions, compact, adopt });
+  const notes = useModelNotes({ viewer, revisionId, versions, compact, adopt });
   const { listOpen, setListOpen } = savedViews;
+  const notesOpen = notes.listOpen || !!notes.open || !!notes.draft;
+  const closeNotes = () => {
+    notes.setListOpen(false);
+    if (notes.open) notes.close();
+  };
+  const placing = !!notes.draft && !notes.draft.target;
+  const { stopWriting } = notes;
   useEffect(() => {
     const escape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape' || menu || propertiesItem) return;
@@ -158,6 +164,9 @@ export function ModelPreview({
         event.preventDefault();
         viewerRef.current?.cancelMeasurement();
         setMeasurement('');
+      } else if (placing) {
+        event.preventDefault();
+        stopWriting();
       } else if (listOpen && !document.querySelector('dialog[open]')) {
         event.preventDefault();
         setListOpen(false);
@@ -168,7 +177,17 @@ export function ModelPreview({
     };
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);
-  }, [compact, drawer, listOpen, measurement, menu, propertiesItem, setListOpen]);
+  }, [
+    compact,
+    drawer,
+    listOpen,
+    measurement,
+    menu,
+    placing,
+    propertiesItem,
+    setListOpen,
+    stopWriting,
+  ]);
   useEffect(() => {
     const controller = new AbortController();
     let viewer: ModelryxViewer | undefined;
@@ -486,7 +505,27 @@ export function ModelPreview({
           tools={tools}
           savedViews={
             savedViews.available
-              ? { open: listOpen, toggle: () => setListOpen(!listOpen) }
+              ? {
+                  open: listOpen,
+                  toggle: () => {
+                    setListOpen(!listOpen);
+                    // Both lists take the same place.
+                    if (!listOpen) notes.setListOpen(false);
+                  },
+                }
+              : undefined
+          }
+          notes={
+            notes.available
+              ? {
+                  open: notesOpen,
+                  count: notes.openCount,
+                  toggle: () => {
+                    if (notesOpen) return closeNotes();
+                    setListOpen(false);
+                    notes.setListOpen(true);
+                  },
+                }
               : undefined
           }
           structure={treeVisible}
@@ -530,9 +569,11 @@ export function ModelPreview({
                 }
               }}
             />
+            {viewer && <ModelPins notes={notes} />}
             <div className="stage-panels">
               <ModelViewTools viewer={viewer} tools={tools} />
               {viewer && <ModelViewsPanel views={savedViews} />}
+              {viewer && <ModelNotesPanel notes={notes} revisionPath={revisionPath} />}
             </div>
             <ViewCube viewer={viewer} upAxis={upAxis} />
             {loading && (
@@ -560,7 +601,12 @@ export function ModelPreview({
             <FullScreenButton className="model-full-screen" />
             {ready && (
               <div className="model-status" role="status">
-                {measurement ? (
+                {placing ? (
+                  <>
+                    Click the place for the note
+                    <button onClick={stopWriting}>Cancel</button>
+                  </>
+                ) : measurement ? (
                   <>
                     {measurement}
                     <button onClick={() => viewer?.clearMeasurements()}>Clear</button>

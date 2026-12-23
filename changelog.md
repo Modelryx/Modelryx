@@ -9,6 +9,9 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- Notes on the 3D model. Designers and reviewers pin a numbered note to a place on a part, with the
+  picture that shows the problem, and answer and close it. The people involved are told in the app.
+  Migration `0015`. See [notes](docs/architecture/model-notes.md).
 - 3D views in approval requests. Whoever requests an approval can choose saved 3D views, and
   reviewers open them from the review inbox. The request keeps copies, so a view that is changed or
   deleted later does not change what was submitted. Migration `0014`. See

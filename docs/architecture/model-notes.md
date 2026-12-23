@@ -1,7 +1,7 @@
 # Notes on 3D models, and views in approval requests
 
-**Status:** the decisions below are agreed. Views in approval requests are built (step 1), and the
-server part of notes (step 2). Nothing of the notes is visible in the app yet.
+**Status:** built, except for step 4: open notes in the review inbox and in the approval decision.
+The page is `front/src/pages/ModelNotes.tsx`, the server `api/model_notes.py`.
 
 A reviewer who finds a problem in the 3D preview has to describe the place in words today: "the wall
 behind the left bracket". A note is pinned to that place instead. It has replies, and someone closes
@@ -70,11 +70,13 @@ Several events on one note give one unread notification, not one each. It opens 
 - A **Notes** button in the 3D toolbar shows how many are open. It opens a list of open notes, with
   closed ones behind a switch.
 - **Add note**, then a click on the model, sets the pin and asks for the text.
-- Pins are numbered circles that keep their size. A pin behind the model is faint, and pins of hidden
+- Pins are shown while the list or a note is open. They are numbered and keep their size. A pin behind the model is faint, and pins of hidden
   or cut-away parts disappear with them. Closed notes have no pin unless they are shown.
 - A click on a pin or a row opens the note, restores its picture and shows the replies. **Back to
   my view** returns to the earlier picture.
-- The page address names the open note (`…&note=…`), so a note can be linked.
+- If the panel covers the place of the note that is opened, the picture is shifted a little.
+- The page address names the open note (`…&note=…`), so a note can be linked. The link opens the
+  current version; the note offers **Show on version 2** when it was written on another one.
 
 ## Views in an approval request
 
@@ -137,7 +139,7 @@ until they send the new field. Approvals without open notes work as before.
 
 1. Views in approval requests. Small, and useful without notes. **Done.**
 2. Notes on the server, with permissions and notifications. **Done.**
-3. Pins and the notes panel in the viewer.
+3. Pins and the notes panel in the viewer. **Done.**
 4. Open notes in the review inbox and in the approval decision.
 
 Each step can be committed on its own.

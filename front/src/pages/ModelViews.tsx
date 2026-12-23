@@ -3,6 +3,7 @@ import { Bookmark, Link2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { ActionDialog } from '../components/ActionDialog';
 import { Button } from '../components/Button';
 import { ResourceState } from '../components/ResourceState';
+import { copyText, useRequest } from '../components/useRequest';
 import type { ModelViews, SavedView, ViewDetails } from './useModelViews';
 
 type Dialog =
@@ -12,26 +13,6 @@ type Dialog =
   | { kind: 'link'; view: SavedView; copied: boolean };
 
 const plural = (count: number, one: string, many: string) => (count === 1 ? one : many);
-
-/** Runs a request for a dialog: one at a time, and with its error next to the buttons. */
-function useRequest() {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const run = async (action: () => Promise<unknown>) => {
-    setBusy(true);
-    setError('');
-    try {
-      await action();
-      return true;
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Something went wrong. Try again.');
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { busy, error, run };
-}
 
 function DetailsDialog({
   title,
@@ -144,16 +125,6 @@ function DeleteDialog({
       </div>
     </ActionDialog>
   );
-}
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    // Browsers offer the clipboard only on HTTPS and localhost.
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function LinkDialog({

@@ -4,6 +4,7 @@ import {
   Eye,
   EyeOff,
   Focus,
+  MapPin,
   PanelLeft,
   PanelRight,
   Ruler,
@@ -50,6 +51,7 @@ export function ModelToolbar({
   changeUpAxis,
   tools,
   savedViews,
+  notes,
   structure,
   details,
   toggleStructure,
@@ -67,6 +69,8 @@ export function ModelToolbar({
   tools: ViewTools;
   /** Missing when views cannot be saved here. */
   savedViews?: { open: boolean; toggle: () => void };
+  /** Missing when this preview cannot have notes. */
+  notes?: { open: boolean; count: number; toggle: () => void };
   structure: boolean;
   details: boolean;
   toggleStructure: () => void;
@@ -221,6 +225,19 @@ export function ModelToolbar({
           >
             <Bookmark />
             <span>Views</span>
+          </button>
+        )}
+        {notes && (
+          <button
+            title="Notes on places of the model"
+            aria-label={`Notes${notes.count ? `, ${notes.count} open` : ''}`}
+            aria-pressed={notes.open}
+            disabled={!viewer}
+            onClick={notes.toggle}
+          >
+            <MapPin />
+            <span>Notes</span>
+            {notes.count > 0 && <b className="note-count">{notes.count}</b>}
           </button>
         )}
         <i />

@@ -14,6 +14,14 @@ import { sectionCap, sectionMaterial, sectionSegments } from './section';
 import { correctStepUnits } from './legacyUnits';
 import { PartBatches } from './partBatches';
 import {
+  hasAnotherSize,
+  PartFrame,
+  WHOLE_MODEL,
+  type ModelPin,
+  type PinPosition,
+  type PinState,
+} from './pins';
+import {
   compareParts,
   withMarkedTriangles,
   type ComparedPart,
@@ -91,6 +99,11 @@ const EDGE_SEARCH_TRIANGLE_LIMIT = 400_000;
 const OUTLINE_SEARCH_LIMIT = 200;
 /** Listeners hear about new pictures no more often than this. */
 const REDRAWN_MS = 300;
+/** How often to look which pins are behind something, and for how long at a time. */
+const PIN_CHECK_MS = 180;
+const PIN_CHECK_BUDGET_MS = 10;
+/** A press that moves further than this turns the model instead of choosing a place. */
+const CLICK_PIXELS = 5;
 /** Wait for the view to settle before computing contact shading. */
 const SHADING_DELAY_MS = 120;
 
@@ -233,6 +246,13 @@ export class ModelryxViewer {
   private readonly snapPreview = new THREE.Group();
   /** Center of the last round edge under the pointer, which can be picked as well. */
   private snapCenter: THREE.Vector3 | undefined;
+  private placing = false;
+  private pressedAt: { x: number; y: number } | undefined;
+  private pins: Array<{ pin: ModelPin; point?: THREE.Vector3; state: PinState }> = [];
+  private pinsOutdated = false;
+  private pinTimer: number | undefined;
+  private pinsToCheck: Array<(typeof this.pins)[number]> = [];
+  private pinCheckOutdated = false;
   private hoveredObject: THREE.Mesh | undefined;
   private hoveredOccurrenceId: string | undefined;
   private readonly gltfLoaders = createGltfLoader();
@@ -295,6 +315,7 @@ export class ModelryxViewer {
     this.setDisplayProfile(this.profile);
     this.setRenderMode(this.renderMode);
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
+    this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp);
     this.renderer.domElement.addEventListener('pointermove', this.handlePointerMove);
     this.renderer.domElement.addEventListener('pointerleave', this.handlePointerLeave);
     this.renderer.domElement.addEventListener('contextmenu', this.handleCanvasContextMenu);
@@ -564,6 +585,8 @@ export class ModelryxViewer {
 
   clear(): void {
     this.clearMeasurements();
+    this.stopPlacing();
+    this.setPins([]);
     this.setSection(undefined);
     this.disposeObject(this.sectionFaces);
     this.sectionFaces.clear();
@@ -700,6 +723,7 @@ export class ModelryxViewer {
     this.resizeObserver.disconnect();
     window.clearTimeout(this.shadingTimer);
     window.clearTimeout(this.redrawnTimer);
+    window.clearTimeout(this.pinTimer);
     this.controls.removeEventListener('change', this.invalidate);
     this.controls.dispose();
     this.groundShadow.dispose();
@@ -708,6 +732,7 @@ export class ModelryxViewer {
     this.sectionEdgeMaterial.dispose();
     this.gltfLoaders.dracoLoader.dispose();
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
+    this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp);
     this.renderer.domElement.removeEventListener('pointermove', this.handlePointerMove);
     this.renderer.domElement.removeEventListener('pointerleave', this.handlePointerLeave);
     this.renderer.domElement.removeEventListener('contextmenu', this.handleCanvasContextMenu);
@@ -968,6 +993,177 @@ export class ModelryxViewer {
     return [...paths].map(([object, path]) => ({ object, path }));
   }
 
+  /** The next click on the model chooses a place on a part. Dragging still turns the model. */
+  startPlacing(): void {
+    this.cancelMeasurement();
+    this.placing = true;
+    this.pressedAt = undefined;
+    this.renderer.domElement.style.cursor = 'crosshair';
+  }
+  stopPlacing(): void {
+    if (!this.placing) return;
+    this.placing = false;
+    this.pressedAt = undefined;
+    this.renderer.domElement.style.cursor = '';
+  }
+
+  /** Marks places on the model. Their positions in the picture are reported by `pinsMoved`. */
+  setPins(pins: ModelPin[]): void {
+    const states = new Map(this.pins.map(({ pin, state }) => [pin.id, state]));
+    const had = this.pins.length > 0;
+    this.pins = pins.map((pin) => ({ pin, state: states.get(pin.id) ?? 'shown' }));
+    this.pinsOutdated = true;
+    if (pins.length) this.invalidate();
+    else if (had) this.emit('pinsMoved', []);
+  }
+  /** What this model has at a place: the part as it was, one of another size, or nothing. */
+  comparePlace({ occurrenceId, place }: Omit<ModelPin, 'id'>): 'same' | 'resized' | 'missing' {
+    const frame = this.partFrame(occurrenceId);
+    if (!frame) return 'missing';
+    return hasAnotherSize(place.size, frame.size) ? 'resized' : 'same';
+  }
+
+  /**
+   * Shifts the picture when a place lies under something on the page, given in pixels from the
+   * top left of the picture. The direction and the size of the picture stay.
+   */
+  uncoverPlace(
+    { occurrenceId, place }: Omit<ModelPin, 'id'>,
+    covered: { right: number; bottom: number },
+    margin = 36
+  ): void {
+    const point = this.partFrame(occurrenceId)?.pointOf(place);
+    if (!point) return;
+    const { clientWidth, clientHeight } = this.renderer.domElement;
+    this.camera.updateMatrixWorld();
+    const projected = point.clone().project(this.camera);
+    const x = (projected.x * 0.5 + 0.5) * clientWidth;
+    const y = (-projected.y * 0.5 + 0.5) * clientHeight;
+    const right = covered.right + margin - x;
+    const down = covered.bottom + margin - y;
+    if (right <= 0 || down <= 0) return;
+    // To the side of the panel or below it, where more of the picture is free.
+    const freeWidth = clientWidth - covered.right;
+    const freeHeight = clientHeight - covered.bottom;
+    if (Math.max(freeWidth, freeHeight) < 2 * margin) return;
+    const beside = freeWidth / clientWidth >= freeHeight / clientHeight;
+    const depth = -point.clone().applyMatrix4(this.camera.matrixWorldInverse).z;
+    const perPixel =
+      (2 * depth * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2)) / clientHeight;
+    const shift = new THREE.Vector3(beside ? -right : 0, beside ? 0 : down, 0)
+      .multiplyScalar(perPixel)
+      .applyQuaternion(this.camera.quaternion);
+    this.camera.position.add(shift);
+    this.controls.target.add(shift);
+    this.controls.update();
+    this.invalidate();
+  }
+  /** Whether a place on this part can be shown. */
+  hasPart(occurrenceId: string): boolean {
+    return this.partMeshes(occurrenceId).length > 0;
+  }
+
+  private partMeshes(occurrenceId: string): THREE.Mesh[] {
+    const objects = this.occurrenceIndex.get(occurrenceId) ?? this.partIndex.get(occurrenceId);
+    const meshes = (objects ?? []).filter(
+      (object): object is THREE.Mesh => object instanceof THREE.Mesh
+    );
+    if (!objects && occurrenceId === WHOLE_MODEL)
+      this.modelRoot.traverse((object) => {
+        if (object instanceof THREE.Mesh) meshes.push(object);
+      });
+    return meshes;
+  }
+  private partFrame(occurrenceId: string): PartFrame | undefined {
+    const meshes = this.partMeshes(occurrenceId);
+    if (!meshes.length) return undefined;
+    this.modelRoot.updateMatrixWorld(true);
+    let node: THREE.Object3D | null = occurrenceId === WHOLE_MODEL ? this.modelRoot : meshes[0];
+    while (node && node !== this.modelRoot && !this.getMetadata(node)) node = node.parent;
+    return new PartFrame(meshes, node ?? this.modelRoot);
+  }
+
+  private updatePins(): void {
+    if (!this.pins.length) return;
+    if (this.pinsOutdated) {
+      this.pinsOutdated = false;
+      const frames = new Map<string, PartFrame | undefined>();
+      this.pins.forEach((entry) => {
+        const { occurrenceId, place } = entry.pin;
+        if (!frames.has(occurrenceId)) frames.set(occurrenceId, this.partFrame(occurrenceId));
+        entry.point = frames.get(occurrenceId)?.pointOf(place);
+        const seen = this.partMeshes(occurrenceId).some((mesh) => this.isVisibleInScene(mesh));
+        const cut =
+          this.section &&
+          entry.point &&
+          this.sectionPlane.distanceToPoint(entry.point) < -this.pinTolerance();
+        if (!entry.point) entry.state = 'missing';
+        else if (!seen || cut) entry.state = 'hidden';
+        else if (entry.state !== 'covered') entry.state = 'shown';
+      });
+    }
+    this.pinCheckOutdated = true;
+    this.pinTimer ??= window.setTimeout(this.checkPins, PIN_CHECK_MS);
+    this.reportPins();
+  }
+  /** Places lie on a surface, which must not count as being in front of them. */
+  private pinTolerance(): number {
+    return Math.max(this.modelSphere.radius, 1e-4) * 0.004;
+  }
+  /** Looks which pins are behind something. A large model takes a while, so in small steps. */
+  private checkPins = (): void => {
+    this.pinTimer = undefined;
+    if (this.disposed) return;
+    if (this.pinCheckOutdated && !this.pinsToCheck.length) {
+      this.pinCheckOutdated = false;
+      this.pinsToCheck = this.pins.filter(({ state }) => state === 'shown' || state === 'covered');
+    }
+    const start = performance.now();
+    let changed = false;
+    while (this.pinsToCheck.length && performance.now() - start < PIN_CHECK_BUDGET_MS) {
+      const entry = this.pinsToCheck.pop()!;
+      if (!entry.point || (entry.state !== 'shown' && entry.state !== 'covered')) continue;
+      const state = this.isCovered(entry.point) ? 'covered' : 'shown';
+      changed ||= state !== entry.state;
+      entry.state = state;
+    }
+    if (changed) this.reportPins();
+    if (this.pinsToCheck.length || this.pinCheckOutdated)
+      this.pinTimer = window.setTimeout(
+        this.checkPins,
+        this.pinsToCheck.length ? 20 : PIN_CHECK_MS
+      );
+  };
+  private isCovered(point: THREE.Vector3): boolean {
+    if (this.renderMode === 'wireframe' || this.transparency > 0) return false;
+    const { ray } = this.raycaster;
+    ray.origin.copy(this.camera.position);
+    ray.direction.copy(point).sub(ray.origin);
+    this.raycaster.far = ray.direction.length() - this.pinTolerance();
+    ray.direction.normalize();
+    const hit = this.firstHit(true);
+    this.raycaster.far = Infinity;
+    return !!hit;
+  }
+  private reportPins(): void {
+    const { clientWidth, clientHeight } = this.renderer.domElement;
+    const projected = new THREE.Vector3();
+    this.emit(
+      'pinsMoved',
+      this.pins.map(({ pin, point, state }): PinPosition => {
+        if (!point) return { id: pin.id, x: 0, y: 0, state };
+        projected.copy(point).project(this.camera);
+        const outside = [projected.x, projected.y, projected.z].some((n) => Math.abs(n) > 1);
+        return {
+          id: pin.id,
+          x: (projected.x * 0.5 + 0.5) * clientWidth,
+          y: (-projected.y * 0.5 + 0.5) * clientHeight,
+          state: outside ? 'hidden' : state,
+        };
+      })
+    );
+  }
+
   startDistanceMeasurement(): void {
     this.startMeasurement('distance');
   }
@@ -991,6 +1187,7 @@ export class ModelryxViewer {
 
   private startMeasurement(type: MeasurementType): void {
     this.cancelMeasurement(false);
+    this.stopPlacing();
     this.measurementType = type;
     this.measurementActive = true;
     this.renderer.domElement.style.cursor = 'crosshair';
@@ -1269,6 +1466,7 @@ export class ModelryxViewer {
     this.shadowOutdated = true;
     this.sectionOutdated = true;
     this.batchTableOutdated = true;
+    this.pinsOutdated = true;
     this.contactShading.invalidate();
     this.invalidate();
   }
@@ -2071,6 +2269,7 @@ export class ModelryxViewer {
       else this.scheduleContactShading();
     }
     this.announceRedrawn();
+    this.updatePins();
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.measurementLabels.forEach(({ position, element }) => {
       const projected = position.clone().project(this.camera);
@@ -2198,6 +2397,10 @@ export class ModelryxViewer {
         });
       return;
     }
+    if (this.placing) {
+      this.pressedAt = { x: event.clientX, y: event.clientY };
+      return;
+    }
     const hit = this.pick(event.clientX, event.clientY);
     const metadata = hit ? this.findMetadata(hit.object) : undefined;
     if (!metadata?.occurrenceId) {
@@ -2206,6 +2409,31 @@ export class ModelryxViewer {
     }
     if (event.ctrlKey || event.metaKey) this.toggleOccurrence(metadata.occurrenceId, 'viewer');
     else this.selectOccurrences([metadata.occurrenceId], 'viewer');
+  };
+
+  private handlePointerUp = (event: PointerEvent): void => {
+    const pressed = this.pressedAt;
+    this.pressedAt = undefined;
+    if (!this.placing || !pressed || event.button !== 0) return;
+    if (Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > CLICK_PIXELS) return;
+    const hit = this.pick(event.clientX, event.clientY, true);
+    const mesh = hit && ((hit.object.userData[SOURCE_MESH] as THREE.Mesh) ?? hit.object);
+    if (!mesh) return this.emit('placePicked', {});
+    const metadata = this.findMetadata(mesh);
+    const occurrenceId = metadata?.occurrenceId ?? metadata?.partId ?? WHOLE_MODEL;
+    const frame = this.partFrame(occurrenceId);
+    if (!frame) return;
+    const items = metadata?.occurrenceId
+      ? structureChains(this.bom?.items ?? [])(metadata.occurrenceId)
+      : [];
+    const name =
+      items[items.length - 1]?.name ??
+      // A plain STEP part has no name of its own.
+      (metadata?.partId === 'step-model' ? undefined : metadata?.partId);
+    this.stopPlacing();
+    this.emit('placePicked', {
+      target: { occurrenceId, name: name || 'Model', place: frame.placeOf(hit.point) },
+    });
   };
 
   private handlePointerMove = (event: PointerEvent): void => {
@@ -2233,7 +2461,7 @@ export class ModelryxViewer {
       this.hoveredOccurrenceId = occurrenceId;
       this.rebuildHoverOverlay();
     }
-    this.renderer.domElement.style.cursor = 'pointer';
+    this.renderer.domElement.style.cursor = this.placing ? 'crosshair' : 'pointer';
     this.emit('hoverChanged', {
       partId: metadata.partId,
       occurrenceId,
@@ -2275,7 +2503,7 @@ export class ModelryxViewer {
     this.hoveredOccurrenceId = undefined;
     this.disposeOverlayGeometry(this.hoverOverlays);
     this.hoverOverlays.clear();
-    if (this.renderer) this.renderer.domElement.style.cursor = '';
+    if (this.renderer) this.renderer.domElement.style.cursor = this.placing ? 'crosshair' : '';
     this.emit('hoverChanged', {});
     this.invalidate();
   }
@@ -2297,6 +2525,10 @@ export class ModelryxViewer {
       -((clientY - rect.top) / rect.height) * 2 + 1
     );
     this.raycaster.setFromCamera(this.pointer, this.camera);
+    return this.firstHit(any);
+  }
+  /** The first visible surface that the raycaster meets. */
+  private firstHit(any: boolean): THREE.Intersection | undefined {
     const cut = this.section && this.sectionPlane;
     return this.raycaster
       .intersectObjects([...this.modelRoot.children, ...this.sectionFaces.children], true)
