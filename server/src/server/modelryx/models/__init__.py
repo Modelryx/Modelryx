@@ -20,6 +20,7 @@ from modelryx.models.attachments import AdditionalFileStage, Attachment, Attachm
 from modelryx.models.audit import AuditLog
 from modelryx.models.bom import BomLine, BomViewRevision, RevisionRelationship
 from modelryx.models.cad import CADCommitPlan, CADExecution, CADOperationPlan, CADSession
+from modelryx.models.clash_exceptions import ClashException
 from modelryx.models.classification import ItemClassification, PartClass, PartClassAttribute
 from modelryx.models.common import utcnow
 from modelryx.models.comparisons import (
@@ -72,6 +73,7 @@ from modelryx.models.validation import (
 from modelryx.models.workspace import Checkout, DownloadBundle, ProcessingJob
 
 __all__ = [
+    "ClashException",
     "ItemClassification",
     "ModelNote",
     "ModelNoteReply",

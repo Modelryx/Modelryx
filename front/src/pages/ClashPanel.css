@@ -94,6 +94,15 @@
   width: 22px;
   padding: 4px 2px;
 }
+.preview-frame .model-layout .clash-panel li button.clash-mark:not(.button) {
+  flex: none;
+  width: 26px;
+  padding: 4px 5px;
+  color: var(--muted);
+}
+.preview-frame .model-layout .clash-panel li button.clash-mark:not(.button):hover {
+  color: var(--accent);
+}
 .clash-panel li button span {
   min-width: 0;
   overflow-wrap: anywhere;

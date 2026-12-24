@@ -5,10 +5,16 @@ import type { ClashMessage } from '../clash/clash.worker';
 import type { ClashPlace } from '../clash/clashFinder';
 import { clashComponents, clashRows, kindOfName, millimeters } from '../clash/clashParts';
 import type { ModelryxBomItem, ModelryxViewer, ModelViewState } from '../viewer';
+import { api } from '../api';
 import { ClashPanel } from './ClashPanel';
+import { useClashMarks } from './useClashMarks';
 import { useClashes } from './useClashes';
 import type { NoteTarget } from './useModelNotes';
 
+vi.mock('../api', async (original) => ({
+  ...(await original<typeof import('../api')>()),
+  api: vi.fn(),
+}));
 type FakeWorker = {
   sent?: unknown;
   stopped: boolean;
@@ -40,7 +46,9 @@ const place = (a: string, b: string, thickness: number): ClashPlace => ({
 });
 const nameOf = (component: string) => {
   const kind = kindOfName(component);
-  return { kind, kindName: kind, name: component };
+  // Only these are in the parts list.
+  const item = ['Bolt', 'Base', 'Nut'].includes(kind) ? `item ${kind}` : undefined;
+  return { kind, kindName: kind, name: component, item };
 };
 
 describe('rows of overlaps', () => {
@@ -128,11 +136,13 @@ describe('clash panel', () => {
   type Props = { model?: unknown; selected?: string[]; writing?: boolean; canWrite?: boolean };
   function Page({ model = viewer, selected = [], writing, canWrite = true }: Props) {
     const clashes = useClashes({ viewer: model as ModelryxViewer, adopt });
+    const marks = useClashMarks('rev', clashes.open);
     return (
       <>
         <button onClick={clashes.toggle}>Clashes</button>
         <ClashPanel
           clashes={clashes}
+          marks={marks}
           nameOf={nameOf}
           selected={selected}
           notes={{ canWrite, startWritingAt, draft: writing ? { target } : undefined }}
@@ -146,9 +156,25 @@ describe('clash panel', () => {
     say({ type: 'done', report: { places, open, failed } });
   const click = (name: string | RegExp) => userEvent.click(screen.getByRole('button', { name }));
 
+  let stored: { id: string; item_ids: string[]; created_by_name: string; created_at: string }[];
+  let canEdit: boolean;
+
   beforeEach(() => {
     vi.clearAllMocks();
     workers.length = 0;
+    stored = [];
+    canEdit = true;
+    vi.mocked(api).mockImplementation(async (path, method = 'GET', body) => {
+      if (path === '/revisions/rev/clash-exceptions') {
+        if (method === 'GET') return { exceptions: stored, can_edit: canEdit } as never;
+        const { item_ids } = body as { item_ids: string[] };
+        const mark = { id: `m${stored.length}`, item_ids, created_by_name: 'Dana', created_at: '' };
+        stored = [...stored, mark];
+        return mark as never;
+      }
+      stored = stored.filter(({ id }) => path !== `/clash-exceptions/${id}`);
+      return undefined as never;
+    });
     picture = 'start';
   });
 
@@ -186,7 +212,7 @@ describe('clash panel', () => {
     await click('List places of Base and Bolt');
     expect(screen.getByRole('button', { name: /Base and Bolt-2/ })).toHaveTextContent('0.30 mm');
     await userEvent.selectOptions(screen.getByLabelText('Smallest overlap to list'), '0.5');
-    expect(screen.queryByRole('button', { name: /Arm/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Arm/ })).not.toBeInTheDocument();
     expect(screen.getByText('1 overlap found, 26 parts checked.')).toBeInTheDocument();
   });
 
@@ -198,8 +224,8 @@ describe('clash panel', () => {
     await click(/^Base and Bolt/);
     expect(viewer.showClash).toHaveBeenLastCalledWith(['Bolt-1', 'Base'], first.overlap);
     expect(adopt).toHaveBeenLastCalledWith({ picture: 'Bolt-1+Base' });
-    await click(/Arm and Pin/);
-    expect(screen.getByRole('button', { name: /Arm and Pin/ })).toHaveAttribute(
+    await click(/^Arm and Pin/);
+    expect(screen.getByRole('button', { name: /^Arm and Pin/ })).toHaveAttribute(
       'aria-pressed',
       'true'
     );
@@ -261,6 +287,70 @@ describe('clash panel', () => {
     rerender(<Page canWrite={false} />);
     expect(screen.queryByRole('button', { name: 'Write a note' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Back to the picture before' })).toBeEnabled();
+  });
+
+  it('leaves intended pairs out, for everybody', async () => {
+    render(<Page />);
+    await click('Clashes');
+    report([place('Bolt-1', 'Base', 0.7), place('Bolt-2', 'Base', 0.6), place('Nut', 'Base', 0.3)]);
+    await click(/^Base and Bolt/);
+    expect(picture).toBe('Bolt-1+Base');
+    await click('Mark Base and Bolt as intended');
+    // Its picture goes with it.
+    expect(picture).toBe('start');
+    expect(await screen.findByText(/1 intended pair left out \(2 places\)/)).toBeInTheDocument();
+    expect(stored[0].item_ids).toEqual(['item Base', 'item Bolt']);
+    expect(screen.queryByRole('button', { name: /^Base and Bolt/ })).not.toBeInTheDocument();
+    expect(screen.getByText('1 overlap found, 26 parts checked.')).toBeInTheDocument();
+    await click('Mark Base and Nut as intended');
+    expect(await screen.findByText(/^No other overlaps thicker than/)).toBeInTheDocument();
+    await click('Show');
+    const list = within(screen.getByRole('list', { name: 'Intended overlaps' }));
+    expect(list.getByRole('button', { name: /^Base and Bolt/ })).toHaveTextContent(
+      '2 places, up to · marked by Dana'
+    );
+    await userEvent.click(list.getByRole('button', { name: 'Report Base and Bolt again' }));
+    expect(await screen.findByText('2 overlaps found, 26 parts checked.')).toBeInTheDocument();
+    expect(stored).toHaveLength(1);
+  });
+
+  it('knows marks from others, in any order, and who may change them', async () => {
+    stored = [
+      { id: 'm9', item_ids: ['item Bolt', 'item Base'], created_by_name: 'Rita', created_at: '' },
+    ];
+    canEdit = false;
+    render(<Page canWrite={false} />);
+    await click('Clashes');
+    report([place('Bolt-1', 'Base', 0.7), place('Nut', 'Base', 0.3)]);
+    expect(await screen.findByText(/1 intended pair left out \(1 place\)/)).toBeInTheDocument();
+    await click('Show');
+    expect(screen.queryByRole('button', { name: 'Report Base and Bolt-1 again' })).toBeNull();
+    // A reader can shorten the own list only.
+    await click('Leave out Base and Nut');
+    expect(screen.getByText(/2 intended pairs left out/)).toBeInTheDocument();
+    expect(stored).toHaveLength(1);
+    await click('Report Base and Nut again');
+    expect(screen.getByText('1 overlap found, 26 parts checked.')).toBeInTheDocument();
+  });
+
+  it('cannot store pairs that are not in the parts list', async () => {
+    render(<Page />);
+    await click('Clashes');
+    report([place('Lever', 'Base', 0.7)]);
+    await click('Leave out Base and Lever');
+    expect(screen.getByText(/1 intended pair left out/)).toBeInTheDocument();
+    expect(stored).toEqual([]);
+  });
+
+  it('says when a mark could not be stored', async () => {
+    render(<Page />);
+    await click('Clashes');
+    report([place('Bolt', 'Base', 0.7)]);
+    await screen.findByRole('button', { name: 'Mark Base and Bolt as intended' });
+    vi.mocked(api).mockRejectedValueOnce(new Error('No connection'));
+    await click('Mark Base and Bolt as intended');
+    expect(await screen.findByRole('alert')).toHaveTextContent('No connection');
+    expect(screen.getByRole('button', { name: /^Base and Bolt/ })).toBeEnabled();
   });
 
   it('says what was not checked', async () => {

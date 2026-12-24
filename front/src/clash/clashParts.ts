@@ -25,9 +25,13 @@ export interface PartName {
   kind: string;
   kindName: string;
   name: string;
+  /** The item that the part belongs to, if the parts list says so. */
+  item?: string;
 }
 export interface ClashRow {
   key: string;
+  /** Missing if one of the two is not linked to an item. */
+  items?: [string, string];
   names: [string, string];
   /** The thickest first. */
   places: ClashPlace[];
@@ -57,6 +61,7 @@ export function clashRows(
       if (!row) {
         row = {
           key,
+          ...(both[0].item && both[1].item && { items: [both[0].item, both[1].item] }),
           names: [both[0].kindName, both[1].kindName],
           places: [],
           parts: [new Set(), new Set()],

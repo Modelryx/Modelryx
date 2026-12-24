@@ -1,7 +1,14 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Undo2, X } from 'lucide-react';
 import { THINNEST_MM, type ClashPlace } from '../clash/clashFinder';
-import { clashRows, clashText, millimeters, type PartName } from '../clash/clashParts';
+import {
+  clashRows,
+  clashText,
+  millimeters,
+  type ClashRow,
+  type PartName,
+} from '../clash/clashParts';
+import type { ClashMarks } from './useClashMarks';
 import type { Clashes } from './useClashes';
 import type { ModelNotes } from './useModelNotes';
 import './ClashPanel.css';
@@ -17,11 +24,13 @@ const count = (n: number, one: string, many = `${one}s`) =>
 
 export function ClashPanel({
   clashes: { open, check, shown, start, stop, toggle, show, back, placeOf, checkable },
+  marks,
   nameOf,
   selected,
   notes,
 }: {
   clashes: Clashes;
+  marks: ClashMarks;
   nameOf: (component: string) => PartName;
   /** Selected structure items. */
   selected: string[];
@@ -30,13 +39,17 @@ export function ClashPanel({
   const [thinnest, setThinnest] = useState(THINNEST_MM);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const report = check?.state === 'done' ? check.report : undefined;
-  const rows = useMemo(
+  const [showIntended, setShowIntended] = useState(false);
+  const all = useMemo(
     () => (report ? clashRows(report.places, nameOf, thinnest) : []),
     [report, nameOf, thinnest]
   );
   if (!open) return null;
   const chosenNow = checkable(selected);
-  const places = rows.reduce((sum, row) => sum + row.places.length, 0);
+  const placesOf = (some: ClashRow[]) => some.reduce((sum, row) => sum + row.places.length, 0);
+  const rows = all.filter((row) => !marks.isIntended(row));
+  const intended = all.filter(marks.isIntended);
+  const places = placesOf(rows);
   const chosen = check?.state === 'done' ? check.chosen : undefined;
   const scope =
     check?.state !== 'done'
@@ -66,6 +79,77 @@ export function ClashPanel({
       </span>
       <b>{millimeters(place.thickness)}</b>
     </button>
+  );
+  const toggleRow = (key: string) =>
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  /** Taking the row on the screen out of the list ends its picture. */
+  const leavePicture = (row: ClashRow) => shown && row.places.includes(shown) && back();
+  const markButton = (row: ClashRow) => {
+    const names = row.names.join(' and ');
+    const isIntended = marks.isIntended(row);
+    const [label, title] = isIntended
+      ? [`Report ${names} again`, 'Not intended: report this pair again']
+      : marks.canStore(row)
+        ? [`Mark ${names} as intended`, 'Intended: leave this pair out, for everybody']
+        : [`Leave out ${names}`, 'Leave this pair out until the model is closed'];
+    if (isIntended && !marks.canUndo(row)) return null;
+    return (
+      <button
+        className="clash-mark"
+        aria-label={label}
+        title={writing ? WRITING : title}
+        disabled={writing || !!marks.busy}
+        onClick={() => {
+          leavePicture(row);
+          void (isIntended ? marks.remove(row) : marks.add(row));
+        }}
+      >
+        {isIntended ? <Undo2 /> : <Check />}
+      </button>
+    );
+  };
+  const rowList = (some: ClashRow[], label: string) => (
+    <ul aria-label={label}>
+      {some.slice(0, MOST_ROWS).map((row) => {
+        const several = row.places.length > 1;
+        const isExpanded = expanded.has(row.key);
+        const by = marks.storedBy(row);
+        const about = [
+          several && `${row.places.length.toLocaleString()} places, up to`,
+          by && `marked by ${by}`,
+        ].filter(Boolean);
+        return (
+          <li key={row.key}>
+            <div>
+              {several && (
+                <button
+                  className="clash-expand"
+                  aria-expanded={isExpanded}
+                  aria-label={`${isExpanded ? 'Hide' : 'List'} places of ${row.names.join(' and ')}`}
+                  onClick={() => toggleRow(row.key)}
+                >
+                  {isExpanded ? <ChevronDown /> : <ChevronRight />}
+                </button>
+              )}
+              {button(row.places[0], row.names, about.join(' · '))}
+              {markButton(row)}
+            </div>
+            {several && isExpanded && (
+              <ul>
+                {row.places.slice(0, MOST_ROWS).map((place) => (
+                  <li key={place.components.join('\n')}>{button(place, namesOf(place))}</li>
+                ))}
+              </ul>
+            )}
+          </li>
+        );
+      })}
+      {some.length > MOST_ROWS && <li>{count(some.length - MOST_ROWS, 'more row')}</li>}
+    </ul>
   );
   return (
     <section className="clash-panel" aria-label="Clashes">
@@ -120,51 +204,23 @@ export function ClashPanel({
         <p role="status">
           {places
             ? `${count(places, 'overlap')} found, ${scope}.`
-            : `No overlaps thicker than ${thinnest} mm found, ${scope}.`}
+            : `No ${intended.length ? 'other ' : ''}overlaps thicker than ${thinnest} mm found, ${scope}.`}
         </p>
       )}
-      {rows.length > 0 && (
-        <ul>
-          {rows.slice(0, MOST_ROWS).map((row) => {
-            const several = row.places.length > 1;
-            const isExpanded = expanded.has(row.key);
-            return (
-              <li key={row.key}>
-                <div>
-                  {several && (
-                    <button
-                      className="clash-expand"
-                      aria-expanded={isExpanded}
-                      aria-label={`${isExpanded ? 'Hide' : 'List'} places of ${row.names.join(' and ')}`}
-                      onClick={() =>
-                        setExpanded((current) => {
-                          const next = new Set(current);
-                          if (!next.delete(row.key)) next.add(row.key);
-                          return next;
-                        })
-                      }
-                    >
-                      {isExpanded ? <ChevronDown /> : <ChevronRight />}
-                    </button>
-                  )}
-                  {button(
-                    row.places[0],
-                    row.names,
-                    several ? `${row.places.length.toLocaleString()} places, up to` : undefined
-                  )}
-                </div>
-                {several && isExpanded && (
-                  <ul>
-                    {row.places.slice(0, MOST_ROWS).map((place) => (
-                      <li key={place.components.join('\n')}>{button(place, namesOf(place))}</li>
-                    ))}
-                  </ul>
-                )}
-              </li>
-            );
-          })}
-          {rows.length > MOST_ROWS && <li>{count(rows.length - MOST_ROWS, 'more row')}</li>}
-        </ul>
+      {rows.length > 0 && rowList(rows, 'Overlaps')}
+      {intended.length > 0 && (
+        <p>
+          {count(intended.length, 'intended pair')} left out ({count(placesOf(intended), 'place')}).{' '}
+          <button aria-expanded={showIntended} onClick={() => setShowIntended(!showIntended)}>
+            {showIntended ? 'Hide' : 'Show'}
+          </button>
+        </p>
+      )}
+      {intended.length > 0 && showIntended && rowList(intended, 'Intended overlaps')}
+      {marks.error && (
+        <p role="alert" className="clash-warning">
+          {marks.error}
+        </p>
       )}
       {shown && (
         <p>

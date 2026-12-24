@@ -1,7 +1,7 @@
 # Clash check in the 3D preview
 
-**Status:** steps 1 and 2 of the [order of work](#order-of-work) are built: the check, the list, the picture
-of each place, and notes from there. The calculation is in `front/src/clash/`, the panel in `front/src/pages/ClashPanel.tsx`.
+**Status:** steps 1 to 3 of the [order of work](#order-of-work) are built: the check, the list, the picture
+of each place, notes from there, and intended overlaps. The calculation is in `front/src/clash/`, the panel in `front/src/pages/ClashPanel.tsx`.
 
 The clash check finds parts of an assembly that take up the same space: a screw that is too long, a
 bracket that cuts into a housing. It is a quick look during a review. It does not replace the
@@ -103,8 +103,10 @@ is relied on.
   parts, with this picture and a first sentence: "Bolt-1 and Base overlap by 0.70 mm." This is how a clash
   gets to the person who solves it. The list waits until the note is saved or cancelled, so that the note
   gets the right picture. The red overlap itself is not part of the note.
-- **Intended** (step 3) takes a row out of the list (decision 2). The panel says how many are left out and can show
-  them again.
+- **Intended** (the check mark in a row) takes two items out of the list, for everybody and in later checks
+  (decision 2). The panel says how many pairs are left out; **Show** lists them with who marked them, and
+  takes a mark back. If a part is not linked to the parts list, or for people who may not mark, the pair is
+  only left out until the model is closed.
 - Below the list, the panel says what was not checked: parts that are not a closed shape, by name. It never
   says "no clashes" without that.
 - An exploded model is checked as assembled. Hidden parts are left out, and the panel says how many.
@@ -129,26 +131,28 @@ is relied on.
   calculated.
 - Nothing leaves the browser, except the marks.
 
-For the marks, a new table `clash_exceptions` holds the assembly item, the two component items, who marked
-them, when, and an optional reason. A mark belongs to the assembly item, not to a revision, so it stays when
-the assembly changes. It is only for parts that are [linked](model-colors.md#linking-comes-first) to the
-parts list; others can be hidden until the page is closed.
+For the marks, the table `clash_exceptions` (migration `0016`) holds the assembly item, the two component
+items, who marked them and when. A mark belongs to the assembly item, not to a revision, so it stays when the
+assembly changes. It is only for parts that are [linked](model-colors.md#linking-comes-first) to the parts
+list, also inside subassemblies. The pair is stored once, whatever the order, and can be twice the same item.
+There is no field for a reason; a note is the place for that.
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /api/v1/items/{id}/clash-exceptions` | The marked pairs |
-| `POST /api/v1/items/{id}/clash-exceptions` | Mark a pair as intended |
-| `DELETE /api/v1/clash-exceptions/{id}` | Remove a mark |
+| `GET /api/v1/revisions/{id}/clash-exceptions` | The marked pairs of the assembly that this revision belongs to, and `can_edit` |
+| `POST /api/v1/revisions/{id}/clash-exceptions` | `{item_ids: [a, b]}` marks a pair as intended. A pair that is marked already stays as it is |
+| `DELETE /api/v1/clash-exceptions/{id}` | Removes a mark |
 
-Whoever can read the assembly sees the marks, except those with an item that the caller cannot read.
-Designers and reviewers can set and remove them, and each change is written to the audit log.
+Whoever can read the revision sees the marks, except those with an item that the caller cannot read.
+Designers and reviewers can set and remove them, and each change is written to the audit log. Marks are
+deleted with any of their three items.
 
 ## Order of work
 
 1. The calculation, with tests against known overlaps, and the list with the picture of each place.
    **Done.**
 2. Starting a note from a clash, and the choice to check only the selected parts. **Done.**
-3. **Intended**: the table, the API and the list.
+3. **Intended**: the table, the API and the list. **Done.**
 4. "Check for clashes" and "does the bolt touch the cover?" in Ask Modelryx.
 
 Each step can be committed on its own. Step 1 is useful alone.

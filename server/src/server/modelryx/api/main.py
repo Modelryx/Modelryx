@@ -29,6 +29,7 @@ from modelryx.api.bundles import router as bundles_router
 from modelryx.api.cad import editing_router as cad_editing_router
 from modelryx.api.cad import router as cad_router
 from modelryx.api.checkouts import router as checkouts_router
+from modelryx.api.clash_exceptions import router as clash_exceptions_router
 from modelryx.api.classification import router as classification_router
 from modelryx.api.duplicate_checks import router as duplicate_checks_router
 from modelryx.api.engineering_changes import router as engineering_changes_router
@@ -128,6 +129,7 @@ app.include_router(previews_router)
 app.include_router(part_data_router)
 app.include_router(model_views_router)
 app.include_router(model_notes_router)
+app.include_router(clash_exceptions_router)
 app.include_router(revision_approvals_router)
 app.include_router(relationships_router)
 app.include_router(revision_comparisons_router)

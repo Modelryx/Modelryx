@@ -10,7 +10,8 @@ summaries, not evidence of a shipped 1.0.0 release.
 ### Added
 
 - **Clashes** in the 3D preview finds parts of an assembly that take up the same space, lists them with the
-  thickness of the overlap, and shows each place, where a note can be started. It runs in the browser for every CAD system. It is a
+  thickness of the overlap, and shows each place, where a note can be started. Intended overlaps, such as a
+  screw in its thread, can be marked and are left out for everybody (migration `0016`). It runs in the browser for every CAD system. It is a
   quick check of the 3D file and does not find press fits. New dependency `manifold-3d` (Apache 2.0). See
   [clash check](docs/architecture/clash-check.md).
 - With an AI provider, the 3D view follows free wording: "cut a bit further to the left", "get rid of those

@@ -30,6 +30,7 @@ EXPECTED_TABLES = {
     "cad_operation_plans",
     "cad_sessions",
     "checkouts",
+    "clash_exceptions",
     "content_blobs",
     "download_bundles",
     "duplicate_candidates",

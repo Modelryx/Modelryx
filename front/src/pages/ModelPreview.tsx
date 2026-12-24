@@ -10,12 +10,14 @@ import {
 import { ViewCube } from './ViewCube';
 import { ClashPanel } from './ClashPanel';
 import { useClashes } from './useClashes';
+import { useClashMarks } from './useClashMarks';
+import { useResource } from '../components/ResourceState';
 import { ModelColorsPanel, useModelColors } from './ModelColors';
 import { kindOfName, type PartName } from '../clash/clashParts';
 import { ModelNotesPanel, ModelPins } from './ModelNotes';
 import { ModelViewsPanel } from './ModelViews';
 import { useModelNotes } from './useModelNotes';
-import type { ColorBy } from './partColors';
+import type { ColorBy, PreviewPartData } from './partColors';
 import { useModelViews, type PreviewVersions } from './useModelViews';
 import { ModelViewTools, useViewTools } from './ModelViewTools';
 import { ModelToolbar, modes, projections, upAxes, views } from './ModelToolbar';
@@ -157,6 +159,13 @@ export function ModelPreview({
   const savedViews = useModelViews({ viewer, revisionId, versions, compact, adopt });
   const notes = useModelNotes({ viewer, revisionId, versions, compact, adopt });
   const clashes = useClashes({ viewer, adopt });
+  const clashMarks = useClashMarks(revisionId, clashes.open);
+  // Unlike the links around the model, it also knows the parts of subassemblies.
+  const partData = useResource<PreviewPartData>(
+    clashes.open
+      ? `/revisions/${encodeURIComponent(revisionId)}/preview/part-data${snapshotId ? `?snapshot_id=${encodeURIComponent(snapshotId)}` : ''}`
+      : null
+  ).data;
   const { listOpen, setListOpen } = savedViews;
   const notesOpen = notes.listOpen || !!notes.open || !!notes.draft;
   const closeNotes = () => {
@@ -456,16 +465,26 @@ export function ModelPreview({
       ),
     [assembly?.records]
   );
+  const itemOf = useMemo(() => {
+    const parts = new Map(partData?.parts.map((part) => [part.revision_id, part]));
+    return new Map(
+      partData?.links.map(({ preview_id, revision_id }) => [preview_id, parts.get(revision_id)])
+    );
+  }, [partData]);
   const clashName = useCallback(
     (component: string): PartName => {
-      const node = nodes.get(component);
-      const item = links.get(component)?.node.child_item;
-      const name = node?.name || component;
+      const name = nodes.get(component)?.name || component;
+      const item = itemOf.get(component);
       return item
-        ? { kind: item.id, kindName: item.name, name: `${item.name} · ${name}` }
+        ? {
+            kind: item.item_id,
+            item: item.item_id,
+            kindName: item.item_name,
+            name: `${item.item_name} · ${name}`,
+          }
         : { kind: kindOfName(name), kindName: kindOfName(name), name };
     },
-    [nodes, links]
+    [nodes, itemOf]
   );
   const openForItem = (item: ModelryxBomItem, x: number, y: number, trigger: HTMLElement) => {
     const ids = selectedRef.current.includes(item.occurrenceId)
@@ -590,7 +609,13 @@ export function ModelPreview({
                 selected={selected}
                 refresh={refreshVisibility}
               />
-              <ClashPanel clashes={clashes} nameOf={clashName} selected={selected} notes={notes} />
+              <ClashPanel
+                clashes={clashes}
+                marks={clashMarks}
+                nameOf={clashName}
+                selected={selected}
+                notes={notes}
+              />
               {viewer && <ModelViewsPanel views={savedViews} />}
               {viewer && <ModelNotesPanel notes={notes} revisionPath={revisionPath} />}
             </div>
