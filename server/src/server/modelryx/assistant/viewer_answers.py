@@ -19,6 +19,11 @@ from modelryx.api.engineering_changes import _read_targets, can_read_changes
 from modelryx.core.auth import Principal
 from modelryx.core.config import Settings
 from modelryx.models import EngineeringChange, Item, Revision
+from modelryx.services.model_annotations import (
+    AnnotationQuery,
+    annotation_lines,
+    annotations_of,
+)
 from modelryx.services.viewer_parts import (
     MAX_PARTS,
     FindablePart,
@@ -28,6 +33,7 @@ from modelryx.services.viewer_parts import (
     named_parts,
 )
 
+from .drawing_questions import current_metadata
 from .models import (
     AssistantReference,
     AssistantViewerAction,
@@ -35,6 +41,7 @@ from .models import (
     AssistantViewerMove,
     AssistantViewerParts,
     AssistantViewerPartsStep,
+    AssistantViewerPmi,
     AssistantViewerSection,
 )
 from .view_requests import Section, ViewRequest, parse_view_request
@@ -94,6 +101,13 @@ def view_request(message: str) -> ViewRequest:
         )
     do = "isolate" if re.search(r"\bisolate\b", message, re.IGNORECASE) else "select"
     return ViewRequest(parts=((do, PartQuery(kinds=tuple(map(tuple, kinds)))),))
+
+
+def pmi_to_show(found: list[dict], everything: list[dict]) -> AssistantViewerPmi:
+    """For the 3D view: what was found of the annotations of a model, which must not be nothing."""
+    if len(found) == len(everything):
+        return AssistantViewerPmi()
+    return AssistantViewerPmi(ids=[str(entry["stable_id"]) for entry in found[:MAX_PARTS]])
 
 
 class ViewerAnswers:
@@ -174,9 +188,13 @@ class ViewerAnswers:
             if all(sides):
                 first, second = [*sides, None, None][:2]
                 clashes = AssistantViewerClashes(first=first, second=second)
+        pmi = request.pmi
+        if isinstance(pmi, AnnotationQuery):
+            pmi = self._annotations(pmi, answer)
         # Nothing was found, so there is nothing to clear the selection or fit the picture for.
         lost = (
             any(not query.empty for query in queries)
+            and pmi is None
             and not any(step.ids or step.selected for step in steps)
             and not isinstance(section, AssistantViewerSection)
             and clashes is None
@@ -194,16 +212,18 @@ class ViewerAnswers:
             look_from=request.look_from,
             fit=request.fit and not lost,
             clashes=clashes,
+            pmi=pmi,
         )
         changes = action.model_dump(
             mode="json", exclude_defaults=True, exclude={"snapshot_id", "parts"}
         )
         if changes and self.parts.has_model:
-            if set(changes) - {"clashes"}:
+            # What is found on the model is described already.
+            if set(changes) - {"clashes"} - ({"pmi"} if pmi != "off" else set()):
                 answer.sentences.append(_describe(action))
             if clashes:
                 answer.sentences.append(_describe_check(clashes))
-        elif not steps and queries and self.parts.has_model:
+        elif not steps and (queries or request.pmi) and self.parts.has_model:
             answer.sentences.append("The 3D view stays as it is.")
         if queries and not self.parts.has_model:
             answer.sentences.append("This revision has no 3D preview to show them in.")
@@ -212,6 +232,8 @@ class ViewerAnswers:
             changes["section"].pop("through", None)
         if "clashes" in changes:
             changes["clashes"] = sorted(changes["clashes"])
+        if isinstance(pmi, AssistantViewerPmi):
+            changes["pmi"] = len(pmi.ids) or "all"
         return ToolResult(
             " ".join(answer.sentences),
             [_reference(line) for line in list(answer.components.values())[:MAX_REFERENCES]],
@@ -224,6 +246,27 @@ class ViewerAnswers:
                 "view": changes,
             },
         )
+
+    def _annotations(self, query: AnnotationQuery, answer: _Answer) -> AssistantViewerPmi | None:
+        """Adds what is on the model of these kinds to the answer. None if there is nothing."""
+        metadata, reason = current_metadata(self.db, self.revision)
+        everything = annotations_of(metadata)
+        found = query.find(everything)
+        lines = annotation_lines(found)
+        detail: dict = {"annotations": len(found), "texts": lines[:20]}
+        if found:
+            shown = "; ".join(lines[:5]) + (f"; and {len(lines) - 5:,} more" if lines[5:] else "")
+            sentence = f"The 3D model has {len(found):,} {query.describe(len(found))}: {shown}."
+        elif everything:
+            sentence = f"The 3D model has no {query.describe(0)}."
+        else:
+            because = f": {reason}" if reason else ""
+            sentence = f"No dimensions or tolerances on the 3D model are recorded{because}."
+        if not found:
+            detail["problem"] = sentence
+        answer.sentences.append(sentence)
+        answer.details.append(detail)
+        return pmi_to_show(found, everything) if found else None
 
     def _choose(
         self, query: PartQuery, answer: _Answer, *, effect: str | None = None
@@ -465,6 +508,9 @@ def _describe(action: AssistantViewerAction) -> str:
             if action.look_from == "iso"
             else f"seen from the {action.look_from}"
         )
+    # "Reset the view" says enough without it.
+    if action.pmi == "off" and not (action.show_all and action.fit):
+        pieces.append("without dimensions and tolerances")
     if action.fit:
         pieces.append("fitted to the window")
     return f"3D view: {', '.join(pieces)}."

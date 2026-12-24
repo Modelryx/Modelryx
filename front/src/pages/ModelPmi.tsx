@@ -8,6 +8,9 @@ import './ModelPmi.css';
 
 const MOST_ROWS = 300;
 
+/** The annotations that an answer of Ask Modelryx is about. Without IDs, all. */
+type Asked = { ids?: ReadonlySet<string> };
+
 /** Dimensions, tolerances and notes that the CAD system placed on the open model. */
 export function useModelPmi({
   viewer,
@@ -21,6 +24,7 @@ export function useModelPmi({
 }) {
   const [mode, setMode] = useState<AnnotationMode>();
   const [selected, setSelected] = useState<string>();
+  const [asked, setAsked] = useState<Asked>();
   /** The viewer that has the pictures. */
   const [loaded, setLoaded] = useState<ModelryxViewer>();
   const [error, setError] = useState('');
@@ -30,11 +34,15 @@ export function useModelPmi({
   const { data } = useResource<{ annotations: PmiAnnotation[]; pictures: boolean }>(
     viewer ? path + query : null
   );
-  const annotations = useMemo(() => data?.annotations ?? [], [data]);
-  const open = !!mode && annotations.length > 0;
+  const all = useMemo(() => data?.annotations ?? [], [data]);
+  const annotations = useMemo(
+    () => all.filter(({ stable_id }) => !asked?.ids || asked.ids.has(stable_id)),
+    [all, asked]
+  );
+  const open = !!mode && all.length > 0;
   const ready = !!viewer && loaded === viewer;
-  /** The user turned them on, so the pictures around the model should be visible at once. */
-  const fit = useRef(false);
+  /** They were turned on, so the pictures around the model, or this one, should be visible at once. */
+  const fit = useRef<boolean | string>(false);
   const panel = useRef<HTMLElement>(null);
 
   const wanted = open && !!data?.pictures && !ready;
@@ -58,13 +66,17 @@ export function useModelPmi({
       viewer.showAnnotations(undefined);
       return;
     }
+    // Hidden ones that were asked for are shown if there are no others.
+    const every = mode === 'all' || annotations.every(({ hidden }) => hidden);
     const pictures = annotations
-      .filter(({ picture, hidden }) => picture && (mode === 'all' || !hidden))
+      .filter(({ picture, hidden }) => picture && (every || !hidden))
       .map(({ picture }) => picture!);
     viewer.showAnnotations(mode, ready ? pictures : []);
     if (ready && fit.current) {
+      const one = annotations.find(({ stable_id }) => stable_id === fit.current);
       fit.current = false;
-      viewer.fitAll(coveredBy(panel.current));
+      if (one) viewer.lookAtAnnotation(targetOf(one), coveredBy(panel.current));
+      else viewer.fitAll(coveredBy(panel.current));
     }
   }, [viewer, open, mode, ready, annotations]);
 
@@ -90,8 +102,10 @@ export function useModelPmi({
 
   return {
     panel,
-    available: annotations.length > 0,
+    available: all.length > 0,
+    /** Those in the list: all, or those that were asked for. */
     annotations,
+    total: all.length,
     open,
     all: mode === 'all',
     loading: wanted && !error,
@@ -106,8 +120,31 @@ export function useModelPmi({
         viewer.lookAtAnnotation(targetOf(chosen), coveredBy(panel.current));
     },
     showHidden: (value: boolean) => setMode(value ? 'all' : 'shown'),
+    /** No longer only those that were asked for. */
+    showAll: () => {
+      setAsked(undefined);
+      fit.current = true;
+    },
+    /**
+     * Shows these, or all. `look` also turns the model to a single one, `fit` only makes room.
+     * Answers with false if none of them is on the model, as far as that is known already.
+     */
+    ask: (ids: string[], camera?: 'look' | 'fit') => {
+      if (data && !(ids.length ? all.some(({ stable_id }) => ids.includes(stable_id)) : all.length))
+        return false;
+      const one = ids.length === 1 ? ids[0] : undefined;
+      setAsked({ ids: ids.length ? new Set(ids) : undefined });
+      setMode((current) => current ?? 'shown');
+      setSelected(one);
+      fit.current = camera === 'look' && one ? one : !!camera;
+      return true;
+    },
+    asked,
+    /** What `asked` was before, after the view was put back to that time. */
+    restoreAsked: setAsked,
     toggle: () => {
       setSelected(undefined);
+      setAsked(undefined);
       fit.current = !mode;
       setMode(mode ? undefined : 'shown');
     },
@@ -115,6 +152,7 @@ export function useModelPmi({
     reset: useCallback(() => {
       setMode(undefined);
       setSelected(undefined);
+      setAsked(undefined);
       setLoaded(undefined);
       setError('');
       fit.current = false;
@@ -123,6 +161,7 @@ export function useModelPmi({
     adopt: (value: AnnotationMode | undefined) => {
       setMode(value);
       setSelected(undefined);
+      setAsked(undefined);
       fit.current = false;
     },
   };
@@ -216,7 +255,13 @@ export function ModelPmiPanel({ pmi, exploded }: { pmi: ModelPmi; exploded: bool
         </p>
       )}
       {exploded && <p>Not shown on the model while it is exploded.</p>}
-      {hidden > 0 && (
+      {pmi.annotations.length < pmi.total && (
+        <p>
+          {pmi.annotations.length.toLocaleString()} of {pmi.total.toLocaleString()}, as asked.{' '}
+          <button onClick={pmi.showAll}>Show all</button>
+        </p>
+      )}
+      {hidden > 0 && (hidden < pmi.annotations.length || pmi.annotations.length === pmi.total) && (
         <label>
           <input
             type="checkbox"

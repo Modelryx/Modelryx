@@ -59,6 +59,7 @@ from modelryx.services.ai import build_revision_documents, retrieve
 from modelryx.services.ai_tool_protocol import ToolDefinition
 from modelryx.services.artifact_content import latest_content_snapshot_id
 from modelryx.services.classification import ClassificationError, ClassTree
+from modelryx.services.model_annotations import AnnotationKind
 from modelryx.services.standard_library import (
     AttributeFilter,
     LibraryQuery,
@@ -99,6 +100,9 @@ class ShapeSearchArguments(RevisionArguments):
 class DrawingArguments(RevisionArguments):
     focus: Literal["summary", "dimensions", "tolerances", "notes", "title_block"] = "summary"
     values_mm: list[float] = Field(default_factory=list, max_length=5)
+    kinds: list[AnnotationKind] = Field(
+        default_factory=list, max_length=10, description="Only these kinds on the 3D model"
+    )
 
 
 class DocumentSearchArguments(BaseModel):
@@ -383,12 +387,13 @@ class EngineeringToolRegistry:
             "get_drawing_annotations": RegisteredTool(
                 ToolDefinition(
                     "get_drawing_annotations",
-                    "Read the structured drawing data recorded for an exact readable revision: "
-                    "dimensions (value, unit, tolerance, sheet, view), tolerances and GD&T "
-                    "frames, notes and title-block text. focus selects summary, dimensions, "
-                    "tolerances, notes or title_block; values_mm finds dimensions equal to "
-                    "given lengths. Reports why no drawing data exists. PMI inside 3D models "
-                    "is not extracted.",
+                    "Read the dimensions, tolerances, GD&T frames and notes recorded for an exact "
+                    "readable revision: those of its drawings (with sheet, view and title-block "
+                    "text) and those on its 3D model (PMI, in model_annotations, with values as "
+                    "in the CAD file). focus selects summary, dimensions, tolerances, notes or "
+                    "title_block; kinds selects some kinds on the 3D model, such as position; "
+                    "values_mm finds dimensions equal to given lengths. Reports why nothing is "
+                    "recorded. An assembly does not include what is on its parts.",
                     DrawingArguments.model_json_schema(),
                 ),
                 DrawingArguments,
@@ -866,7 +871,9 @@ class EngineeringToolRegistry:
         )
         item = self.db.get(Item, arguments.item_id)
         values = " ".join(f"{value:g} mm" for value in arguments.values_mm)
-        report = drawing_report(self.db, item, revision, values, focus=arguments.focus)
+        report = drawing_report(
+            self.db, item, revision, values, focus=arguments.focus, kinds=tuple(arguments.kinds)
+        )
         reference = self._reference(item, revision)
         return EvidenceResult(
             data=report.data(),

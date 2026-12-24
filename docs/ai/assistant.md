@@ -466,24 +466,35 @@ The plan is also in the tool data as `fix_plan` and `metadata_issues`, with `own
 
 ## Drawing and PMI questions (L2)
 
-With a revision open, questions about its drawing, such as "What tolerances are on the
-drawing?", "Show the drawing notes", "What GD&T is called out?" or "Is there an 8 mm
-dimension?", use the read-only `DRAWING_QUESTION` intent; with a provider the model can call
+With a revision open, questions about its dimensions and tolerances, such as "Which tolerances
+are on this part?", "What tolerances are on the drawing?", "Show the drawing notes", "What GD&T is
+called out?" or "Is there an 8 mm dimension?", use the read-only `DRAWING_QUESTION` intent; with a provider the model can call
 the `get_drawing_annotations` tool. Questions that also ask to find, search, or about overall
 size, components or the BOM keep their existing intents.
 
-Answers come only from the structured drawing data the CAD worker stored in the revision's
-current metadata extraction (`drawings` in PartMetadata v1): dimension, tolerance, GD&T,
-annotation, view, weld and finish entities with their sheet and view, and notes and title-block
-text. Today the Inventor and AutoCAD workers record these for drawing files. The extraction must
-have succeeded and describe the revision's latest content; otherwise the answer says why.
+Answers come only from what the CAD worker stored in the revision's current metadata extraction,
+from two sources:
 
-Nothing is inferred. A value asked for ("8 mm", "Ø12.5") matches recorded dimensions within
-0.01 mm, and a value that is not recorded is reported as not found, with the note that
-dimensions the worker did not extract are not checked. The verified tolerance count is the same
-one stored for search, and it is reported as unknown when the worker did not report complete
-dimension and GD&T coverage. A PDF without structured entities and PMI inside 3D models
-(model-based definition) are not read yet; extracting 3D PMI needs worker support first.
+- **Drawings** (`drawings` in PartMetadata v1): dimension, tolerance, GD&T, annotation, view, weld and
+  finish entities with their sheet and view, and notes and title-block text. Today the Inventor and
+  AutoCAD workers record these for drawing files.
+- **The 3D model** (`pmi`, see [dimensions and tolerances on the model](../architecture/model-pmi.md)):
+  dimensions, geometric tolerances, datums and notes that a CAD system placed on the model. They come
+  from STEP AP242 files and from Inventor models. For an assembly, those of its parts are not included, and
+  the answer says so.
+
+If both exist, the answer has both, unless the question names one: "on the drawing", "on the model",
+"PMI". A question that names a kind, such as "which position tolerances are there?", gets only that kind.
+"Show the position tolerances" also [shows them in the 3D view](viewer-control.md#dimensions-and-tolerances).
+The extraction must have succeeded and describe the revision's latest content; otherwise the answer
+says why.
+
+Nothing is inferred. A value asked for ("8 mm", "Ø12.5", "0.5 inch") matches recorded dimensions
+within 0.01 mm, also those in inches; the answer shows each value in the unit of its file. A value
+that is not recorded is reported as not found, with the note that dimensions the worker did not
+extract are not checked. The verified tolerance count is the same one stored for search, and it is
+reported as unknown when the worker did not report complete dimension and GD&T coverage. It counts
+drawings only. A PDF without structured entities is not read.
 
 ## Insights on upload (L3)
 

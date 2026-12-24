@@ -1,5 +1,4 @@
 import pytest
-
 from modelryx.services.processing import external_output_filename, validate_dependency_output
 from modelryx.services.worker_output_policy import preferred_worker_outputs
 

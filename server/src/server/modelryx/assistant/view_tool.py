@@ -9,13 +9,15 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from modelryx.assistant.view_requests import ClashCheck, Section, ViewRequest
+from modelryx.services.model_annotations import AnnotationKind, AnnotationQuery
 from modelryx.services.viewer_parts import PartQuery, named_parts
 
 TOOL_NAME = "set_3d_view"
 
 DESCRIPTION = (
     "Change the picture of the 3D model that the user has open: show, hide, isolate or select "
-    "parts, cut, explode, color or turn it. Nothing is stored and the user can undo it. "
+    "parts, cut, explode, color or turn it, or show its dimensions and tolerances (PMI). Nothing "
+    "is stored and the user can undo it. "
     "Describe parts by words of their names, item numbers or classes, or by what is known about "
     "them; the server finds them and returns how many it found and some names. What you leave "
     "out stays as it is. Put everything the user asks for into one call. Also use it when the "
@@ -177,6 +179,13 @@ class SetViewArguments(BaseModel):
         description="Start the check for parts that take up the same space, for all parts ({}), "
         "for some, or between two kinds. The user sees the result, you do not",
     )
+    show_pmi: list[AnnotationKind] | None = Field(
+        default=None,
+        max_length=10,
+        description="Show the dimensions, tolerances, datums and notes that are on the model, "
+        "only of these kinds; an empty list for all",
+    )
+    hide_pmi: bool = False
 
     @model_validator(mode="after")
     def changes_something(self) -> "SetViewArguments":
@@ -184,6 +193,8 @@ class SetViewArguments(BaseModel):
             raise ValueError("name at least one change of the view")
         if self.section and self.remove_section:
             raise ValueError("use section or remove_section, not both")
+        if self.show_pmi is not None and self.hide_pmi:
+            raise ValueError("use show_pmi or hide_pmi, not both")
         return self
 
     def request(self) -> ViewRequest:
@@ -213,6 +224,11 @@ class SetViewArguments(BaseModel):
                 self.check_clashes.parts and self.check_clashes.parts.query(),
                 self.check_clashes.against and self.check_clashes.against.query(),
             ),
+            pmi="off"
+            if self.hide_pmi
+            else None
+            if self.show_pmi is None
+            else AnnotationQuery(tuple(dict.fromkeys(self.show_pmi))),
         )
 
 
@@ -243,6 +259,8 @@ def as_arguments(request: ViewRequest) -> dict | None:
                 parts=clashes.first and PartsDescription.of(clashes.first),
                 against=clashes.second and PartsDescription.of(clashes.second),
             ),
+            show_pmi=list(request.pmi.kinds) if isinstance(request.pmi, AnnotationQuery) else None,
+            hide_pmi=request.pmi == "off",
         ).model_dump(mode="json", exclude_defaults=True)
     except ValueError:
         # More than the tool can take at once.

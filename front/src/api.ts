@@ -174,6 +174,8 @@ export type AssistantViewerAction = {
   color_by: 'material' | 'class' | 'standard' | 'release' | 'cad' | null;
   look_from: 'iso' | 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | null;
   fit: boolean;
+  /** Dimensions, tolerances and notes to show on the model. Without IDs, all. */
+  pmi?: { ids: string[] } | 'off' | null;
   /** Starts the clash check: the first parts against the second ones or all others, or all parts. */
   clashes?: { first: AssistantViewerParts | null; second: AssistantViewerParts | null } | null;
 };
@@ -268,6 +270,8 @@ export type AssistantViewContext = {
   section?: { axis: 'x' | 'y' | 'z'; position: number; flipped: boolean } | null;
   explosion?: number;
   color_by?: 'material' | 'class' | 'standard' | 'release' | null;
+  /** Dimensions and tolerances are shown on the model. */
+  pmi?: boolean;
 };
 export type AssistantConversationSummary = {
   id: string;

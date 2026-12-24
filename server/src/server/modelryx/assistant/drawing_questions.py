@@ -1,10 +1,13 @@
 """Drawing and PMI questions (L2): dimensions, tolerances, GD&T, notes and title blocks.
 
-Answers come only from the structured drawing records a CAD worker stored in the revision's
-current metadata extraction (``metadata_json["drawings"]``, PartMetadata v1 section 13.2):
-entities of type DIMENSION, TOLERANCE, GDT, ANNOTATION, VIEW, WELD and FINISH, and text
-sections such as NOTES and TITLE_BLOCK. Today the Inventor and AutoCAD workers emit these for
-drawing documents. A PDF without structured entities, and PMI inside 3D models, are not read.
+Answers come only from what a CAD worker stored in the revision's current metadata extraction:
+
+- ``metadata_json["drawings"]`` (PartMetadata v1 section 13.2): entities of type DIMENSION,
+  TOLERANCE, GDT, ANNOTATION, VIEW, WELD and FINISH, and text sections such as NOTES and
+  TITLE_BLOCK. Today the Inventor and AutoCAD workers emit these for drawing documents. A PDF
+  without structured entities is not read.
+- ``metadata_json["pmi"]`` (section 13.3): what a CAD system placed on the 3D model. The STEP
+  worker reads it from AP242 files, also from those of the Inventor worker.
 
 Nothing is inferred: a dimension that is not recorded is reported as not found, and a
 tolerance count is "unknown" when the worker did not report complete drawing coverage.
@@ -21,6 +24,16 @@ from sqlalchemy.orm import Session
 from modelryx.metadata.derived import _drawing_tolerance_count
 from modelryx.models import Item, MetadataExtraction, Revision
 from modelryx.services.artifact_content import latest_content_snapshot_id
+from modelryx.services.model_annotations import (
+    AnnotationQuery,
+    annotation_lines,
+    annotation_text,
+    annotations_of,
+    count_text,
+    is_length,
+    kind_counts,
+    named_kinds,
+)
 
 Focus = Literal["summary", "dimensions", "tolerances", "notes", "title_block"]
 ENTITY_TYPES = ("DIMENSION", "TOLERANCE", "GDT", "ANNOTATION", "VIEW", "WELD", "FINISH")
@@ -31,9 +44,17 @@ VALUE_TOLERANCE_MM = 0.01
 _NUMBER = re.compile(r"(?<![\w.])(?:ø|⌀|r)?\s*(\d+(?:\.\d+)?)\s*(mm|millimet(?:er|re)s?)?", re.I)
 _TOLERANCE_WORDS = re.compile(
     r"\b(?:tolerances?|toleranced|gd&t|gdt|geometric tolerance|datums?|flatness|"
-    r"perpendicularity|parallelism|position(?:al)? tolerance|runout|concentricity|pmi)\b",
+    r"perpendicularity|parallelism|position(?:al)? tolerance|runout|concentricity)\b",
     re.I,
 )
+_BOTH_WORDS = re.compile(
+    r"\bdimensions?(?:,| and| or) (?:the )?tolerances?\b|\btolerances?(?:,| and| or) "
+    r"(?:the )?dimensions?\b",
+    re.I,
+)
+_INCHES = re.compile(r"(?<![\w./])(?:ø|⌀)?\s*(\d*\.?\d+)[- ]?(?:inch(?:es)?\b|\"|″)", re.I)
+_NAMES_DRAWING = re.compile(r"\b(?:drawings?|sheets?|title block)\b", re.I)
+_NAMES_MODEL = re.compile(r"\b(?:pmi|3d|on (?:the|this) model)\b", re.I)
 _NOTES_WORDS = re.compile(r"\b(?:notes?|general notes|instructions?|remarks?)\b", re.I)
 _TITLE_WORDS = re.compile(
     r"\b(?:title block|drawn by|checked by|approved by|designed by|drafted by|drawing number|"
@@ -46,6 +67,8 @@ _DIMENSION_WORDS = re.compile(
 
 
 def question_focus(message: str) -> Focus:
+    if _BOTH_WORDS.search(message):
+        return "summary"
     if _TOLERANCE_WORDS.search(message):
         return "tolerances"
     if _TITLE_WORDS.search(message):
@@ -58,8 +81,9 @@ def question_focus(message: str) -> Focus:
 
 
 def requested_values_mm(message: str) -> list[float]:
-    """Explicit lengths in the question, such as "8 mm" or "Ø12.5"."""
-    values = []
+    """Explicit lengths in the question, such as "8 mm", "Ø12.5" or "0.5 inch"."""
+    values = [round(float(match.group(1)) * 25.4, 6) for match in _INCHES.finditer(message)]
+    message = _INCHES.sub(" ", message)
     for match in _NUMBER.finditer(message):
         prefix = match.group(0).strip()[:1].casefold()
         if match.group(2) or prefix in {"ø", "⌀"}:
@@ -169,6 +193,13 @@ class DrawingReport:
     sections: list[dict] = field(default_factory=list)
     tolerance_count: int | None = None
     truncated: bool = False
+    # On the 3D model (PMI): which kinds were asked for, all there are, and those that match.
+    query: AnnotationQuery = AnnotationQuery()
+    annotations: list[dict] = field(default_factory=list)
+    matched_annotations: list[dict] = field(default_factory=list)
+    # The question is only about one of the two, and that one has something.
+    only: Literal["drawing", "model"] | None = None
+    names_drawing: bool = False
 
     def data(self) -> dict:
         return {
@@ -185,7 +216,23 @@ class DrawingReport:
             "entities": [entity.data() for entity in self.matched[:MAX_ENTITIES]],
             "sections": self.sections,
             "truncated": self.truncated or len(self.matched) > MAX_ENTITIES,
-            "pmi_in_3d_models": "not extracted",
+            "model_annotations": {
+                "counts": kind_counts(self.annotations),
+                "matching": len(self.matched_annotations),
+                "entries": [
+                    {
+                        "stable_id": str(entry.get("stable_id") or "")[:255],
+                        "type": entry.get("type"),
+                        "kind": entry.get("subtype"),
+                        "text": annotation_text(entry),
+                        "hidden_in_cad": entry.get("hidden") is True,
+                    }
+                    for entry in self.matched_annotations[:MAX_ENTITIES]
+                ],
+                "truncated": len(self.matched_annotations) > MAX_ENTITIES,
+            }
+            if self.annotations
+            else None,
         }
 
 
@@ -201,8 +248,50 @@ def _text(value, limit: int = 200) -> str | None:
     return value.strip()[:limit]
 
 
+def current_metadata(db: Session, revision: Revision) -> tuple[dict | None, str | None]:
+    """What the CAD worker recorded for the current content, or why there is nothing."""
+    extraction = (
+        db.get(MetadataExtraction, revision.current_metadata_extraction_id)
+        if revision.current_metadata_extraction_id
+        else None
+    )
+    if extraction is None or extraction.revision_id != revision.id:
+        return None, "no CAD metadata has been extracted for this revision"
+    if extraction.status not in {"READY", "PARTIAL"}:
+        return None, "its CAD metadata extraction did not succeed"
+    snapshot = latest_content_snapshot_id(db, revision.id)
+    if extraction.snapshot_id is not None and snapshot != extraction.snapshot_id:
+        return None, "its metadata describes older content; reprocess the revision"
+    return extraction.metadata_json or {}, None
+
+
+def _match_annotations(report: DrawingReport) -> list[dict]:
+    """What the question asks for, of the annotations on the 3D model."""
+    found = report.query.find(report.annotations)
+    if report.values_mm:
+        return [
+            entry
+            for entry in found
+            if (report.query.kinds or entry.get("type") == "DIMENSION")
+            and is_length(entry, report.values_mm, VALUE_TOLERANCE_MM)
+        ]
+    if report.query.kinds or report.focus == "summary":
+        return found
+    kinds: dict[str, tuple[str, ...]] = {
+        "tolerances": ("geometric_tolerance", "toleranced_dimension"),
+        "dimensions": ("dimension",),
+        "notes": ("note",),
+    }
+    return AnnotationQuery(kinds[report.focus]).find(found) if report.focus in kinds else []
+
+
 def drawing_report(
-    db: Session, item: Item, revision: Revision, message: str = "", focus: Focus | None = None
+    db: Session,
+    item: Item,
+    revision: Revision,
+    message: str = "",
+    focus: Focus | None = None,
+    kinds: tuple[str, ...] | None = None,
 ) -> DrawingReport:
     """Callers must already have authorized ``revision``."""
     report = DrawingReport(
@@ -210,27 +299,26 @@ def drawing_report(
         revision=revision,
         focus=focus or question_focus(message),
         values_mm=requested_values_mm(message),
+        query=AnnotationQuery(named_kinds(message) if kinds is None else kinds),
     )
-    extraction = (
-        db.get(MetadataExtraction, revision.current_metadata_extraction_id)
-        if revision.current_metadata_extraction_id
-        else None
-    )
-    if extraction is None or extraction.revision_id != revision.id:
-        report.unavailable_reason = "no CAD metadata has been extracted for this revision"
+    metadata, report.unavailable_reason = current_metadata(db, revision)
+    if metadata is None:
         return report
-    if extraction.status not in {"READY", "PARTIAL"}:
-        report.unavailable_reason = "its CAD metadata extraction did not succeed"
-        return report
-    snapshot = latest_content_snapshot_id(db, revision.id)
-    if extraction.snapshot_id is not None and snapshot != extraction.snapshot_id:
-        report.unavailable_reason = "its metadata describes older content; reprocess the revision"
-        return report
-    metadata = extraction.metadata_json or {}
     drawings = [value for value in metadata.get("drawings") or [] if isinstance(value, dict)]
-    if not drawings:
-        report.unavailable_reason = "no structured drawing data is recorded for it"
+    report.annotations = annotations_of(metadata)
+    if not drawings and not report.annotations:
+        report.unavailable_reason = (
+            "no structured drawing data is recorded for it, and no dimensions, tolerances or notes "
+            "on a 3D model (PMI)"
+        )
         return report
+    report.names_drawing = bool(_NAMES_DRAWING.search(message))
+    if drawings and report.names_drawing:
+        report.only = "drawing"
+    elif report.annotations and _NAMES_MODEL.search(message):
+        report.only = "model"
+    if report.only != "drawing":
+        report.matched_annotations = _match_annotations(report)
 
     all_entities: list[dict] = []
     for drawing in drawings:
@@ -279,9 +367,9 @@ def drawing_report(
             entity
             for entity in report.entities
             if entity.type == "DIMENSION"
-            and entity.value is not None
-            and (entity.unit in (None, "mm"))
-            and any(abs(entity.value - value) <= VALUE_TOLERANCE_MM for value in report.values_mm)
+            and is_length(
+                {"value": entity.value, "unit": entity.unit}, report.values_mm, VALUE_TOLERANCE_MM
+            )
         ]
     elif report.focus == "tolerances":
         report.matched = [
@@ -290,7 +378,13 @@ def drawing_report(
             if entity.type in {"TOLERANCE", "GDT"}
             or (entity.type == "DIMENSION" and entity.tolerance)
         ]
-    elif report.focus in {"dimensions", "summary"}:
+        # Not every worker says what kind of tolerance a frame has.
+        report.matched = _of_kinds(report.matched, report.query) or report.matched
+    elif report.focus == "summary":
+        report.matched = [
+            entity for entity in report.entities if entity.type in {"DIMENSION", "TOLERANCE", "GDT"}
+        ]
+    elif report.focus == "dimensions":
         report.matched = [entity for entity in report.entities if entity.type == "DIMENSION"]
     if report.focus in {"notes", "title_block"}:
         wanted = "NOTES" if report.focus == "notes" else "TITLE_BLOCK"
@@ -300,22 +394,91 @@ def drawing_report(
     return report
 
 
-def _bullets(entities: list[DrawingEntity]) -> list[str]:
-    lines = [f"- {entity.describe()}" for entity in entities[:MAX_ENTITIES]]
-    if len(entities) > MAX_ENTITIES:
-        lines.append(f"- … and {len(entities) - MAX_ENTITIES} more")
-    return lines
+def _of_kinds(entities: list[DrawingEntity], query: AnnotationQuery) -> list[DrawingEntity]:
+    """Drawing records say their kind in their words, such as "Flatness 0.05"."""
+    words = [kind.replace("_", " ") for kind in query.kinds]
+    return [
+        entity
+        for entity in entities
+        if any(
+            word in f"{entity.symbol or ''} {entity.text or ''}".replace("_", " ").casefold()
+            for word in words
+        )
+    ]
 
 
-def render_drawing_report(report: DrawingReport) -> str:
+def _bullets(lines: list[str], limit: int = MAX_ENTITIES, more: str = "") -> list[str]:
+    shown = [f"- {line}" for line in lines[:limit]]
+    if len(lines) > limit:
+        shown.append(f"- … and {len(lines) - limit:,} more{more}")
+    return shown
+
+
+def _render_annotations(report: DrawingReport, *, shown: bool) -> list[str]:
+    """What the 3D model says. If it is shown there, a few lines are enough."""
+    head = f"{report.item.part_number} revision {report.revision.revision_code}"
+    lines = [f"The 3D model of {head} has {count_text(report.annotations)}."]
+    found = report.matched_annotations
+    values = " or ".join(f"{value:g} mm" for value in report.values_mm)
+    focus = {
+        "tolerances": "tolerances",
+        "dimensions": "dimensions",
+        "notes": "notes",
+        "title_block": "title block",
+    }.get(report.focus, "dimensions, tolerances or notes")
+    # What the question names, but the model does not have.
+    missing = [kind for kind in report.query.kinds if not AnnotationQuery((kind,)).find(found)]
+    if found:
+        there = AnnotationQuery(tuple(kind for kind in report.query.kinds if kind not in missing))
+        what = there.describe() if there.kinds else focus.replace(" or ", " and ")
+        title = f"{what[0].upper()}{what[1:]} on the 3D model"
+        lines.append(f"{title}, {values}:" if values else f"{title}:")
+        limit = 10 if shown else MAX_ENTITIES
+        found = sorted(found, key=lambda entry: entry.get("hidden") is True)
+        lines.extend(
+            _bullets(annotation_lines(found), limit, " in the list next to it" if shown else "")
+        )
+        if missing and not values:
+            lines.append(f"It has no {AnnotationQuery(tuple(missing)).describe(0)}.")
+    elif values:
+        what = report.query.describe(1) if report.query.kinds else "dimension"
+        lines.append(f"No {what} on it equals {values} (within {VALUE_TOLERANCE_MM} mm).")
+    else:
+        lines.append(f"It has no {report.query.describe(0) if report.query.kinds else focus}.")
+    ending = "Values are as written in the CAD file."
+    if found and (report.focus == "notes" or report.query.kinds == ("note",)):
+        ending = "These are the notes of the CAD file, not those that people write in Modelryx."
+    if report.item.part_type == "ASSEMBLY":
+        ending += " What is on the single parts is not included; open them to ask about it."
+    return [*lines, ending]
+
+
+def render_drawing_report(report: DrawingReport, *, shown: bool = False) -> str:
+    """``shown`` says that the 3D view shows what matches."""
     head = f"{report.item.part_number} revision {report.revision.revision_code}"
     if report.unavailable_reason:
         return (
-            f"I can't answer drawing questions for {head}: {report.unavailable_reason}. "
-            "Dimensions, tolerances and notes come from structured drawing data that the "
-            "Inventor and AutoCAD workers extract from drawing files; a PDF alone and PMI "
-            "inside 3D models are not read yet."
+            f"I can't answer this for {head}: {report.unavailable_reason}. "
+            "Dimensions, tolerances and notes come from drawing files that the Inventor and "
+            "AutoCAD workers read, and from 3D models: STEP files (AP242) and Inventor models that "
+            "have them. They are not read from a PDF alone. A model that was uploaded before "
+            "Modelryx could read them needs a new preview."
         )
+    lines = []
+    if report.drawings and report.only != "model":
+        lines += _render_drawings(report, head)
+    elif _asks_for_drawing(report):
+        lines.append("No structured drawing data is recorded for this revision.")
+    if report.annotations and report.only != "drawing":
+        lines += _render_annotations(report, shown=shown)
+    return "\n".join(lines)
+
+
+def _asks_for_drawing(report: DrawingReport) -> bool:
+    return not report.drawings and (report.names_drawing or report.focus == "title_block")
+
+
+def _render_drawings(report: DrawingReport, head: str) -> list[str]:
     names = ", ".join(
         drawing["filename"]
         + (f" ({drawing['page_count']} sheet(s))" if drawing["page_count"] else "")
@@ -326,12 +489,13 @@ def render_drawing_report(report: DrawingReport) -> str:
         or "no annotations"
     )
     lines = [f"The drawing data for {head} ({names}) records {counts}."]
+    matched = [entity.describe() for entity in report.matched]
 
     if report.values_mm:
         asked = " and ".join(f"{value:g} mm" for value in report.values_mm)
         if report.matched:
             lines.append(f"Dimensions matching {asked}:")
-            lines.extend(_bullets(report.matched))
+            lines.extend(_bullets(matched))
         else:
             lines.append(
                 f"No recorded dimension equals {asked} (within {VALUE_TOLERANCE_MM} mm). "
@@ -346,7 +510,7 @@ def render_drawing_report(report: DrawingReport) -> str:
         lines.append(f"It has {known}.")
         if report.matched:
             lines.append("Tolerances, GD&T frames and toleranced dimensions:")
-            lines.extend(_bullets(report.matched))
+            lines.extend(_bullets(matched))
         else:
             lines.append("No tolerance or GD&T entities are recorded.")
     elif report.focus in {"notes", "title_block"}:
@@ -358,12 +522,15 @@ def render_drawing_report(report: DrawingReport) -> str:
             lines.append(f"No {label} text is recorded.")
     else:
         if report.matched:
-            lines.append("Recorded dimensions:")
-            lines.extend(_bullets(report.matched))
+            both = any(entity.type != "DIMENSION" for entity in report.matched)
+            lines.append(f"Recorded dimensions{' and tolerances' if both else ''}:")
+            lines.extend(_bullets(matched))
         else:
             lines.append("No dimensions are recorded.")
     lines.append(
-        "Values are as extracted from the drawing; dimensions the worker did not extract and "
-        "PMI inside 3D models are not included."
+        "Values are as extracted from the drawing; dimensions the worker did not extract are not "
+        "included."
     )
-    return "\n".join(lines)
+    if not report.annotations and report.only != "drawing":
+        lines.append("No dimensions or tolerances on a 3D model (PMI) are recorded.")
+    return lines

@@ -100,6 +100,7 @@ def _names(*kinds: str) -> PartQuery:
                 "color_by": "cad",
                 "look_from": "iso",
                 "fit": True,
+                "pmi": "off",
             },
         ),
     ],

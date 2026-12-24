@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, fetchPreviewBlob } from '../api';
 import type { AnnotationMode, ModelryxViewer } from '../viewer';
-import { ModelPmiPanel, useModelPmi } from './ModelPmi';
+import { ModelPmiPanel, useModelPmi, type ModelPmi } from './ModelPmi';
 import type { PmiAnnotation } from './pmiText';
 
 vi.mock('../api', async (original) => ({
@@ -43,9 +43,10 @@ const makeViewer = () => ({
 });
 let viewer: ReturnType<typeof makeViewer>;
 let adopt: (mode: AnnotationMode | undefined) => void;
+let pmi: ModelPmi;
 
 function Page({ model = viewer, exploded = false, snapshotId }: PageProps) {
-  const pmi = useModelPmi({
+  pmi = useModelPmi({
     viewer: model as unknown as ModelryxViewer,
     revisionId: 'rev',
     snapshotId,
@@ -154,6 +155,39 @@ describe('dimensions and tolerances on the model', () => {
     expect(rows()).toEqual(['Ø 12 H7 mm']);
     await userEvent.type(find, 'x');
     expect(screen.getByText('Nothing found.')).toBeInTheDocument();
+  });
+
+  it('shows only what an answer is about', async () => {
+    render(<Page />);
+    // The answer can be faster than the list of annotations.
+    act(() => void expect(pmi.ask(['hole', 'radii'], 'look')).toBe(true));
+    await waitFor(() => expect(viewer.fitAll).toHaveBeenCalledOnce());
+    expect(viewer.showAnnotations).toHaveBeenLastCalledWith('shown', ['p1']);
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    expect(screen.getByText(/^2 of 5, as asked\./)).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    await userEvent.click(row('Show all'));
+    expect(screen.getAllByRole('listitem')).toHaveLength(5);
+    expect(viewer.showAnnotations).toHaveBeenLastCalledWith('shown', ['p1', 'p1']);
+    expect(viewer.fitAll).toHaveBeenCalledTimes(2);
+    // Asked for by itself, a hidden one is shown too, and the model turns to it.
+    act(() => void pmi.ask(['inside'], 'look'));
+    expect(viewer.showAnnotations).toHaveBeenLastCalledWith('shown', ['p2']);
+    const target = { id: 'inside', picture: 'p2', label: '5 mm' };
+    expect(viewer.lookAtAnnotation).toHaveBeenCalledExactlyOnceWith(target, 0);
+    expect(viewer.selectAnnotation).toHaveBeenLastCalledWith(target);
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    // Together with other changes, the picture is left alone.
+    act(() => void pmi.ask([]));
+    expect(screen.getAllByRole('listitem')).toHaveLength(5);
+    expect(viewer.fitAll).toHaveBeenCalledTimes(2);
+    act(() => void expect(pmi.ask(['gone'], 'look')).toBe(false));
+    expect(screen.getAllByRole('listitem')).toHaveLength(5);
+    // Switched off and on by hand, they are all there.
+    act(() => void pmi.ask(['hole'], 'look'));
+    await userEvent.click(row('Hide dimensions and tolerances'));
+    await userEvent.click(row('PMI'));
+    expect(screen.getAllByRole('listitem')).toHaveLength(5);
   });
 
   it('opens with a saved view, without moving its camera', async () => {

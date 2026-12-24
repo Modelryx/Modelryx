@@ -189,6 +189,7 @@ export function ModelPreview({
     color: colors.adopt,
     refresh: refreshVisibility,
     clashes,
+    pmi,
   });
   const { stopWriting } = notes;
   useEffect(() => {

@@ -136,8 +136,9 @@ Never say the model was changed. Creating new features is not supported from Ask
 VIEWER_SYSTEM = """
 The user has a page with the 3D model of the open item, and set_3d_view changes its picture.
 Workspace view says what the picture is set to now. Call set_3d_view when the user wants to see,
-hide, cut, explode, color or turn something, or asks which parts of the open model have a state,
-a material or belong to an engineering change. Do not call it for other questions. Resolve words
+hide, cut, explode, color or turn something, or to see dimensions, tolerances or datums on the model
+(show_pmi), or asks which parts of the open model have a state, a material or belong to an
+engineering change. Do not call it for other questions. Resolve words
 such as "those" from the parts described in previous_turns, or use selected when the user means
 what is selected in the picture. "A bit further to the left" moves the cut that is there. When
 nothing matches a name, read the names of the components with get_bom and try once more with a name

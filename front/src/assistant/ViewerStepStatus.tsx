@@ -1,8 +1,9 @@
 import { useViewerStep, useViewerSteps, type ViewerStep } from './viewerSteps';
 
-/** Everything that is asked is about parts that come into the picture. */
+/** Everything that is asked is about parts or dimensions that come into the picture. */
 const onlyShows = ({ command }: ViewerStep) =>
-  command.parts.length > 0 &&
+  (command.parts.length > 0 || !!command.pmi) &&
+  command.pmi !== 'off' &&
   command.parts.every((step) => step.do !== 'hide') &&
   !command.section &&
   command.explosion === null &&
@@ -12,6 +13,7 @@ const onlyShows = ({ command }: ViewerStep) =>
 /** Nothing else than the clash check. */
 const onlyChecks = ({ command }: ViewerStep) =>
   !!command.clashes &&
+  !command.pmi &&
   !command.show_all &&
   !command.parts.length &&
   !command.section &&

@@ -166,6 +166,7 @@ def _view(assembly, ids=None, do="select", **changes):
             "look_from": None,
             "fit": False,
             "clashes": None,
+            "pmi": None,
             **changes,
         }
     ]

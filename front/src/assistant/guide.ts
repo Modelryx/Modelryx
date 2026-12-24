@@ -39,6 +39,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
       'How many fillets and chamfers are there?',
       'Find similar parts',
       'Find parts with a similar shape',
+      'Which tolerances are on this part?',
       'What tolerances are on the drawing?',
       'Show the drawing notes',
       'Why did validation fail?',
@@ -67,6 +68,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
       'Color by release state',
       'Look from the top',
       'Check for clashes',
+      'Show the position tolerances',
     ],
   },
   {

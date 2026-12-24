@@ -8,6 +8,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import Literal
 
+from modelryx.services.model_annotations import AnnotationQuery, parse_annotations
 from modelryx.services.viewer_parts import PartQuery, named_parts
 
 PartsDo = Literal["select", "isolate", "hide", "show"]
@@ -48,6 +49,8 @@ class ViewRequest:
     look_from: str | None = None
     fit: bool = False
     clashes: ClashCheck | None = None
+    # Dimensions, tolerances, datums and notes on the model.
+    pmi: AnnotationQuery | Literal["off"] | None = None
     # "Show the notes" can mean something else than parts of the model.
     certain: bool = True
 
@@ -61,6 +64,11 @@ class ViewRequest:
             and not self.parts[0][1].empty
             and self == ViewRequest(parts=self.parts, certain=self.certain)
         )
+
+    @property
+    def only_shows_pmi(self) -> bool:
+        """The answer is then the one to a question about dimensions and tolerances."""
+        return isinstance(self.pmi, AnnotationQuery) and self == ViewRequest(pmi=self.pmi)
 
     @property
     def view_only(self) -> bool:
@@ -158,6 +166,14 @@ _THROUGH = _full(
     rf" (?:through|across|at|of) (?P<parts>.+?)(?: (?:across|along|on|in) {_AXIS})?"
 )
 _MIDDLE = _full(rf"{_MODEL}|(?:the )?(?:middle|center|centre)(?: of {_MODEL})?")
+
+_PMI = _full(
+    r"(?:(?:show|display|turn on|switch on|enable|see|highlight|isolate)(?: me)?(?: only| just)?|"
+    r"only show) (?P<pmi>.+?)(?: only)?|(?:turn|switch) (?P<pmi2>.+) on"
+)
+_PMI_OFF = _full(rf"{_OFF} (?P<pmi>.+)|(?:turn|switch) (?P<pmi2>.+) off")
+# Only all of them can be switched off.
+_ALL_PMI = {"dimension", "geometric_tolerance", "toleranced_dimension"}
 
 _OVERLAP = r"(?:clash(?:es)?|collisions?|interferences?|overlaps?|intersections?)"
 _MEET = r"(?:touch|overlap|clash|collide|interfere|intersect)"
@@ -280,6 +296,10 @@ def _clashes(text: str) -> ClashCheck | None:
 def _command(piece: str) -> tuple[str, dict] | None:
     if clashes := _clashes(piece):
         return "set", {"clashes": clashes}
+    if (match := _PMI.match(piece)) and parse_annotations(match["pmi"] or match["pmi2"]):
+        return "pmi", {"text": match["pmi"] or match["pmi2"]}
+    if (match := _PMI_OFF.match(piece)) and parse_annotations(match["pmi"] or match["pmi2"]):
+        return "pmi", {"text": match["pmi"] or match["pmi2"], "off": True}
     if _RESET.match(piece):
         return "reset", {}
     if _SHOW_ALL.match(piece):
@@ -353,7 +373,17 @@ def _add(request: ViewRequest, kind: str, values: dict) -> ViewRequest | None:
             color_by="cad",
             look_from="iso",
             fit=True,
+            pmi="off",
         )
+    if kind == "pmi":
+        annotations = parse_annotations(values["text"])
+        if annotations is None:
+            return None
+        if "off" in values:
+            if not _ALL_PMI.issuperset(annotations.kinds):
+                return None
+            annotations = "off"
+        return replace(request, certain=True, pmi=annotations)
     text = values["text"]
     query = parse_parts(text)
     if kind == "section":

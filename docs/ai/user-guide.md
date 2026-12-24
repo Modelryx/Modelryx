@@ -50,6 +50,7 @@ number. A test runs each one against the assistant, so the list stays accurate.
 | "How many fillets and chamfers are there?" | Each feature counted on its own |
 | "Find similar parts" | Parts with similar recorded metadata (needs the AI index) |
 | "Find parts with a similar shape" | Parts (not assemblies) whose recorded geometry has a similar form at any size, with a shape score; add "and similar size" to keep parts within 25% of its size |
+| "Which tolerances are on this part?" | Geometric tolerances and toleranced dimensions from its drawing and from its 3D model, if the CAD system [placed them there](../architecture/model-pmi.md) (PMI). Name a kind to get only that: "which flatness tolerances are there?" |
 | "What tolerances are on the drawing?" | Toleranced dimensions and GD&T frames recorded from its Inventor or AutoCAD drawing, with the verified tolerance count; ask "Is there an 8 mm dimension?" to check one value |
 | "Show the drawing notes" | The notes text recorded on its drawing (ask for the title block the same way) |
 | "Why did validation fail?" | The failed stage, recorded errors, source files and what to fix |
@@ -86,6 +87,7 @@ you press **Show in 3D**.
 | "Color by release state" | [Colors](../architecture/model-colors.md) by release state, material, class or standard status |
 | "Look from the top" | Turns the model, also "isometric view" or "fit all" |
 | "Check for clashes" | Finds parts that take up the same space, also "does the bolt overlap the cover?" |
+| "Show the position tolerances" | Lists them and shows only these on the model, also "show the dimensions", "show the datums" or "show the PMI" for all. "Hide the PMI" switches them off |
 
 Say several things at once: "isolate the bolts and look from the top". That is one step with one
 **Undo**. "Hide these" and "cut through this part" are about the parts you have selected. "Show what

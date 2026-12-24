@@ -227,6 +227,7 @@ def test_free_wording_changes_the_view(assembly, script) -> None:
         "section": {"axis": "x", "position": 0.5, "flipped": False},
         "explosion": 0,
         "color_by": "release",
+        "pmi": False,
     }
     assert "p2" not in json.dumps(model.requests)
 

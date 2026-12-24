@@ -55,6 +55,7 @@ const clashes = {
   forgetPlace: vi.fn(),
   closeList: vi.fn(),
 };
+const pmi = { open: false, ask: vi.fn(() => true), adopt: vi.fn(), restoreAsked: vi.fn() };
 
 const nothing = {
   type: 'SET_VIEW',
@@ -100,6 +101,7 @@ function Model(props: Partial<Parameters<typeof useAssistantSteps>[0]>) {
     adoptCut,
     color,
     clashes,
+    pmi: { ...pmi, asked: undefined },
     refresh,
     ...props,
   });
@@ -245,6 +247,7 @@ describe('answers that change the 3D view', () => {
       section,
       explosion: 0,
       color_by: null,
+      pmi: false,
     });
     expect(steps.view('other')).toEqual({ open: false });
   });
@@ -382,6 +385,48 @@ describe('answers that change the 3D view', () => {
     add('two', [], { clashes: { first: parts('a'), second: parts('x') } });
     expect(answer('two')).toHaveTextContent('These parts have no shape in the 3D model.');
     expect(clashes.ask).not.toHaveBeenCalled();
+  });
+
+  it('shows dimensions and tolerances on the model', async () => {
+    const asked = { ids: new Set(['flat']) };
+    const next = show(<Model />);
+    add('one', [], { pmi: { ids: ['place'] } });
+    // Nothing else is asked for, so the model turns to it.
+    expect(pmi.ask).toHaveBeenLastCalledWith(['place'], 'look');
+    expect(answer('one').querySelector('span')).toHaveTextContent(/^Shown in the 3D view\.$/);
+    next(<Model pmi={{ ...pmi, open: true, asked }} />);
+    add('two', [], { pmi: { ids: [] }, look_from: 'top' });
+    expect(pmi.ask).toHaveBeenLastCalledWith([], 'fit');
+    add('three', ['a'], { do: 'isolate', pmi: { ids: ['place'] } });
+    expect(pmi.ask).toHaveBeenLastCalledWith(['place'], undefined);
+    expect(answer('three')).toHaveTextContent('Shown in the 3D view.');
+  });
+
+  it('returns to the dimensions and tolerances that were shown before', async () => {
+    const asked = { ids: new Set(['flat']) };
+    const state = { version: 1, selected: [], explosion: 0, pmi: 'shown' };
+    const annotated = { ...viewer, getViewState: () => state } as unknown as ModelryxViewer;
+    show(<Model viewer={annotated} pmi={{ ...pmi, open: true, asked }} />);
+    expect(steps.view('rev').pmi).toBe(true);
+    add('one', [], { pmi: 'off' });
+    expect(pmi.adopt).toHaveBeenLastCalledWith(undefined);
+    expect(answer('one')).toHaveTextContent('The 3D view was changed.');
+    await press('one', 'Undo');
+    expect(adopt).toHaveBeenLastCalledWith(state);
+    expect(pmi.restoreAsked).toHaveBeenLastCalledWith(asked);
+  });
+
+  it('says why dimensions and tolerances cannot be seen', () => {
+    const state = { version: 1, selected: [], explosion: 0.5 };
+    const exploded = { ...viewer, getViewState: () => state } as unknown as ModelryxViewer;
+    show(<Model viewer={exploded} />);
+    add('one', [], { pmi: { ids: [] } });
+    expect(answer('one')).toHaveTextContent('are not drawn while the model is exploded.');
+    pmi.ask.mockReturnValueOnce(false);
+    add('two', [], { pmi: { ids: ['gone'] } });
+    expect(answer('two')).toHaveTextContent('are not on this model. Nothing was changed.');
+    add('three', [], { pmi: 'off' });
+    expect(answer('three')).toHaveTextContent('No dimensions or tolerances are shown.');
   });
 
   it('says when there is no model to show it in', () => {

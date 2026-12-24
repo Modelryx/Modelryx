@@ -62,7 +62,13 @@ def _owner(db) -> User:
 
 
 def _revision(
-    *, drawings=DRAWINGS, extraction_meta=COMPLETE, status="READY", stale=False, extract=True
+    *,
+    drawings=DRAWINGS,
+    pmi=(),
+    extraction_meta=COMPLETE,
+    status="READY",
+    stale=False,
+    extract=True,
 ) -> tuple[str, str]:
     with SessionLocal() as db:
         owner = _owner(db)
@@ -102,7 +108,11 @@ def _revision(
                 source_system="Inventor",
                 status=status,
                 extracted_at=datetime.now(UTC),
-                metadata_json={"extraction": extraction_meta, "drawings": drawings},
+                metadata_json={
+                    "extraction": extraction_meta,
+                    "drawings": drawings,
+                    "pmi": list(pmi),
+                },
                 derived_json={},
                 kind="PART",
             )
@@ -176,7 +186,7 @@ def test_assistant_lists_tolerances_and_notes() -> None:
     assert "2 verified tolerance(s)" in answer
     assert "dimension 8 mm ±0.1" in answer and '"Flatness 0.05"' in answer
     assert "120 mm" not in answer
-    assert "PMI inside 3D models" in answer
+    assert "3D model" not in answer
     assert body["references"][0]["revision_id"] == ids[1]
 
     notes = _ask(ids, "Show the drawing notes")["answer"]
@@ -242,7 +252,7 @@ def test_missing_drawing_data_explains_why() -> None:
     for reason, ids in cases.items():
         answer = _ask(ids, "What tolerances are on the drawing?")["answer"]
         assert reason in answer, answer
-        assert "a PDF alone" in answer
+        assert "not read from a PDF alone" in answer
 
 
 def test_drawing_tool_returns_structured_evidence() -> None:
@@ -260,7 +270,7 @@ def test_drawing_tool_returns_structured_evidence() -> None:
     assert [entity["stable_id"] for entity in result.data["entities"]] == ["dim-2"]
     assert result.data["entity_counts"] == {"DIMENSION": 2, "GDT": 1, "ANNOTATION": 1}
     assert result.data["verified_tolerance_count"] == 2
-    assert result.data["pmi_in_3d_models"] == "not extracted"
+    assert result.data["model_annotations"] is None
     assert result.references[0].revision_id == uuid.UUID(ids[1])
     assert len(result.versions) == 1
     assert [section["kind"] for section in notes.data["sections"]] == ["TITLE_BLOCK"]

@@ -61,6 +61,8 @@ class ViewContext(StrictModel):
     section: ViewSectionContext | None = None
     explosion: float = Field(default=0, ge=0, le=1)
     color_by: Literal["material", "class", "standard", "release"] | None = None
+    # Dimensions and tolerances are shown on the model.
+    pmi: bool = False
 
 
 class AssistantContext(StrictModel):
@@ -178,6 +180,14 @@ class AssistantViewerClashes(StrictModel):
     second: AssistantViewerParts | None = None
 
 
+class AssistantViewerPmi(StrictModel):
+    """Which dimensions, tolerances and notes to show on the model. Without IDs, all."""
+
+    ids: list[Annotated[str, Field(min_length=1, max_length=MAX_ID)]] = Field(
+        default_factory=list, max_length=MAX_PARTS
+    )
+
+
 class AssistantViewerAction(StrictModel):
     """Changes the picture of the open 3D model. See docs/ai/viewer-control.md.
 
@@ -196,6 +206,7 @@ class AssistantViewerAction(StrictModel):
     color_by: Literal["material", "class", "standard", "release", "cad"] | None = None
     look_from: Literal["iso", "front", "back", "left", "right", "top", "bottom"] | None = None
     fit: bool = False
+    pmi: AssistantViewerPmi | Literal["off"] | None = None
     # Start the clash check of the page, after everything else.
     clashes: AssistantViewerClashes | None = None
 

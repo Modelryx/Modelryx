@@ -1,11 +1,12 @@
 # Dimensions and tolerances on the 3D model (PMI)
 
-**Status:** steps 1 to 3 of the [order of work](#order-of-work) are done, and Inventor of step 4: the annotations
-of uploaded STEP AP242 files and of Inventor models are read, stored and shown in the 3D preview.
+**Status:** built, except for Solid Edge and NX in step 4 of the [order of work](#order-of-work). The annotations
+of uploaded STEP AP242 files and of Inventor models are read, stored and shown in the 3D preview, and Ask Modelryx
+answers questions about them.
 
 Some companies no longer make a drawing for every part. The dimensions, tolerances, datums and notes are
 placed on the 3D model instead. This is called PMI (product and manufacturing information), or model-based
-definition. This document describes how Modelryx reads PMI, shows and lists it in the 3D preview, and later
+definition. This document describes how Modelryx reads PMI, shows and lists it in the 3D preview, and
 answers questions about it.
 
 ## Decisions
@@ -90,6 +91,9 @@ places. CAD systems draw letters as lines or as filled shapes; the viewer has to
 - In an assembly, only its own annotations are shown. The file of an assembly also contains those of its parts, so
   they have to be told apart; in the file, each belongs to one or the other.
 - An annotation without a picture gets a label at its faces when it is chosen in the list.
+- Ask Modelryx answers "which tolerances are on this part?" and "is there a 12 mm dimension?". "Show the position
+  tolerances" also shows only these on the model and in the panel, until **Show all** is pressed. See
+  [viewer control](../ai/viewer-control.md#dimensions-and-tolerances).
 - In the exploded view, annotations are hidden, because they belong to the assembled state. The panel says so.
 
 Values are shown as the file has them: in its unit and with its number of decimals. If these would make a value
@@ -113,6 +117,8 @@ The preview asks for the values with `GET /api/v1/revisions/{id}/preview/pmi`, w
 `{annotations, pictures}`, and for `pmi.glb` with `GET /api/v1/revisions/{id}/preview/pmi/model`. Both take
 `snapshot_id` for an older version, and need read access to the revision. `front/src/viewer/annotations.ts` draws
 the pictures, `front/src/pages/ModelPmi.tsx` is the panel, and `pmiText.ts` writes the values.
+For the answers of Ask Modelryx, `services/model_annotations.py` on the server writes them in the same way and knows
+the words for their kinds. The answers come from the stored list `pmi` (`assistant/drawing_questions.py`).
 
 If an annotation cannot be read, the others are kept and the metadata has a warning. If reading fails as a whole,
 the preview is made without PMI and the log of the worker says why. PMI must never be the
@@ -136,10 +142,8 @@ A comparison of revisions therefore has to match annotations by type, faces and 
 3. **Preview**: the toolbar button, the pictures, the list, and the highlighted faces. **Done.**
 4. **CAD workers**: Inventor, for parts and, from 2026, assemblies. **Done.** Then Solid Edge and NX if their
    exports contain PMI.
-5. **Ask Modelryx**: "which tolerances are on this part?", "show the position tolerances". Drawing questions
-   already exist; they get PMI as a second source.
-
-Uploaded AP242 files work from end to end now. Steps 4 and 5 do not depend on each other.
+5. **Ask Modelryx**: "which tolerances are on this part?", "show the position tolerances". **Done.** Drawing
+   questions have PMI as a second source.
 
 ## Not included at first
 

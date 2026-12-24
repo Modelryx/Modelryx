@@ -67,6 +67,17 @@ CATALOG: tuple[Phrasing, ...] = (
         "shape shaped geometry form look looks similar same like outline proportion",
     ),
     _phrasing(
+        "Which tolerances are on this part?",
+        "part",
+        "tolerance tolerances gdt datum datums pmi flatness position dimension dimensions "
+        "annotation model",
+    ),
+    _phrasing(
+        "Show the position tolerances",
+        "item",
+        "position tolerance tolerances gdt pmi show 3d model annotation annotations flatness",
+    ),
+    _phrasing(
         "What tolerances are on the drawing?",
         "item",
         "drawing tolerance tolerances gdt datum pmi flatness dimension dimensions annotation",

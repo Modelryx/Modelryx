@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { AssistantViewerCommand, AssistantViewerParts } from '../api';
 import { useViewerSteps } from '../assistant/viewerSteps';
 import type { ModelryxViewer, ModelViewState } from '../viewer';
+import type { ModelPmi } from './ModelPmi';
 import type { ColorBy } from './partColors';
 import type { Clashes } from './useClashes';
 
@@ -17,6 +18,8 @@ type Controls = {
   color: (by: ColorBy | undefined) => void;
   /** The list of clashes. */
   clashes: Pick<Clashes, 'available' | 'ask' | 'back' | 'forgetPlace' | 'closeList'>;
+  /** Dimensions and tolerances on the model. */
+  pmi: Pick<ModelPmi, 'open' | 'ask' | 'adopt' | 'asked' | 'restoreAsked'>;
   /** Redraws the structure after parts were hidden or shown. */
   refresh: () => void;
 };
@@ -135,6 +138,21 @@ function change(viewer: ModelryxViewer, command: AssistantViewerCommand, control
       done = true;
     }
   }
+  if (command.pmi === 'off') {
+    if (controls.pmi.open) {
+      controls.pmi.adopt(undefined);
+      done = true;
+    } else if (!done) problems.add('No dimensions or tolerances are shown.');
+  } else if (command.pmi) {
+    // Parts, a cut or the size of the window decide about the picture, if they were asked for.
+    const camera =
+      parts.length || section || command.fit ? undefined : side || explosion ? 'fit' : 'look';
+    if (controls.pmi.ask(command.pmi.ids, camera)) {
+      done = true;
+      if (viewer.getViewState()?.explosion)
+        problems.add('Dimensions and tolerances are not drawn while the model is exploded.');
+    } else problems.add('These dimensions and tolerances are not on this model.');
+  }
   if (section || explosion !== null) {
     const state = viewer.getViewState();
     if (state) controls.adoptCut(state);
@@ -172,7 +190,12 @@ export function useAssistantSteps({
   useEffect(() => {
     if (!viewer || snapshotId) return;
     // The pictures before each step, in the order in which the steps were shown.
-    let history: { id: string; before: ModelViewState; checks: boolean }[] = [];
+    let history: {
+      id: string;
+      before: ModelViewState;
+      asked: ModelPmi['asked'];
+      checks: boolean;
+    }[] = [];
     return steps.attach({
       revisionId,
       busy: () => latest.current.busy,
@@ -186,6 +209,7 @@ export function useAssistantSteps({
           section: state?.section ?? null,
           explosion: state?.explosion ?? 0,
           color_by: (state?.colorBy as ColorBy | undefined) ?? null,
+          pmi: !!state?.pmi,
         };
       },
       show: (command: AssistantViewerCommand) => {
@@ -196,10 +220,11 @@ export function useAssistantSteps({
         // The check starts from the whole picture, not from the two parts of an earlier clash.
         if (command.clashes) around.clashes.back();
         const before = viewer.getViewState();
+        const { asked } = around.pmi;
         if (!before) return { problem: 'The 3D model is empty.' };
         const { done, missing, total, problems } = change(viewer, command, around);
         if (!done) return { problem: [...problems, 'Nothing was changed.'].join(' ') };
-        history.push({ id, before, checks: !!command.clashes });
+        history.push({ id, before, asked, checks: !!command.clashes });
         around.refresh();
         return { missing, total, notes: problems };
       },
@@ -209,8 +234,9 @@ export function useAssistantSteps({
         const undone = history.slice(index);
         history = history.slice(0, index);
         viewer.applyViewState(undone[0].before);
-        const { adopt, clashes } = latest.current.controls;
+        const { adopt, clashes, pmi } = latest.current.controls;
         adopt(undone[0].before);
+        if (undone[0].before.pmi) pmi.restoreAsked(undone[0].asked);
         if (undone.some(({ checks }) => checks)) clashes.closeList();
         else clashes.forgetPlace();
         return undone.map((step) => step.id);

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from modelryx.api.assemblies import read_bom, where_used
 from modelryx.api.items import readable_item_revision
+from modelryx.api.previews import preview_artifact
 from modelryx.comparison.explanations import explain_comparison, explanation_response
 from modelryx.comparison.service import comparison_response, create_comparison
 from modelryx.core.auth import Principal
@@ -67,7 +68,7 @@ from .models import (
 from .shape_similarity import find_similar_shapes, render_shape_search
 from .view_requests import ViewRequest, parse_view_request
 from .view_tool import as_arguments
-from .viewer_answers import ViewerAnswers, view_request
+from .viewer_answers import ViewerAnswers, pmi_to_show, view_request
 
 AssistantIntent = Literal[
     "ITEM_SUMMARY",
@@ -105,14 +106,20 @@ CHANGE_IMPACT_QUESTION = re.compile(
 
 DRAWING_QUESTION = re.compile(
     r"\b(?:drawings?|tolerances?|toleranced|gd&t|gdt|pmi|datums?|title block|"
-    r"(?:drawing|general) notes|annotations?|callouts?|surface finish|welds?|"
-    r"flatness|perpendicularity|runout)\b"
+    r"(?:drawing|general) notes|notes? (?:on|in|of) (?:the |this )?(?:3d )?(?:model|part)|"
+    r"annotations?|callouts?|surface finish|welds?|"
+    r"flatness|perpendicularity|parallelism|concentricity|cylindricity|run-?out)\b"
     r"|\b(?:what|which|list|show|how many|is there|are there|does it have)\b.*\bdimensions?\b"
     r"|(?:ø|⌀)\s*\d|\b\d+(?:\.\d+)?\s*mm (?:dimension|diameter|radius)\b",
     re.I,
 )
+# Then the 3D view shows what the answer is about.
+SHOW_REQUEST = re.compile(
+    r"\s*(?:(?:please|can you|could you|would you)[\s,]+)*(?:show|display)\b", re.I
+)
 NOT_DRAWING_QUESTION = re.compile(
-    r"\b(?:find|search|look for|highlight|isolate|components?|bom|revision history)\b",
+    r"\b(?:find|search|look for|highlight|isolate|hide|(?:turn|switch) off|components?|bom|"
+    r"revision history)\b",
     re.I,
 )
 # Size words mean the model's envelope, unless the question names the drawing itself
@@ -199,6 +206,8 @@ def classify_intent(message: str, context: AssistantContext | None = None) -> As
         )
     )
     view = _view_request(message, context)
+    if view is not None and view.only_shows_pmi:
+        return "DRAWING_QUESTION"
     if view is not None and view.certain and not view.plain:
         return "VIEWER_MODIFIED_COMPONENTS" if _only_modified(view) else "VIEWER_CHANGE"
     if context is not None and context.item is not None and INSIGHTS_QUESTION.search(normalized):
@@ -371,7 +380,7 @@ class AssistantToolGateway:
             result = self._change_view(item, revision, message, context)
         elif intent == "DRAWING_QUESTION":
             tool_name = "get_drawing_annotations"
-            result = self._drawing_question(item, revision, message)
+            result = self._drawing_question(item, revision, message, context)
         elif intent == "REVISION_INSIGHTS":
             tool_name = "get_revision_insights"
             result = self._insights(item, revision)
@@ -844,14 +853,40 @@ class AssistantToolGateway:
             },
         )
 
-    def _drawing_question(self, item: Item, revision: Revision, message: str) -> ToolResult:
-        report = drawing_report(self.db, item, revision, message)
+    def _drawing_question(
+        self, item: Item, revision: Revision, message: str, context: AssistantContext
+    ) -> ToolResult:
+        request = parse_view_request(message)
+        only_pmi = request is not None and request.only_shows_pmi
+        report = drawing_report(
+            self.db, item, revision, message, kinds=request.pmi.kinds if only_pmi else None
+        )
+        actions: list = [self._action(item, revision)]
+        if (
+            report.matched_annotations
+            and context.view is not None
+            and (only_pmi or SHOW_REQUEST.match(message))
+            and self._has_preview(revision)
+        ):
+            actions.append(
+                AssistantViewerAction(
+                    snapshot_id=latest_content_snapshot_id(self.db, revision.id),
+                    pmi=pmi_to_show(report.matched_annotations, report.annotations),
+                )
+            )
         return ToolResult(
-            render_drawing_report(report),
+            render_drawing_report(report, shown=len(actions) > 1),
             [self._reference(item, revision, "METADATA")],
-            [self._action(item, revision)],
+            actions,
             report.data(),
         )
+
+    def _has_preview(self, revision: Revision) -> bool:
+        try:
+            preview_artifact(self.db, revision.id, "METADATA")
+        except HTTPException:
+            return False
+        return True
 
     def _insights(self, item: Item, revision: Revision) -> ToolResult:
         report = revision_insights(self.db, self.principal, item, revision)
