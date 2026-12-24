@@ -514,6 +514,7 @@ export function ModelPreview({
           tools={tools}
           colors={colors}
           clashes={clashes}
+          writing={!!notes.draft}
           savedViews={
             savedViews.available
               ? {
@@ -589,7 +590,7 @@ export function ModelPreview({
                 selected={selected}
                 refresh={refreshVisibility}
               />
-              <ClashPanel clashes={clashes} nameOf={clashName} />
+              <ClashPanel clashes={clashes} nameOf={clashName} selected={selected} notes={notes} />
               {viewer && <ModelViewsPanel views={savedViews} />}
               {viewer && <ModelNotesPanel notes={notes} revisionPath={revisionPath} />}
             </div>

@@ -75,6 +75,10 @@ export function clashRows(
   }));
 }
 
+/** The text to start a note about an overlap with. */
+export const clashText = (names: string[], { thickness }: ClashPlace) =>
+  `${names.join(' and ')} overlap by ${millimeters(thickness)}.`;
+
 /** Bolt-1 and Bolt-2 are two of a kind. */
 export const kindOfName = (name: string) => name.replace(/[\s_.:-]*\d+$/, '') || name;
 

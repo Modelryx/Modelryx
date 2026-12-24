@@ -43,6 +43,7 @@
   display: inline;
   min-height: 0;
   padding: 0;
+  margin-right: 10px;
   color: var(--accent);
 }
 .clash-progress {

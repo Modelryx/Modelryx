@@ -166,6 +166,17 @@ describe('finding clashes', () => {
     ]);
   });
 
+  it('can compare only some parts with the others', () => {
+    const box = geometry(wasm.Manifold.cube([20, 20, 20]));
+    const shapes = [shape('a', 0), shape('b', 0, at(15)), shape('c', 0, at(30))];
+    const pairs = (only?: string[]) =>
+      run({ geometries: [box], shapes, only }).places.map(({ components }) => components.join());
+    expect(pairs()).toEqual(['a,b', 'b,c']);
+    expect(pairs(['c'])).toEqual(['b,c']);
+    expect(pairs(['b'])).toEqual(['a,b', 'b,c']);
+    expect(pairs([])).toEqual([]);
+  });
+
   it('names parts that are not closed', () => {
     const box = geometry(wasm.Manifold.cube([20, 20, 20]));
     const lid = { positions: box.positions.slice(18) };

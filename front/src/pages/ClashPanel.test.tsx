@@ -7,6 +7,7 @@ import { clashComponents, clashRows, kindOfName, millimeters } from '../clash/cl
 import type { ModelryxBomItem, ModelryxViewer, ModelViewState } from '../viewer';
 import { ClashPanel } from './ClashPanel';
 import { useClashes } from './useClashes';
+import type { NoteTarget } from './useModelNotes';
 
 type FakeWorker = {
   sent?: unknown;
@@ -104,9 +105,18 @@ describe('rows of overlaps', () => {
 describe('clash panel', () => {
   let picture: string;
   const adopt = vi.fn();
+  const target = { occurrenceId: 'Bolt-1', name: 'Bolt-1', place: {} } as NoteTarget;
+  const startWritingAt = vi.fn();
   const viewer = {
     canClash: () => true,
-    getClashInput: vi.fn(() => ({ input: 'the shapes', parts: 26, hidden: 2 })),
+    getClashInput: vi.fn((selected?: string[]) => ({
+      input: 'the shapes',
+      parts: 26,
+      hidden: 2,
+      chosen: selected?.length ?? 0,
+    })),
+    getClashPlace: vi.fn(() => target),
+    isOccurrenceVisible: (id: string) => (id === 'no shape' ? undefined : id !== 'hidden'),
     getViewState: () => ({ picture }) as unknown as ModelViewState,
     applyViewState: vi.fn((state: unknown) => {
       picture = (state as { picture: string }).picture;
@@ -115,12 +125,18 @@ describe('clash panel', () => {
       picture = parts.join('+');
     }),
   };
-  function Page({ model = viewer }: { model?: unknown }) {
+  type Props = { model?: unknown; selected?: string[]; writing?: boolean; canWrite?: boolean };
+  function Page({ model = viewer, selected = [], writing, canWrite = true }: Props) {
     const clashes = useClashes({ viewer: model as ModelryxViewer, adopt });
     return (
       <>
         <button onClick={clashes.toggle}>Clashes</button>
-        <ClashPanel clashes={clashes} nameOf={nameOf} />
+        <ClashPanel
+          clashes={clashes}
+          nameOf={nameOf}
+          selected={selected}
+          notes={{ canWrite, startWritingAt, draft: writing ? { target } : undefined }}
+        />
       </>
     );
   }
@@ -153,7 +169,9 @@ describe('clash panel', () => {
     // What the stopped one still says does not count.
     act(() => first.onmessage?.({ data: { type: 'failed', message: '' } }));
     report([]);
-    expect(screen.getByRole('status')).toHaveTextContent('No overlaps thicker than 0.05 mm found.');
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'No overlaps thicker than 0.05 mm found, 26 parts checked.'
+    );
     expect(worker().stopped).toBe(true);
   });
 
@@ -202,10 +220,47 @@ describe('clash panel', () => {
     await click(/^Base and Bolt/);
     viewer.getClashInput.mockImplementationOnce(() => {
       expect(picture).toBe('start');
-      return { input: 'again', parts: 26, hidden: 0 };
+      return { input: 'again', parts: 26, hidden: 0, chosen: 0 };
     });
     await click('Check again');
     expect(worker().sent).toBe('again');
+  });
+
+  it('compares only the selected parts with the others', async () => {
+    const { rerender } = render(<Page />);
+    await click('Clashes');
+    report([]);
+    expect(viewer.getClashInput).toHaveBeenLastCalledWith(undefined);
+    expect(screen.queryByRole('button', { name: /Check only/ })).not.toBeInTheDocument();
+    rerender(<Page selected={['hidden', 'no shape']} />);
+    expect(screen.queryByRole('button', { name: /Check only/ })).not.toBeInTheDocument();
+    rerender(<Page selected={['Pin', 'hidden', 'Arm']} />);
+    await click('Check only the selected parts');
+    expect(viewer.getClashInput).toHaveBeenLastCalledWith(['Pin', 'Arm']);
+    report([place('Pin', 'Base', 0.2)]);
+    expect(screen.getByText('1 overlap found, only for 2 selected parts.')).toBeInTheDocument();
+    // It must be clear how to get back to all of them.
+    await click('Check all parts');
+    expect(viewer.getClashInput).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it('starts a note at the overlap, and keeps the picture while it is written', async () => {
+    const { rerender } = render(<Page />);
+    await click('Clashes');
+    const clash = place('Bolt-1', 'Base', 0.7);
+    report([clash, place('Pin', 'Arm', 0.3)]);
+    await click(/^Base and Bolt/);
+    await click('Write a note');
+    expect(viewer.getClashPlace).toHaveBeenCalledWith(['Bolt-1', 'Base'], clash.overlap);
+    expect(startWritingAt).toHaveBeenCalledWith(target, 'Base and Bolt-1 overlap by 0.70 mm.');
+    rerender(<Page writing />);
+    for (const name of [/^Base and Bolt/, /^Arm and Pin/, 'Close clashes'])
+      expect(screen.getByRole('button', { name })).toBeDisabled();
+    for (const name of ['Write a note', 'Back to the picture before', 'Check again'])
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    rerender(<Page canWrite={false} />);
+    expect(screen.queryByRole('button', { name: 'Write a note' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back to the picture before' })).toBeEnabled();
   });
 
   it('says what was not checked', async () => {

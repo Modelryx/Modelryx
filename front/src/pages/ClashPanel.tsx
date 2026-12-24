@@ -1,24 +1,31 @@
 import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
 import { THINNEST_MM, type ClashPlace } from '../clash/clashFinder';
-import { clashRows, millimeters, type PartName } from '../clash/clashParts';
+import { clashRows, clashText, millimeters, type PartName } from '../clash/clashParts';
 import type { Clashes } from './useClashes';
+import type { ModelNotes } from './useModelNotes';
 import './ClashPanel.css';
 
 const LIMITS = [THINNEST_MM, 0.1, 0.2, 0.5, 1, 2];
 /** More rows than anybody reads would only slow the page down. */
 const MOST_ROWS = 200;
 const MOST_NAMES = 5;
+const WRITING = 'Save or cancel the note first';
 
 const count = (n: number, one: string, many = `${one}s`) =>
   `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 export function ClashPanel({
-  clashes: { open, check, shown, start, stop, toggle, show, back },
+  clashes: { open, check, shown, start, stop, toggle, show, back, placeOf, checkable },
   nameOf,
+  selected,
+  notes,
 }: {
   clashes: Clashes;
   nameOf: (component: string) => PartName;
+  /** Selected structure items. */
+  selected: string[];
+  notes: Pick<ModelNotes, 'canWrite' | 'draft' | 'startWritingAt'>;
 }) {
   const [thinnest, setThinnest] = useState(THINNEST_MM);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -28,12 +35,28 @@ export function ClashPanel({
     [report, nameOf, thinnest]
   );
   if (!open) return null;
+  const chosenNow = checkable(selected);
   const places = rows.reduce((sum, row) => sum + row.places.length, 0);
-  const partsChecked = check?.state === 'done' ? check.parts : 0;
+  const chosen = check?.state === 'done' ? check.chosen : undefined;
+  const scope =
+    check?.state !== 'done'
+      ? ''
+      : chosen === undefined
+        ? `${count(check.parts, 'part')} checked`
+        : `only for ${count(chosen, 'selected part')}`;
   const openNames = report ? [...new Set(report.open.map((part) => nameOf(part).name))] : [];
+  const namesOf = (place: ClashPlace) =>
+    place.components.map((part) => nameOf(part).name).sort() as [string, string];
+  // The note keeps the picture as it is when it is saved, so that must stay the same.
+  const writing = !!notes.draft;
+  const writeNote = (place: ClashPlace) => {
+    const target = placeOf(place);
+    if (target) notes.startWritingAt(target, clashText(namesOf(place), place));
+  };
   const button = (place: ClashPlace, names: [string, string], extra?: string) => (
     <button
-      title="Show these two parts and where they overlap"
+      title={writing ? WRITING : 'Show these two parts and where they overlap'}
+      disabled={writing}
       aria-pressed={shown === place}
       onClick={() => show(place)}
     >
@@ -62,7 +85,12 @@ export function ClashPanel({
             ))}
           </select>
         </label>
-        <button aria-label="Close clashes" title="Close" onClick={toggle}>
+        <button
+          aria-label="Close clashes"
+          title={writing ? WRITING : 'Close'}
+          disabled={writing}
+          onClick={toggle}
+        >
           <X />
         </button>
       </header>
@@ -91,8 +119,8 @@ export function ClashPanel({
       {report && (
         <p role="status">
           {places
-            ? `${count(places, 'overlap')} found, ${count(partsChecked, 'part')} checked.`
-            : `No overlaps thicker than ${thinnest} mm found.`}
+            ? `${count(places, 'overlap')} found, ${scope}.`
+            : `No overlaps thicker than ${thinnest} mm found, ${scope}.`}
         </p>
       )}
       {rows.length > 0 && (
@@ -128,15 +156,7 @@ export function ClashPanel({
                 {several && isExpanded && (
                   <ul>
                     {row.places.slice(0, MOST_ROWS).map((place) => (
-                      <li key={place.components.join('\n')}>
-                        {button(
-                          place,
-                          place.components.map((part) => nameOf(part).name).sort() as [
-                            string,
-                            string,
-                          ]
-                        )}
-                      </li>
+                      <li key={place.components.join('\n')}>{button(place, namesOf(place))}</li>
                     ))}
                   </ul>
                 )}
@@ -148,7 +168,11 @@ export function ClashPanel({
       )}
       {shown && (
         <p>
-          The overlap is red. <button onClick={back}>Back to the picture before</button>
+          The overlap is red.{' '}
+          {notes.canWrite && !writing && (
+            <button onClick={() => writeNote(shown)}>Write a note</button>
+          )}{' '}
+          {!writing && <button onClick={back}>Back to the picture before</button>}
         </p>
       )}
       {check?.state === 'done' && (
@@ -169,9 +193,16 @@ export function ClashPanel({
           <p>A quick check of the 3D file. It does not find press fits.</p>
         </>
       )}
-      {check && check.state !== 'running' && (
+      {check && check.state !== 'running' && !writing && (
         <p>
-          <button onClick={start}>Check again</button>
+          <button onClick={() => start()}>
+            {chosen === undefined ? 'Check again' : 'Check all parts'}
+          </button>{' '}
+          {chosenNow.length > 0 && (
+            <button onClick={() => start(chosenNow)}>
+              Check only {chosenNow.length === 1 ? 'the selected part' : 'the selected parts'}
+            </button>
+          )}
         </p>
       )}
     </section>

@@ -1,7 +1,7 @@
 # Clash check in the 3D preview
 
-**Status:** step 1 of the [order of work](#order-of-work) is built: the check, the list, and the picture of
-each place. The calculation is in `front/src/clash/`, the panel in `front/src/pages/ClashPanel.tsx`.
+**Status:** steps 1 and 2 of the [order of work](#order-of-work) are built: the check, the list, the picture
+of each place, and notes from there. The calculation is in `front/src/clash/`, the panel in `front/src/pages/ClashPanel.tsx`.
 
 The clash check finds parts of an assembly that take up the same space: a screw that is too long, a
 bracket that cuts into a housing. It is a quick look during a review. It does not replace the
@@ -93,13 +93,16 @@ is relied on.
 
 - **Clashes** in the toolbar of an assembly opens a panel and starts. It shows how far it is, and can be
   stopped. The model can be used meanwhile.
-- The check takes the visible parts. With parts selected, it can take only these against all others (step 2).
+- The check takes the visible parts. **Check only the selected parts** compares these with all others, which
+  is quicker in a large model. The panel then says so, and offers to check all parts again.
 - The list has one row for each two items: "BOLT-9 and BASE-9, 3 places, up to 1.5 mm". The thickest come
   first. Opening a row lists the places.
 - A click on a place shows only the two parts, see-through, with the overlap in red. **Back to the picture
   before** returns.
-- **Write a note** (step 2) starts a [note](model-notes.md) at that place, with this picture. This is how a clash
-  gets to the person who solves it.
+- **Write a note** starts a [note](model-notes.md) at the middle of the overlap, on the smaller of the two
+  parts, with this picture and a first sentence: "Bolt-1 and Base overlap by 0.70 mm." This is how a clash
+  gets to the person who solves it. The list waits until the note is saved or cancelled, so that the note
+  gets the right picture. The red overlap itself is not part of the note.
 - **Intended** (step 3) takes a row out of the list (decision 2). The panel says how many are left out and can show
   them again.
 - Below the list, the panel says what was not checked: parts that are not a closed shape, by name. It never
@@ -144,7 +147,7 @@ Designers and reviewers can set and remove them, and each change is written to t
 
 1. The calculation, with tests against known overlaps, and the list with the picture of each place.
    **Done.**
-2. Starting a note from a clash, and the choice to check only the selected parts.
+2. Starting a note from a clash, and the choice to check only the selected parts. **Done.**
 3. **Intended**: the table, the API and the list.
 4. "Check for clashes" and "does the bolt touch the cover?" in Ask Modelryx.
 

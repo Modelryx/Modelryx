@@ -53,8 +53,11 @@ type NoteList = {
   other_revisions: { revision_id: string; revision_code: string; open_count: number }[];
 };
 export type NoteTarget = NonNullable<PlacePickedEvent['target']>;
-/** A note that is being written: first a place is chosen, then the text. */
-type Draft = { target?: NoteTarget; missed?: boolean };
+/**
+ * A note that is being written: first a place is chosen, then the text. It can start with a place
+ * and a text, for example from an overlap.
+ */
+type Draft = { target?: NoteTarget; missed?: boolean; text?: string };
 type OpenNote = {
   note: NoteDetail;
   result: ViewStateResult;
@@ -264,6 +267,11 @@ export function useModelNotes({
       setDraft({});
       viewer?.startPlacing();
     },
+    /** Starts a note at a place that is known already. */
+    startWritingAt: (target: NoteTarget, text: string) => {
+      viewer?.stopPlacing();
+      setDraft({ target, text });
+    },
     stopWriting,
     write: async (body: string) => {
       const state = viewer?.getViewState();
@@ -278,6 +286,8 @@ export function useModelNotes({
         state,
       });
       setDraft(undefined);
+      // The list shows that it was saved, also when the note did not start there.
+      setListOpen(true);
       list.retry();
     },
     edit: (note: Note, body: string) => change(pathOf(note), 'PATCH', { body }),

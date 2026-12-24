@@ -140,6 +140,13 @@ function Harness({ version, compact }: { version: string; compact: boolean }) {
   return (
     <>
       <button onClick={() => notes.setListOpen(!notes.listOpen)}>Notes {notes.openCount}</button>
+      <button
+        onClick={() =>
+          notes.startWritingAt({ occurrenceId: 'part/7', name: 'Bracket', place }, 'They overlap.')
+        }
+      >
+        Note here
+      </button>
       <output data-testid="address">{search}</output>
       <ModelPins notes={notes} />
       <ModelNotesPanel notes={notes} revisionPath="/items/i/revisions/rev" />
@@ -227,6 +234,23 @@ describe('notes on the model', () => {
       ],
     ]);
     await waitFor(() => expect(pinned()).toEqual(['n1', 'n3', 'n4']));
+  });
+
+  it('starts at a known place with a text, and shows the list when it is saved', async () => {
+    const user = start();
+    await screen.findByRole('button', { name: 'Notes 2' });
+    await user.click(screen.getByRole('button', { name: 'Note here' }));
+    const card = await panel('New note');
+    expect(viewer.startPlacing).not.toHaveBeenCalled();
+    expect(pinned()).toContain('draft');
+    const text = within(card).getByRole('textbox');
+    expect(text).toHaveValue('They overlap.');
+    expect(text).toHaveFocus();
+    expect((text as HTMLTextAreaElement).selectionStart).toBe('They overlap.'.length);
+    await user.type(text, ' Shorten the bolt.');
+    await user.click(within(card).getByRole('button', { name: 'Save note' }));
+    expect(await panel('Notes')).toHaveTextContent('They overlap. Shorten the bolt.');
+    expect(sent('POST')[0][1]).toMatchObject({ occurrence_id: 'part/7', place });
   });
 
   it('keeps the text when saving fails, and can be cancelled', async () => {

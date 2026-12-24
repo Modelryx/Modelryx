@@ -56,6 +56,7 @@ import type {
   ModelryxMetadata,
   ModelryxViewerOptions,
   PartChange,
+  PlacePickedEvent,
   Projection,
   RenderMode,
   ScreenDirection,
@@ -954,14 +955,25 @@ export class ModelryxViewer {
     this.modelChanged();
   }
 
-  /** The visible shapes with the parts that they belong to, placed as in the assembled model. */
-  getClashInput(): { input: ClashInput; parts: number; hidden: number } {
+  /**
+   * The visible shapes with the parts that they belong to, placed as in the assembled model.
+   * `selected` are structure items; then only their parts are compared with the others.
+   */
+  getClashInput(selected?: string[]): {
+    input: ClashInput;
+    parts: number;
+    hidden: number;
+    chosen: number;
+  } {
     this.modelRoot.updateMatrixWorld(true);
     const componentOf = clashComponents(this.bom?.items ?? []);
     const input: ClashInput = { geometries: [], shapes: [] };
     const known = new Map<THREE.BufferGeometry, number>();
     const visible = new Set<string>();
     const all = new Set<string>();
+    // An item below a joint only repeats a part, so the shapes count and not the items.
+    const wanted = new Set(this.meshesOf(selected ?? []));
+    const only = new Set<string>();
     this.getExplodeMoves().forEach(({ mesh, offset }) => {
       const metadata = this.findMetadata(mesh);
       const component = componentOf(metadata?.occurrenceId ?? metadata?.partId ?? WHOLE_MODEL);
@@ -970,6 +982,7 @@ export class ModelryxViewer {
       all.add(component);
       if (!this.isVisibleInScene(mesh)) return;
       visible.add(component);
+      if (wanted.has(mesh)) only.add(component);
       let geometry = known.get(mesh.geometry);
       if (geometry === undefined) {
         geometry = input.geometries.length;
@@ -987,7 +1000,13 @@ export class ModelryxViewer {
       offset.toArray().forEach((value, i) => (matrix[12 + i] -= value * this.explosion));
       input.shapes.push({ component, geometry, matrix });
     });
-    return { input, parts: visible.size, hidden: all.size - visible.size };
+    if (selected) input.only = [...only];
+    return {
+      input,
+      parts: visible.size,
+      hidden: all.size - visible.size,
+      chosen: only.size,
+    };
   }
   /** Whether the model has at least two parts to compare. */
   canClash(): boolean {
@@ -1015,6 +1034,44 @@ export class ModelryxViewer {
     const size = box.getSize(new THREE.Vector3()).length();
     this.fitBox(box.expandByScalar(Math.max(size, around) / 2));
     this.modelChanged();
+  }
+  /** The middle of an overlap as a place on the smaller of the two parts, for a note. */
+  getClashPlace(
+    components: string[],
+    { positions, indices }: ClashPlace['overlap']
+  ): PlacePickedEvent['target'] {
+    const center = new THREE.Box3().setFromArray(positions).getCenter(new THREE.Vector3());
+    // A place on the overlap itself, which can be a ring around nothing.
+    const point = new THREE.Vector3();
+    let nearest = Infinity;
+    const middle = new THREE.Vector3();
+    const corner = new THREE.Vector3();
+    for (let i = 0; i < indices.length; i += 3) {
+      middle.set(0, 0, 0);
+      for (let k = 0; k < 3; k += 1)
+        middle.add(corner.fromArray(positions, indices[i + k] * 3).divideScalar(3));
+      const distance = middle.distanceToSquared(center);
+      if (distance >= nearest) continue;
+      nearest = distance;
+      point.copy(middle);
+    }
+    this.modelRoot.updateMatrixWorld(true);
+    const smallest = this.meshesOf(components)
+      .map((mesh) => ({ mesh, box: this.ownBounds(mesh) }))
+      .filter(({ box }) => box.distanceToPoint(point) < 1e-5)
+      .map(({ mesh, box }) => ({ mesh, size: box.getSize(corner).length() }))
+      .sort((a, b) => a.size - b.size)[0];
+    return smallest && this.placeOn(smallest.mesh, point);
+  }
+  /** The shapes of structure items, which can be groups of several. */
+  private meshesOf(occurrenceIds: string[]): THREE.Mesh[] {
+    const meshes = new Set<THREE.Mesh>();
+    occurrenceIds.forEach((id) =>
+      this.objectsForOccurrence(id).forEach((object) =>
+        object.traverse((child) => child instanceof THREE.Mesh && meshes.add(child))
+      )
+    );
+    return [...meshes];
   }
   private clearClash(): void {
     this.clashRoot.children.forEach((child) => (child as THREE.Mesh).geometry.dispose());
@@ -2715,10 +2772,18 @@ export class ModelryxViewer {
     const hit = this.pick(event.clientX, event.clientY, true);
     const mesh = hit && ((hit.object.userData[SOURCE_MESH] as THREE.Mesh) ?? hit.object);
     if (!mesh) return this.emit('placePicked', {});
+    const target = this.placeOn(mesh, hit.point);
+    if (!target) return;
+    this.stopPlacing();
+    this.emit('placePicked', { target });
+  };
+
+  /** A point in the scene as a place on the part that a mesh belongs to. */
+  private placeOn(mesh: THREE.Object3D, point: THREE.Vector3): PlacePickedEvent['target'] {
     const metadata = this.findMetadata(mesh);
     const occurrenceId = metadata?.occurrenceId ?? metadata?.partId ?? WHOLE_MODEL;
     const frame = this.partFrame(occurrenceId);
-    if (!frame) return;
+    if (!frame) return undefined;
     const items = metadata?.occurrenceId
       ? structureChains(this.bom?.items ?? [])(metadata.occurrenceId)
       : [];
@@ -2726,11 +2791,8 @@ export class ModelryxViewer {
       items[items.length - 1]?.name ??
       // A plain STEP part has no name of its own.
       (metadata?.partId === 'step-model' ? undefined : metadata?.partId);
-    this.stopPlacing();
-    this.emit('placePicked', {
-      target: { occurrenceId, name: name || 'Model', place: frame.placeOf(hit.point) },
-    });
-  };
+    return { occurrenceId, name: name || 'Model', place: frame.placeOf(point) };
+  }
 
   private handlePointerMove = (event: PointerEvent): void => {
     if (this.measurementActive) {

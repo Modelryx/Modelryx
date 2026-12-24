@@ -6,7 +6,14 @@ import type { ModelryxViewer, ModelViewState } from '../viewer';
 
 type Check =
   | { state: 'running'; done: number; total: number }
-  | { state: 'done'; report: ClashReport; parts: number; hidden: number }
+  | {
+      state: 'done';
+      report: ClashReport;
+      parts: number;
+      hidden: number;
+      /** Of the parts, how many were compared with the others. Undefined for all. */
+      chosen?: number;
+    }
   | { state: 'stopped' }
   | { state: 'failed' };
 
@@ -49,12 +56,13 @@ export function useClashes({
     setBefore(undefined);
     setShown(undefined);
   };
-  const start = () => {
+  /** With structure items, only their parts are compared with the others. */
+  const start = (selected?: string[]) => {
     if (!viewer) return;
     terminate();
     back();
     // `back` has shown the parts again that a place had hidden.
-    const { input, parts, hidden } = viewer.getClashInput();
+    const { input, parts, hidden, chosen } = viewer.getClashInput(selected);
     setCheck({ state: 'running', done: 0, total: 0 });
     const current = new ClashWorker();
     worker.current = current;
@@ -67,7 +75,14 @@ export function useClashes({
       if (worker.current !== current) return;
       if (data.type === 'progress')
         setCheck({ state: 'running', done: data.done, total: data.total });
-      else if (data.type === 'done') finish({ state: 'done', report: data.report, parts, hidden });
+      else if (data.type === 'done')
+        finish({
+          state: 'done',
+          report: data.report,
+          parts,
+          hidden,
+          ...(selected && { chosen }),
+        });
       else finish({ state: 'failed' });
     };
     current.onerror = () => finish({ state: 'failed' });
@@ -102,6 +117,10 @@ export function useClashes({
       if (state) latest.current(state);
     },
     back,
+    /** Items without a shape, or with a hidden one, cannot be checked. */
+    checkable: (ids: string[]) => ids.filter((id) => viewer?.isOccurrenceVisible(id)),
+    /** The middle of the overlap, as a place for a note. */
+    placeOf: ({ components, overlap }: ClashPlace) => viewer?.getClashPlace(components, overlap),
   };
 }
 export type Clashes = ReturnType<typeof useClashes>;

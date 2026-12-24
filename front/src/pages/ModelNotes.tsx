@@ -99,6 +99,10 @@ function TextForm({
         maxLength={MAX_TEXT}
         value={text}
         autoFocus={autoFocus}
+        // What is typed goes behind a text that is there already.
+        onFocus={({ target }) => {
+          if (target.value === initial) target.setSelectionRange(initial.length, initial.length);
+        }}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
@@ -415,6 +419,7 @@ function WriteCard({ notes }: { notes: ModelNotes }) {
           <>
             <TextForm
               label="What is the matter here?"
+              initial={draft.text}
               action="Save note"
               busyAction="Saving…"
               autoFocus

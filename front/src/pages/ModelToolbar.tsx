@@ -54,6 +54,7 @@ export function ModelToolbar({
   tools,
   colors,
   clashes,
+  writing,
   savedViews,
   notes,
   structure,
@@ -73,6 +74,8 @@ export function ModelToolbar({
   tools: ViewTools;
   colors?: { open: boolean; toggle: () => void };
   clashes?: { open: boolean; available: boolean; toggle: () => void };
+  /** A note is being written, and the picture must stay. */
+  writing?: boolean;
   /** Missing when views cannot be saved here. */
   savedViews?: { open: boolean; toggle: () => void };
   /** Missing when this preview cannot have notes. */
@@ -242,7 +245,7 @@ export function ModelToolbar({
             }
             aria-label="Clashes"
             aria-pressed={clashes.open}
-            disabled={!viewer || !clashes.available}
+            disabled={!viewer || !clashes.available || (clashes.open && writing)}
             onClick={clashes.toggle}
           >
             <SquaresIntersect />
