@@ -3622,16 +3622,16 @@
       "expected_view": {"parts": {"hide": ["KST-1005-2"]}}
     },
     {
-      "id": "viewer-not-released",
+      "id": "viewer-in-work",
       "category": "viewer",
-      "question": "Mark whatever in here has not been released yet",
+      "question": "Mark whatever in here somebody is still working on",
       "context": {"item": "KST-2001"},
       "expected_tools": ["set_3d_view"],
-      "expected_facts": [["shaft"], ["bushing"]],
+      "expected_facts": [["shaft"]],
       "expected_references": [],
-      "forbidden_facts": ["spacer"],
+      "forbidden_facts": ["spacer", "bushing"],
       "citations_required": true,
-      "expected_view": {"parts": {"select": ["KST-1003-1", "KST-1009-3"]}}
+      "expected_view": {"parts": {"select": ["KST-1003-1"]}}
     },
     {
       "id": "viewer-normal-colors",
@@ -3652,7 +3652,7 @@
       "question": "Highlight the impellers",
       "context": {"item": "KST-2001"},
       "expected_tools": ["set_3d_view"],
-      "expected_facts": [["no part", "no component", "not find", "no impeller", "couldn't find", "could not find", "doesn't have", "does not have", "none", "not in this", "isn't", "there are no", "there is no"]],
+      "expected_facts": [["no part", "no component", "not find", "no impeller", "no matching", "0 matching", "0 parts", "couldn't find", "could not find", "doesn't have", "does not have", "none", "not in this", "isn't", "there are no", "there is no"]],
       "expected_references": [],
       "forbidden_facts": [],
       "citations_required": false,

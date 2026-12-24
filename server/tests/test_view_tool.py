@@ -249,6 +249,21 @@ def test_the_model_sees_the_names_of_matching_parts_only(assembly, script) -> No
     assert "Housing" not in sent and "Shaft unit" not in sent
 
 
+def test_nothing_found_does_not_move_the_picture(assembly, script) -> None:
+    lost = {"parts": [{"do": "select", "parts": {"names": ["gearwheel"]}}], "fit": True}
+    lost["clear_selection"] = True
+    script([("set_3d_view", lost)], "There is no gearwheel here [T1].")
+    assert _ask(assembly, "Highlight the gearwheel")["actions"] == []
+    script([("set_3d_view", {**lost, "look_from": "top"})], "Seen from the top [T1].")
+    body = _ask(assembly, "Highlight the gearwheel, seen from above if you can")
+    assert body["actions"] == _view(assembly, parts=[_step([])], look_from="top", fit=True)
+    # Clearing the selection can be all that was asked for.
+    script([("set_3d_view", {"clear_selection": True})], "Nothing is selected now [T1].")
+    assert _ask(assembly, "I do not want anything marked")["actions"] == _view(
+        assembly, parts=[_step([])]
+    )
+
+
 def test_understood_phrases_do_not_need_the_model(assembly, script) -> None:
     model = script()
     body = _ask(assembly, "Isolate all bolts")

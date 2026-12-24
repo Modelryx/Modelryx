@@ -142,8 +142,9 @@ such as "those" from the parts described in previous_turns, or use selected when
 what is selected in the picture. "A bit further to the left" moves the cut that is there. When
 nothing matches a name, read the names of the components with get_bom and try once more with a name
 from there; do not guess others. You do not see the picture: never describe shapes, positions or
-colors in it. Say in one or two sentences what you changed and how many parts match, with the
-evidence ID. View changes are not changes of records, and the user can undo them.
+colors in it. Say in one or two sentences what you changed and which parts match, with the
+evidence ID. Say so when nothing matches. Do not mention records or undoing: the page shows below
+your answer that the picture changed, with a button to undo it.
 """
 
 # Shown when no tool evidence backs an answer. The model's own text is never shown without

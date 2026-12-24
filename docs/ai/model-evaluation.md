@@ -369,6 +369,26 @@ rejected call only said "match the argument schema"). General fixes, for every m
 - Fact matching ignores typographic quotes ("can’t") and Markdown emphasis ("**A**").
 The other failures (mangled part numbers, wrong tool, missing refusal) are the model's.
 
+## 3D view questions with gpt-5.5 (2026-12-24)
+
+The eight `viewer` cases of eval set v3 with `openai:gpt-5.5`. The model described the right parts and
+directions in both runs. Median time per answer was 4 to 5 s, and the eight questions cost about $0.63.
+
+| Run | Pass | Missed |
+| --- | --- | --- |
+| First | 6 of 8 | `viewer-nothing-matches`, `viewer-not-released` |
+| Second, after shorter instructions | 6 of 8 | The same two |
+| Only these two, after the fixes below | 2 of 2 | |
+
+- "Highlight the impellers" matched nothing, but the picture still moved, because the model also asked to
+  clear the selection and to fit the picture. The server now leaves such preparations out when no part is
+  found.
+- "Not released yet" was ambiguous: a superseded part was released once. The case now asks for the parts
+  that somebody is still working on (`viewer-in-work`).
+
+The other six cases were not repeated after these fixes. Use `--category viewer --max-cases 8`: without
+`--max-cases`, a run also asks the 15 search questions, which cost another $0.50.
+
 ## Classification suggestions (C3, 2026-12-21)
 
 `python -m modelryx.classification_eval` (from `server/`) scores class and attribute-value

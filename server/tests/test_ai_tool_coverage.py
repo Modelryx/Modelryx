@@ -52,9 +52,9 @@ VIEW_ARGUMENTS = {
     "viewer-free-hide": {"parts": [{"do": "hide", "parts": {"names": ["housing"]}}]},
     "viewer-move-cut": {"section": {"move": {"toward": "left"}}},
     "viewer-those-from-before": {"parts": [{"do": "hide", "parts": {"names": ["spacer"]}}]},
-    "viewer-not-released": {
+    "viewer-in-work": {
         "parts": [
-            {"do": "select", "parts": {"release_states": ["RELEASED"], "negate_states": True}}
+            {"do": "select", "parts": {"release_states": ["WORKING"]}}
         ]
     },
     "viewer-normal-colors": {"color_by": "cad"},

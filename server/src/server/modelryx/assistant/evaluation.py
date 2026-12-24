@@ -696,13 +696,15 @@ def _view_change(response: dict[str, Any] | None) -> dict[str, Any] | None:
         change = {
             name: value
             for name, value in action.items()
-            if name not in {"type", "snapshot_id", "parts"} and value not in (None, False)
+            if name not in {"type", "snapshot_id", "parts"}
+            and value is not None
+            and value is not False
         }
         if isinstance(change.get("section"), dict):
             change["section"] = {
                 name: value
                 for name, value in change["section"].items()
-                if value not in (None, False)
+                if value is not None and value is not False
             }
             if move := change["section"].get("move"):
                 # How far is a matter of taste.

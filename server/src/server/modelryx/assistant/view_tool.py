@@ -151,7 +151,11 @@ class SetViewArguments(BaseModel):
         default=None, description="cad shows the colors of the CAD file again"
     )
     look_from: Literal["iso", "front", "back", "left", "right", "top", "bottom"] | None = None
-    fit: bool = Field(default=False, description="Brings everything visible into the picture")
+    fit: bool = Field(
+        default=False,
+        description="Brings everything visible into the picture. Selected and isolated parts are "
+        "brought into it anyway",
+    )
 
     @model_validator(mode="after")
     def changes_something(self) -> "SetViewArguments":

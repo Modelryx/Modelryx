@@ -160,6 +160,15 @@ class ViewerAnswers:
                 if through or not section.through
                 else None
             )
+        # Nothing was found, so there is nothing to clear the selection or fit the picture for.
+        lost = (
+            any(not query.empty for query in queries)
+            and not any(step.ids or step.selected for step in steps)
+            and not isinstance(section, AssistantViewerSection)
+            and _only_prepares(request)
+        )
+        if lost:
+            steps = []
         action = AssistantViewerAction(
             snapshot_id=self.parts.snapshot_id,
             show_all=request.show_all,
@@ -168,7 +177,7 @@ class ViewerAnswers:
             explosion=request.explosion,
             color_by=request.color_by,
             look_from=request.look_from,
-            fit=request.fit,
+            fit=request.fit and not lost,
         )
         changes = action.model_dump(
             mode="json", exclude_defaults=True, exclude={"snapshot_id", "parts"}
@@ -377,6 +386,17 @@ class ViewerAnswers:
                 f"No current components changed from revision {previous.revision_code}."
             )
         return modified, previous.revision_code
+
+
+def _only_prepares(request: ViewRequest) -> bool:
+    """Besides parts, the request changes nothing that somebody can have asked for by itself."""
+    return (
+        not request.show_all
+        and request.section != "off"
+        and request.explosion is None
+        and request.color_by is None
+        and request.look_from is None
+    )
 
 
 def _describe(action: AssistantViewerAction) -> str:

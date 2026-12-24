@@ -1,8 +1,8 @@
 # Ask Modelryx controls the 3D view
 
 **Status:** built. The table below works with fixed phrases, without an AI provider. With one, the
-[wording is free](#free-wording-with-an-ai-provider). How well a provider's model does this has not been
-measured yet; the [evaluation set](model-evaluation.md) has cases for it.
+[wording is free](#free-wording-with-an-ai-provider). The [evaluation](model-evaluation.md) has results for
+one model.
 
 Ask Modelryx shows and hides parts, cuts, explodes, colors and turns the model, and finds parts by what
 Modelryx knows about them: "isolate all bearings", "cut through the bearing", "which parts are not
@@ -156,8 +156,7 @@ with `get_bom`, as for other questions.
 1. **Built.** The new action in the viewer, with **Undo**, for highlight and isolate, and with the
    better way to find parts.
 2. **Built.** The fixed phrases for cutting, exploding, coloring, turning, and finding by data.
-3. **Built.** The tool for the AI provider, with cases in the [evaluation set](model-evaluation.md). A run
-   with a real provider is still to be done.
+3. **Built.** The tool for the AI provider, with cases in the [evaluation set](model-evaluation.md).
 
 ## Not included
 
