@@ -928,6 +928,7 @@ def external_output_filename(role: str, cad_system: str, index: int) -> str:
         "drawing-representations": "drawing-representations.zip",
         "presentation-representations": "presentation-representations.zip",
         "manufacturing-outputs": "manufacturing-outputs.zip",
+        "pmi": PMI_FILENAME,
     }
     return names.get(role, f"output-{index}")
 
@@ -2126,6 +2127,8 @@ def _dispatch_external_cad_job(
         preview_document = validate_model_preview(
             json.loads(preview_path.read_text(encoding="utf-8"))
         )
+        if "pmi" in downloaded and not is_valid_glb2(downloaded["pmi"][0]):
+            raise RuntimeError("External CAD worker produced invalid pictures of annotations")
         thumbnail = None
         if glb_entry is not None:
             update_stage(db, job, "RENDERING_PREVIEW", 85)
@@ -2212,6 +2215,7 @@ def _dispatch_external_cad_job(
             ("manufacturing-outputs", "manufacturing-outputs.zip", "BUNDLE"),
             ("presentation-representations", "presentation-representations.zip", "BUNDLE"),
             ("xref-dependencies", "xref-dependencies.json", "OTHER"),
+            ("pmi", PMI_FILENAME, "OTHER"),
         ):
             if role in downloaded:
                 path, manifest = downloaded[role]

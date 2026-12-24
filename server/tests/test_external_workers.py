@@ -760,6 +760,13 @@ def test_external_worker_dispatch_validates_and_publishes(
         }
     ).encode()
     payloads = {"native-snapshot": b"{}", "part-metadata": metadata, "model-preview": preview}
+    if system == "inventor":
+        # A model with dimensions and tolerances.
+        capabilities["outputRoles"] = [*CAPABILITIES["outputRoles"], "glb", "pmi"]
+        annotated = json.loads(metadata)
+        annotated["pmi"] = [{"stable_id": "pmi-1", "type": "DIMENSION", "value": 20, "unit": "mm"}]
+        glb = b"glTF" + (2).to_bytes(4, "little") + (12).to_bytes(4, "little")
+        payloads.update({"part-metadata": json.dumps(annotated).encode(), "glb": glb, "pmi": glb})
     observed = {"downloads": 0}
 
     class Worker:
@@ -789,7 +796,9 @@ def test_external_worker_dispatch_validates_and_publishes(
                 outputs.append(
                     {
                         "role": role,
-                        "mediaType": "application/json",
+                        "mediaType": "model/gltf-binary"
+                        if role in {"glb", "pmi"}
+                        else "application/json",
                         "size": len(data),
                         "sha256": hashlib.sha256(data).hexdigest(),
                         "downloadUrl": f"/api/v1/jobs/{request['jobId']}/outputs/{role}",
@@ -956,7 +965,18 @@ def test_external_worker_dispatch_validates_and_publishes(
                 )
                 if selected_model_state is not None:
                     assert job.diagnostics_json["active_model_state"] == selected_model_state
-                assert observed["downloads"] == 3
+                assert observed["downloads"] == len(payloads)
+                if system == "inventor":
+                    assert observed["request"]["preferredOutputs"] == ["glb", "pmi"]
+                    with TestClient(app) as client:
+                        monkeypatch.setitem(
+                            app.dependency_overrides, get_settings, lambda: settings
+                        )
+                        path = f"/api/v1/revisions/{revision.id}/preview/pmi"
+                        shown = client.get(path, headers=AUTH)
+                        assert shown.status_code == 200, shown.text
+                        assert shown.json()["annotations"][0]["value"] == 20
+                        assert client.get(f"{path}/model", headers=AUTH).content == glb
                 if package:
                     assert revision.state == "READY_WITH_WARNINGS"
                     assert any(

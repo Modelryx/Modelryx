@@ -1,7 +1,7 @@
 # Dimensions and tolerances on the 3D model (PMI)
 
-**Status:** steps 1 to 3 of the [order of work](#order-of-work) are done: the annotations of uploaded STEP AP242
-files are read, stored and shown in the 3D preview. Models of the CAD workers follow in step 4.
+**Status:** steps 1 to 3 of the [order of work](#order-of-work) are done, and Inventor of step 4: the annotations
+of uploaded STEP AP242 files and of Inventor models are read, stored and shown in the 3D preview.
 
 Some companies no longer make a drawing for every part. The dimensions, tolerances, datums and notes are
 placed on the 3D model instead. This is called PMI (product and manufacturing information), or model-based
@@ -68,7 +68,7 @@ places. CAD systems draw letters as lines or as filled shapes; the viewer has to
 | Source | Today | What is needed |
 | --- | --- | --- |
 | STEP file, uploaded | Works for AP242 files | Nothing |
-| Inventor | The worker can write AP242, but the default is AP214, without PMI | The setting `Worker__Step__ApplicationProtocol=AP242`. For assemblies the worker writes AP214, because older versions could not do more. Inventor 2027 writes AP242 for them, with their annotations; [since 2026](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-WhatsNew/files/INV2026-ASSY-ANNOTATIONS.htm) according to Autodesk |
+| Inventor | Works for parts, and for assemblies with Inventor 2026 or later | An updated Inventor worker |
 | Solid Edge | The worker reads the values of PMI from Solid Edge, without places | To check: whether the installed version writes PMI to AP242 |
 | NX | The worker reads values, tolerance frames and datums, without places. It has not been tested with a real NX | To check: AP242 export with PMI |
 | FreeCAD, AutoCAD | No PMI in the 3D model | Nothing to show |
@@ -118,8 +118,12 @@ If an annotation cannot be read, the others are kept and the metadata has a warn
 the preview is made without PMI and the log of the worker says why. PMI must never be the
 reason that a model has no preview.
 
-The CAD workers send their STEP file to the STEP worker already. They have to fetch `pmi.glb` with the result
-and copy the list `pmi` into their own metadata.
+A CAD worker offers the output role `pmi` ([worker contract](../../worker-sdk/README.md#generic-output-roles)).
+Modelryx then asks for it with each model. The **Inventor** worker writes a model with annotations once more, as
+STEP AP242, lets the STEP worker read it, and takes over the list `pmi` and `pmi.glb`. The preview comes from the
+same files as before, because Inventor's AP242 also contains hidden construction surfaces.
+If the annotations fail, the job is published without them and with a warning. Older versions of Modelryx, the
+Inventor worker and the STEP worker can be combined with newer ones; there are only no annotations then.
 
 The IDs are only valid for one version of a model, since CAD systems number annotations anew in each export.
 A comparison of revisions therefore has to match annotations by type, faces and value.
@@ -130,7 +134,7 @@ A comparison of revisions therefore has to match annotations by type, faces and 
 2. **STEP worker**: the list `pmi` and `pmi.glb`, with tests on the Inventor files from the trial and on NIST
    files. The server checks and stores both. **Done.** For two NIST files the values were compared with their pictures.
 3. **Preview**: the toolbar button, the pictures, the list, and the highlighted faces. **Done.**
-4. **CAD workers**: Inventor with AP242 for parts and, from 2026, assemblies; then Solid Edge and NX if their
+4. **CAD workers**: Inventor, for parts and, from 2026, assemblies. **Done.** Then Solid Edge and NX if their
    exports contain PMI.
 5. **Ask Modelryx**: "which tolerances are on this part?", "show the position tolerances". Drawing questions
    already exist; they get PMI as a second source.

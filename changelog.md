@@ -11,7 +11,8 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 - **PMI** in the 3D preview shows the dimensions, tolerances, datums and notes that a CAD system placed on the
   model, with a list that finds them and the faces that each applies to. The STEP worker reads them from STEP
-  AP242 files, with their units and the signs of their limits. Update the server together with the STEP worker,
+  AP242 files, with their units and the signs of their limits. Models from Inventor bring them along
+  with an updated Inventor worker. Update the server together with the STEP worker,
   now version 2.1.0; existing models need a new preview. See
   [dimensions and tolerances on the model](docs/architecture/model-pmi.md).
 - **Clashes** in the 3D preview finds parts of an assembly that take up the same space, lists them with the

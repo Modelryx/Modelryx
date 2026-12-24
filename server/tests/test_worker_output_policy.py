@@ -55,6 +55,26 @@ def test_registration_id_and_cad_system_do_not_select_output_policy(monkeypatch,
     ]
 
 
+def test_annotations_are_asked_for_when_a_worker_offers_them() -> None:
+    value = capabilities()
+    value["outputRoles"].append("pmi")
+    caps = external_workers.validate_capabilities(value)
+    profile = caps["processingProfile"]
+    preferred = profile["preferredOutputs"]["part"]
+    assert preferred_worker_outputs("part", False, caps["outputRoles"], profile) == ["glb", "pmi"]
+    assert preferred_worker_outputs("assembly", False, caps["outputRoles"], profile) == [
+        "glb",
+        "component-geometry",
+        "pmi",
+    ]
+    # Without a model there is nothing to show them on.
+    assert preferred_worker_outputs("drawing", False, caps["outputRoles"], profile) == [
+        "drawing-pdf"
+    ]
+    assert profile["preferredOutputs"]["part"] is preferred and preferred == ["glb"]
+    assert "pmi" not in preferred_worker_outputs("part", False, ["glb"], profile)
+
+
 @pytest.mark.parametrize(
     "change",
     [

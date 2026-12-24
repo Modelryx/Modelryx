@@ -224,6 +224,7 @@ actual sizes, hashes, schemas, and package contents before publishing to Modelry
 | `part-metadata` | `application/json` | [PartMetadata v1](../docs/architecture/partmetadata-v1.md), validated against the server schema |
 | `model-preview` | `application/json` | Viewer navigation with stable occurrence identity |
 | `glb` | `model/gltf-binary` | Derived GLB v2 browser geometry |
+| `pmi` | `model/gltf-binary` | Optional. Pictures of the dimensions, tolerances and notes that a CAD system placed on the model, as [`pmi.glb`](../docs/architecture/model-pmi.md) of the STEP worker writes them. Their values go into the list `pmi` of `part-metadata` |
 | `modelryx-preview` | `application/zip` | FreeCAD PFG compatibility profile, not a substitute for `model-preview` in generic registration |
 
 A model preview has `schemaVersion: 1`, a `rootOccurrenceId` and an `items` array. Every item has
@@ -245,6 +246,11 @@ For example:
 The server validates downloaded metadata and preview structure before publication. A `Partial`
 result still includes every required output; warnings cannot replace a missing required role.
 Workers may omit unsupported preferred outputs, and must not return unrequested roles.
+
+Modelryx asks for `pmi` together with `glb` when `outputRoles` contains it. Do not list it in
+`processingProfile.preferredOutputs`, because a Modelryx that does not know the role would refuse the worker. Add
+the list `pmi` to the metadata only when the role was requested, for the same reason. A model without annotations is
+complete without this output and needs no warning.
 
 ### Optional-output publication
 
