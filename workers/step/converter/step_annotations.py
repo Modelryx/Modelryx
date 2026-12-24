@@ -20,6 +20,7 @@ from step_text import Ref, StepText
 logger = logging.getLogger(__name__)
 
 MAX_ANNOTATIONS = 5000
+MAX_VIEWS = 200
 MAX_TEXT = 4000
 MAX_NAME = 255
 # Larger files take too long as text. Files with annotations are single parts, or small assemblies.
@@ -69,6 +70,9 @@ OCCURRENCES = (
     "ANNOTATION_CURVE_OCCURRENCE",
     "ANNOTATION_FILL_AREA_OCCURRENCE",
 )
+CAMERAS = ("CAMERA_MODEL_D3", "CAMERA_MODEL_D3_MULTI_CLIPPING", "CAMERA_MODEL_D3_WITH_HLHSR")
+# Inventor writes this one as soon as another view is published. It has all annotations.
+DEFAULT_VIEW = "[Primary]"
 _LENGTHS = {
     "MILLI": ("mm", 1.0), "CENTI": ("cm", 10.0), "MICRO": ("µm", 0.001), None: ("m", 1000.0)
 }
@@ -102,6 +106,8 @@ class Annotations:
     # As in the list `pmi` of PartMetadata.
     entries: list[dict] = field(default_factory=list)
     pictures: dict[str, Picture] = field(default_factory=dict)
+    # The views that the CAD system saved for them, as in the list `pmi_views` of PartMetadata.
+    views: list[dict] = field(default_factory=list)
     # Of the entries, the numbers of the faces in the file that they apply to.
     faces: dict[str, list[int]] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
@@ -173,12 +179,34 @@ def _readable(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text)[:MAX_TEXT]
 
 
+@dataclass
+class _View:
+    """A view of the CAD system, with its axes in the model: to the right, up, and to the reader."""
+
+    number: int
+    name: str
+    right: np.ndarray
+    up: np.ndarray
+    reader: np.ndarray
+    callouts: set[int]
+    # Of the planes that cut the model.
+    cuts: list[np.ndarray]
+
+
+def _axis(vector: np.ndarray) -> str:
+    """The closest axis, such as "-y"."""
+    index = int(np.argmax(np.abs(vector)))
+    return ("-" if vector[index] < 0 else "") + "xyz"[index]
+
+
 class _Reader:
     def __init__(self, step: StepText):
         self.step = step
         self.result = Annotations()
         self.problems: dict[str, int] = defaultdict(int)
         self.identifiers: set[str] = set()
+        # The callout whose picture an entry has, if any.
+        self.callout_of: dict[str, int | None] = {}
 
     # Helpers
 
@@ -388,9 +416,13 @@ class _Reader:
                 for callout in self.references(plane[3]) if len(plane) > 3 else [item]:
                     self.model_of.setdefault(callout, number)
 
+        self.linked: set[tuple[int, int]] = set()
+
         def association(_, entity):
-            _, _, meaning, drawing, items, *_ = next(iter(entity.values()))
+            name, _, meaning, drawing, items, *_ = next(iter(entity.values()))
             for callout in self.references(items):
+                if name:
+                    self.linked.update((number, callout) for number in self.references(meaning))
                 self.model_of.setdefault(callout, drawing)
                 self.meanings[callout] += self.references(meaning)
 
@@ -823,7 +855,11 @@ class _Reader:
                 continue
             drawn[number] = picture
             for meaning in self.meanings.get(number, []):
-                with_picture.setdefault(meaning, number)
+                known = with_picture.get(meaning)
+                if known is None or self.fits(meaning, number) > self.fits(meaning, known):
+                    with_picture[meaning] = number
+        self.views = self.read_views()
+        self.check_planes(drawn)
 
         # The rows of one frame are tolerances of their own, but only the first has the picture.
         def rows(_, entity):
@@ -875,12 +911,157 @@ class _Reader:
                     entry["subtype"] = "general"
                 faces = [f for meaning in self.meanings[number] for f in self.faces_of(meaning)]
                 self.add(entry, number, number, drawn, faces)
-            elif number in drawn:
+            elif number in drawn and not self.is_shown(number, used, with_picture):
                 self.add({"type": "OTHER"}, number, number, drawn, [])
         self.merge()
+        self.attempt("views", self.add_views, drawn, with_picture)
         for what, count in self.problems.items():
             self.result.warnings.append(f"PMI: {count} × {what} could not be read.")
         return self.result
+
+    def fits(self, meaning: int, callout: int) -> tuple[bool, int]:
+        """How well a callout stands for a meaning, if there are several.
+
+        A tolerance frame can also be linked to the datum below it, which has a label of its own.
+        """
+        return (meaning, callout) in self.linked, -len(set(self.meanings[callout]))
+
+    def is_shown(self, callout: int, used: set[int], with_picture: dict[int, int]) -> bool:
+        """Whether everything that a callout stands for has another picture already."""
+        meanings = self.meanings.get(callout, [])
+        return bool(meanings) and all(with_picture.get(number) in used for number in meanings)
+
+    # Views
+
+    def read_views(self) -> list[_View]:
+        views = []
+        for number, entity in self.each("DRAUGHTING_MODEL"):
+            view = self.attempt("view", self.read_view, number, entity)
+            if view is not None and len(views) < MAX_VIEWS:
+                views.append(view)
+        return views
+
+    def read_view(self, number: int, entity: dict) -> _View | None:
+        values = entity.get("REPRESENTATION") or entity["DRAUGHTING_MODEL"]
+        items = self.references(values[1])
+        found = ((item, self.attributes(item, *CAMERAS)) for item in items)
+        camera = next(((item, camera) for item, camera in found if camera), None)
+        callouts = {
+            element for item in items if camera is None or item != camera[0]
+            for element in (item, *self.references(self.attributes(item, "ANNOTATION_PLANE")[3:4]))
+        }
+        if camera is None or not callouts:
+            return None
+        # The third axis of a camera points into the scene, and the first to its left.
+        place = self.placement(camera[1][1])
+        scale = self.length_scale(values[2])
+        cuts = []
+        for plane in self.references(camera[1][3:4]):
+            matrix = self.plane(plane)
+            if matrix is None:
+                raise ValueError("a cut is not made with planes")
+            matrix[:3, 3] *= scale
+            cuts.append(matrix)
+        return _View(
+            number,
+            str(values[0] or camera[1][0] or "").strip()[:MAX_NAME] or "View",
+            -place[:3, 0], place[:3, 1], -place[:3, 2],
+            callouts | {part for callout in callouts for part in self.occurrences(callout)},
+            cuts,
+        )
+
+    def check_planes(self, drawn: dict[int, Picture]) -> None:
+        """The plane of an annotation says from where it is read. Some files are wrong about it."""
+        for picture in drawn.values():
+            if picture.normal is None or not picture.vertices:
+                continue
+            # Of the letters. Leaders, and an arrow at their end, can leave the plane.
+            points = np.concatenate(picture.vertices)
+            _, sizes, axes = np.linalg.svd(points - points.mean(axis=0), full_matrices=False)
+            is_flat = len(sizes) == 3 and sizes[2] < 0.3 * sizes[1]
+            if is_flat and abs(axes[2] @ np.array(picture.normal)) < 0.7:
+                picture.right = picture.normal = None
+        # Text that runs to the right in its view, but upside down and as seen from behind.
+        # Designers place single ones like that. If most of a file is, its planes are wrong.
+        reversed_ones, count = {}, 0
+        for view in self.views:
+            for number, picture in drawn.items():
+                if picture.normal is None or not self.is_in(number, view):
+                    continue
+                normal, right = np.array(picture.normal), np.array(picture.right)
+                count += 1
+                if (
+                    right @ view.right > 0.05
+                    and np.cross(normal, right) @ view.up < -0.05
+                    and normal @ view.reader < -0.05
+                ):
+                    reversed_ones[number] = picture
+        if len(reversed_ones) > count / 2:
+            for picture in reversed_ones.values():
+                picture.normal = [-value for value in picture.normal]
+
+    def is_in(self, callout: int, view: _View) -> bool:
+        return callout in view.callouts or not view.callouts.isdisjoint(self.occurrences(callout))
+
+    def add_views(self, drawn: dict[int, Picture], with_picture: dict[int, int]) -> None:
+        with_entry = {self.callout_of.get(entry["stable_id"]) for entry in self.result.entries}
+        seen: list[tuple[list[str], np.ndarray, str]] = []
+        names: dict[str, int] = defaultdict(int)
+        # Without the default view, if there are others.
+        views = [view for view in self.views if view.name != DEFAULT_VIEW] or self.views
+        for view in views:
+            shown = [number for number in drawn if self.is_in(number, view)]
+            callouts = set(shown) & with_entry
+            for number in set(shown) - with_entry:
+                # Another view has the callout that stands for the same annotation.
+                callouts.update(with_picture.get(m) for m in self.meanings.get(number, []))
+            annotations = [
+                entry["stable_id"] for entry in self.result.entries
+                if self.callout_of.get(entry["stable_id"]) in callouts
+            ]
+            if not annotations:
+                continue
+            sides = [
+                float(np.array(drawn[number].normal) @ view.reader)
+                for number in shown if drawn[number].normal is not None
+            ]
+            # Some cameras are on the side from which nothing can be read.
+            is_behind = bool(sides) and max(sides) < 0.05 and min(sides) < -0.05
+            reader = -view.reader if is_behind else view.reader
+            up = _axis(view.up)
+            if any(a == annotations and u == up and d @ reader > 0.999 for a, d, u in seen):
+                continue
+            seen.append((annotations, reader, up))
+            names[view.name] += 1
+            count = names[view.name]
+            entry = {
+                "stable_id": f"view-{view.number}",
+                "name": view.name if count == 1 else f"{view.name[: MAX_NAME - 8]} ({count})",
+                "direction": (reader.round(6) + 0.0).tolist(),
+                "up": up,
+            }
+            if view.cuts:
+                section = self.section_of(view.cuts)
+                if section:
+                    entry["section"] = section
+                else:
+                    self.problems["cut of a view"] += 1
+            self.result.views.append({**entry, "annotations": annotations})
+
+    @staticmethod
+    def section_of(cuts: list[np.ndarray]) -> dict | None:
+        """A cut with one plane across an axis, as in the viewer. What its normal points to goes."""
+        if len(cuts) != 1:
+            return None
+        normal, origin = cuts[0][:3, 2], cuts[0][:3, 3]
+        index = int(np.argmax(np.abs(normal)))
+        if abs(normal[index]) < 0.9999:
+            return None
+        return {
+            "axis": "xyz"[index],
+            "position_mm": _clean(round(float(origin[index]), 6)),
+            "removed": "above" if normal[index] > 0 else "below",
+        }
 
     def merge(self) -> None:
         """Without a picture or name, equal annotations of several faces are one with a count."""
@@ -911,6 +1092,7 @@ class _Reader:
         values = self.attributes(source, "DRAUGHTING_CALLOUT", *OCCURRENCES)
         name = str(values[0] or "").strip()[:MAX_NAME] if values else ""
         entry = {"stable_id": identifier, **entry}
+        self.callout_of[identifier] = callout
         if name:
             entry["name"] = name
         picture = drawn.get(callout)

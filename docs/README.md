@@ -26,7 +26,7 @@ Core platform architecture and data model documentation.
 - **[model-colors.md](./architecture/model-colors.md)** - Coloring a 3D model by material, class or state, and the links between BOM lines and 3D parts
 - **[clash-check.md](./architecture/clash-check.md)** - Finding parts of a 3D model that take up the same space
 - **[model-pmi.md](./architecture/model-pmi.md)** - Dimensions, tolerances and notes from the CAD file on the 3D model
-- **[model-cad-views.md](./architecture/model-cad-views.md)** - Proposed: the views that a CAD system saved with its dimensions and tolerances
+- **[model-cad-views.md](./architecture/model-cad-views.md)** - Planned: the views that a CAD system saved with its dimensions and tolerances
 - **[model-notes.md](./architecture/model-notes.md)** - Notes on parts of a 3D model, and 3D views in approval requests
 - **[part-classification.md](./architecture/part-classification.md)** - Class tree, class attributes, item classes and standard part status
 

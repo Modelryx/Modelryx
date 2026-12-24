@@ -645,26 +645,29 @@ def revision_preview_annotations(
     settings: Config,
     snapshot_id: uuid.UUID | None = None,
 ) -> dict:
-    """Dimensions, tolerances and notes that a CAD system placed on the 3D model."""
+    """Dimensions, tolerances and notes that a CAD system placed on the 3D model, and its views."""
     require_readable_revision(db, revision_id, principal)
     files = preview_files(db, revision_id, snapshot_id)
     # A version that was made by editing a dimension in Modelryx has it under the other kind.
     metadata = _output_file(files, "METADATA", "part-metadata.json") or _output_file(
         files, "OTHER", "part-metadata.json"
     )
-    annotations = []
+    annotations, views = [], []
     if metadata is not None:
         try:
             data = get_storage(settings).read_bytes(metadata.storage_key)
             # Most models have none, and the metadata of an assembly can be large.
             if b'"pmi"' in data:
-                annotations = json.loads(data).get("pmi") or []
+                document = json.loads(data)
+                annotations = document.get("pmi") or []
+                views = document.get("pmi_views") or []
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
             raise HTTPException(
                 status_code=409, detail="The dimensions and tolerances are unavailable"
             ) from error
     return {
         "annotations": annotations,
+        "views": views if annotations else [],
         "pictures": bool(annotations) and _output_file(files, "OTHER", PMI_FILENAME) is not None,
     }
 

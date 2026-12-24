@@ -50,7 +50,7 @@ MODELRYX_SERVER_URL = os.getenv("MODELRYX_SERVER_URL", "").rstrip("/")
 HEARTBEAT_SECONDS = max(5, int(os.getenv("MODELRYX_HEARTBEAT_SECONDS", "10")))
 executor = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="step-worker")
 submission_slots = threading.BoundedSemaphore(WORKERS + QUEUE_CAPACITY)
-app = FastAPI(title="Modelryx STEP Worker", version="2.1.1")
+app = FastAPI(title="Modelryx STEP Worker", version="2.2.0")
 logger = logging.getLogger("step_worker")
 active_jobs = 0
 active_jobs_lock = threading.Lock()

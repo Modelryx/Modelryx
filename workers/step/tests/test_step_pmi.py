@@ -56,6 +56,14 @@ def test_annotations_know_their_faces(tmp_path: Path, name: str) -> None:
     assert metadata["quality"]["geometry"] == "complete"
 
 
+def test_views_are_in_the_metadata(tmp_path: Path) -> None:
+    metadata = convert(tmp_path, "inventor-views")
+    known = {entry["stable_id"] for entry in metadata["pmi"]}
+    assert [view["name"] for view in metadata["pmi_views"]] == ["Holes", "Datums from below", "Cut"]
+    assert all(set(view["annotations"]) <= known for view in metadata["pmi_views"])
+    assert "pmi_views" not in convert(tmp_path, "inventor-part-mm")
+
+
 def test_an_assembly_shows_its_own_dimension(tmp_path: Path) -> None:
     metadata = convert(tmp_path, "inventor-assembly")
     assert [entry["value"] for entry in metadata["pmi"]] == [250]

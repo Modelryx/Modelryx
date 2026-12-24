@@ -40,7 +40,7 @@ def extract_part_metadata(shape, source_name: str) -> dict:
         "source": {
             "system": "step",
             "worker": "modelryx-step-worker",
-            "worker_version": os.environ.get("MODELRYX_STEP_WORKER_VERSION", "2.1.1"),
+            "worker_version": os.environ.get("MODELRYX_STEP_WORKER_VERSION", "2.2.0"),
             "extracted_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         },
         "identity": {"name": Path(source_name).stem, "kind": "part"},

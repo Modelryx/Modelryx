@@ -529,4 +529,4 @@ def test_inventor_parameter_edit_end_to_end(
     )
     # The preview shows the dimensions of the edited part, not those from before or none.
     preview = client.get(f"/api/v1/revisions/{new_revision}/preview/pmi", headers=AUTH)
-    assert preview.json() == {"annotations": PMI, "pictures": shown}
+    assert preview.json() == {"annotations": PMI, "views": [], "pictures": shown}

@@ -1,6 +1,7 @@
 # Views from the CAD file
 
-**Status:** proposed. Nothing is built yet.
+**Status:** steps 1 and 2 of the [order of work](#order-of-work) are done: the views are read and stored. Nothing is shown
+yet.
 
 A designer who puts [dimensions and tolerances](model-pmi.md) on a 3D model also saves views for them: one shows
 the holes from the front, another the datums from below, a third a cut through the bore. Each view shows only its
@@ -9,9 +10,9 @@ own annotations. A part with 90 annotations is readable that way; all 90 at once
 STEP AP242 files contain these views. This document proposes to show them in the 3D preview, next to the
 [saved views](model-views.md) that people make in Modelryx.
 
-## Decisions to agree on
+## Decisions
 
-| Question | Proposal | Not chosen |
+| Question | Decision | Not chosen |
 | --- | --- | --- |
 | 1. Where do they appear? | In the list of **Views**, as a group of their own, **From the CAD file**. They come with each version of the file and cannot be changed in Modelryx | They are copied to the saved views at check-in. Then every new version leaves old copies behind, and it is unclear who may rename or delete them |
 | 2. Which ones? | Only views with annotations | All views. Most files also have Front, Top, Isometric and so on, which the **View** menu has already. One file has 23 views, of which 4 are useful |
@@ -26,17 +27,34 @@ Inventor 2027.
 | --- | --- |
 | Do the files have views? | All 17 NIST files have 1 to 23 of them. In 14 files, more than one view has annotations, up to 5 |
 | Are all annotations in a view? | Nearly all that have a picture, 2 to 32 for each view. One can be in several views |
-| Is the direction right? | In 14 files, each camera looks at its annotations from the side from which they can be read. In the other 3, some annotations seem to face away from the camera (all views of FTC-09, one view of CTC-02 and of STC-10). There, Modelryx probably reads the wrong side of the annotation, which would already affect the preview today. To be checked in step 2 |
+| Is the direction right? | In nearly all views, the camera looks at the annotations from the side from which they can be read. One camera, in STC-10, is behind them. A few single annotations are placed so that they cannot be read in their view |
+| Is the side right from which an annotation is read? | In FTC-09, no: the planes of most annotations point to the wrong side. Modelryx showed their text mirrored |
 | Is the model upright? | Not always in our sense: in 10 files, a view stands on its head or on its side. What is up is always one of the axes X, Y or Z, in either direction, within about 4 degrees |
 | Is the size right? | No. It ranges from a tenth of the model to 18 times its size |
 | Are there cuts? | In one file: one view with one plane across X |
 | Are there duplicates? | In two files the last picture on the screen is saved as a copy, such as "MBD_A(Work)" |
-| Are parts hidden in a view? | Not seen. All of these files are single parts |
-| Inventor | The three files have no views. No view was saved in them, so this has to be tried |
+| Are parts hidden in a view? | Not in these files, which are single parts. In the Inventor assembly below, yes |
+| Inventor | The three files have no views, because none was published in them. See the next section |
 
 The views also explain why some files hide so much. In 8 files the CAD system marks annotations as hidden, in
 one 78 of 94, because it shows only those of the view that was open last. Today the user has to tick "Also show 78
 that are hidden" and then sees everything at once.
+
+## The trial with Inventor
+
+A part and an assembly were given views in Inventor 2027.1, and exported in the way the Inventor worker does it.
+
+| Question | Result |
+| --- | --- |
+| Do its views get into the file? | Yes, with name, direction and their own annotations, if **Publish** is on for the view in Inventor. A view that is not published stays out. The worker only has to pass on the list of views |
+| Is the direction right? | Yes, for a view from a corner, from below and from the side |
+| Does the cut get into the file? | **No.** The view is there, but without its cut. The worker could read it from Inventor itself |
+| Are parts that a view hides in the file? | Yes, for an assembly, tied to that one view. The normal preview still shows all parts, as it should |
+| Is there something extra? | As soon as one view is published, the view "[Primary]" is written too. It has all annotations, and its direction depends on how the file was opened |
+
+The trial also found an error in the STEP worker. In a file with views, a datum can have two pictures: its own label,
+and the frame of a tolerance next to it. The worker took the first one, so the datum had the wrong picture, and its
+label was a nameless "other symbol". Now it takes the one that stands for nothing else.
 
 ## What the user sees
 
@@ -58,7 +76,7 @@ that are hidden" and then sees everything at once.
 **On another version** a view is found by its name. If the new version has none of that name, the camera and the cut
 are still applied, all annotations are shown, and a message says so.
 
-## How it would be built
+## How it is built
 
 **STEP worker.** `step_annotations.py` already reads the text of the file. It also reads each drawing model with a
 camera (`DRAUGHTING_MODEL`, `CAMERA_MODEL_D3`) and writes a list `pmi_views` to the metadata, next to `pmi`. An
@@ -78,13 +96,23 @@ example of a view with a cut:
 - `direction` points from the model to the reader. `up` is one of `x`, `-x`, `y`, `-y`, `z` and `-z`.
 - `section` is only there for a cut with one plane across an axis, which is what the viewer can show. For
   other cuts the view is shown uncut, and the metadata has a warning.
-- Views without annotations and copies of another view are left out. Two views with the same name get a number.
+- If a camera is behind all its annotations, the view is turned round.
+- Views without annotations and copies of another view are left out, and so is "[Primary]" of Inventor if there are
+  others. Two views with the same name get a number.
 - At most 200 views. A view that cannot be read does not cost the others.
-- In an assembly only its own views count, as for annotations.
+- In an assembly only its own annotations count, and so only views that show some of them.
 
-**Server.** The list is checked and stored with the metadata. `GET /api/v1/revisions/{id}/preview/pmi` also returns
-`views`. The state of a saved view gets two additions: the four new directions for what is up, and `cadView` with
+The side from which annotations are read is corrected if most of a file has the same contradiction: the text runs to the
+right in its view, but upside down and as seen from behind. Single ones are left as they are, because designers do place
+some like that. A plane that does not contain the letters of its annotation is ignored; the annotation can then be seen
+from every side.
+
+**Server.** The list is checked and stored with the metadata ([contract](partmetadata-v1.md)). `GET
+/api/v1/revisions/{id}/preview/pmi` also returns `views`. An older server refuses metadata with the list, so it has to be
+updated before or together with the workers. In step 4, the state of a saved view gets two additions: the four new directions for what is up, and `cadView` with
 the name of a view. No new table or migration is needed.
+
+**Inventor worker.** It takes the list over from the STEP worker, like the annotations.
 
 **Viewer and page.** The viewer learns to turn the model with X, or the negative axes, up. The page uses what
 exists: the section, the choice of annotations from Ask Modelryx, and the list of views.
@@ -93,20 +121,18 @@ Files without views are not affected. Existing models need a new preview to get 
 
 ## Order of work
 
-1. **Trial with Inventor**: which of its views get into the AP242 file, and what has to be set. If they are not
-   exported, check whether the Inventor worker can read them itself. Needs Inventor on this computer.
-2. **STEP worker**: the list `pmi_views`, tested with the NIST files, and the side from which the annotations of the
-   3 files above are read.
+1. **Trial with Inventor. Done.** Its published views are in the AP242 file.
+2. **STEP worker: the list `pmi_views`. Done**, with the server that stores it and the Inventor worker that passes it on.
+   Also the right picture for a datum, and the right side of the annotations in FTC-09.
 3. **Preview**: the group in **Views**, the choice in the PMI panel, and links.
 4. **Saved views and approval requests** that remember a view of the CAD file.
 5. **Ask Modelryx**: "show view MBD_B", "which tolerances are in view MBD_B?".
-
-Steps 2 and 3 are useful without step 1, for STEP files that people upload.
+6. **Later, if wanted**: the cut of an Inventor view, which the Inventor worker has to read itself, and parts that a view
+   of an assembly hides.
 
 ## Not included
 
-- Parts that are hidden, or have another color or position, in one view only. None of the files has this; assemblies
-  should be looked at again when there are examples.
+- Parts that have another color or position in one view only.
 - Cuts with several planes, or with a plane that is not across an axis.
 - Views from the older AP203 files. Modelryx reads no annotations from them, so the views would be empty.
 - Changing views or writing them back to the CAD file.

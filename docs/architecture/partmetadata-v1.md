@@ -659,6 +659,17 @@ other fields are left out when the file does not say them. A `stable_id` is only
 | `picture` | The picture in `pmi.glb`. Several annotations can share one. Without it, the file has none that can be used |
 | `hidden` | `true` if the CAD system does not show it at first |
 
+The optional top-level `pmi_views` array has the views that the CAD system saved for these annotations, at most 200.
+See [model-cad-views.md](model-cad-views.md).
+
+| Field | Contract |
+|---|---|
+| `stable_id`, `name` | As above. Names are unique in the list |
+| `direction` | From the model to the reader, with a length of 1 |
+| `up` | The axis that is up: `x`, `-x`, `y`, `-y`, `z` or `-z` |
+| `section` | Optional cut with one plane: its `axis`, `position_mm`, and which side is `removed`, `above` or `below` |
+| `annotations` | The `stable_id` of each annotation that the view shows, at least one |
+
 ---
 
 ## 14. Assembly

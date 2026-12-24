@@ -83,6 +83,10 @@ text of the file, not by OpenCASCADE; see [the design](../../docs/architecture/m
 If that fails, the model is converted without them, and `quality.warnings` or the log says why.
 Capabilities report `pmi: true`.
 
+The list `pmi_views` has the views that the CAD system saved for its annotations
+([design](../../docs/architecture/model-cad-views.md)). An older Modelryx server refuses metadata with this list, so
+update the server before or together with STEP worker 2.2.
+
 ### Job states
 
 `QUEUED` → `PROCESSING` → `READY`
@@ -112,7 +116,7 @@ submission return the original durable job instead of creating another conversio
 The CI STEP-worker job runs the API and converter contract suites without OpenCascade:
 
 ```sh
-python -m pytest -q tests/test_api_contract.py tests/test_component_bundle_api.py tests/test_component_bundle_units.py tests/test_glb_utils.py tests/test_step_text.py tests/test_step_annotations.py tests/test_step_visibility.py
+python -m pytest -q tests/test_api_contract.py tests/test_component_bundle_api.py tests/test_component_bundle_units.py tests/test_glb_utils.py tests/test_step_text.py tests/test_step_annotations.py tests/test_step_views.py tests/test_step_visibility.py
 ```
 
 Run from `workers/step/` with the API/test, NumPy and trimesh dependencies installed. The API integration

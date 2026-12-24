@@ -15,6 +15,7 @@
     "features": {"$ref": "#/$defs/features"},
     "drawings": {"type": "array", "items": {"$ref": "#/$defs/normalizedDrawing"}},
     "pmi": {"type": "array", "maxItems": 5000, "items": {"$ref": "#/$defs/modelAnnotation"}},
+    "pmi_views": {"type": "array", "maxItems": 200, "items": {"$ref": "#/$defs/annotationView"}},
     "assembly": {"$ref": "#/$defs/assembly"},
     "parameters": {"type": "array", "items": {"$ref": "#/$defs/parameter"}},
     "manufacturing": {"$ref": "#/$defs/manufacturing"},
@@ -64,6 +65,34 @@
         "count": {"type": "integer", "minimum": 2},
         "picture": {"type": "string", "minLength": 1, "maxLength": 255},
         "hidden": {"type": "boolean"}
+      }
+    },
+    "annotationView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stable_id", "name", "direction", "up", "annotations"],
+      "properties": {
+        "stable_id": {"type": "string", "minLength": 1, "maxLength": 255},
+        "name": {"type": "string", "minLength": 1, "maxLength": 255},
+        "direction": {
+          "type": "array", "minItems": 3, "maxItems": 3,
+          "items": {"type": "number", "minimum": -1, "maximum": 1}
+        },
+        "up": {"enum": ["x", "-x", "y", "-y", "z", "-z"]},
+        "section": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["axis", "position_mm", "removed"],
+          "properties": {
+            "axis": {"enum": ["x", "y", "z"]},
+            "position_mm": {"type": "number"},
+            "removed": {"enum": ["above", "below"]}
+          }
+        },
+        "annotations": {
+          "type": "array", "minItems": 1, "maxItems": 5000,
+          "items": {"type": "string", "minLength": 1, "maxLength": 255}
+        }
       }
     },
     "nonNegativeNumber": {"type": "number", "minimum": 0},

@@ -863,6 +863,8 @@ class StepToGlbConverter:
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
         if annotations.entries:
             metadata["pmi"] = annotations.entries
+        if annotations.views:
+            metadata["pmi_views"] = annotations.views
         metadata["quality"]["warnings"] += annotations.warnings
         metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
         logger.info("Read annotations count=%s pictures=%s", len(annotations.entries), len(annotations.pictures))

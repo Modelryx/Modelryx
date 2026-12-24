@@ -18,6 +18,16 @@ from modelryx.services.storage import LocalStorageProvider
 from sqlalchemy import select
 
 client = TestClient(app)
+VIEWS = [
+    {
+        "stable_id": "view-7",
+        "name": "Bore",
+        "direction": [1.0, 0.0, 0.0],
+        "up": "-z",
+        "section": {"axis": "x", "position_mm": 12.5, "removed": "above"},
+        "annotations": ["pmi-110"],
+    }
+]
 
 
 def test_licensed_step_output_keeps_converter_compatible_extension() -> None:
@@ -119,6 +129,7 @@ def test_step_upload_is_primary_and_publishes_glb_preview(monkeypatch) -> None:
             },
             "assembly": {"is_assembly": False},
             "properties": {"source_format": "STEP"},
+            "pmi_views": VIEWS,
             "pmi": [
                 {
                     "stable_id": "pmi-110",
@@ -230,6 +241,7 @@ def test_step_upload_is_primary_and_publishes_glb_preview(monkeypatch) -> None:
     shown = client.get(pmi_url, headers=AUTH)
     assert shown.status_code == 200, shown.text
     assert shown.json()["pictures"] is True
+    assert shown.json()["views"] == VIEWS
     assert [(entry["value"], entry["lower"]) for entry in shown.json()["annotations"]] == [
         (20.0, 0.02)
     ]
