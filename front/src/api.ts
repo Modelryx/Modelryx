@@ -145,9 +145,13 @@ export type AssistantComparisonAction = {
   to_revision_id: string;
   comparison_id: string;
 };
+/** Changes the picture of the open 3D model; nothing is stored. */
 export type AssistantViewerAction = {
-  type: 'HIGHLIGHT_OCCURRENCES' | 'ISOLATE_OCCURRENCES';
-  occurrence_ids: string[];
+  type: 'SET_VIEW';
+  /** The content that the part IDs belong to. */
+  snapshot_id: string | null;
+  /** IDs in the structure of the 3D preview. */
+  parts: { ids: string[]; do: 'select' | 'isolate' };
 };
 export type AssistantViewerCommand = AssistantViewerAction & { id: string };
 export type AssistantAction =

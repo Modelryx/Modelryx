@@ -4,7 +4,6 @@ import type { ColumnDef } from '@tanstack/react-table';
 import {
   api,
   downloadManagedFile,
-  type AssistantViewerCommand,
   type Item,
   type Revision,
   type Attachment,
@@ -43,6 +42,7 @@ import { GeneratePreviewPage } from './GeneratePreview';
 import { RevisionOverview } from './RevisionOverview';
 import { RevisionThumbnail } from './RevisionThumbnail';
 import { useAssistantPage } from '../assistant/AssistantProvider';
+import { useViewerSteps } from '../assistant/viewerSteps';
 import { itemAssistantPage, revisionAssistantPage } from '../assistant/pages';
 import './revisionProperties/properties.css';
 
@@ -645,10 +645,7 @@ export function ItemWorkspace({
     revisionId: string;
     id?: string;
   }>();
-  const [viewerCommandState, setViewerCommandState] = useState<{
-    revisionId: string;
-    command: AssistantViewerCommand;
-  }>();
+  const viewerSteps = useViewerSteps();
   const onManagedSelection = useCallback(
     (id?: string) => {
       setSelectedOccurrence((current) =>
@@ -691,10 +688,6 @@ export function ItemWorkspace({
     selectedOccurrence && selectedOccurrence.revisionId === revisionId && !historicalSnapshotId
       ? selectedOccurrence.id
       : undefined;
-  const viewerCommand =
-    viewerCommandState && viewerCommandState.revisionId === revisionId && !historicalSnapshotId
-      ? viewerCommandState.command
-      : undefined;
   const sections = revisionId
     ? [
         { id: 'overview', label: 'Overview', group: 'Overview' },
@@ -731,8 +724,9 @@ export function ItemWorkspace({
     : 'overview';
   useEffect(() => {
     setSelectedOccurrence(undefined);
-    setViewerCommandState(undefined);
-  }, [revisionId, historicalSnapshotId]);
+    if (!revisionId) return;
+    return () => viewerSteps.close(revisionId);
+  }, [revisionId, historicalSnapshotId, viewerSteps]);
   // Longer tasks open in a side panel over the Overview instead of replacing the page.
   const panelTask =
     revisionId && (['edit', 'cad-edit', 'generate', 'compare'] as string[]).includes(activeSection)
@@ -764,8 +758,9 @@ export function ItemWorkspace({
               ? (selectedVersion?.sequence ?? null)
               : undefined,
             onViewerAction: (command) => {
-              setViewerCommandState({ revisionId, command });
-              navigate(`${basePath}?section=preview`);
+              viewerSteps.add(command, revisionId);
+              // An open preview keeps its address, and with it an open note.
+              if (activeSection !== 'preview') navigate(`${basePath}?section=preview`);
             },
           })
         : null
@@ -1141,7 +1136,6 @@ export function ItemWorkspace({
                         }
                       }
                       onManagedSelection={onManagedSelection}
-                      viewerCommand={viewerCommand}
                     />
                   </Suspense>
                 )}

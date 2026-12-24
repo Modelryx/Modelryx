@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Box, FileImage } from 'lucide-react';
 import { FullScreenButton, FullScreenContext } from '../components/FullScreenButton';
-import { api, fetchPreviewBlob, type AssistantViewerCommand, type Item } from '../api';
+import { api, fetchPreviewBlob, type Item } from '../api';
+import { useStepWaiting, useViewerSteps } from '../assistant/viewerSteps';
 import { Button } from '../components/Button';
 import { ResourceState, useResource } from '../components/ResourceState';
 import { DrawingViewer } from '../drawing/DrawingViewer';
@@ -94,7 +95,6 @@ function AssemblyModelPreview({
   snapshotId,
   versions,
   onManagedSelection,
-  viewerCommand,
 }: {
   item: Item;
   revisionId: string;
@@ -104,7 +104,6 @@ function AssemblyModelPreview({
   snapshotId?: string;
   versions?: PreviewVersions;
   onManagedSelection?: (id?: string) => void;
-  viewerCommand?: AssistantViewerCommand;
 }) {
   const suffix = snapshotId ? `?snapshot_id=${encodeURIComponent(snapshotId)}` : '';
   const [selectedPreviewIds, setSelectedPreviewIds] = useState<string[]>([]);
@@ -129,16 +128,6 @@ function AssemblyModelPreview({
     onManagedSelection?.(selectedManagedId);
   }, [onManagedSelection, selectedManagedId]);
   useEffect(() => () => onManagedSelection?.(undefined), [onManagedSelection]);
-  const mappedIds =
-    viewerCommand?.occurrence_ids
-      .map((id) => mapping.data?.matches[id])
-      .filter((id): id is string => !!id) ?? [];
-  const mappedCommand =
-    viewerCommand && mapping.data && mappedIds.length
-      ? { ...viewerCommand, occurrence_ids: mappedIds }
-      : undefined;
-  const unmappedCommandCount =
-    viewerCommand && mapping.data ? viewerCommand.occurrence_ids.length - mappedIds.length : 0;
   const records = useMemo(() => {
     const ambiguous = new Set(mapping.data?.ambiguous);
     const byName = new Set(mapping.data?.by_name);
@@ -167,12 +156,6 @@ function AssemblyModelPreview({
           </button>
         </p>
       )}
-      {unmappedCommandCount > 0 && (
-        <p className="section-description" role="status">
-          {unmappedCommandCount} suggested occurrence{unmappedCommandCount === 1 ? '' : 's'} cannot
-          be linked to this preview.
-        </p>
-      )}
       <ModelPreview
         revisionId={revisionId}
         revisionCode={revisionCode}
@@ -185,7 +168,6 @@ function AssemblyModelPreview({
         snapshotId={snapshotId}
         versions={versions}
         onSelectionChange={setSelectedPreviewIds}
-        viewerCommand={mappedCommand}
         assembly={{
           records,
           pending: mapping.loading || structure.loading,
@@ -205,7 +187,6 @@ export function PreviewSection({
   snapshotId,
   versions,
   onManagedSelection,
-  viewerCommand,
 }: {
   version?: number;
   revisionId: string;
@@ -215,7 +196,6 @@ export function PreviewSection({
   snapshotId?: string;
   versions?: PreviewVersions;
   onManagedSelection?: (id?: string) => void;
-  viewerCommand?: AssistantViewerCommand;
 }) {
   const state = useResource<Representation[]>(
     `/revisions/${encodeURIComponent(revisionId)}/preview/representations${snapshotId ? `?snapshot_id=${encodeURIComponent(snapshotId)}` : ''}`
@@ -229,6 +209,17 @@ export function PreviewSection({
   useEffect(() => {
     if (current?.kind !== '3D') onManagedSelection?.(undefined);
   }, [current?.kind, onManagedSelection]);
+  // An answer of Ask Modelryx wants to show something in the 3D model of the current version.
+  const steps = useViewerSteps();
+  const wanted = useStepWaiting(revisionId) && !snapshotId;
+  const loaded = !!state.data && !state.loading;
+  const modelId = ready.find((entry) => entry.kind === '3D')?.id;
+  const is3D = current?.kind === '3D';
+  useEffect(() => {
+    if (!wanted || !loaded || is3D) return;
+    if (modelId) setSelected(modelId);
+    else steps.fail(revisionId, 'There is no 3D model to show it in.');
+  }, [wanted, loaded, is3D, modelId, steps, revisionId]);
   return (
     <section className="preview-section" aria-label="Preview">
       <ResourceState state={state} />
@@ -288,7 +279,6 @@ export function PreviewSection({
                     snapshotId={snapshotId}
                     versions={versions}
                     onManagedSelection={onManagedSelection}
-                    viewerCommand={viewerCommand}
                   />
                 ) : (
                   <ModelPreview

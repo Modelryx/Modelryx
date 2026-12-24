@@ -17,6 +17,7 @@ import {
   useAssistant,
   type AssistantExchange,
 } from './AssistantProvider';
+import { ViewerStepStatus } from './ViewerStepStatus';
 
 function revisionPath(itemId: string, revisionId: string) {
   return `/items/${encodeURIComponent(itemId)}/revisions/${encodeURIComponent(revisionId)}`;
@@ -166,6 +167,7 @@ function Answer({
       <span>Modelryx</span>
       {response.follow_up && <p className="assistant-follow-up">{response.follow_up}</p>}
       <p>{response.answer}</p>
+      <ViewerStepStatus id={response.message_id} />
       {showImpact && impact && <AssemblyImpactResults impact={impact} />}
       {!showImpact &&
         response.references.map((reference, index) => {

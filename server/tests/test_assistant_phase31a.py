@@ -775,8 +775,8 @@ def test_assistant_rejects_validation_job_from_another_revision() -> None:
     assert other_item_id != item_id
 
 
-def test_assistant_highlights_matching_readable_occurrences() -> None:
-    assembly_id, assembly_revision_id, _, _, occurrence_id = _assembly_item()
+def test_assistant_finds_matching_readable_components() -> None:
+    assembly_id, assembly_revision_id, *_ = _assembly_item()
     response = client.post(
         "/api/v1/ai/assistant/messages",
         headers=AUTH,
@@ -794,7 +794,12 @@ def test_assistant_highlights_matching_readable_occurrences() -> None:
     assert response.status_code == 201, response.text
     body = response.json()
     assert body["intent"] == "VIEWER_HIGHLIGHT"
-    assert body["actions"] == [{"type": "HIGHLIGHT_OCCURRENCES", "occurrence_ids": [occurrence_id]}]
+    # Without a 3D preview there is nothing to show the parts in, but they are named.
+    assert body["actions"] == []
+    assert body["answer"] == (
+        '1 part matches "bearings": Selected Bearing. '
+        "This revision has no 3D preview to show them in."
+    )
     assert "Selected Bearing" in body["references"][0]["label"]
 
     isolated = client.post(
@@ -813,9 +818,17 @@ def test_assistant_highlights_matching_readable_occurrences() -> None:
     )
     assert isolated.status_code == 201, isolated.text
     assert isolated.json()["intent"] == "VIEWER_ISOLATE"
-    assert isolated.json()["actions"] == [
-        {"type": "ISOLATE_OCCURRENCES", "occurrence_ids": [occurrence_id]}
-    ]
+    assert "Selected Bearing" in isolated.json()["answer"]
+    with SessionLocal() as db:
+        execution = db.scalar(
+            select(AiToolExecution).where(
+                AiToolExecution.message_id == uuid.UUID(isolated.json()["message_id"])
+            )
+        )
+        assert execution.result_summary_json["terms"] == ["bearing"]
+        assert execution.result_summary_json["action"] == "isolate"
+        assert execution.result_summary_json["match_count"] == 1
+        assert execution.result_summary_json["in_model_count"] == 0
 
 
 def test_assistant_selected_component_where_used_uses_component_revision() -> None:
@@ -952,8 +965,8 @@ def _modified_assembly_item() -> tuple[str, str, str]:
         return str(assembly.id), str(assembly_revisions[1].id), str(occurrences[1].id)
 
 
-def test_assistant_highlights_components_modified_since_previous_revision() -> None:
-    assembly_id, revision_id, occurrence_id = _modified_assembly_item()
+def test_assistant_finds_components_modified_since_previous_revision() -> None:
+    assembly_id, revision_id, _ = _modified_assembly_item()
     response = client.post(
         "/api/v1/ai/assistant/messages",
         headers=AUTH,
@@ -968,8 +981,9 @@ def test_assistant_highlights_components_modified_since_previous_revision() -> N
     assert response.status_code == 201, response.text
     body = response.json()
     assert body["intent"] == "VIEWER_MODIFIED_COMPONENTS"
-    assert body["actions"] == [{"type": "HIGHLIGHT_OCCURRENCES", "occurrence_ids": [occurrence_id]}]
-    assert "since assembly revision A" in body["answer"]
+    assert body["answer"].startswith(
+        "1 component was added or changed since assembly revision A: "
+    )
 
 
 def test_assistant_answers_hole_question_from_revision_metadata() -> None:

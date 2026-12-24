@@ -1,8 +1,9 @@
 import re
 import time
 import uuid
-from dataclasses import dataclass, field
-from typing import Literal
+from collections.abc import Iterator
+from dataclasses import dataclass, field, replace
+from typing import Any, Literal
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -13,7 +14,7 @@ from modelryx.api.items import readable_item_revision
 from modelryx.comparison.explanations import explain_comparison, explanation_response
 from modelryx.comparison.service import comparison_response, create_comparison
 from modelryx.core.auth import Principal
-from modelryx.core.config import Settings
+from modelryx.core.config import Settings, get_settings
 from modelryx.engineering_search.glossary import active_glossary
 from modelryx.engineering_search.interpreter import AISearchInterpreter
 from modelryx.engineering_search.models import (
@@ -34,6 +35,13 @@ from modelryx.services.ai import AiGateway
 from modelryx.services.artifact_content import (
     artifact_files_for_snapshot,
     latest_content_snapshot_id,
+)
+from modelryx.services.viewer_parts import (
+    MAX_PARTS,
+    FindablePart,
+    FoundParts,
+    ViewerParts,
+    named_parts,
 )
 
 from .change_impact import analyze_change_impact, render_change_impact
@@ -62,8 +70,12 @@ from .models import (
     AssistantReference,
     AssistantSource,
     AssistantViewerAction,
+    AssistantViewerParts,
 )
 from .shape_similarity import find_similar_shapes, render_shape_search
+
+# Links below an answer about the 3D view. The answer itself counts all parts.
+MAX_VIEWER_REFERENCES = 20
 
 AssistantIntent = Literal[
     "ITEM_SUMMARY",
@@ -145,6 +157,26 @@ class ToolResult:
     suggestions: list[str] = field(default_factory=list)
     assembly_impact: AssistantAssemblyImpact | None = None
     sources: list[AssistantSource] = field(default_factory=list)
+
+
+def _some_names(parts: list[FindablePart], limit: int = 5) -> str:
+    """The first few names, each once, and how many parts there are besides."""
+    counts: dict[str, int] = {}
+    for part in parts:
+        counts[part.name] = counts.get(part.name, 0) + 1
+    named = [f"{name} ({n}×)" if n > 1 else name for name, n in list(counts.items())[:limit]]
+    rest = len(parts) - sum(list(counts.values())[:limit])
+    if rest:
+        named.append(f"{rest:,} more")
+    return " and ".join([", ".join(named[:-1]), named[-1]] if len(named) > 1 else named)
+
+
+def _bom_paths(lines: list, above: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], Any]]:
+    """Every line with its place. Two subassemblies can use the same key for different parts."""
+    for line in lines:
+        path = (*above, line.occurrence_key)
+        yield path, line
+        yield from _bom_paths(line.children, path)
 
 
 class UnsupportedQuestion(HTTPException):
@@ -334,7 +366,9 @@ class AssistantToolGateway:
             result = self._viewer_matches(item, revision, message, isolate=True)
         elif intent == "VIEWER_MODIFIED_COMPONENTS":
             tool_name = "highlight_modified_components"
-            result = self._viewer_modified_components(item, revision)
+            result = self._viewer_modified_components(
+                item, revision, isolate=bool(re.search(r"\bisolate\b", message, re.IGNORECASE))
+            )
         elif intent == "DRAWING_QUESTION":
             tool_name = "get_drawing_annotations"
             result = self._drawing_question(item, revision, message)
@@ -905,40 +939,76 @@ class AssistantToolGateway:
             impact.data(),
         )
 
-    @staticmethod
-    def _viewer_search_terms(message: str) -> list[str]:
-        words = re.findall(r"[a-z0-9][a-z0-9_-]*", message.casefold())
-        ignored = {
-            "all",
-            "component",
-            "components",
-            "highlight",
-            "isolate",
-            "me",
-            "occurrence",
-            "occurrences",
-            "only",
-            "part",
-            "parts",
-            "please",
-            "show",
-            "the",
-        }
-        return [word[:-1] if word.endswith("s") else word for word in words if word not in ignored]
+    def _viewer_parts(self, item: Item, revision: Revision) -> ViewerParts:
+        parts = ViewerParts(
+            self.db, self.principal, self.settings or get_settings(), item, revision
+        )
+        if not parts.has_model and item.part_type != "ASSEMBLY":
+            raise HTTPException(status_code=409, detail="This revision has no 3D preview")
+        return parts
 
-    @staticmethod
-    def _occurrence_text(row) -> str:
-        return " ".join(
-            str(value or "")
-            for value in (
-                row.child_part.part_number,
-                row.child_part.name,
-                row.child_part.category,
-                row.occurrence_key,
-                row.source_reference,
-                row.reference_designator,
+    def _viewer_result(
+        self,
+        parts: ViewerParts,
+        found: FoundParts,
+        do: Literal["select", "isolate"],
+        answer: str,
+        summary: dict,
+    ) -> ToolResult:
+        """Shows the found parts. ``answer`` says how many and why; their names are added."""
+        everything = [*found.parts, *found.not_in_model]
+        answer = f"{answer}: {_some_names(everything)}."
+        shown = found.parts[:MAX_PARTS]
+        if not parts.has_model:
+            answer += " This revision has no 3D preview to show them in."
+        elif found.not_in_model:
+            answer += (
+                f" {_some_names(found.not_in_model)}"
+                f"{' is' if len(found.not_in_model) == 1 else ' are'}"
+                " in the parts list, but not clearly in the 3D model."
             )
-        ).casefold()
+        if len(shown) < len(found.parts):
+            answer += f" The 3D view gets the first {len(shown):,} of them."
+        components = {}
+        for part in everything:
+            if part.line is not None:
+                components.setdefault(part.line.child_revision.id, part.line)
+        references = [
+            AssistantReference(
+                type="ITEM",
+                item_id=line.child_part.id,
+                revision_id=line.child_revision.id,
+                item_number=line.child_part.part_number,
+                revision_code=line.child_revision.revision_code,
+                label=(
+                    f"{line.child_part.part_number} — {line.child_part.name}, "
+                    f"revision {line.child_revision.revision_code}"
+                ),
+            )
+            for line in list(components.values())[:MAX_VIEWER_REFERENCES]
+        ]
+        actions = (
+            [
+                AssistantViewerAction(
+                    snapshot_id=parts.snapshot_id,
+                    parts=AssistantViewerParts(ids=[part.id for part in shown], do=do),
+                )
+            ]
+            if shown
+            else []
+        )
+        return ToolResult(
+            answer,
+            references,
+            actions,
+            {
+                **summary,
+                "action": do,
+                "match_count": len(everything),
+                "in_model_count": len(found.parts),
+                "part_ids": [part.id for part in shown[:100]],
+            },
+        )
 
     def _viewer_matches(
         self,
@@ -948,62 +1018,43 @@ class AssistantToolGateway:
         *,
         isolate: bool,
     ) -> ToolResult:
-        if item.part_type != "ASSEMBLY":
-            raise HTTPException(status_code=409, detail="Current item is not an assembly")
-        terms = self._viewer_search_terms(message)
-        if not terms:
+        kinds = named_parts(message)
+        if not kinds:
             raise HTTPException(
                 status_code=422,
                 detail="Name the components to show, for example bearings or bolts",
             )
-        rows = self._bom_rows(read_bom(revision.id, self.db, self.principal, 20).occurrences)
-        matched = [
-            row for row in rows if all(term in self._occurrence_text(row) for term in terms)
-        ][:100]
-        if not matched:
+        parts = self._viewer_parts(item, revision)
+        found = parts.find(kinds)
+        terms = [" ".join(words) for words in kinds]
+        unknown = " or ".join(f'"{name}"' for name in found.unknown)
+        count = len(found.parts) + len(found.not_in_model)
+        if not count:
+            examples = parts.examples()
             return ToolResult(
-                f"I found no readable assembly occurrences matching {' '.join(terms)}.",
+                f"I found no part that matches {unknown}, so the 3D view stays as it is."
+                + (f" Some parts that are there: {', '.join(examples)}." if examples else ""),
                 [],
                 [],
-                {"terms": terms, "occurrence_ids": [], "match_count": 0},
+                {"terms": terms, "part_ids": [], "match_count": 0},
             )
-        action_type = "ISOLATE_OCCURRENCES" if isolate else "HIGHLIGHT_OCCURRENCES"
-        action = AssistantViewerAction(
-            type=action_type,
-            occurrence_ids=[row.id for row in matched],
+        known = " or ".join(f'"{name}"' for name in terms if name not in found.unknown)
+        result = self._viewer_result(
+            parts,
+            found,
+            "isolate" if isolate else "select",
+            f"{count:,} {'part matches' if count == 1 else 'parts match'} {known}",
+            {"terms": terms},
         )
-        unique_components = {}
-        for row in matched:
-            unique_components.setdefault(row.child_revision.id, row)
-        references = [
-            AssistantReference(
-                type="ITEM",
-                item_id=row.child_part.id,
-                revision_id=row.child_revision.id,
-                item_number=row.child_part.part_number,
-                revision_code=row.child_revision.revision_code,
-                label=(
-                    f"{row.child_part.part_number} — {row.child_part.name}, "
-                    f"revision {row.child_revision.revision_code}"
-                ),
+        if unknown:
+            return replace(
+                result, answer=f"{result.answer} I found no part that matches {unknown}."
             )
-            for row in unique_components.values()
-        ]
-        verb = "Isolating" if isolate else "Highlighting"
-        answer = f"{verb} {len(matched)} occurrence(s) matching {' '.join(terms)}."
-        return ToolResult(
-            answer,
-            references,
-            [action],
-            {
-                "terms": terms,
-                "action": action_type,
-                "match_count": len(matched),
-                "occurrence_ids": [str(row.id) for row in matched],
-            },
-        )
+        return result
 
-    def _viewer_modified_components(self, item: Item, revision: Revision) -> ToolResult:
+    def _viewer_modified_components(
+        self, item: Item, revision: Revision, *, isolate: bool
+    ) -> ToolResult:
         if item.part_type != "ASSEMBLY":
             raise HTTPException(status_code=409, detail="Current item is not an assembly")
         revisions = self._visible_revisions(item)
@@ -1016,52 +1067,39 @@ class AssistantToolGateway:
                 "There is no earlier readable assembly revision to compare.",
                 [],
                 [],
-                {"revision_id": str(revision.id), "occurrence_ids": [], "match_count": 0},
+                {"revision_id": str(revision.id), "part_ids": [], "match_count": 0},
             )
         previous = revisions[current_index - 1]
-        current_rows = self._bom_rows(
-            read_bom(revision.id, self.db, self.principal, 20).occurrences
-        )
-        previous_rows = self._bom_rows(
-            read_bom(previous.id, self.db, self.principal, 20).occurrences
-        )
-        previous_by_key = {row.occurrence_key: row for row in previous_rows}
+        compared = {
+            "revision_id": str(revision.id),
+            "previous_revision_id": str(previous.id),
+        }
+        before = dict(_bom_paths(read_bom(previous.id, self.db, self.principal, 20).occurrences))
+        now = _bom_paths(read_bom(revision.id, self.db, self.principal, 20).occurrences)
         modified = [
-            row
-            for row in current_rows
-            if (old := previous_by_key.get(row.occurrence_key)) is None
+            str(row.id)
+            for path, row in now
+            if (old := before.get(path)) is None
             or old.child_revision.id != row.child_revision.id
             or old.quantity != row.quantity
-        ][:100]
+        ]
         if not modified:
             return ToolResult(
                 f"No current components changed from revision {previous.revision_code}.",
                 [],
                 [],
-                {
-                    "revision_id": str(revision.id),
-                    "previous_revision_id": str(previous.id),
-                    "occurrence_ids": [],
-                    "match_count": 0,
-                },
+                {**compared, "part_ids": [], "match_count": 0},
             )
-        action = AssistantViewerAction(
-            type="HIGHLIGHT_OCCURRENCES",
-            occurrence_ids=[row.id for row in modified],
-        )
-        return ToolResult(
-            (
-                f"Highlighting {len(modified)} current component occurrence(s) added or changed "
-                f"since assembly revision {previous.revision_code}."
-            ),
-            [],
-            [action],
-            {
-                "revision_id": str(revision.id),
-                "previous_revision_id": str(previous.id),
-                "match_count": len(modified),
-                "occurrence_ids": [str(row.id) for row in modified],
-            },
+        parts = self._viewer_parts(item, revision)
+        found = parts.of_lines(modified)
+        count = len(found.parts) + len(found.not_in_model)
+        return self._viewer_result(
+            parts,
+            found,
+            "isolate" if isolate else "select",
+            f"{count:,} {'component was' if count == 1 else 'components were'} added or changed "
+            f"since assembly revision {previous.revision_code}",
+            compared,
         )
 
     def _selected_occurrence_id(self, context: AssistantContext) -> uuid.UUID:

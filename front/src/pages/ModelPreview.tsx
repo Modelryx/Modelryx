@@ -17,7 +17,8 @@ import { useModelViews, type PreviewVersions } from './useModelViews';
 import { ModelViewTools, useViewTools } from './ModelViewTools';
 import { ModelToolbar, modes, projections, upAxes, views } from './ModelToolbar';
 import { readUpAxis, saveUpAxis } from '../viewer/upAxisPreference';
-import { fetchPreviewBlob, type AssistantViewerCommand } from '../api';
+import { fetchPreviewBlob } from '../api';
+import { useAssistantSteps } from './useAssistantSteps';
 import { Button } from '../components/Button';
 import { FullScreenButton } from '../components/FullScreenButton';
 import { Link } from 'react-router-dom';
@@ -52,7 +53,6 @@ export function ModelPreview({
   versions,
   onBomChange,
   onSelectionChange,
-  viewerCommand,
   assembly,
   itemNumber,
   revisionPath,
@@ -68,14 +68,12 @@ export function ModelPreview({
   versions?: PreviewVersions;
   onBomChange?: (bom: ModelryxBom | undefined) => void;
   onSelectionChange?: (occurrenceIds: string[]) => void;
-  viewerCommand?: AssistantViewerCommand;
   assembly?: AssemblyLinks;
   itemNumber: string;
   revisionPath: string;
 }) {
   const canvasRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<ModelryxViewer | null>(null);
-  const appliedCommandRef = useRef('');
   const menuRef = useRef<HTMLDivElement>(null);
   const submenuRef = useRef<HTMLDivElement>(null);
   const propertiesDialogRef = useRef<HTMLDialogElement>(null);
@@ -131,6 +129,7 @@ export function ModelPreview({
     return () => observer.disconnect();
   }, []);
   const [measurement, setMeasurement] = useState('');
+  const [measuring, setMeasuring] = useState(false);
   const [propertiesItem, setPropertiesItem] = useState<ModelryxBomItem>();
   const [loading, setLoading] = useState(true);
   const [progress, setProgress] = useState<LoadProgress>({ step: 'Loading' });
@@ -161,6 +160,15 @@ export function ModelPreview({
     if (notes.open) notes.close();
   };
   const placing = !!notes.draft && !notes.draft.target;
+  useAssistantSteps({
+    viewer,
+    revisionId,
+    snapshotId,
+    shownVersion: versions?.shown,
+    busy: measuring || !!notes.draft,
+    adopt,
+    refresh: refreshVisibility,
+  });
   const { stopWriting } = notes;
   useEffect(() => {
     const escape = (event: globalThis.KeyboardEvent) => {
@@ -211,9 +219,9 @@ export function ModelPreview({
     const initialUpAxis = readUpAxis(cadSystem);
     setUpAxis(initialUpAxis);
     setMeasurement('');
+    setMeasuring(false);
     setMenu(null);
     setPropertiesItem(undefined);
-    appliedCommandRef.current = '';
     callbacks.current.onBomChange?.(undefined);
     callbacks.current.onSelectionChange?.([]);
     const context = (event: Event) => {
@@ -238,6 +246,7 @@ export function ModelPreview({
           controller.signal.addEventListener('abort', () => observer.disconnect(), { once: true });
         }
         viewer.on('measurementChanged', (event) => {
+          setMeasuring(['started', 'point-picked', 'not-found'].includes(event.state));
           if (event.state === 'started' || event.state === 'point-picked') {
             const count =
               event.measurementType === 'angle' ? 3 : event.measurementType === 'point' ? 1 : 2;
@@ -345,29 +354,6 @@ export function ModelPreview({
       if (viewerRef.current === viewer) viewerRef.current = null;
     };
   }, [revisionId, revisionCode, cadSystem, filename, modelUrl, snapshotId, attempt, resetColors]);
-  useEffect(() => {
-    if (
-      !viewerCommand ||
-      loading ||
-      error ||
-      !viewerRef.current ||
-      !viewerCommand.occurrence_ids.length ||
-      appliedCommandRef.current === viewerCommand.id
-    )
-      return;
-    if (
-      viewerCommand.type === 'ISOLATE_OCCURRENCES' &&
-      viewerCommand.occurrence_ids.some(
-        (id) => viewerRef.current?.isOccurrenceVisible(id) !== undefined
-      )
-    ) {
-      viewerRef.current.isolateOccurrences(viewerCommand.occurrence_ids);
-      refreshVisibility();
-    }
-    viewerRef.current.selectOccurrences(viewerCommand.occurrence_ids);
-    viewerRef.current.fitSelection();
-    appliedCommandRef.current = viewerCommand.id;
-  }, [viewerCommand, loading, error]);
   useEffect(() => {
     const dialog = propertiesDialogRef.current;
     if (propertiesItem && !dialog?.open) dialog?.showModal();

@@ -1,8 +1,10 @@
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from modelryx.services.viewer_parts import MAX_ID, MAX_PARTS
 
 
 class StrictModel(BaseModel):
@@ -116,9 +118,21 @@ class AssistantComparisonAction(StrictModel):
     comparison_id: uuid.UUID
 
 
+class AssistantViewerParts(StrictModel):
+    # IDs in the structure of the 3D preview, not lines of the parts list.
+    ids: list[Annotated[str, Field(min_length=1, max_length=MAX_ID)]] = Field(
+        min_length=1, max_length=MAX_PARTS
+    )
+    do: Literal["select", "isolate"]
+
+
 class AssistantViewerAction(StrictModel):
-    type: Literal["HIGHLIGHT_OCCURRENCES", "ISOLATE_OCCURRENCES"]
-    occurrence_ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
+    """Changes the picture of the open 3D model. See docs/ai/viewer-control.md."""
+
+    type: Literal["SET_VIEW"] = "SET_VIEW"
+    # The content that the IDs belong to.
+    snapshot_id: uuid.UUID | None
+    parts: AssistantViewerParts
 
 
 class AssemblyImpactRevision(BaseModel):

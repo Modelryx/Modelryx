@@ -221,6 +221,27 @@
   font-size: 12px;
   font-style: italic;
 }
+.assistant-viewer-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.assistant-viewer-step button {
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.assistant-viewer-step button:hover {
+  background: var(--soft);
+}
 .assistant-warning {
   color: #965917;
 }

@@ -270,6 +270,11 @@ export class ModelryxViewer {
   private readonly gltfLoaders = createGltfLoader();
   private readonly loader = this.gltfLoaders.loader;
   private bom: ModelryxBom | undefined;
+  private structure?: {
+    bom: ModelryxBom;
+    items: Map<string, ModelryxBomItem>;
+    children: Map<string, ModelryxBomItem[]>;
+  };
   private profile: DisplayProfileName;
   private renderMode: RenderMode;
   private edgeThresholdAngle: number;
@@ -652,7 +657,7 @@ export class ModelryxViewer {
     return this.bom;
   }
   getBomItem(occurrenceId: string): ModelryxBomItem | undefined {
-    return this.bom?.items.find((item) => item.occurrenceId === occurrenceId);
+    return this.bom && this.structureOf(this.bom).items.get(occurrenceId);
   }
   getSelectedOccurrences(): ModelryxBomItem[] {
     return [...this.selectedOccurrenceIds]
@@ -669,16 +674,16 @@ export class ModelryxViewer {
     this.selectOccurrences([...occurrenceIds], source);
   }
   hideOccurrence(occurrenceId: string): void {
-    this.setOccurrenceVisible(occurrenceId, false);
+    this.setOccurrencesVisible([occurrenceId], false);
   }
   showOccurrence(occurrenceId: string): void {
-    this.setOccurrenceVisible(occurrenceId, true);
+    this.setOccurrencesVisible([occurrenceId], true);
   }
   hideOccurrences(occurrenceIds: string[]): void {
-    occurrenceIds.forEach((id) => this.hideOccurrence(id));
+    this.setOccurrencesVisible(occurrenceIds, false);
   }
   showOccurrences(occurrenceIds: string[]): void {
-    occurrenceIds.forEach((id) => this.showOccurrence(id));
+    this.setOccurrencesVisible(occurrenceIds, true);
   }
   isOccurrenceVisible(occurrenceId: string): boolean | undefined {
     const objects = this.objectsForOccurrence(occurrenceId);
@@ -2144,12 +2149,31 @@ export class ModelryxViewer {
     this.modelChanged();
   }
 
-  private setOccurrenceVisible(occurrenceId: string, visible: boolean): void {
-    this.objectsForOccurrence(occurrenceId).forEach((object) => {
-      object.visible = visible;
-    });
+  private setOccurrencesVisible(occurrenceIds: string[], visible: boolean): void {
+    occurrenceIds.forEach((id) =>
+      this.objectsForOccurrence(id).forEach((object) => {
+        object.visible = visible;
+      })
+    );
     this.rebuildSelectionOverlays();
     this.modelChanged();
+  }
+
+  /** The structure by ID, because an answer or a legend can ask for thousands of parts at once. */
+  private structureOf(bom: ModelryxBom) {
+    if (this.structure?.bom !== bom) {
+      const items = new Map<string, ModelryxBomItem>();
+      const children = new Map<string, ModelryxBomItem[]>();
+      bom.items.forEach((item) => {
+        if (!items.has(item.occurrenceId)) items.set(item.occurrenceId, item);
+        if (!item.parentOccurrenceId) return;
+        const siblings = children.get(item.parentOccurrenceId);
+        if (siblings) siblings.push(item);
+        else children.set(item.parentOccurrenceId, [item]);
+      });
+      this.structure = { bom, items, children };
+    }
+    return this.structure;
   }
 
   private objectsForOccurrence(occurrenceId: string): THREE.Object3D[] {
@@ -2175,13 +2199,7 @@ export class ModelryxViewer {
     });
     if (!this.bom) return [...objects];
 
-    const childrenByParent = new Map<string, ModelryxBomItem[]>();
-    this.bom.items.forEach((candidate) => {
-      if (!candidate.parentOccurrenceId) return;
-      const children = childrenByParent.get(candidate.parentOccurrenceId) ?? [];
-      children.push(candidate);
-      childrenByParent.set(candidate.parentOccurrenceId, children);
-    });
+    const childrenByParent = this.structureOf(this.bom).children;
     const children = childrenByParent.get(occurrenceId) ?? [];
     if (item?.nodeType !== 'assembly' && children.length === 0) return [...objects];
 

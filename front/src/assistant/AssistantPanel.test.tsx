@@ -251,7 +251,7 @@ describe('Ask Modelryx panel', () => {
         body: answer({
           message_id: 'm1',
           intent: 'VIEWER_HIGHLIGHT',
-          actions: [{ type: 'HIGHLIGHT_OCCURRENCES', occurrence_ids: ['o1'] }],
+          actions: [{ type: 'SET_VIEW', snapshot_id: 's1', parts: { ids: ['p1'], do: 'select' } }],
         }),
       },
     ]);
@@ -259,8 +259,9 @@ describe('Ask Modelryx panel', () => {
     ask('Highlight all bearings');
     await waitFor(() =>
       expect(onViewerAction).toHaveBeenCalledWith({
-        type: 'HIGHLIGHT_OCCURRENCES',
-        occurrence_ids: ['o1'],
+        type: 'SET_VIEW',
+        snapshot_id: 's1',
+        parts: { ids: ['p1'], do: 'select' },
         id: 'm1',
       })
     );

@@ -5,7 +5,7 @@ shape: a line that cannot be told apart from another one gets no link.
 """
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -29,7 +29,7 @@ class PreviewLinks:
     unmapped: list[str] = field(default_factory=list)
 
 
-class _Preview:
+class PreviewStructure:
     """The structure that a worker wrote for the 3D preview."""
 
     def __init__(self, items: Any):
@@ -73,9 +73,16 @@ class _Preview:
             seen.add(parent)
             parent = self.items[parent].get("parentOccurrenceId")
 
-    def is_component(self, preview_id: str) -> bool:
+    def whole(self) -> str | None:
+        """The model itself, if one item holds all the others. It is not one of its own parts."""
+        roots = [i for i in self.items if next(iter(self.above(i)), None) is None]
+        return roots[0] if len(roots) == 1 and self.children[roots[0]] else None
+
+    def is_component(
+        self, preview_id: str, types: Collection[str | None] = (None, "part", "assembly")
+    ) -> bool:
         """A joint repeats the parts that it holds, and features only have the name of a part."""
-        if self.items[preview_id].get("nodeType") not in {None, "part", "assembly"}:
+        if self.items[preview_id].get("nodeType") not in types:
             return False
         return all(
             self.items[parent].get("nodeType") != "joint" for parent in self.above(preview_id)
@@ -92,14 +99,14 @@ def _native_keys(line: Line) -> set[str]:
 
 def link_preview(lines: list, items: Any) -> PreviewLinks:
     """``items`` is the item list of ``model-preview.json``."""
-    preview = _Preview(items)
+    preview = PreviewStructure(items)
     links = PreviewLinks()
     _link_level(lines, None, preview, links)
     return links
 
 
 def _link_level(
-    lines: list, scope: str | None, preview: _Preview, links: PreviewLinks
+    lines: list, scope: str | None, preview: PreviewStructure, links: PreviewLinks
 ) -> None:
     """Link the lines of one assembly to what is inside its 3D part."""
     inside = preview.below(scope)
@@ -124,8 +131,7 @@ def _link_level(
 
     # By name, for lines without an ID and among the items that no line has yet.
     # The assembly itself is not one of its components, even with the same name.
-    roots = [i for i in inside if next(iter(preview.above(i)), None) is None]
-    whole = roots[0] if scope is None and len(roots) == 1 and preview.children[roots[0]] else None
+    whole = preview.whole() if scope is None else None
     names = defaultdict(int)
     for line in lines:
         names[(line.reference_designator or "").strip()] += 1

@@ -9,6 +9,12 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- Ask Modelryx finds parts of a 3D model by their name in the CAD file as well as by item number, name
+  and class, also inside subassemblies, in single parts and in assemblies without a BOM. "Isolate the
+  bolts and the pin" shows both. Every answer that changes the 3D view has **Undo**, and waits while
+  you write a note or measure. **Programs that read the assistant's answers** get one action
+  `SET_VIEW` with part IDs of the 3D preview instead of `HIGHLIGHT_OCCURRENCES` and
+  `ISOLATE_OCCURRENCES` with BOM line IDs. See [viewer control](docs/ai/viewer-control.md).
 - **Color** in the 3D preview paints the parts of a model by material, class, standard status or release
   state, with a legend that selects and hides them. Saved views and notes keep the choice. See
   [coloring by data](docs/architecture/model-colors.md).

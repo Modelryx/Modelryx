@@ -62,9 +62,17 @@ number. A test runs each one against the assistant, so the list stays accurate.
 | --- | --- |
 | "What components are in this assembly?" | The BOM with quantities and component revisions |
 | "How many holes are in this assembly?" | Holes in all components, multiplied by quantity |
-| "Highlight all bearings" | Highlights matching components in the 3D viewer |
-| "Isolate all bearings" | Shows only matching components |
-| "Highlight modified components" | Highlights components changed since the previous revision |
+| "Highlight all bearings" | Selects matching parts in the 3D view |
+| "Isolate all bearings" | Shows only matching parts |
+| "Highlight modified components" | Selects components added or changed since the previous revision |
+
+Name parts by their name in the 3D model, item number, name or class, also several kinds at once:
+"isolate the bolts and the pin". Parts inside subassemblies are found too. "Highlight" and "Isolate" also
+work for the bodies of a single part.
+
+Below the answer you see whether the parts are shown. **Undo** returns to the view before that answer,
+also when you asked for more since. While you write a note or measure, the view does not change until
+you press **Show in 3D**.
 
 ### With a component selected in the 3D viewer
 
