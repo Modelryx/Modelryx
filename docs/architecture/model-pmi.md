@@ -151,8 +151,8 @@ A comparison of revisions therefore has to match annotations by type, faces and 
 ## Not included at first
 
 - Highlighting the faces of a dimension that belongs to an assembly. They lie on its parts.
-- The CAD system's own saved views as views in Modelryx. They are useful for large parts,
-  and 11 of the NIST files have some. A good next step.
+- The CAD system's own saved views as views in Modelryx. All 17 NIST files have some. They are the next step:
+  see [views from the CAD file](model-cad-views.md).
 - Differences in PMI between two revisions.
 - Creating or changing PMI in Modelryx.
 - Checking measurements against tolerances, or inspection plans.
