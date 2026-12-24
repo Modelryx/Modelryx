@@ -21,11 +21,11 @@ from modelryx.cad.models import CADParameterChangeRequest
 from modelryx.cad.plans import describe_change, resolve_parameter_change
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import SessionLocal
-from modelryx.models import ArtifactFile, CADExecution, ProcessingJob, Revision
+from modelryx.models import CADExecution, ProcessingJob, Revision
 from modelryx.services import processing
+from modelryx.services.artifact_content import current_artifact_files
 from modelryx.services.cad_remote import convert_remote
 from modelryx.services.external_workers import validate_editing_capabilities
-from sqlalchemy import select
 from test_metadata_schema import valid_metadata
 
 client = TestClient(app)
@@ -168,7 +168,7 @@ def test_parameter_change_resolves_to_parameter_set_value():
             )
 
 
-def native_worker(monkeypatch, sent, *, glb=True, editing=EDITING):
+def native_worker(monkeypatch, sent, *, glb=True, pmi=False, editing=EDITING):
     """An Inventor-style worker: separate conversion roles, edit outputs, no preview package."""
     contents = {
         "native-snapshot": b'{"document_type": "part"}',
@@ -179,11 +179,14 @@ def native_worker(monkeypatch, sent, *, glb=True, editing=EDITING):
     }
     if glb:
         contents["glb"] = b"glTF-test"
+    if pmi:
+        contents["pmi"] = b"glTF-pictures"
     media = {
         "native-snapshot": "application/json",
         "part-metadata": "application/json",
         "model-preview": "application/json",
         "glb": "model/gltf-binary",
+        "pmi": "model/gltf-binary",
         "edited-source": "application/octet-stream",
         "edit-report": "application/json",
     }
@@ -197,7 +200,9 @@ def native_worker(monkeypatch, sent, *, glb=True, editing=EDITING):
                     "cadSystem": "inventor",
                     "adapterVersion": "1.2.3",
                     "documentKinds": ["part", "assembly", "drawing"],
-                    "outputRoles": NATIVE_ROLES + ["edited-source", "edit-report"],
+                    "outputRoles": NATIVE_ROLES
+                    + ["edited-source", "edit-report"]
+                    + (["pmi"] if pmi else []),
                     **({"editing": editing} if editing else {}),
                 },
             )
@@ -303,6 +308,14 @@ def test_native_contract_edit_job_downloads_separate_outputs(tmp_path, monkeypat
     assert not (out / "preview.pfg").exists()
 
 
+def test_an_edited_part_keeps_its_annotations(tmp_path, monkeypatch):
+    sent = {}
+    native_worker(monkeypatch, sent, pmi=True)
+    out = run_convert(tmp_path, PLAN)
+    assert sent["preferredOutputs"] == ["glb", "pmi"]
+    assert (out / "pmi.glb").read_bytes() == b"glTF-pictures"
+
+
 def test_native_contract_worker_is_not_used_for_plain_conversion(tmp_path, monkeypatch):
     sent = {}
     native_worker(monkeypatch, sent)
@@ -368,7 +381,23 @@ def inventor_editing(monkeypatch):
     app.dependency_overrides.pop(get_settings, None)
 
 
-def test_inventor_parameter_edit_end_to_end_without_glb(inventor_editing, monkeypatch):
+GLB = b"glTF" + (2).to_bytes(4, "little") + (12).to_bytes(4, "little")
+PMI = [{"stable_id": "pmi-1", "type": "DIMENSION", "value": 10, "unit": "mm", "picture": "p1"}]
+
+
+@pytest.mark.parametrize(
+    "glb, pictures, operation",
+    [
+        (None, GLB, "NEW_REVISION"),
+        (GLB, GLB, "NEW_REVISION"),
+        (GLB, GLB, "NEW_VERSION"),
+        # The model is complete without the pictures.
+        (GLB, b"broken", "NEW_VERSION"),
+    ],
+)
+def test_inventor_parameter_edit_end_to_end(
+    inventor_editing, monkeypatch, glb, pictures, operation
+):
     committed = commit_item(
         client,
         item_number=f"INV-EDIT-{uuid.uuid4().hex[:6]}",
@@ -413,7 +442,10 @@ def test_inventor_parameter_edit_end_to_end_without_glb(inventor_editing, monkey
     sent = {}
 
     def edit(worker, plan, native, package, settings, job, check_cancelled):
-        # What an Inventor worker returns: separate roles and no GLB (conversion failed).
+        # What an Inventor worker returns: separate roles, and no GLB if its conversion failed.
+        if glb:
+            (package.parent / "model.glb").write_bytes(glb)
+        (package.parent / "pmi.glb").write_bytes(pictures)
         sent.update(plan=plan, worker=worker["id"])
         edited = package.parent / "edited-source.native"
         edited.write_bytes(b"edited inventor part")
@@ -430,12 +462,16 @@ def test_inventor_parameter_edit_end_to_end_without_glb(inventor_editing, monkey
             )
         )
         package.with_suffix(".cad-raw-metadata.json").write_text("{}")
-        package.with_suffix(".part-metadata.json").write_text(json.dumps(edited_metadata()))
+        package.with_suffix(".part-metadata.json").write_text(
+            json.dumps({**edited_metadata(), "pmi": PMI})
+        )
         (package.parent / "model-preview.json").write_text(json.dumps(PREVIEW))
 
     monkeypatch.setattr(service, "run_remote_edit", edit)
     monkeypatch.setattr(
-        processing, "read_worker_metadata_sidecars", lambda package: ({}, edited_metadata())
+        processing,
+        "read_worker_metadata_sidecars",
+        lambda package: ({}, {**edited_metadata(), "pmi": PMI}),
     )
     execution_id = confirmed.json()["id"]
     with SessionLocal() as db:
@@ -455,8 +491,10 @@ def test_inventor_parameter_edit_end_to_end_without_glb(inventor_editing, monkey
     with SessionLocal() as db:
         execution = db.get(CADExecution, uuid.UUID(execution_id))
         assert execution.status == "SUCCEEDED", execution.error_json
-        assert "glb" not in execution.result_json["artifacts"]
-        assert execution.result_json["diagnostics"] == {"glb": "not produced"}
+        artifacts = execution.result_json["artifacts"]
+        shown = bool(glb) and pictures == GLB
+        assert ("glb" in artifacts, "pmi" in artifacts) == (bool(glb), shown)
+        assert execution.result_json["diagnostics"] == ({} if glb else {"glb": "not produced"})
         assert execution.result_json["comparison"]["changed"]["volume_mm3"]["after"] == 1250.0
 
     commit_plan = client.post(f"/api/v1/cad-sessions/{session_id}/commit-plans", headers=AUTH)
@@ -466,18 +504,29 @@ def test_inventor_parameter_edit_end_to_end_without_glb(inventor_editing, monkey
         headers=AUTH,
         json={
             "confirmed": True,
-            "operation": "NEW_REVISION",
+            "operation": operation,
             "revision_code": commit_plan.json()["revision_code"],
             "idempotency_key": f"inv-commit-{uuid.uuid4().hex}",
         },
     )
     assert commit.status_code == 200, commit.text
     new_revision = commit.json()["revision_id"]
+    assert (new_revision == revision_id) is (operation == "NEW_VERSION")
     with SessionLocal() as db:
-        kinds = sorted(
-            row.kind
-            for row in db.scalars(
-                select(ArtifactFile).where(ArtifactFile.revision_id == uuid.UUID(new_revision))
-            )
+        files = sorted(
+            (row.kind, row.original_filename)
+            for row in current_artifact_files(db, uuid.UUID(new_revision))
         )
-    assert kinds == ["METADATA", "NATIVE", "OTHER", "OTHER"]
+    assert files == sorted(
+        [
+            ("METADATA", "model-preview.json"),
+            ("NATIVE", "Bracket.FCStd"),
+            ("OTHER", "cad-raw-metadata.json"),
+            ("OTHER", "part-metadata.json"),
+            *([("GLB", "model.glb")] if glb else []),
+            *([("OTHER", "pmi.glb")] if shown else []),
+        ]
+    )
+    # The preview shows the dimensions of the edited part, not those from before or none.
+    preview = client.get(f"/api/v1/revisions/{new_revision}/preview/pmi", headers=AUTH)
+    assert preview.json() == {"annotations": PMI, "pictures": shown}

@@ -18,7 +18,11 @@ from modelryx.models import (
     CADSession,
     ProcessingJob,
 )
-from modelryx.services.cad_remote import EDIT_OUTPUTS, convert_remote
+from modelryx.services.cad_remote import (
+    EDIT_OUTPUTS,
+    NATIVE_PREFERRED_OUTPUTS,
+    convert_remote,
+)
 from modelryx.services.storage import StorageProvider, get_storage, key_name
 
 
@@ -64,6 +68,14 @@ def _native_preview(result_dir: Path) -> tuple[Path | None, Path, dict]:
     if not is_valid_glb2(glb_path):
         raise RuntimeError("The CAD worker returned an invalid GLB for the edited part")
     return glb_path, preview_path, {}
+
+
+def _annotation_pictures(result_dir: Path) -> Path | None:
+    """Dimensions and tolerances on the edited model. It is complete without their pictures."""
+    from modelryx.services.processing import is_valid_glb2
+
+    pictures = result_dir / NATIVE_PREFERRED_OUTPUTS["pmi"][0]
+    return pictures if pictures.is_file() and is_valid_glb2(pictures) else None
 
 
 def _workspace(session: CADSession) -> str:
@@ -298,6 +310,7 @@ def _execute(
         # Native-contract workers (Inventor, AutoCAD) return the preview as separate outputs,
         # and the GLB only when they could convert the geometry.
         glb_path, preview_path, diagnostics = _native_preview(result_dir)
+    pmi_path = _annotation_pictures(result_dir) if glb_path else None
     _, part_metadata = read_worker_metadata_sidecars(package)
     report = json.loads(report_path.read_text(encoding="utf-8"))
     validate_native_report(report, sha256_file(output))
@@ -335,6 +348,9 @@ def _execute(
             **(
                 {"glb": str(glb_path.relative_to(workspace)).replace("\\", "/")} if glb_path else {}
             ),
+            **(
+                {"pmi": str(pmi_path.relative_to(workspace)).replace("\\", "/")} if pmi_path else {}
+            ),
             "preview": str(preview_path.relative_to(workspace)).replace("\\", "/"),
             "raw_metadata": str(
                 package.with_suffix(".cad-raw-metadata.json").relative_to(workspace)
@@ -346,6 +362,7 @@ def _execute(
         "artifact_sha256": {
             "native": sha256_file(output),
             **({"glb": sha256_file(glb_path)} if glb_path else {}),
+            **({"pmi": sha256_file(pmi_path)} if pmi_path else {}),
             "preview": sha256_file(preview_path),
             "raw_metadata": sha256_file(package.with_suffix(".cad-raw-metadata.json")),
             "part_metadata": sha256_file(package.with_suffix(".part-metadata.json")),

@@ -648,7 +648,10 @@ def revision_preview_annotations(
     """Dimensions, tolerances and notes that a CAD system placed on the 3D model."""
     require_readable_revision(db, revision_id, principal)
     files = preview_files(db, revision_id, snapshot_id)
-    metadata = _output_file(files, "METADATA", "part-metadata.json")
+    # A version that was made by editing a dimension in Modelryx has it under the other kind.
+    metadata = _output_file(files, "METADATA", "part-metadata.json") or _output_file(
+        files, "OTHER", "part-metadata.json"
+    )
     annotations = []
     if metadata is not None:
         try:

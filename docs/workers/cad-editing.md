@@ -111,7 +111,8 @@ Editing reuses the conversion job of the external worker contract:
 - A worker that returns a Modelryx preview package (`modelryx-preview`, FreeCAD) is asked for it
   plus the edit outputs. A worker on the native contract (Inventor) is asked for
   `native-snapshot`, `part-metadata`, `model-preview`, `edited-source` and `edit-report`, with
-  `glb` preferred; without a GLB the review shows metadata only.
+  `glb` preferred; without a GLB the review shows metadata only. If the worker offers `pmi`, it is preferred too, so
+  that the new version keeps the [dimensions and tolerances](../architecture/model-pmi.md) on the model.
 - `parameter.set_value` (Inventor) uses `target_id` `parameters`, the parameter name as
   `parameter`, and `unit` `mm` or `deg`. Workers list parameters in `native.parameters` with
   `edit_value`, `edit_unit` and `editable`.

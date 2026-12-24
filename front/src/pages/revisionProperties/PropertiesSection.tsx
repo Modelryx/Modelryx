@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Item } from '../../api';
+import { useCadSystemCatalog } from '../../cad-systems';
 const dateTime = (value?: string | null) => (value ? new Date(value).toLocaleString() : '—');
 const displayMetadataValue = (value: unknown): string =>
   value === null || value === undefined
@@ -202,6 +203,7 @@ export function PropertiesSection({
   const [drawingDetail, setDrawingDetail] = useState<DrawingDetailKind>();
   const [featureDetail, setFeatureDetail] = useState<string>();
   const [limitationsOpen, setLimitationsOpen] = useState(false);
+  const { label: cadSystem } = useCadSystemCatalog();
   const record = (value: unknown): Record<string, unknown> =>
     value !== null && typeof value === 'object' && !Array.isArray(value)
       ? (value as Record<string, unknown>)
@@ -349,7 +351,12 @@ export function PropertiesSection({
     ['FCStd file version', sourceDocument.file_format_version],
     ['Document schema version', sourceDocument.document_schema_version],
     ['Saved by FreeCAD', sourceDocument.authoring_freecad_version],
-    ['Processed by FreeCAD', source.system_version],
+    [
+      'Processed by',
+      source.system_version
+        ? `${cadSystem(typeof source.system === 'string' ? source.system : '')} ${source.system_version}`
+        : null,
+    ],
     ['Metadata worker', source.worker],
     ['Converter version', source.worker_version],
     ['Assembly model', native.assembly_model ?? customProperties.assembly_model],

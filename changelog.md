@@ -249,6 +249,9 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- A part whose dimension or material was changed from Modelryx keeps the dimensions and tolerances on its 3D
+  model (PMI), with their new values. Before, the new version had none. The Properties tab names the CAD
+  system that processed a file, instead of always FreeCAD.
 - The preview of a STEP file no longer shows construction surfaces and lines that the CAD system hides. They
   were also counted in the size, the surface area and the volume of the part. Needs STEP worker 2.1.1; existing
   models need a new preview.

@@ -207,10 +207,12 @@ def commit_verified_result(
         ("preview", "METADATA", "model-preview.json", "application/json", False),
         ("raw_metadata", "OTHER", "cad-raw-metadata.json", "application/json", False),
         ("part_metadata", "OTHER", "part-metadata.json", "application/json", False),
+        ("pmi", "OTHER", "pmi.glb", "model/gltf-binary", False),
     )
-    # Native-contract workers return a GLB only when they could convert the edited geometry.
+    # Native-contract workers return a GLB only when they could convert the edited geometry, and
+    # pictures of dimensions and tolerances only for a model that has some.
     specifications = tuple(
-        spec for spec in specifications if spec[0] != "glb" or "glb" in artifacts
+        spec for spec in specifications if spec[0] not in {"glb", "pmi"} or spec[0] in artifacts
     )
     resolved = {}
     for key, *_ in specifications:
@@ -266,7 +268,7 @@ def commit_verified_result(
                     "NATIVE": native_artifact_type,
                     "GLB": "GLB",
                     "METADATA": "METADATA",
-                    "OTHER": "METADATA",
+                    "OTHER": "OTHER" if key == "pmi" else "METADATA",
                 }[kind],
                 name=filename,
                 classification="AUTHORITATIVE" if kind == "NATIVE" else "DERIVED",
