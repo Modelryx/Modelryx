@@ -46,7 +46,7 @@ run separately in the FreeCAD runtime; see [the worker guide](../../workers/free
 From `workers/step/`, install pytest, FastAPI, HTTPX, python-multipart, NumPy and trimesh, then:
 
 ```powershell
-python -m pytest -q tests/test_api_contract.py tests/test_component_bundle_api.py tests/test_component_bundle_units.py tests/test_glb_utils.py
+python -m pytest -q tests/test_api_contract.py tests/test_component_bundle_api.py tests/test_component_bundle_units.py tests/test_glb_utils.py tests/test_step_text.py tests/test_step_annotations.py
 ```
 
 Native OpenCascade checks require its image; see [STEP verification](../../workers/step/README.md#verification).

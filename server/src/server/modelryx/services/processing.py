@@ -818,13 +818,17 @@ def download_worker_output(
     return received
 
 
+PMI_FILENAME = "pmi.glb"
 STEP_WORKER_OUTPUTS = {
     # link name: (filename, settings attribute holding the size limit)
     "glb": ("model.glb", "max_preview_glb_bytes"),
     "metadata": ("part-metadata.json", "max_preview_bom_bytes"),
     "preview": ("model-preview.json", "max_preview_bom_bytes"),
     "raw_metadata": ("step-raw-metadata.json", "max_preview_bom_bytes"),
+    # Pictures of dimensions and tolerances. Only models that have some offer this link.
+    "pmi": (PMI_FILENAME, "max_preview_glb_bytes"),
 }
+OPTIONAL_STEP_WORKER_OUTPUTS = {"pmi"}
 
 
 def run_step_processing_job(
@@ -881,6 +885,11 @@ def run_step_processing_job(
                 for link_name, (filename, limit_name) in STEP_WORKER_OUTPUTS.items():
                     if cancellation_callback:
                         cancellation_callback()
+                    if (
+                        link_name in OPTIONAL_STEP_WORKER_OUTPUTS
+                        and link_name not in record["links"]
+                    ):
+                        continue
                     download_worker_output(
                         client,
                         urljoin(base_url, record["links"][link_name].lstrip("/")),
@@ -1639,6 +1648,25 @@ def process_step_job(db: Session, job: ProcessingJob, settings: Settings) -> Non
             generator_version=worker_version,
         )
         outputs.append(raw_artifact)
+        pmi_path = Path(directory) / PMI_FILENAME
+        if pmi_path.is_file():
+            if not is_valid_glb2(pmi_path):
+                raise RuntimeError("STEP converter produced invalid pictures of annotations")
+            outputs.append(
+                store_output(
+                    db,
+                    storage,
+                    revision,
+                    source_snapshot,
+                    # Not GLB, which stands for the model itself.
+                    kind="OTHER",
+                    filename=PMI_FILENAME,
+                    mime_type="model/gltf-binary",
+                    source=pmi_path,
+                    generator="modelryx-step-worker",
+                    generator_version=worker_version,
+                )
+            )
         if thumbnail is not None:
             outputs.append(
                 store_output(

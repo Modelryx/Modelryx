@@ -1,6 +1,7 @@
 # Dimensions and tolerances on the 3D model (PMI)
 
-**Status:** agreed. Step 1 of the [order of work](#order-of-work), the trial, is done; nothing is built yet.
+**Status:** steps 1 and 2 of the [order of work](#order-of-work) are done: the STEP worker reads annotations, and
+Modelryx stores them. They are not shown yet.
 
 Some companies no longer make a drawing for every part. The dimensions, tolerances, datums and notes are
 placed on the 3D model instead. This is called PMI (product and manufacturing information), or model-based
@@ -29,14 +30,14 @@ reader that takes the annotations directly from the text of the file.
 
 | | STEP library | Directly from the file |
 | --- | --- | --- |
-| Inventor: values and types | All right, except the next three rows | Types, limits and the H7 fit right. The trial did not collect the plain values; they are in the file |
+| Inventor: values and types | All right, except the next three rows | All right |
 | Inventor: Ø 20 +0.05/+0.02 | Reads +0.05/−0.02: **the sign is lost** | Right |
 | Inventor: words of the two notes | Missing | Right |
 | Inventor: the dimension of the assembly | Missing | Right, with its picture |
 | NIST: tolerances with a picture | 232 of 328; three files have none | Every annotation has its picture, also in those three files |
 | NIST: words of general notes | Missing | In 12 of 17 files |
-| Size of the pictures | 25.4 times too small in one inch file | Not checked yet, see below |
-| Time | Up to 4 s, two files 7 s and 13 s | Less than 4 s for each file, 2 s for most |
+| Size of the pictures | 25.4 times too small in one inch file | Right in all files |
+| Time | Up to 4 s, two files 7 s and 13 s | Less than 3 s for each file, 1 s for most |
 
 A wrong sign is worse than a missing value, because nobody notices it. So the annotations are read **directly from
 the file**. The library still makes the shape, as today.
@@ -53,9 +54,10 @@ places. CAD systems draw letters as lines or as filled shapes; the viewer has to
 - **Units.** Values are kept as they are in the file, with its unit: 0.2375 in must not become 6.0325 mm.
 - **Placed pictures.** About half of the files store a picture together with a placement
   (`REPOSITIONED_TESSELLATED_ITEM`). It has to be applied, also in inches. The library fails here for one file. A
-  picture that lies far away from the model or has a wrong size is not shown; a label with the values is.
-- **General notes that belong to the screen.** Inventor shows them in a corner of the window. In the file they lie at
-  some place in space, far from the part. In Modelryx they are shown in the list, not in the model.
+  picture that lies more than 5 times the size of the model away from it is left out.
+- **General notes that belong to the screen.** Inventor shows them in a corner of the window. In the file they lie
+  about 3 times the size of the model away from it, all other annotations of the test files closer than 0.7 times.
+  From 1.5 times on, a note is only in the list, not in the model.
 - **Annotations without values**, such as surface finish and weld symbols: only their picture can be shown.
 - **Hidden annotations.** A file can mark annotations as invisible. They are in the list, but not shown at first.
 - **Files with errors.** NIST says that its files may contain some, and real files will too. One bad annotation
@@ -65,7 +67,7 @@ places. CAD systems draw letters as lines or as filled shapes; the viewer has to
 
 | Source | Today | What is needed |
 | --- | --- | --- |
-| STEP file, uploaded | AP242 files are accepted, their PMI is ignored | Only the work described here |
+| STEP file, uploaded | The PMI of AP242 files is read and stored, but not shown yet | The preview, step 3 |
 | Inventor | The worker can write AP242, but the default is AP214, without PMI | The setting `Worker__Step__ApplicationProtocol=AP242`. For assemblies the worker writes AP214, because older versions could not do more. Inventor 2027 writes AP242 for them, with their annotations; [since 2026](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-WhatsNew/files/INV2026-ASSY-ANNOTATIONS.htm) according to Autodesk |
 | Solid Edge | The worker reads the values of PMI from Solid Edge, without places | To check: whether the installed version writes PMI to AP242 |
 | NX | The worker reads values, tolerance frames and datums, without places. It has not been tested with a real NX | To check: AP242 export with PMI |
@@ -91,18 +93,19 @@ whether a tolerance is met or makes sense.
 
 ## How it is built
 
-The STEP worker gets a new module that reads the annotations from the text of an AP242 file, in Python and without
-a new library. A file without annotations is recognized at once and costs no time. It delivers two things:
+In the STEP worker, `converter/step_text.py` reads the text of a STEP file, `step_annotations.py` finds the
+annotations in it, and `annotation_glb.py` writes their pictures. No new library is needed. A file without annotations is recognized at once and costs no time. It delivers two things:
 
-1. **Values** in a new optional list `pmi` in [PartMetadata](partmetadata-v1.md): `stable_id`, `type`
-   (`DIMENSION`, `GDT`, `DATUM`, `NOTE`, `OTHER`), `subtype` such as `diameter` or `position`, `value`, `unit`,
-   upper and lower limit, `datums`, modifiers, `text`, and whether there is a picture. The server can search
-   and compare it, and Ask Modelryx can answer from it, without opening a 3D file.
-2. **Pictures** in a second file `pmi.glb`, next to `model.glb`. It has one node for each annotation, named with its
-   `stable_id`: the lines, the filled letters, and the faces that it applies to. It is loaded only when the
+1. **Values** in the optional list `pmi` of
+   [PartMetadata](partmetadata-v1.md#133-dimensions-and-tolerances-on-the-model). The server can search and compare
+   it, and Ask Modelryx can answer from it, without opening a 3D file.
+2. **Pictures** in a second file `pmi.glb`, next to `model.glb`. It has one node for each picture, with its
+   lines, its filled letters and the direction from which it can be read, and one node for the faces that each
+   annotation applies to. It is loaded only when the
    user turns PMI on, so other models do not get larger or slower. `model.glb` stays as it is.
 
-If reading PMI fails, the preview is made without it and the job reports a warning. PMI must never be the
+If an annotation cannot be read, the others are kept and the metadata has a warning. If reading fails as a whole,
+the preview is made without PMI and the log of the worker says why. PMI must never be the
 reason that a model has no preview.
 
 The CAD workers send their STEP file to the STEP worker already. They have to fetch `pmi.glb` with the result
@@ -114,8 +117,8 @@ A comparison of revisions therefore has to match annotations by type, faces and 
 ## Order of work
 
 1. **Trial with Inventor** and with the NIST files. **Done.** It led to reading the annotations directly.
-2. **STEP worker**: the list `pmi` and `pmi.glb`, with tests on the Inventor files from the trial and on
-   NIST files, compared with the definitions that NIST publishes.
+2. **STEP worker**: the list `pmi` and `pmi.glb`, with tests on the Inventor files from the trial and on NIST
+   files. The server checks and stores both. **Done.** For two NIST files the values were compared with their pictures.
 3. **Preview**: the toolbar button, the pictures, the list, and the highlighted faces.
 4. **CAD workers**: Inventor with AP242 for parts and, from 2026, assemblies; then Solid Edge and NX if their
    exports contain PMI.
@@ -126,6 +129,7 @@ After step 3, uploaded AP242 files work from end to end. Steps 4 and 5 do not de
 
 ## Not included at first
 
+- Highlighting the faces of a dimension that belongs to an assembly. They lie on its parts.
 - The CAD system's own saved views as views in Modelryx. They are useful for large parts,
   and 11 of the NIST files have some. A good next step.
 - Differences in PMI between two revisions.

@@ -64,6 +64,22 @@ def test_prepare_step_outputs_uses_original_filename(tmp_path: Path) -> None:
     assert (tmp_path / "step-raw-metadata.json").is_file()
 
 
+def test_pictures_of_annotations_are_offered_only_when_there_are_some() -> None:
+    job_id = str(uuid.uuid4())
+    directory = job_dir(job_id)
+    directory.mkdir(parents=True, exist_ok=True)
+    write_job(directory, {"id": job_id, "state": "READY", "input_name": "model.step"})
+    url = f"/api/v1/jobs/{job_id}/pmi"
+
+    assert "pmi" not in client.get(f"/api/v1/jobs/{job_id}", headers=AUTH_HEADER).json()["links"]
+    assert client.get(url, headers=AUTH_HEADER).status_code == 404
+
+    (directory / "pmi.glb").write_bytes(b"glTF")
+    assert client.get(f"/api/v1/jobs/{job_id}", headers=AUTH_HEADER).json()["links"]["pmi"] == url
+    assert client.get(url, headers=AUTH_HEADER).content == b"glTF"
+    assert client.get(url).status_code == 401
+
+
 def test_cancel_queued_job_marks_terminal_cancelled_state() -> None:
     job_id = str(uuid.uuid4())
     directory = job_dir(job_id)

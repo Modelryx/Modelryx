@@ -119,6 +119,19 @@ def test_step_upload_is_primary_and_publishes_glb_preview(monkeypatch) -> None:
             },
             "assembly": {"is_assembly": False},
             "properties": {"source_format": "STEP"},
+            "pmi": [
+                {
+                    "stable_id": "pmi-110",
+                    "type": "DIMENSION",
+                    "subtype": "diameter",
+                    "value": 20.0,
+                    "unit": "mm",
+                    "decimals": 2,
+                    "lower": 0.02,
+                    "upper": 0.05,
+                    "picture": "picture-164",
+                }
+            ],
             "quality": {
                 "geometry": "complete",
                 "physical": "unavailable",
@@ -127,6 +140,7 @@ def test_step_upload_is_primary_and_publishes_glb_preview(monkeypatch) -> None:
                 "warnings": [],
             },
         }
+        (output / "pmi.glb").write_bytes(_minimal_glb())
         (output / "part-metadata.json").write_text(
             json.dumps(metadata), encoding="utf-8"
         )
@@ -186,6 +200,12 @@ def test_step_upload_is_primary_and_publishes_glb_preview(monkeypatch) -> None:
     )
     assert authoritative["artifact"]["artifact_type"] == "STEP"
     assert authoritative["is_primary"] is True
+    pictures = [
+        row["artifact"]
+        for row in relations.json()
+        if row["artifact"]["name"] == "pmi.glb"
+    ]
+    assert [picture["artifact_type"] for picture in pictures] == ["OTHER"]
 
     preview = client.get(
         f"/api/v1/revisions/{committed['revision_id']}/preview", headers=AUTH
@@ -206,6 +226,7 @@ def test_step_upload_is_primary_and_publishes_glb_preview(monkeypatch) -> None:
         "y_mm": 20,
         "z_mm": 30,
     }
+    assert properties.json()["current"]["metadata"]["pmi"][0]["lower"] == 0.02
 
     library = client.post(
         "/api/v1/search",

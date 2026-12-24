@@ -67,6 +67,16 @@ with `docker compose up -d --build step-worker`. Restarting an existing image do
 - `GET /api/v1/jobs/{id}/metadata` — authenticated metadata download when `READY`
 - `GET /api/v1/jobs/{id}/preview` — authenticated structure-preview download when `READY`
 - `GET /api/v1/jobs/{id}/raw-metadata` — authenticated raw STEP metadata download when `READY`
+- `GET /api/v1/jobs/{id}/pmi` — authenticated download of the pictures of dimensions and tolerances. Only if the
+  STEP file has some; the job then has the link `pmi`
+
+### Dimensions and tolerances on the model
+
+STEP AP242 files can contain dimensions, tolerances, datums and notes on the model (PMI). Their values are in the
+list `pmi` of the metadata, their pictures and the faces that they apply to in `pmi.glb`. Both are read from the
+text of the file, not by OpenCASCADE; see [the design](../../docs/architecture/model-pmi.md) for the reasons.
+If that fails, the model is converted without them, and `quality.warnings` or the log says why.
+Capabilities report `pmi: true`.
 
 ### Job states
 
@@ -92,10 +102,12 @@ submission return the original durable job instead of creating another conversio
 
 ## Verification
 
+`tests/test_step_pmi.py` converts files with annotations and needs OpenCascade, so it runs in the image.
+
 The CI STEP-worker job runs the API and converter contract suites without OpenCascade:
 
 ```sh
-python -m pytest -q tests/test_api_contract.py tests/test_component_bundle_api.py tests/test_component_bundle_units.py tests/test_glb_utils.py
+python -m pytest -q tests/test_api_contract.py tests/test_component_bundle_api.py tests/test_component_bundle_units.py tests/test_glb_utils.py tests/test_step_text.py tests/test_step_annotations.py
 ```
 
 Run from `workers/step/` with the API/test, NumPy and trimesh dependencies installed. The API integration

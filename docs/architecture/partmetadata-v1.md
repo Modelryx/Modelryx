@@ -116,6 +116,7 @@ Recommended serialized form:
   "physical": {},
   "features": {},
   "drawings": [],
+  "pmi": [],
   "assembly": {},
   "properties": {},
   "quality": {},
@@ -143,6 +144,7 @@ Optional sections:
 physical
 features
 drawings
+pmi
 assembly
 properties
 native
@@ -629,6 +631,33 @@ The current FreeCAD normalizer does not emit `drawings`. A PDF preview or change
 file hash alone does not establish a dimension/tolerance change; structured
 comparison requires worker-supplied normalized entities. Visual page diff and
 general GD&T recognition are not implied by these fields.
+
+---
+
+### 13.3 Dimensions and Tolerances on the Model
+
+The optional top-level `pmi` array has the dimensions, tolerances, datums and notes that a CAD system placed on
+the 3D model, at most 5,000. See [model-pmi.md](model-pmi.md). Each record requires `stable_id` and `type`; all
+other fields are left out when the file does not say them. A `stable_id` is only valid for one version.
+
+| Field | Contract |
+|---|---|
+| `type` | `DIMENSION`, `GDT`, `DATUM`, `NOTE`, or `OTHER` for symbols without values, such as surface finish |
+| `subtype` | Of a dimension for example `diameter`, `linear_distance` or `angle`; of a tolerance `position`, `flatness` and so on; of a datum `feature` or `target`; `general` for a note that applies to no face |
+| `name` | What the CAD system calls it |
+| `text` | The words of a note, or the letter of a datum |
+| `value`, `unit`, `decimals` | As in the file, **not converted**: `mm`, `in`, `deg` and others, with the number of decimals to show |
+| `lower`, `upper` | Deviations from `value` **with their signs**: +0.05/+0.02 is `upper: 0.05, lower: 0.02` |
+| `minimum`, `maximum` | Limits, for a dimension that is given by them |
+| `fit` | Such as `H7` |
+| `basic`, `reference` | `true` for a theoretically exact or a reference dimension |
+| `zone` | `diameter` or `spherical` for a round tolerance zone |
+| `modifiers` | Such as `maximum_material_requirement`, `free_state`, `projected` |
+| `datums` | In their order, each with a `label` such as `A` or `A-B`, and its `modifiers` |
+| `projected`, `unequal`, `per` | The length of a projected zone, the unequal part of a profile, the length that a tolerance applies to |
+| `count` | For equal annotations without a picture that were put together |
+| `picture` | The picture in `pmi.glb`. Several annotations can share one. Without it, the file has none that can be used |
+| `hidden` | `true` if the CAD system does not show it at first |
 
 ---
 

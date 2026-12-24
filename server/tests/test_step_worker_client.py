@@ -84,6 +84,26 @@ def test_step_processing_downloads_complete_worker_output(tmp_path: Path, monkey
     assert requested[0] == "/api/v1/jobs"
 
 
+def test_pictures_of_annotations_are_downloaded_when_there_are_some(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source = tmp_path / "bracket.step"
+    source.write_bytes(b"step")
+    links = {**READY_RECORD["links"], "pmi": "/api/v1/jobs/job-1/pmi"}
+    monkeypatch.setitem(READY_RECORD, "links", links)
+    pictures = _minimal_glb() + b"pictures"
+    outputs = {
+        name: httpx.Response(200, content=b"{}") for name in ("metadata", "preview", "raw-metadata")
+    }
+    outputs["glb"] = httpx.Response(200, content=_minimal_glb())
+    outputs["pmi"] = httpx.Response(200, content=pictures)
+    _serve_step_worker(monkeypatch, outputs)
+
+    processing.run_step_processing_job(source, tmp_path / "out", _step_settings())
+
+    assert (tmp_path / "out" / "pmi.glb").read_bytes() == pictures
+
+
 def test_step_glb_is_streamed_to_disk_in_chunks(tmp_path: Path, monkeypatch) -> None:
     source = tmp_path / "large.step"
     source.write_bytes(b"step")

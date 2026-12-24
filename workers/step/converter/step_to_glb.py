@@ -11,7 +11,9 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from annotation_glb import write_annotation_glb
 from glb_utils import export_double_sided_glb
+from step_annotations import read_annotations
 from step_cli import build_parser, run_validation
 from step_metadata import extract_part_metadata
 
@@ -26,7 +28,9 @@ try:
         TopTools_IndexedMapOfShape,
     )
     from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_EDGE
+    from OCC.Core.Bnd import Bnd_Box
     from OCC.Core.BRep import BRep_Tool
+    from OCC.Core.BRepBndLib import brepbndlib
     from OCC.Core.TopLoc import TopLoc_Location
     from OCC.Core.gp import gp_Pnt
     from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
@@ -169,6 +173,8 @@ class StepToGlbConverter:
         shape = step_reader.OneShape()
         
         logger.info("Successfully read STEP file")
+        # The reader knows which face of the file became which face of the shape.
+        self.step_reader, self.step_shape = step_reader, shape
         return shape
 
     def extract_metadata(self, shape, source_name):
@@ -781,9 +787,79 @@ class StepToGlbConverter:
         save_step_glb(scene, output_path)
         return True
     
+    def annotated_faces(self, faces_of_annotations):
+        """The triangles of the faces that annotations apply to, by annotation."""
+        wanted = {number for numbers in faces_of_annotations.values() for number in numbers}
+        if not wanted:
+            return {}
+        session = self.step_reader.WS()
+        transfer, model = session.TransferReader(), session.Model()
+        # As a whole, so that the faces fit together as in the model.
+        self.tessellate_shape(self.step_shape)
+        faces = TopTools_IndexedMapOfShape()
+        topexp.MapShapes(self.step_shape, TopAbs_FACE, faces)
+        meshes = {}
+        for index in range(1, faces.Extent() + 1):
+            face = faces.FindKey(index)
+            entity = transfer.EntityFromShapeResult(face, 1)
+            number = int(model.StringLabel(entity).ToCString().lstrip("#")) if entity else None
+            if number in wanted:
+                meshes[number] = self.tessellate_shape(face)
+        result, together = {}, {}
+        for annotation, numbers in faces_of_annotations.items():
+            numbers = tuple(sorted(number for number in numbers if number in meshes))
+            if not numbers:
+                continue
+            if numbers not in together:
+                offsets = np.cumsum([0, *(len(meshes[number][0]) for number in numbers)])
+                together[numbers] = (
+                    np.concatenate([meshes[number][0] for number in numbers]),
+                    np.concatenate([
+                        meshes[number][1] + offset
+                        for number, offset in zip(numbers, offsets[:-1], strict=True)
+                    ]),
+                )
+            result[annotation] = together[numbers]
+        return result
+
+    def add_annotations(self, step_file_path, output_glb_path):
+        """Adds dimensions, tolerances and notes on the model (PMI) to the outputs."""
+        annotations = read_annotations(step_file_path)
+        if not annotations.entries and not annotations.warnings:
+            return
+        output = Path(output_glb_path)
+        bounds = Bnd_Box()
+        brepbndlib.Add(self.step_shape, bounds)
+        if not bounds.IsVoid():
+            corners = bounds.Get()
+            annotations.keep_near(np.array(corners[:3]), np.array(corners[3:]))
+        write_annotation_glb(
+            annotations.pictures.values(),
+            self.annotated_faces(annotations.faces),
+            output.with_name("pmi.glb"),
+        )
+        metadata_path = output.with_name("part-metadata.json")
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if annotations.entries:
+            metadata["pmi"] = annotations.entries
+        metadata["quality"]["warnings"] += annotations.warnings
+        metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+        logger.info("Read annotations count=%s pictures=%s", len(annotations.entries), len(annotations.pictures))
+
     def convert(self, step_file_path, output_glb_path=None):
+        """Convert a STEP file to GLB format, with its annotations next to it."""
+        output = self.convert_model(step_file_path, output_glb_path)
+        try:
+            self.add_annotations(step_file_path, output)
+        except Exception:
+            # A model without its annotations is better than none.
+            logger.exception("Reading annotations failed; continuing without them")
+            Path(output).with_name("pmi.glb").unlink(missing_ok=True)
+        return output
+
+    def convert_model(self, step_file_path, output_glb_path=None):
         """
-        Convert a STEP file to GLB format.
+        Convert the shape of a STEP file to GLB format.
         
         Args:
             step_file_path (str): Path to the input STEP file.

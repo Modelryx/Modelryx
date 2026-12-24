@@ -14,6 +14,7 @@
     "physical": {"$ref": "#/$defs/physical"},
     "features": {"$ref": "#/$defs/features"},
     "drawings": {"type": "array", "items": {"$ref": "#/$defs/normalizedDrawing"}},
+    "pmi": {"type": "array", "maxItems": 5000, "items": {"$ref": "#/$defs/modelAnnotation"}},
     "assembly": {"$ref": "#/$defs/assembly"},
     "parameters": {"type": "array", "items": {"$ref": "#/$defs/parameter"}},
     "manufacturing": {"$ref": "#/$defs/manufacturing"},
@@ -23,6 +24,48 @@
     "native": {"type": "object"}
   },
   "$defs": {
+    "modelAnnotation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stable_id", "type"],
+      "properties": {
+        "stable_id": {"type": "string", "minLength": 1, "maxLength": 255},
+        "type": {"enum": ["DIMENSION", "GDT", "DATUM", "NOTE", "OTHER"]},
+        "subtype": {"type": "string", "maxLength": 255},
+        "name": {"type": "string", "maxLength": 255},
+        "text": {"type": "string", "maxLength": 4000},
+        "value": {"type": "number"},
+        "unit": {"type": "string", "minLength": 1, "maxLength": 20},
+        "decimals": {"type": "integer", "minimum": 0, "maximum": 10},
+        "lower": {"type": "number"},
+        "upper": {"type": "number"},
+        "minimum": {"type": "number"},
+        "maximum": {"type": "number"},
+        "fit": {"type": "string", "maxLength": 20},
+        "basic": {"type": "boolean"},
+        "reference": {"type": "boolean"},
+        "zone": {"enum": ["diameter", "spherical"]},
+        "modifiers": {"type": "array", "items": {"type": "string", "maxLength": 255}},
+        "datums": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label"],
+            "properties": {
+              "label": {"type": "string", "minLength": 1, "maxLength": 255},
+              "modifiers": {"type": "array", "items": {"type": "string", "maxLength": 255}}
+            }
+          }
+        },
+        "projected": {"type": "number"},
+        "unequal": {"type": "number"},
+        "per": {"type": "number"},
+        "count": {"type": "integer", "minimum": 2},
+        "picture": {"type": "string", "minLength": 1, "maxLength": 255},
+        "hidden": {"type": "boolean"}
+      }
+    },
     "nonNegativeNumber": {"type": "number", "minimum": 0},
     "nonNegativeInteger": {"type": "integer", "minimum": 0},
     "point": {
