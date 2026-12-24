@@ -13,7 +13,7 @@ summaries, not evidence of a shipped 1.0.0 release.
   model, with a list that finds them and the faces that each applies to. The STEP worker reads them from STEP
   AP242 files, with their units and the signs of their limits. Models from Inventor bring them along
   with an updated Inventor worker. Update the server together with the STEP worker,
-  now version 2.1.0; existing models need a new preview. Ask Modelryx answers "which tolerances are on this
+  now version 2.1.1; existing models need a new preview. Ask Modelryx answers "which tolerances are on this
   part?" from the model as well as from its drawing, and "show the position tolerances" shows only these on the
   model. See [dimensions and tolerances on the model](docs/architecture/model-pmi.md).
 - **Clashes** in the 3D preview finds parts of an assembly that take up the same space, lists them with the
@@ -249,6 +249,9 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- The preview of a STEP file no longer shows construction surfaces and lines that the CAD system hides. They
+  were also counted in the size, the surface area and the volume of the part. Needs STEP worker 2.1.1; existing
+  models need a new preview.
 - Attachments, processing jobs and checkouts follow project access. Anyone signed in who knew the ID
   could list and download the attachments of a restricted item, and designers could change them.
   Check-in no longer names restricted items as duplicates, adds revisions to items the uploader

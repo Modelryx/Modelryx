@@ -8,6 +8,7 @@ using pythonocc-core (OpenCASCADE Python bindings).
 import json
 import logging
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +17,7 @@ from glb_utils import export_double_sided_glb
 from step_annotations import read_annotations
 from step_cli import build_parser, run_validation
 from step_metadata import extract_part_metadata
+from step_visibility import write_visible
 
 try:
     from OCC.Core.STEPControl import STEPControl_Reader
@@ -93,6 +95,24 @@ class StepToGlbConverter:
         self.angular_deflection = 0.5 if tessellation_quality > 0.7 else 0.3 if tessellation_quality > 0.4 else 0.1
         # Edge discretization: number of points per unit length
         self.edge_discretization = 1.0 / self.tessellation_quality
+        # The last file, and its copy without what it hides, if it needs one.
+        self.visible_copy = (None, None, None)
+
+    def visible_file(self, step_file_path):
+        """The file to read, without the construction surfaces and lines that the CAD system hides."""
+        source, readable, _ = self.visible_copy
+        if source != str(step_file_path):
+            readable, folder = str(step_file_path), None
+            try:
+                folder = tempfile.TemporaryDirectory(prefix="modelryx-visible-")
+                copy = Path(folder.name) / Path(step_file_path).name
+                if write_visible(step_file_path, copy):
+                    readable = str(copy)
+            except Exception:
+                # Too much in the picture is better than no picture.
+                logger.exception("Could not leave out what the STEP file hides")
+            self.visible_copy = (str(step_file_path), readable, folder)
+        return readable
 
     def discretize_edge(self, edge):
         """Sample one B-Rep edge by geometric deflection, not parameter span."""
@@ -160,22 +180,18 @@ class StepToGlbConverter:
             raise FileNotFoundError(f"STEP file not found: {step_file_path}")
         
         logger.info("Reading STEP file: %s", step_file_path)
-        
-        # Create STEP reader
-        step_reader = STEPControl_Reader()
-        status = step_reader.ReadFile(str(step_path))
-        
-        if status != IFSelect_RetDone:
-            raise ValueError(f"Error reading STEP file: {step_file_path}")
-        
-        # Transfer roots
-        step_reader.TransferRoots()
-        shape = step_reader.OneShape()
-        
-        logger.info("Successfully read STEP file")
         # The reader knows which face of the file became which face of the shape.
-        self.step_reader, self.step_shape = step_reader, shape
-        return shape
+        self.step_reader, self.step_shape = self.read_shape(self.visible_file(step_path))
+        logger.info("Successfully read STEP file")
+        return self.step_shape
+
+    @staticmethod
+    def read_shape(path):
+        step_reader = STEPControl_Reader()
+        if step_reader.ReadFile(str(path)) != IFSelect_RetDone:
+            raise ValueError(f"Error reading STEP file: {path}")
+        step_reader.TransferRoots()
+        return step_reader, step_reader.OneShape()
 
     def extract_metadata(self, shape, source_name):
         """Build CAD-neutral engineering properties from exact STEP geometry."""
@@ -621,7 +637,8 @@ class StepToGlbConverter:
         document = TDocStd_Document("Modelryx STEP colors")
         reader = STEPCAFControl_Reader()
         reader.SetColorMode(True)
-        if reader.ReadFile(str(step_file_path)) != IFSelect_RetDone or not reader.Transfer(document):
+        path = self.visible_file(step_file_path)
+        if reader.ReadFile(path) != IFSelect_RetDone or not reader.Transfer(document):
             raise ValueError("Unable to read STEP surface colors")
         return document
 
@@ -787,17 +804,21 @@ class StepToGlbConverter:
         save_step_glb(scene, output_path)
         return True
     
-    def annotated_faces(self, faces_of_annotations):
+    def annotated_faces(self, faces_of_annotations, step_file_path):
         """The triangles of the faces that annotations apply to, by annotation."""
         wanted = {number for numbers in faces_of_annotations.values() for number in numbers}
         if not wanted:
             return {}
-        session = self.step_reader.WS()
+        step_reader, shape = self.step_reader, self.step_shape
+        if self.visible_file(step_file_path) != str(step_file_path):
+            # Some apply to a surface that the CAD system only shows together with them.
+            step_reader, shape = self.read_shape(step_file_path)
+        session = step_reader.WS()
         transfer, model = session.TransferReader(), session.Model()
         # As a whole, so that the faces fit together as in the model.
-        self.tessellate_shape(self.step_shape)
+        self.tessellate_shape(shape)
         faces = TopTools_IndexedMapOfShape()
-        topexp.MapShapes(self.step_shape, TopAbs_FACE, faces)
+        topexp.MapShapes(shape, TopAbs_FACE, faces)
         meshes = {}
         for index in range(1, faces.Extent() + 1):
             face = faces.FindKey(index)
@@ -835,7 +856,7 @@ class StepToGlbConverter:
             annotations.keep_near(np.array(corners[:3]), np.array(corners[3:]))
         write_annotation_glb(
             annotations.pictures.values(),
-            self.annotated_faces(annotations.faces),
+            self.annotated_faces(annotations.faces, step_file_path),
             output.with_name("pmi.glb"),
         )
         metadata_path = output.with_name("part-metadata.json")

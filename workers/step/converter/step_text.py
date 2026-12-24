@@ -110,6 +110,9 @@ class StepText:
                 result[raw.split("(", 1)[0].strip()].append(number)
         return result
 
+    def types(self) -> list[str]:
+        return list(self._by_type)
+
     def ids(self, *types: str) -> list[int]:
         return [number for name in types for number in self._by_type.get(name, ())]
 

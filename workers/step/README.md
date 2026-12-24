@@ -72,6 +72,11 @@ with `docker compose up -d --build step-worker`. Restarting an existing image do
 
 ### Dimensions and tolerances on the model
 
+Construction surfaces, lines and points that a STEP file marks as hidden (`INVISIBILITY`, also through a layer)
+are left out of the preview and of its size, area and volume. OpenCascade reads them like the rest of the
+model, so `converter/step_visibility.py` gives it a copy of the file without them. Solids stay even if
+they are hidden, as does a model that consists of hidden surfaces only. Files over 400 MB are read as they are.
+
 STEP AP242 files can contain dimensions, tolerances, datums and notes on the model (PMI). Their values are in the
 list `pmi` of the metadata, their pictures and the faces that they apply to in `pmi.glb`. Both are read from the
 text of the file, not by OpenCASCADE; see [the design](../../docs/architecture/model-pmi.md) for the reasons.
@@ -102,12 +107,12 @@ submission return the original durable job instead of creating another conversio
 
 ## Verification
 
-`tests/test_step_pmi.py` converts files with annotations and needs OpenCascade, so it runs in the image.
+`tests/test_step_pmi.py` and `tests/test_step_hidden.py` convert files and need OpenCascade, so they run in the image.
 
 The CI STEP-worker job runs the API and converter contract suites without OpenCascade:
 
 ```sh
-python -m pytest -q tests/test_api_contract.py tests/test_component_bundle_api.py tests/test_component_bundle_units.py tests/test_glb_utils.py tests/test_step_text.py tests/test_step_annotations.py
+python -m pytest -q tests/test_api_contract.py tests/test_component_bundle_api.py tests/test_component_bundle_units.py tests/test_glb_utils.py tests/test_step_text.py tests/test_step_annotations.py tests/test_step_visibility.py
 ```
 
 Run from `workers/step/` with the API/test, NumPy and trimesh dependencies installed. The API integration

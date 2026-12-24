@@ -131,6 +131,9 @@ same files as before, because Inventor's AP242 also contains hidden construction
 If the annotations fail, the job is published without them and with a warning. Older versions of Modelryx, the
 Inventor worker and the STEP worker can be combined with newer ones; there are only no annotations then.
 
+In the preview of an uploaded file, the STEP worker leaves out construction surfaces and lines that the file marks as
+hidden. If an annotation applies to such a surface, the surface is still marked when the annotation is chosen.
+
 The IDs are only valid for one version of a model, since CAD systems number annotations anew in each export.
 A comparison of revisions therefore has to match annotations by type, faces and value.
 
