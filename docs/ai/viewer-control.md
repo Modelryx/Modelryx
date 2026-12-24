@@ -1,11 +1,11 @@
 # Ask Modelryx controls the 3D view
 
-**Status:** step 1 of the [order of work](#order-of-work) is built: finding, highlighting and isolating
-parts, with **Undo**. Steps 2 and 3 are planned.
+**Status:** steps 1 and 2 of the [order of work](#order-of-work) are built. Everything below works with
+fixed phrases. Step 3, free wording with an AI provider, is planned.
 
-Ask Modelryx highlights and isolates components: "isolate all bearings". It should also cut, explode
-and color the model, and find parts by what Modelryx knows about them: "cut through the bearing",
-"color by release state", "show what ECO-12 affects".
+Ask Modelryx shows and hides parts, cuts, explodes, colors and turns the model, and finds parts by what
+Modelryx knows about them: "isolate all bearings", "cut through the bearing", "which parts are not
+released?", "show what ECO-12 affects".
 
 ## Decisions
 
@@ -19,23 +19,23 @@ For decision 2, saving views and notes can follow later on the same base.
 
 ## What people can ask
 
-Built so far: showing, highlighting and isolating parts, and highlighting modified components. The
-rest comes with steps 2 and 3.
-
 | Ask | What happens |
 | --- | --- |
 | "Show the bolts", "highlight BRK-200" | The parts are selected and brought into the picture |
 | "Isolate the bearings", "hide the housing", "show everything" | Other parts, or these, are hidden; or all are shown |
+| "Hide these", "cut through this part" | The same with the parts that are selected in the view |
 | "Cut through the bearing", "cut along X", "remove the cut" | A section through the middle of the part or the model |
 | "Explode it", "put it together" | The exploded view |
 | "Color by material", "show the CAD colors" | [Coloring by data](../architecture/model-colors.md) |
-| "Look from the top", "fit all" | The standard views |
+| "Look from the top", "fit all", "reset the view" | The standard views, or the model as it was opened |
 | "Which parts are not released?", "show the obsolete parts", "show everything made of steel" | An answer with the number of parts, and these parts selected |
 | "Show what ECO-12 affects", "highlight modified components" | The parts of the open assembly whose items are in the change, or that differ from the previous revision |
 | "Isolate the bolts and look from the top" | Both, in one step with one **Undo** |
 
-These phrases work without an AI provider, like the other fixed questions. With one, the wording is
-free and can refer to earlier answers: "now hide those", "cut a bit further to the left".
+These phrases work without an AI provider, like the other fixed questions. Every piece of a sentence must
+be understood (`assistant/view_requests.py`). Otherwise the sentence is not about the view, and the other
+question types get their turn: "show the drawing notes" is still about the drawing. With step 3, the
+wording is free and can refer to earlier answers: "now hide those", "cut a bit further to the left".
 
 ## Finding the parts
 
@@ -52,7 +52,23 @@ The server finds the parts (`services/viewer_parts.py`):
 - If the user may not read a component, the whole parts list is closed, as everywhere else. Then only
   the names in the 3D file count, which the preview shows anyway.
 
-The answer holds their IDs in the 3D file. If a name matches nothing, nothing changes, and the answer
+What Modelryx knows about the parts is that of today, as for coloring:
+
+- **State:** released, not released, in work, in approval, approved, superseded or obsolete; for standard
+  parts also preferred and restricted. "Obsolete" finds both obsolete revisions and obsolete standard
+  parts.
+- **Material:** from the 3D file, otherwise from the metadata of the item. "The steel bolts" also works.
+- **Without** a material or a class.
+- **Engineering change:** the parts whose items are in it. The beginning of its number is enough if no other
+  readable change begins with it. A change with an item that the user cannot read does not exist for them.
+
+State, material and class are those of single parts. If a subassembly itself is not released, the answer
+says so, but it is not selected as a whole, because the parts inside can be released.
+
+A word like "working" can also be part of a name. It is a state only after "are", or when no other name is
+there: "working parts", but not "working cylinder".
+
+The answer holds the IDs of the parts in the 3D file. If a name matches nothing, nothing changes, and the answer
 says so and names a few parts that exist. If a name matches different kinds of parts, for example "pin"
 for `Pin` and `Pinion`, whole words win over parts of words. A line of the parts list without a clear
 3D part is named in the answer.
@@ -78,8 +94,9 @@ for `Pin` and `Pinion`, whole words win over parts of words. A line of the parts
 
 "Cut through the bearing" needs the place of the bearing, which only the viewer knows. The server
 therefore sends the part and, if it was named, the axis. The viewer puts the cut through the middle of the
-part. Without an axis it takes the one of X, Y and Z that faces the user the most, and removes the half
-in front.
+part, and removes the half that faces the user. Without an axis it takes the one of X, Y and Z that faces
+the user the most; in a view from a corner, X. Of several parts, the cut goes through as many as it can.
+"Cut along X" is the same as **Cut across X** in the toolbar.
 
 ## How it is built
 
@@ -89,8 +106,9 @@ There is one action:
 {
   "type": "SET_VIEW",
   "snapshot_id": "…",
-  "parts": {"ids": ["root/12", "root/13"], "do": "isolate"},
-  "section": {"axis": "x", "through_parts": true},
+  "show_all": false,
+  "parts": [{"ids": ["root/12", "root/13"], "selected": false, "do": "isolate"}],
+  "section": {"axis": "x", "through": {"ids": ["root/12"], "selected": false}},
   "explosion": 0.5,
   "color_by": "release",
   "look_from": "top",
@@ -98,9 +116,10 @@ There is one action:
 }
 ```
 
-So far it has `snapshot_id` and `parts`, and `do` is `select` or `isolate`. The other fields come with
-step 2 and are optional; `do` can then also be `hide` or `show`, and `section` and `color_by` can be
-`null` to switch them off. Answers in the history keep their text and change nothing.
+What is `null` stays as it is. `do` is `select`, `isolate`, `hide` or `show`; several can follow each other.
+With `selected`, the page takes what is selected in the view. `section` can be `"off"`, `explosion` 0
+puts the model together, and `color_by` can be `"cad"`. Answers in the history keep their text and change
+nothing.
 
 `front/src/assistant/viewerSteps.ts` keeps the steps of the open conversation and hands them to the
 model when it is ready. `front/src/pages/useAssistantSteps.ts` carries them out and remembers the
@@ -120,7 +139,7 @@ coloring. This is what makes "a bit further to the left" possible.
 
 1. **Built.** The new action in the viewer, with **Undo**, for highlight and isolate, and with the
    better way to find parts.
-2. The fixed phrases for cutting, exploding, coloring, turning, and finding by data.
+2. **Built.** The fixed phrases for cutting, exploding, coloring, turning, and finding by data.
 3. The tool for the AI provider, with cases in the [evaluation set](model-evaluation.md).
 
 Step 3 needs a run with your provider, which costs tokens.

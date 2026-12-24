@@ -121,18 +121,42 @@ class AssistantComparisonAction(StrictModel):
 class AssistantViewerParts(StrictModel):
     # IDs in the structure of the 3D preview, not lines of the parts list.
     ids: list[Annotated[str, Field(min_length=1, max_length=MAX_ID)]] = Field(
-        min_length=1, max_length=MAX_PARTS
+        default_factory=list, max_length=MAX_PARTS
     )
-    do: Literal["select", "isolate"]
+    # What the user has selected in the view, instead of IDs.
+    selected: bool = False
+
+
+class AssistantViewerPartsStep(AssistantViewerParts):
+    # Selecting no parts clears the selection.
+    do: Literal["select", "isolate", "hide", "show"]
+
+
+class AssistantViewerSection(StrictModel):
+    # Without an axis, the one that faces the user the most.
+    axis: Literal["x", "y", "z"] | None = None
+    # Without parts, through the middle of the model.
+    through: AssistantViewerParts | None = None
 
 
 class AssistantViewerAction(StrictModel):
-    """Changes the picture of the open 3D model. See docs/ai/viewer-control.md."""
+    """Changes the picture of the open 3D model. See docs/ai/viewer-control.md.
+
+    What is null stays as it is.
+    """
 
     type: Literal["SET_VIEW"] = "SET_VIEW"
     # The content that the IDs belong to.
     snapshot_id: uuid.UUID | None
-    parts: AssistantViewerParts
+    show_all: bool = False
+    # One after the other.
+    parts: list[AssistantViewerPartsStep] = Field(default_factory=list, max_length=10)
+    section: AssistantViewerSection | Literal["off"] | None = None
+    # 0 is assembled, 1 the furthest apart.
+    explosion: float | None = Field(default=None, ge=0, le=1)
+    color_by: Literal["material", "class", "standard", "release", "cad"] | None = None
+    look_from: Literal["iso", "front", "back", "left", "right", "top", "bottom"] | None = None
+    fit: bool = False
 
 
 class AssemblyImpactRevision(BaseModel):
@@ -194,6 +218,7 @@ class AssistantMessageResponse(StrictModel):
         "VIEWER_HIGHLIGHT",
         "VIEWER_ISOLATE",
         "VIEWER_MODIFIED_COMPONENTS",
+        "VIEWER_CHANGE",
         "SELECTED_WHERE_USED",
         "CHANGE_IMPACT",
         "SIMILAR_SHAPE_SEARCH",

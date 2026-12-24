@@ -489,13 +489,23 @@ export type AssistantNavigationAction = {
   to_revision_id?: string | null;
   comparison_id?: string | null;
 };
-/** Changes the picture of the open 3D model; nothing is stored. */
+/** Parts of the 3D preview, or what the user has selected in it. */
+export type AssistantViewerParts = { ids: string[]; selected: boolean };
+/** Changes the picture of the open 3D model; nothing is stored. What is null stays as it is. */
 export type AssistantViewerAction = {
   type: 'SET_VIEW';
   /** The content that the part IDs belong to. */
   snapshot_id: string | null;
-  /** IDs in the structure of the 3D preview. */
-  parts: { ids: string[]; do: 'select' | 'isolate' };
+  show_all: boolean;
+  /** One after the other. Selecting no parts clears the selection. */
+  parts: (AssistantViewerParts & { do: 'select' | 'isolate' | 'hide' | 'show' })[];
+  /** Without an axis, across the one that faces the user the most; without parts, in the middle. */
+  section: { axis: 'x' | 'y' | 'z' | null; through: AssistantViewerParts | null } | 'off' | null;
+  /** 0 is assembled, 1 the furthest apart. */
+  explosion: number | null;
+  color_by: 'material' | 'class' | 'standard' | 'release' | 'cad' | null;
+  look_from: 'iso' | 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | null;
+  fit: boolean;
 };
 export type AssistantAction = AssistantNavigationAction | AssistantViewerAction;
 export type AssistantMessageResponse = {
@@ -518,6 +528,7 @@ export type AssistantMessageResponse = {
     | 'VIEWER_HIGHLIGHT'
     | 'VIEWER_ISOLATE'
     | 'VIEWER_MODIFIED_COMPONENTS'
+    | 'VIEWER_CHANGE'
     | 'SELECTED_WHERE_USED'
     | 'CHANGE_IMPACT'
     | 'SIMILAR_SHAPE_SEARCH'

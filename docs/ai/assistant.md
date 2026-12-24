@@ -352,14 +352,16 @@ component used?” against the selected occurrence in the current authorized BOM
 remain references only: an occurrence must be found in the readable assembly graph before its component
 or relationships are returned.
 
-Three read-only visualization intents are supported:
+Four read-only visualization intents are supported:
 
 - `VIEWER_HIGHLIGHT` finds the named parts by their names in the 3D preview, and by item number, name,
   class, occurrence key, source reference and reference designator in the readable BOM;
 - `VIEWER_ISOLATE` finds parts in the same way but requests isolation;
 - `VIEWER_MODIFIED_COMPONENTS` compares the lines of the current and previous readable assembly
   revisions, each in its place in the structure, and highlights those whose component revision or
-  quantity changed, plus newly added ones.
+  quantity changed, plus newly added ones;
+- `VIEWER_CHANGE` covers everything else: hiding, cutting, exploding, coloring and turning, parts found by
+  state, material or engineering change, and several of these in one sentence.
 
 The server returns one typed `SET_VIEW` action with at most 2,000 part IDs of the 3D preview. The page
 recognizes only that action type and carries it out with its existing selection, isolation, and fit

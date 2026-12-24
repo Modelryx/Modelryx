@@ -167,6 +167,8 @@ export function ModelPreview({
     shownVersion: versions?.shown,
     busy: measuring || !!notes.draft,
     adopt,
+    adoptCut: tools.adopt,
+    color: colors.adopt,
     refresh: refreshVisibility,
   });
   const { stopWriting } = notes;

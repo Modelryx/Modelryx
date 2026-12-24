@@ -9,6 +9,9 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- Ask Modelryx controls the 3D view: "cut through the bearing", "explode it", "color by release state",
+  "look from the top", "hide these", also several at once. It finds parts by what Modelryx knows about
+  them: "which parts are not released?", "show everything made of steel", "show what ECO-12AB affects".
 - Ask Modelryx finds parts of a 3D model by their name in the CAD file as well as by item number, name
   and class, also inside subassemblies, in single parts and in assemblies without a BOM. "Isolate the
   bolts and the pin" shows both. Every answer that changes the 3D view has **Undo**, and waits while

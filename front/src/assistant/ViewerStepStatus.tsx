@@ -1,16 +1,30 @@
 import { useViewerStep, useViewerSteps, type ViewerStep } from './viewerSteps';
 
+/** Everything that is asked is about parts that come into the picture. */
+const onlyShows = ({ command }: ViewerStep) =>
+  command.parts.length > 0 &&
+  command.parts.every((step) => step.do !== 'hide') &&
+  !command.section &&
+  command.explosion === null &&
+  !command.color_by &&
+  !command.look_from;
+
 function textOf(step: ViewerStep): string {
-  const total = step.command.parts.ids.length;
   switch (step.state) {
     case 'waiting':
       return 'Waiting for the 3D view…';
     case 'held':
       return 'Not shown yet, because you are writing a note or measuring.';
     case 'shown':
-      return step.missing
-        ? `Shown in the 3D view. ${step.missing} of ${total} parts ${step.missing === 1 ? 'has' : 'have'} no shape there.`
-        : 'Shown in the 3D view.';
+      return [
+        onlyShows(step) ? 'Shown in the 3D view.' : 'The 3D view was changed.',
+        ...(step.notes ?? []),
+        ...(step.missing && step.missing < (step.total ?? 0)
+          ? [
+              `${step.missing} of ${step.total} parts ${step.missing === 1 ? 'has' : 'have'} no shape there.`,
+            ]
+          : []),
+      ].join(' ');
     case 'undone':
       return 'Undone.';
     case 'failed':

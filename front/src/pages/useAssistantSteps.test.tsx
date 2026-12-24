@@ -9,6 +9,8 @@ import { useAssistantSteps } from './useAssistantSteps';
 
 /** A viewer whose picture is only a list of what was done to it. */
 let picture: string[];
+let selected: string[];
+let explodes: boolean;
 const done = (what: string) => (ids?: string[]) => {
   picture = [...picture, ids ? `${what} ${ids.join('+')}` : what];
 };
@@ -18,6 +20,16 @@ const viewer = {
     picture = state.selected;
   }),
   occurrencesWithShape: () => new Set(['a', 'b', 'c']),
+  getSelectedOccurrences: () => selected.map((occurrenceId) => ({ occurrenceId })),
+  isOccurrenceVisible: (id: string) => id !== 'b',
+  hideOccurrences: done('hide'),
+  showAll: done('show all'),
+  canExplode: () => explodes,
+  setExplosion: (amount: number) => done(`explode ${amount}`)(),
+  setView: (side: string) => done(`look from ${side}`)(),
+  setSection: () => done('no cut')(),
+  cutThrough: (ids?: string[], axis?: string) =>
+    done(`cut ${axis ?? 'any'} ${ids?.join('+') ?? 'middle'}`)(),
   selectOccurrences: done('select'),
   isolateOccurrences: done('isolate'),
   showOccurrences: done('show'),
@@ -26,17 +38,34 @@ const viewer = {
 } as unknown as ModelryxViewer;
 const adopt = vi.fn();
 const refresh = vi.fn();
+const adoptCut = vi.fn();
+const color = vi.fn();
 
+const nothing = {
+  type: 'SET_VIEW',
+  snapshot_id: 'v2',
+  show_all: false,
+  parts: [],
+  section: null,
+  explosion: null,
+  color_by: null,
+  look_from: null,
+  fit: false,
+} as const;
+type Step = AssistantViewerCommand['parts'][number];
+const step = (ids: string[], what: Step['do'] = 'select'): Step => ({
+  ids,
+  selected: false,
+  do: what,
+});
 const command = (
   id: string,
   ids: string[],
-  change: Partial<AssistantViewerCommand> & { do?: 'select' | 'isolate' } = {}
-): AssistantViewerCommand => ({
-  id,
-  type: 'SET_VIEW',
-  snapshot_id: change.snapshot_id ?? 'v2',
-  parts: { ids, do: change.do ?? 'select' },
-});
+  change: Partial<AssistantViewerCommand> & { do?: Step['do'] } = {}
+): AssistantViewerCommand => {
+  const { do: what, ...values } = change;
+  return { ...nothing, id, parts: ids.length ? [step(ids, what)] : [], ...values };
+};
 
 function Model(props: Partial<Parameters<typeof useAssistantSteps>[0]>) {
   useAssistantSteps({
@@ -45,6 +74,8 @@ function Model(props: Partial<Parameters<typeof useAssistantSteps>[0]>) {
     shownVersion: 'v2',
     busy: false,
     adopt,
+    adoptCut,
+    color,
     refresh,
     ...props,
   });
@@ -79,6 +110,8 @@ const add = (...values: Parameters<typeof command>) =>
 beforeEach(() => {
   vi.clearAllMocks();
   picture = [];
+  selected = [];
+  explodes = true;
   steps = new ViewerSteps();
 });
 
@@ -105,6 +138,86 @@ describe('answers that change the 3D view', () => {
     expect(picture).toBe(before);
     expect(answer('two')).toHaveTextContent('Nothing was changed.');
     expect(answer('two').querySelector('button')).toBeNull();
+  });
+
+  it('hides parts, and shows them again', () => {
+    show(<Model />);
+    selected = ['a', 'b'];
+    add('one', ['b'], { do: 'hide' });
+    // The hidden part does not stay selected.
+    expect(picture).toEqual(['hide b', 'select a']);
+    expect(answer('one')).toHaveTextContent('The 3D view was changed.');
+    picture = [];
+    add('two', ['b'], { do: 'show' });
+    expect(picture).toEqual(['show b']);
+    picture = [];
+    add('three', [], { show_all: true });
+    expect(picture).toEqual(['show all']);
+  });
+
+  it('cuts, explodes, colors and turns the model in one step', async () => {
+    show(<Model />);
+    add('one', ['a'], {
+      do: 'isolate',
+      section: { axis: 'x', through: { ids: ['a'], selected: false } },
+      explosion: 0.3,
+      color_by: 'release',
+      look_from: 'top',
+    });
+    expect(picture).toEqual([
+      'select ',
+      'isolate a',
+      'explode 0.3',
+      'look from top',
+      'cut x a',
+      'fit visible',
+    ]);
+    expect(color).toHaveBeenCalledWith('release');
+    expect(adoptCut).toHaveBeenCalledOnce();
+    await press('one', 'Undo');
+    expect(picture).toEqual([]);
+    picture = [];
+    add('two', [], { section: 'off', explosion: 0, color_by: 'cad', fit: true });
+    expect(picture).toEqual(['explode 0', 'no cut', 'fit visible']);
+    expect(color).toHaveBeenLastCalledWith(undefined);
+    picture = [];
+    add('three', [], { section: { axis: null, through: null } });
+    expect(picture).toEqual(['cut any middle']);
+    picture = [];
+    add('four', [], { explosion: 1 });
+    // Parts that moved apart would leave the picture.
+    expect(picture).toEqual(['explode 1', 'fit visible']);
+  });
+
+  it('knows what is selected', () => {
+    show(<Model />);
+    const hide = { parts: [{ ids: [], selected: true, do: 'hide' as const }] };
+    add('one', [], hide);
+    expect(answer('one')).toHaveTextContent('No part is selected in the 3D view. Nothing was');
+    selected = ['c'];
+    add('two', [], hide);
+    expect(picture[0]).toBe('hide c');
+    picture = [];
+    // Selecting nothing clears the selection.
+    add('three', [], { parts: [step([])] });
+    expect(picture).toEqual(['select ']);
+  });
+
+  it('does what it can, and says what is left out', () => {
+    show(<Model />);
+    explodes = false;
+    add('one', [], { explosion: 0.5 });
+    expect(answer('one')).toHaveTextContent(
+      'This model has no parts to take apart. Nothing was changed.'
+    );
+    add('two', [], { explosion: 0.5, look_from: 'top' });
+    expect(picture).toEqual(['look from top']);
+    expect(answer('two')).toHaveTextContent(
+      'The 3D view was changed. This model has no parts to take apart.'
+    );
+    add('three', ['x'], { section: { axis: 'y', through: null } });
+    expect(picture).toEqual(['look from top', 'cut y middle']);
+    expect(answer('three')).toHaveTextContent('These parts have no shape in the 3D model.');
   });
 
   it('undoes one step, or several back to an earlier one', async () => {

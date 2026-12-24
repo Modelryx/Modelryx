@@ -103,6 +103,15 @@ CATALOG: tuple[Phrasing, ...] = (
         "highlight show modified changed component view",
     ),
     _phrasing("Isolate all bearings", "assembly", "isolate hide only view show bearing"),
+    _phrasing(
+        "Which parts are not released?",
+        "assembly",
+        "part released unreleased obsolete approved state status which",
+    ),
+    _phrasing("Color by release state", "assembly", "color colour paint state status view"),
+    _phrasing(
+        "Cut through the middle", "item", "cut section slice open inside view explode exploded"
+    ),
     _phrasing("What is this selected component?", "selection", "selected selection this component"),
     _phrasing(
         "Where else is this selected component used?",

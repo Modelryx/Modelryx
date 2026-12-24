@@ -1,9 +1,8 @@
 import re
 import time
 import uuid
-from collections.abc import Iterator
-from dataclasses import dataclass, field, replace
-from typing import Any, Literal
+from dataclasses import dataclass, field
+from typing import Literal
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -36,13 +35,7 @@ from modelryx.services.artifact_content import (
     artifact_files_for_snapshot,
     latest_content_snapshot_id,
 )
-from modelryx.services.viewer_parts import (
-    MAX_PARTS,
-    FindablePart,
-    FoundParts,
-    ViewerParts,
-    named_parts,
-)
+from modelryx.services.viewer_parts import PartQuery
 
 from .change_impact import analyze_change_impact, render_change_impact
 from .drawing_questions import drawing_report, render_drawing_report
@@ -70,12 +63,10 @@ from .models import (
     AssistantReference,
     AssistantSource,
     AssistantViewerAction,
-    AssistantViewerParts,
 )
 from .shape_similarity import find_similar_shapes, render_shape_search
-
-# Links below an answer about the 3D view. The answer itself counts all parts.
-MAX_VIEWER_REFERENCES = 20
+from .view_requests import ViewRequest, parse_view_request
+from .viewer_answers import ViewerAnswers, view_request
 
 AssistantIntent = Literal[
     "ITEM_SUMMARY",
@@ -91,6 +82,7 @@ AssistantIntent = Literal[
     "VIEWER_HIGHLIGHT",
     "VIEWER_ISOLATE",
     "VIEWER_MODIFIED_COMPONENTS",
+    "VIEWER_CHANGE",
     "SELECTED_WHERE_USED",
     "CHANGE_IMPACT",
     "SIMILAR_SHAPE_SEARCH",
@@ -159,26 +151,6 @@ class ToolResult:
     sources: list[AssistantSource] = field(default_factory=list)
 
 
-def _some_names(parts: list[FindablePart], limit: int = 5) -> str:
-    """The first few names, each once, and how many parts there are besides."""
-    counts: dict[str, int] = {}
-    for part in parts:
-        counts[part.name] = counts.get(part.name, 0) + 1
-    named = [f"{name} ({n}×)" if n > 1 else name for name, n in list(counts.items())[:limit]]
-    rest = len(parts) - sum(list(counts.values())[:limit])
-    if rest:
-        named.append(f"{rest:,} more")
-    return " and ".join([", ".join(named[:-1]), named[-1]] if len(named) > 1 else named)
-
-
-def _bom_paths(lines: list, above: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], Any]]:
-    """Every line with its place. Two subassemblies can use the same key for different parts."""
-    for line in lines:
-        path = (*above, line.occurrence_key)
-        yield path, line
-        yield from _bom_paths(line.children, path)
-
-
 class UnsupportedQuestion(HTTPException):
     """No deterministic intent matched. Callers answer with guidance instead of an error."""
 
@@ -193,6 +165,29 @@ class UnsupportedQuestion(HTTPException):
         )
 
 
+def _view_request(message: str, context: AssistantContext | None) -> ViewRequest | None:
+    """What the message asks of the 3D view, if the open item can have one."""
+    if context is None or context.item is None:
+        return None
+    request = parse_view_request(message)
+    # A single part has no released or obsolete parts, and "these parts" are others.
+    if (
+        request is not None
+        and context.assembly is None
+        and any(query.has_condition for _, query in request.parts)
+    ):
+        return None
+    return request
+
+
+def _only_modified(request: ViewRequest) -> bool:
+    return (
+        len(request.parts) == 1
+        and request.parts[0][1] == PartQuery(modified=True)
+        and request == ViewRequest(parts=request.parts)
+    )
+
+
 def classify_intent(message: str, context: AssistantContext | None = None) -> AssistantIntent:
     normalized = re.sub(r"\s+", " ", message.casefold()).strip()
     has_selection = bool(
@@ -202,6 +197,9 @@ def classify_intent(message: str, context: AssistantContext | None = None) -> As
             or (context.selection and context.selection.object_ids)
         )
     )
+    view = _view_request(message, context)
+    if view is not None and view.certain and not view.plain:
+        return "VIEWER_MODIFIED_COMPONENTS" if _only_modified(view) else "VIEWER_CHANGE"
     if context is not None and context.item is not None and INSIGHTS_QUESTION.search(normalized):
         return "REVISION_INSIGHTS"
     if re.search(
@@ -230,7 +228,7 @@ def classify_intent(message: str, context: AssistantContext | None = None) -> As
         r"\b(show|highlight|isolate)\b", normalized
     ):
         return "VIEWER_MODIFIED_COMPONENTS"
-    if re.search(r"\bisolate\b", normalized):
+    if re.search(r"\bisolate\b", normalized) or (view and view.parts[0][0] == "isolate"):
         return "VIEWER_ISOLATE"
     viewer_show = bool(
         context
@@ -360,15 +358,16 @@ class AssistantToolGateway:
             result = self._validation_diagnosis(item, revision, context)
         elif intent == "VIEWER_HIGHLIGHT":
             tool_name = "highlight_occurrences"
-            result = self._viewer_matches(item, revision, message, isolate=False)
+            result = self._change_view(item, revision, message)
         elif intent == "VIEWER_ISOLATE":
             tool_name = "isolate_occurrences"
-            result = self._viewer_matches(item, revision, message, isolate=True)
+            result = self._change_view(item, revision, message)
         elif intent == "VIEWER_MODIFIED_COMPONENTS":
             tool_name = "highlight_modified_components"
-            result = self._viewer_modified_components(
-                item, revision, isolate=bool(re.search(r"\bisolate\b", message, re.IGNORECASE))
-            )
+            result = self._change_view(item, revision, message)
+        elif intent == "VIEWER_CHANGE":
+            tool_name = "set_3d_view"
+            result = self._change_view(item, revision, message)
         elif intent == "DRAWING_QUESTION":
             tool_name = "get_drawing_annotations"
             result = self._drawing_question(item, revision, message)
@@ -939,168 +938,16 @@ class AssistantToolGateway:
             impact.data(),
         )
 
-    def _viewer_parts(self, item: Item, revision: Revision) -> ViewerParts:
-        parts = ViewerParts(
-            self.db, self.principal, self.settings or get_settings(), item, revision
+    def _change_view(self, item: Item, revision: Revision, message: str) -> ToolResult:
+        answers = ViewerAnswers(
+            self.db,
+            self.principal,
+            self.settings or get_settings(),
+            item,
+            revision,
+            self._visible_revisions(item),
         )
-        if not parts.has_model and item.part_type != "ASSEMBLY":
-            raise HTTPException(status_code=409, detail="This revision has no 3D preview")
-        return parts
-
-    def _viewer_result(
-        self,
-        parts: ViewerParts,
-        found: FoundParts,
-        do: Literal["select", "isolate"],
-        answer: str,
-        summary: dict,
-    ) -> ToolResult:
-        """Shows the found parts. ``answer`` says how many and why; their names are added."""
-        everything = [*found.parts, *found.not_in_model]
-        answer = f"{answer}: {_some_names(everything)}."
-        shown = found.parts[:MAX_PARTS]
-        if not parts.has_model:
-            answer += " This revision has no 3D preview to show them in."
-        elif found.not_in_model:
-            answer += (
-                f" {_some_names(found.not_in_model)}"
-                f"{' is' if len(found.not_in_model) == 1 else ' are'}"
-                " in the parts list, but not clearly in the 3D model."
-            )
-        if len(shown) < len(found.parts):
-            answer += f" The 3D view gets the first {len(shown):,} of them."
-        components = {}
-        for part in everything:
-            if part.line is not None:
-                components.setdefault(part.line.child_revision.id, part.line)
-        references = [
-            AssistantReference(
-                type="ITEM",
-                item_id=line.child_part.id,
-                revision_id=line.child_revision.id,
-                item_number=line.child_part.part_number,
-                revision_code=line.child_revision.revision_code,
-                label=(
-                    f"{line.child_part.part_number} — {line.child_part.name}, "
-                    f"revision {line.child_revision.revision_code}"
-                ),
-            )
-            for line in list(components.values())[:MAX_VIEWER_REFERENCES]
-        ]
-        actions = (
-            [
-                AssistantViewerAction(
-                    snapshot_id=parts.snapshot_id,
-                    parts=AssistantViewerParts(ids=[part.id for part in shown], do=do),
-                )
-            ]
-            if shown
-            else []
-        )
-        return ToolResult(
-            answer,
-            references,
-            actions,
-            {
-                **summary,
-                "action": do,
-                "match_count": len(everything),
-                "in_model_count": len(found.parts),
-                "part_ids": [part.id for part in shown[:100]],
-            },
-        )
-
-    def _viewer_matches(
-        self,
-        item: Item,
-        revision: Revision,
-        message: str,
-        *,
-        isolate: bool,
-    ) -> ToolResult:
-        kinds = named_parts(message)
-        if not kinds:
-            raise HTTPException(
-                status_code=422,
-                detail="Name the components to show, for example bearings or bolts",
-            )
-        parts = self._viewer_parts(item, revision)
-        found = parts.find(kinds)
-        terms = [" ".join(words) for words in kinds]
-        unknown = " or ".join(f'"{name}"' for name in found.unknown)
-        count = len(found.parts) + len(found.not_in_model)
-        if not count:
-            examples = parts.examples()
-            return ToolResult(
-                f"I found no part that matches {unknown}, so the 3D view stays as it is."
-                + (f" Some parts that are there: {', '.join(examples)}." if examples else ""),
-                [],
-                [],
-                {"terms": terms, "part_ids": [], "match_count": 0},
-            )
-        known = " or ".join(f'"{name}"' for name in terms if name not in found.unknown)
-        result = self._viewer_result(
-            parts,
-            found,
-            "isolate" if isolate else "select",
-            f"{count:,} {'part matches' if count == 1 else 'parts match'} {known}",
-            {"terms": terms},
-        )
-        if unknown:
-            return replace(
-                result, answer=f"{result.answer} I found no part that matches {unknown}."
-            )
-        return result
-
-    def _viewer_modified_components(
-        self, item: Item, revision: Revision, *, isolate: bool
-    ) -> ToolResult:
-        if item.part_type != "ASSEMBLY":
-            raise HTTPException(status_code=409, detail="Current item is not an assembly")
-        revisions = self._visible_revisions(item)
-        current_index = next(
-            (index for index, row in enumerate(revisions) if row.id == revision.id),
-            -1,
-        )
-        if current_index <= 0:
-            return ToolResult(
-                "There is no earlier readable assembly revision to compare.",
-                [],
-                [],
-                {"revision_id": str(revision.id), "part_ids": [], "match_count": 0},
-            )
-        previous = revisions[current_index - 1]
-        compared = {
-            "revision_id": str(revision.id),
-            "previous_revision_id": str(previous.id),
-        }
-        before = dict(_bom_paths(read_bom(previous.id, self.db, self.principal, 20).occurrences))
-        now = _bom_paths(read_bom(revision.id, self.db, self.principal, 20).occurrences)
-        modified = [
-            str(row.id)
-            for path, row in now
-            if (old := before.get(path)) is None
-            or old.child_revision.id != row.child_revision.id
-            or old.quantity != row.quantity
-        ]
-        if not modified:
-            return ToolResult(
-                f"No current components changed from revision {previous.revision_code}.",
-                [],
-                [],
-                {**compared, "part_ids": [], "match_count": 0},
-            )
-        parts = self._viewer_parts(item, revision)
-        found = parts.of_lines(modified)
-        count = len(found.parts) + len(found.not_in_model)
-        return self._viewer_result(
-            parts,
-            found,
-            "isolate" if isolate else "select",
-            f"{count:,} {'component was' if count == 1 else 'components were'} added or changed "
-            f"since assembly revision {previous.revision_code}",
-            compared,
-        )
+        return answers.answer(view_request(message))
 
     def _selected_occurrence_id(self, context: AssistantContext) -> uuid.UUID:
         raw = (

@@ -54,6 +54,18 @@ export const GUIDE_SECTIONS: GuideSection[] = [
       'Highlight all bearings',
       'Isolate all bearings',
       'Highlight modified components',
+      'Which parts are not released?',
+      'Show everything made of steel',
+    ],
+  },
+  {
+    title: 'In the 3D view of a part or assembly',
+    questions: [
+      'Hide the bearings',
+      'Cut through the middle',
+      'Explode it',
+      'Color by release state',
+      'Look from the top',
     ],
   },
   {

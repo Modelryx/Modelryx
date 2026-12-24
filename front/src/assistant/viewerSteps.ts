@@ -17,8 +17,11 @@ export type ViewerStep = {
     | 'closed';
   /** Why it failed. */
   problem?: string;
-  /** Parts without a shape in the model. */
+  /** Of `total` parts, how many have no shape in the model. */
   missing?: number;
+  total?: number;
+  /** What could not be done, while the rest was. */
+  notes?: string[];
 };
 
 /** What the 3D view that is open can do with a step. */
@@ -26,7 +29,9 @@ export type StepViewer = {
   revisionId: string;
   /** The user is writing a note or measuring, and is not to be disturbed. */
   busy: () => boolean;
-  show: (command: AssistantViewerCommand) => { missing: number } | { problem: string };
+  show: (
+    command: AssistantViewerCommand
+  ) => { missing: number; total: number; notes: string[] } | { problem: string };
   /** Returns to the picture before this step. Answers with it and the steps after it. */
   undo: (id: string) => string[];
 };
@@ -44,6 +49,14 @@ export class ViewerSteps {
     };
   };
   readonly all = () => this.steps;
+
+  /** For an answer on a page without a 3D view. */
+  refuse(command: AssistantViewerCommand, problem: string) {
+    if (this.steps.some((step) => step.id === command.id)) return;
+    const step = { id: command.id, revisionId: '', command, state: 'failed', problem } as const;
+    this.steps = [...this.steps, step];
+    this.notify();
+  }
 
   add(command: AssistantViewerCommand, revisionId: string) {
     const { id } = command;
@@ -76,7 +89,7 @@ export class ViewerSteps {
       (entry) => entry.id === id,
       'problem' in result
         ? { state: 'failed', problem: result.problem }
-        : { state: 'shown', missing: result.missing }
+        : { state: 'shown', ...result }
     );
   }
 

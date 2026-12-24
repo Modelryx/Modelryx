@@ -322,7 +322,12 @@ def resolve_follow_up(
 ) -> FollowUp | None:
     """Resolve ``message`` against the latest turn, or return None for a new question."""
     from modelryx.assistant.suggestions import is_change_request
+    from modelryx.assistant.view_requests import parse_view_request
 
+    view = parse_view_request(message) if context.item is not None else None
+    if view is not None and view.certain:
+        # "Now look from the top" is about the 3D view, not about the previous answer.
+        return None
     if (
         not turns
         or not looks_like_follow_up(message)

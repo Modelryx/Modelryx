@@ -251,7 +251,14 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
         const viewerAction = response.actions.find(
           (action): action is AssistantViewerAction => action.type === 'SET_VIEW'
         );
-        if (viewerAction && page?.onViewerAction) {
+        if (viewerAction && !page?.onViewerAction)
+          viewerSteps.refuse(
+            { ...viewerAction, id: response.message_id },
+            page?.notice
+              ? 'An older version is open, so the 3D view was not changed.'
+              : 'Open a revision to see this in its 3D view.'
+          );
+        else if (viewerAction && page?.onViewerAction) {
           page.onViewerAction({ ...viewerAction, id: response.message_id });
           // A docked pane sits beside the viewer; one that covers the page gets out of the way,
           // unless the user has to press a button first.

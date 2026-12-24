@@ -816,6 +816,41 @@ export class ModelryxViewer {
     this.clearHover();
     this.modelChanged();
   }
+  /**
+   * Cuts through the middle of these parts, or of the whole model, and opens the side that faces
+   * the user. Of several parts, the cut goes through as many as it can.
+   */
+  cutThrough(occurrenceIds?: string[], axis?: SectionAxis): void {
+    const facing = this.camera.position.clone().sub(this.controls.target).normalize();
+    // In a view from a corner the axes face the user alike, and the cut stands upright.
+    const sides: SectionAxis[] = this.upAxis === 'z' ? ['x', 'y', 'z'] : ['x', 'z', 'y'];
+    const across =
+      axis ??
+      sides.reduce((best, side) =>
+        Math.abs(facing[side]) > Math.abs(facing[best]) + 0.1 ? side : best
+      );
+    const flipped = this.sectionFacesAway(across);
+    const model = this.meshBounds(this.modelRoot);
+    const spans = (occurrenceIds ?? [])
+      .map((id) => {
+        const box = new THREE.Box3();
+        this.objectsForOccurrence(id).forEach((object) => box.union(this.meshBounds(object)));
+        return box;
+      })
+      .filter((box) => !box.isEmpty())
+      .map(({ min, max }) => ({ from: min[across], to: max[across] }));
+    const depth = model.max[across] - model.min[across];
+    if (!spans.length || !(depth > 0)) {
+      this.setSection({ axis: across, position: 0.5, flipped });
+      return;
+    }
+    const met = (at: number) => spans.filter(({ from, to }) => from <= at && at <= to).length;
+    const [place] = spans
+      .map(({ from, to }) => (from + to) / 2)
+      .map((at) => ({ at, count: met(at) }))
+      .sort((a, b) => b.count - a.count);
+    this.setSection({ axis: across, position: (place.at - model.min[across]) / depth, flipped });
+  }
   getSection(): SectionView | undefined {
     return this.section && { ...this.section };
   }

@@ -65,6 +65,8 @@ number. A test runs each one against the assistant, so the list stays accurate.
 | "Highlight all bearings" | Selects matching parts in the 3D view |
 | "Isolate all bearings" | Shows only matching parts |
 | "Highlight modified components" | Selects components added or changed since the previous revision |
+| "Which parts are not released?" | Counts and selects them, also "obsolete", "in approval" or "without material" |
+| "Show everything made of steel" | Selects parts by their material |
 
 Name parts by their name in the 3D model, item number, name or class, also several kinds at once:
 "isolate the bolts and the pin". Parts inside subassemblies are found too. "Highlight" and "Isolate" also
@@ -73,6 +75,21 @@ work for the bodies of a single part.
 Below the answer you see whether the parts are shown. **Undo** returns to the view before that answer,
 also when you asked for more since. While you write a note or measure, the view does not change until
 you press **Show in 3D**.
+
+### In the 3D view of a part or assembly
+
+| Ask | What you get |
+| --- | --- |
+| "Hide the bearings" | Hides matching parts. "Show everything" brings them back |
+| "Cut through the middle" | A section view, also "along X" or "through the bearing" |
+| "Explode it" | The exploded view, also "by 30%". "Put it together" closes it |
+| "Color by release state" | [Colors](../architecture/model-colors.md) by release state, material, class or standard status |
+| "Look from the top" | Turns the model, also "isometric view" or "fit all" |
+
+Say several things at once: "isolate the bolts and look from the top". That is one step with one
+**Undo**. "Hide these" and "cut through this part" are about the parts you have selected. "Show what
+ECO-12AB affects" selects the parts of an assembly that are in an engineering change; the beginning of
+its number is enough. "Reset the view" shows the model as it was when you opened it.
 
 ### With a component selected in the 3D viewer
 

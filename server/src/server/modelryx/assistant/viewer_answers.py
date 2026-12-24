@@ -1,0 +1,403 @@
+"""Answers questions that change the 3D view. See docs/ai/viewer-control.md.
+
+The server finds the parts and says what it asks of the view. Only the page knows what it can show,
+and adds that below the answer.
+"""
+
+import re
+import uuid
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field
+from typing import Any
+
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from modelryx.api.assemblies import read_bom
+from modelryx.api.engineering_changes import _read_targets, can_read_changes
+from modelryx.core.auth import Principal
+from modelryx.core.config import Settings
+from modelryx.models import EngineeringChange, Item, Revision
+from modelryx.services.viewer_parts import (
+    MAX_PARTS,
+    FindablePart,
+    FoundParts,
+    PartQuery,
+    ViewerParts,
+    named_parts,
+)
+
+from .models import (
+    AssistantReference,
+    AssistantViewerAction,
+    AssistantViewerParts,
+    AssistantViewerPartsStep,
+    AssistantViewerSection,
+)
+from .view_requests import Section, ViewRequest, parse_view_request
+
+# Links below an answer about the 3D view. The answer itself counts all parts.
+MAX_REFERENCES = 20
+MAX_STEPS = 10
+
+_COLORED = {
+    "material": "colored by material",
+    "class": "colored by class",
+    "standard": "colored by standard status",
+    "release": "colored by release state",
+    "cad": "with the colors of the CAD file",
+}
+_EFFECTS = {
+    "hide": "hidden",
+    "show": "visible again",
+    "isolate": "all that stays visible",
+    "select": "selected",
+}
+
+
+class NothingToShow(Exception):
+    """Why these parts cannot be found, as a sentence for the user."""
+
+
+@dataclass
+class _Answer:
+    """What the pieces of a request add up to."""
+
+    sentences: list[str] = field(default_factory=list)
+    components: dict[uuid.UUID, Any] = field(default_factory=dict)
+    summary: dict = field(default_factory=lambda: {"match_count": 0, "in_model_count": 0})
+
+
+def view_request(message: str) -> ViewRequest:
+    """For a message that asks to show parts, even if a piece of it is not understood."""
+    request = parse_view_request(message)
+    if request is not None:
+        return request
+    kinds = named_parts(message)
+    if not kinds:
+        raise HTTPException(
+            status_code=422,
+            detail="Name the components to show, for example bearings or bolts",
+        )
+    do = "isolate" if re.search(r"\bisolate\b", message, re.IGNORECASE) else "select"
+    return ViewRequest(parts=((do, PartQuery(kinds=tuple(map(tuple, kinds)))),))
+
+
+class ViewerAnswers:
+    def __init__(
+        self,
+        db: Session,
+        principal: Principal,
+        settings: Settings,
+        item: Item,
+        revision: Revision,
+        # All readable revisions of the item, oldest first.
+        revisions: list[Revision],
+    ):
+        self.db = db
+        self.principal = principal
+        self.item = item
+        self.revision = revision
+        self.revisions = revisions
+        self.parts = ViewerParts(db, principal, settings, item, revision)
+
+    def answer(self, request: ViewRequest):
+        from .service import ToolResult
+
+        queries = [query for _, query in request.parts]
+        if isinstance(request.section, Section) and request.section.through:
+            queries.append(request.section.through)
+        if self.item.part_type != "ASSEMBLY" and any(query.about_items for query in queries):
+            raise HTTPException(status_code=409, detail="Current item is not an assembly")
+        if not self.parts.has_model:
+            if request.view_only:
+                return ToolResult(
+                    "This revision has no 3D preview, so there is no view to change.", [], [], {}
+                )
+            if self.item.part_type != "ASSEMBLY":
+                raise HTTPException(status_code=409, detail="This revision has no 3D preview")
+
+        answer = _Answer()
+        steps = []
+        alone = len(request.parts) == 1
+        for do, query in request.parts[:MAX_STEPS]:
+            if query.empty:
+                steps.append(AssistantViewerPartsStep(do=do))
+                continue
+            chosen = self._choose(
+                query, answer, effect=None if alone and do in {"select", "isolate"} else do
+            )
+            if chosen:
+                steps.append(AssistantViewerPartsStep(**chosen.model_dump(), do=do))
+        section = request.section
+        if isinstance(section, Section):
+            through = None
+            if section.through:
+                through = self._choose(section.through, answer)
+            section = (
+                AssistantViewerSection(axis=section.axis, through=through)
+                if through or not section.through
+                else None
+            )
+        action = AssistantViewerAction(
+            snapshot_id=self.parts.snapshot_id,
+            show_all=request.show_all,
+            parts=steps,
+            section=section,
+            explosion=request.explosion,
+            color_by=request.color_by,
+            look_from=request.look_from,
+            fit=request.fit,
+        )
+        changes = action.model_dump(
+            mode="json", exclude_defaults=True, exclude={"snapshot_id", "parts"}
+        )
+        if changes and self.parts.has_model:
+            answer.sentences.append(_describe(action))
+        elif not steps and queries and self.parts.has_model:
+            answer.sentences.append("The 3D view stays as it is.")
+        if queries and not self.parts.has_model:
+            answer.sentences.append("This revision has no 3D preview to show them in.")
+        if isinstance(changes.get("section"), dict):
+            # The parts are counted already.
+            changes["section"] = {"axis": action.section.axis}
+        return ToolResult(
+            " ".join(answer.sentences),
+            [_reference(line) for line in list(answer.components.values())[:MAX_REFERENCES]],
+            [action] if self.parts.has_model and (steps or changes) else [],
+            {
+                **answer.summary,
+                "revision_id": str(self.revision.id),
+                "action": request.parts[0][0] if alone else None,
+                "part_ids": [part_id for step in steps for part_id in step.ids][:100],
+                "view": changes,
+            },
+        )
+
+    def _choose(
+        self, query: PartQuery, answer: _Answer, *, effect: str | None = None
+    ) -> AssistantViewerParts | None:
+        """Adds what was found to the answer. None if there is nothing for the 3D view."""
+        if query.selected:
+            return AssistantViewerParts(selected=True)
+        summary = answer.summary
+        summary.setdefault("terms", []).extend(" ".join(words) for words in query.kinds)
+        try:
+            found, one, many, noun = self._find(query)
+        except NothingToShow as reason:
+            answer.sentences.append(str(reason))
+            return None
+        everything = [*found.parts, *found.not_in_model]
+        unknown = " or ".join(f'"{name}"' for name in found.unknown)
+        summary["match_count"] += len(everything)
+        summary["in_model_count"] += len(found.parts)
+        if not everything:
+            if found.unknown and not query.has_condition:
+                examples = self.parts.examples()
+                answer.sentences.append(
+                    f"I found no part that matches {unknown}."
+                    + (f" Some parts that are there: {', '.join(examples)}." if examples else "")
+                )
+            else:
+                answer.sentences.append(f"I found no single part that {one}.")
+        else:
+            count = len(everything)
+            answer.sentences.append(
+                f"{count:,} {noun if count == 1 else noun + 's'} {one if count == 1 else many}: "
+                f"{_some_names(everything)}."
+            )
+        if found.subassemblies:
+            ending = "y" if len(found.subassemblies) == 1 else "ies"
+            answer.sentences.append(
+                f"The same is true of the subassembl{ending} {_some_names(found.subassemblies)}, "
+                "not shown as a whole because the parts inside can differ."
+            )
+        if everything and self.parts.has_model and found.not_in_model:
+            answer.sentences.append(
+                f"{_some_names(found.not_in_model)}"
+                f"{' is' if len(found.not_in_model) == 1 else ' are'}"
+                " in the parts list, but not clearly in the 3D model."
+            )
+        if everything and unknown:
+            answer.sentences.append(f"I found no part that matches {unknown}.")
+        shown = found.parts[:MAX_PARTS]
+        if len(shown) < len(found.parts):
+            answer.sentences.append(f"The 3D view gets the first {len(shown):,} of them.")
+        for part in everything:
+            if part.line is not None:
+                answer.components.setdefault(part.line.child_revision.id, part.line)
+        if not shown or not self.parts.has_model:
+            return None
+        if effect:
+            answer.sentences.append(
+                f"{'It is' if len(shown) == 1 else 'They are'} {_EFFECTS[effect]}."
+            )
+        return AssistantViewerParts(ids=[part.id for part in shown])
+
+    # -------------------------------------------------------------- the parts
+
+    def _find(self, query: PartQuery) -> tuple[FoundParts, str, str, str]:
+        """The parts, what they have in common for one and for several, and what they are."""
+        if query.about_items and not self.parts.has_lines:
+            raise NothingToShow(
+                "You cannot read all components of this assembly, so I cannot tell."
+                if self.parts.closed
+                else "This assembly has no parts list in Modelryx, so I cannot tell."
+            )
+        one: list[str] = []
+        many: list[str] = []
+        items = lines = None
+        if query.modified:
+            lines, code = self._modified_lines()
+            one.append(f"was added or changed since assembly revision {code}")
+            many.append(f"were added or changed since assembly revision {code}")
+        if query.change:
+            change, items = self._change(query.change)
+            one.append(f'is in {change.number} "{change.title}"')
+            many.append(f'are in {change.number} "{change.title}"')
+        found = self.parts.find(query, items=items, lines=lines)
+        known = " or ".join(
+            f'"{name}"' for name in map(" ".join, query.kinds) if name not in found.unknown
+        )
+        if known or query.kinds:
+            wanted = known or " or ".join(f'"{name}"' for name in map(" ".join, query.kinds))
+            one.insert(0, f"matches {wanted}")
+            many.insert(0, f"match {wanted}")
+        if query.states:
+            names = " or ".join(
+                dict.fromkeys(
+                    state.split(":")[-1].lower().replace("_", " ") for state in query.states
+                )
+            )
+            names = {"working": "in work"}.get(names, names)
+            one.append(f"is {'not ' if query.negated else ''}{names}")
+            many.append(f"are {'not ' if query.negated else ''}{names}")
+        if query.materials:
+            names = " or ".join(f'"{name}"' for name in query.materials)
+            one.append(f"is made of {names}")
+            many.append(f"are made of {names}")
+        for missing, name in ((query.no_material, "material"), (query.no_class, "class")):
+            if missing:
+                one.append(f"has no {name}")
+                many.append(f"have no {name}")
+        noun = "component" if query.modified else "part"
+        return found, " and ".join(one), " and ".join(many), noun
+
+    def _change(self, number: str) -> tuple[EngineeringChange, set[uuid.UUID]]:
+        """The change with this number, or the only one that begins with it, and its items."""
+        if not can_read_changes(self.principal):
+            raise NothingToShow(
+                "Engineering changes can only be read by designers, reviewers and administrators."
+            )
+        rows = self.db.scalars(
+            select(EngineeringChange)
+            .where(func.upper(EngineeringChange.number).startswith(number, autoescape=True))
+            .order_by(func.length(EngineeringChange.number), EngineeringChange.number)
+            .limit(20)
+        ).all()
+        readable = []
+        for change in rows:
+            try:
+                targets = _read_targets(self.db, change.id, self.principal)
+            except HTTPException:
+                # A change with an item that the user cannot read does not exist for them.
+                continue
+            items = {target.item_id for target, _, _ in targets}
+            if change.number.upper() == number:
+                return change, items
+            readable.append((change, items))
+        if not readable:
+            raise NothingToShow(f"I found no engineering change {number} that you can read.")
+        if len(readable) > 1:
+            raise NothingToShow(
+                f"Several engineering changes begin with {number}. Use the whole number."
+            )
+        return readable[0]
+
+    def _modified_lines(self) -> tuple[set[str], str]:
+        index = next(
+            (index for index, row in enumerate(self.revisions) if row.id == self.revision.id), -1
+        )
+        if index <= 0:
+            raise NothingToShow("There is no earlier readable assembly revision to compare.")
+        previous = self.revisions[index - 1]
+        before = dict(_bom_paths(read_bom(previous.id, self.db, self.principal, 20).occurrences))
+        now = _bom_paths(read_bom(self.revision.id, self.db, self.principal, 20).occurrences)
+        modified = {
+            str(row.id)
+            for path, row in now
+            if (old := before.get(path)) is None
+            or old.child_revision.id != row.child_revision.id
+            or old.quantity != row.quantity
+        }
+        if not modified:
+            raise NothingToShow(
+                f"No current components changed from revision {previous.revision_code}."
+            )
+        return modified, previous.revision_code
+
+
+def _describe(action: AssistantViewerAction) -> str:
+    """The view without its parts, in one sentence."""
+    pieces = []
+    if action.show_all:
+        pieces.append("everything visible")
+    if action.section == "off":
+        pieces.append("without a cut")
+    elif action.section:
+        axis = f" across {action.section.axis.upper()}" if action.section.axis else ""
+        through = " through the part" if action.section.through else " through the middle"
+        if action.section.through and len(action.section.through.ids) != 1:
+            through = " through the parts"
+        pieces.append(f"cut{axis}{through}")
+    if action.explosion is not None:
+        pieces.append(f"exploded by {action.explosion:.0%}" if action.explosion else "assembled")
+    if action.color_by:
+        pieces.append(_COLORED[action.color_by])
+    if action.look_from:
+        pieces.append(
+            "in the isometric view"
+            if action.look_from == "iso"
+            else f"seen from the {action.look_from}"
+        )
+    if action.fit:
+        pieces.append("fitted to the window")
+    return f"3D view: {', '.join(pieces)}."
+
+
+def _reference(line: Any) -> AssistantReference:
+    return AssistantReference(
+        type="ITEM",
+        item_id=line.child_part.id,
+        revision_id=line.child_revision.id,
+        item_number=line.child_part.part_number,
+        revision_code=line.child_revision.revision_code,
+        label=(
+            f"{line.child_part.part_number} — {line.child_part.name}, "
+            f"revision {line.child_revision.revision_code}"
+        ),
+    )
+
+
+def _some_names(parts: Iterable[FindablePart], limit: int = 5) -> str:
+    """The first few names, each once, and how many parts there are besides."""
+    counts: dict[str, int] = {}
+    for part in parts:
+        counts[part.name] = counts.get(part.name, 0) + 1
+    # "And 1 more" is no shorter than its name.
+    if len(counts) == limit + 1:
+        limit += 1
+    named = [f"{name} ({n}×)" if n > 1 else name for name, n in list(counts.items())[:limit]]
+    rest = sum(list(counts.values())[limit:])
+    if rest:
+        named.append(f"{rest:,} more")
+    return " and ".join([", ".join(named[:-1]), named[-1]] if len(named) > 1 else named)
+
+
+def _bom_paths(lines: list, above: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], Any]]:
+    """Every line with its place. Two subassemblies can use the same key for different parts."""
+    for line in lines:
+        path = (*above, line.occurrence_key)
+        yield path, line
+        yield from _bom_paths(line.children, path)

@@ -1,7 +1,120 @@
 import { useEffect, useRef } from 'react';
-import type { AssistantViewerCommand } from '../api';
+import type { AssistantViewerCommand, AssistantViewerParts } from '../api';
 import { useViewerSteps } from '../assistant/viewerSteps';
 import type { ModelryxViewer, ModelViewState } from '../viewer';
+import type { ColorBy } from './partColors';
+
+type Controls = {
+  /** Brings the controls around the model in line with a picture that was just shown. */
+  adopt: (state: ModelViewState) => void;
+  /** The same for the section and the exploded view only. */
+  adoptCut: (state: ModelViewState) => void;
+  /** Colors the parts by data, or shows the colors of the CAD file. */
+  color: (by: ColorBy | undefined) => void;
+  /** Redraws the structure after parts were hidden or shown. */
+  refresh: () => void;
+};
+
+/** Does what an answer asks. Says how many parts have no shape, and why something was left out. */
+function change(viewer: ModelryxViewer, command: AssistantViewerCommand, controls: Controls) {
+  const { parts, section, explosion, color_by: colorBy, look_from: side } = command;
+  const shapes = viewer.occurrencesWithShape();
+  const selected = viewer
+    .getSelectedOccurrences()
+    .map(({ occurrenceId }) => occurrenceId)
+    .filter((id) => shapes.has(id));
+  const wanted = new Set<string>();
+  const problems = new Set<string>();
+  let done = false;
+  /** The parts with a shape, or nothing if there are none. */
+  const shown = (choice: AssistantViewerParts) => {
+    if (choice.selected) {
+      if (!selected.length) problems.add('No part is selected in the 3D view.');
+      return selected.length ? selected : undefined;
+    }
+    choice.ids.forEach((id) => wanted.add(id));
+    const ids = choice.ids.filter((id) => shapes.has(id));
+    if (!ids.length) problems.add('These parts have no shape in the 3D model.');
+    return ids.length ? ids : undefined;
+  };
+
+  if (command.show_all) {
+    viewer.showAll();
+    done = true;
+  }
+  let frame: (() => void) | undefined;
+  parts.forEach((step) => {
+    if (step.do === 'select' && !step.ids.length && !step.selected) {
+      viewer.selectOccurrences([]);
+      done = true;
+      return;
+    }
+    const ids = shown(step);
+    if (!ids) return;
+    done = true;
+    if (step.do === 'isolate') {
+      viewer.selectOccurrences([]);
+      viewer.isolateOccurrences(ids);
+      frame = () => viewer.fitVisible();
+    } else if (step.do === 'hide') {
+      viewer.hideOccurrences(ids);
+      // What is hidden cannot stay selected without a trace.
+      viewer.selectOccurrences(
+        viewer
+          .getSelectedOccurrences()
+          .map(({ occurrenceId }) => occurrenceId)
+          .filter((id) => viewer.isOccurrenceVisible(id))
+      );
+    } else {
+      // Hidden parts would be selected without anything to see.
+      viewer.showOccurrences(ids);
+      if (step.do === 'select') {
+        viewer.selectOccurrences(ids);
+        frame = () => viewer.fitSelection();
+      }
+    }
+  });
+  if (explosion !== null) {
+    if (explosion && !viewer.canExplode()) problems.add('This model has no parts to take apart.');
+    else {
+      viewer.setExplosion(explosion);
+      frame ??= () => viewer.fitVisible();
+      done = true;
+    }
+  }
+  if (side) {
+    viewer.setView(side);
+    done = true;
+  }
+  if (section === 'off') {
+    viewer.setSection(undefined);
+    done = true;
+  } else if (section) {
+    const ids = section.through && shown(section.through);
+    if (ids || !section.through) {
+      viewer.cutThrough(ids ?? undefined, section.axis ?? undefined);
+      done = true;
+    }
+  }
+  if (command.fit) {
+    viewer.fitVisible();
+    done = true;
+  } else frame?.();
+  if (colorBy) {
+    controls.color(colorBy === 'cad' ? undefined : colorBy);
+    done = true;
+  }
+  if (section || explosion !== null) {
+    const state = viewer.getViewState();
+    if (state) controls.adoptCut(state);
+  }
+  return {
+    done,
+    missing: [...wanted].filter((id) => !shapes.has(id)).length,
+    total: wanted.size,
+    problems: [...problems],
+  };
+}
 
 /** Lets the answers of Ask Modelryx change the picture of this model, and undo that. */
 export function useAssistantSteps({
@@ -10,8 +123,7 @@ export function useAssistantSteps({
   snapshotId,
   shownVersion,
   busy,
-  adopt,
-  refresh,
+  ...controls
 }: {
   /** The viewer once its model is ready. */
   viewer: ModelryxViewer | null;
@@ -22,14 +134,10 @@ export function useAssistantSteps({
   shownVersion?: string;
   /** The user is in the middle of something that a new picture would disturb. */
   busy: boolean;
-  /** Brings the controls around the model in line with a picture that was just shown. */
-  adopt: (state: ModelViewState) => void;
-  /** Redraws the structure after parts were hidden or shown. */
-  refresh: () => void;
-}) {
+} & Controls) {
   const steps = useViewerSteps();
-  const latest = useRef({ busy, adopt, refresh, shownVersion });
-  latest.current = { busy, adopt, refresh, shownVersion };
+  const latest = useRef({ busy, controls, shownVersion });
+  latest.current = { busy, controls, shownVersion };
   useEffect(() => {
     if (!viewer || snapshotId) return;
     // The pictures before each step, in the order in which the steps were shown.
@@ -37,28 +145,18 @@ export function useAssistantSteps({
     return steps.attach({
       revisionId,
       busy: () => latest.current.busy,
-      show: ({ id, snapshot_id, parts }: AssistantViewerCommand) => {
-        const { shownVersion: shown, refresh: redraw } = latest.current;
+      show: (command: AssistantViewerCommand) => {
+        const { id, snapshot_id } = command;
+        const { shownVersion: shown, controls: around } = latest.current;
         if (snapshot_id && shown && snapshot_id !== shown)
           return { problem: 'There is a newer version of this model. Reload the page to see it.' };
         const before = viewer.getViewState();
-        const shapes = viewer.occurrencesWithShape();
-        const ids = parts.ids.filter((part) => shapes.has(part));
-        if (!before || !ids.length)
-          return { problem: 'These parts have no shape in the 3D model. Nothing was changed.' };
-        if (parts.do === 'isolate') {
-          viewer.selectOccurrences([]);
-          viewer.isolateOccurrences(ids);
-          viewer.fitVisible();
-        } else {
-          // Hidden parts would be selected without anything to see.
-          viewer.showOccurrences(ids);
-          viewer.selectOccurrences(ids);
-          viewer.fitSelection();
-        }
+        if (!before) return { problem: 'The 3D model is empty.' };
+        const { done, missing, total, problems } = change(viewer, command, around);
+        if (!done) return { problem: [...problems, 'Nothing was changed.'].join(' ') };
         history.push({ id, before });
-        redraw();
-        return { missing: parts.ids.length - ids.length };
+        around.refresh();
+        return { missing, total, notes: problems };
       },
       undo: (id) => {
         const index = history.findIndex((step) => step.id === id);
@@ -66,7 +164,7 @@ export function useAssistantSteps({
         const undone = history.slice(index);
         history = history.slice(0, index);
         viewer.applyViewState(undone[0].before);
-        latest.current.adopt(undone[0].before);
+        latest.current.controls.adopt(undone[0].before);
         return undone.map((step) => step.id);
       },
     });
