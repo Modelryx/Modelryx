@@ -24,9 +24,9 @@ from modelryx.services.storage import StorageProvider, get_storage, key_name
 
 def run_remote_edit(worker, plan, source, package, settings, job, check_cancelled) -> None:
     """Edit and convert on the worker that owns the session (edit contract version 1)."""
-    # AutoCAD DWG files are drawings to the worker (title blocks, parameters); the rest are parts.
+    # Workers can handle both native drawings and parts.
     edit_kinds = (worker["capabilities"].get("editing") or {}).get("documentKinds") or ["part"]
-    is_drawing = source.suffix.casefold() == ".dwg" or "part" not in edit_kinds
+    is_drawing = source.suffix.casefold() in {".dwg", ".dft"} or "part" not in edit_kinds
     document_kind = "drawing" if "drawing" in edit_kinds and is_drawing else "part"
     convert_remote(
         source,

@@ -339,13 +339,13 @@ def _current_native_file(db: Session, revision: Revision) -> ArtifactFile | None
         artifact_types={"CAD_MODEL", "CAD_ASSEMBLY"},
     )
     if not files:
-        # A revision whose own file is an AutoCAD drawing (title blocks, parameters).
+        # A revision whose primary native file is a drawing.
         files = [
             file
             for file in current_artifact_files(
                 db, revision.id, artifact_types={"DRAWING", "CAD_DRAWING"}
             )
-            if Path(file.original_filename).suffix.casefold() == ".dwg"
+            if Path(file.original_filename).suffix.casefold() in {".dwg", ".dft"}
         ]
     return next((file for file in files if file.role == "PRIMARY"), files[0] if files else None)
 
