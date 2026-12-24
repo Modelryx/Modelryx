@@ -56,7 +56,9 @@ export function ClashPanel({
       ? ''
       : chosen === undefined
         ? `${count(check.parts, 'part')} checked`
-        : `only for ${count(chosen, 'selected part')}`;
+        : check.others === undefined
+          ? `only for ${count(chosen, 'part')}`
+          : `${count(chosen, 'part')} compared with ${count(check.others, 'part')}`;
   const openNames = report ? [...new Set(report.open.map((part) => nameOf(part).name))] : [];
   const namesOf = (place: ClashPlace) =>
     place.components.map((part) => nameOf(part).name).sort() as [string, string];

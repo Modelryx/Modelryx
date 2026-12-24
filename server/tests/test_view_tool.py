@@ -168,6 +168,7 @@ def test_a_phrase_and_the_tool_mean_the_same(message) -> None:
         {"section": {"position": 1.2}},
         {"explosion": 2},
         {"look_from": "inside"},
+        {"check_clashes": {"against": {"names": ["bolt"]}}},
     ],
 )
 def test_wrong_arguments_are_refused(arguments) -> None:
@@ -269,6 +270,21 @@ def test_understood_phrases_do_not_need_the_model(assembly, script) -> None:
     body = _ask(assembly, "Isolate all bolts")
     assert body["intent"] == "VIEWER_ISOLATE" and body["actions"]
     assert model.requests == []
+
+
+def test_the_model_starts_the_clash_check(assembly, script) -> None:
+    check = {"check_clashes": {"parts": {"names": ["bolt"]}, "against": {"names": ["housing"]}}}
+    model = script([("set_3d_view", check)], "The result of the check is shown below [T1].")
+    body = _ask(assembly, "I fear the screws do not fit through the housing")
+    clashes = {
+        "first": {"ids": ["p2", "p3", "p5"], "selected": False},
+        "second": {"ids": ["occ-1"], "selected": False},
+    }
+    assert body["actions"] == _view(assembly, clashes=clashes)
+    assert "do not know it" in model.requests[0]["system"]
+    script([("set_3d_view", {"check_clashes": {}})], "The result is shown below [T1].")
+    body = _ask(assembly, "Is it all going to fit together?")
+    assert body["actions"] == _view(assembly, clashes={"first": None, "second": None})
 
 
 def test_unknown_names_go_to_the_model(assembly, script) -> None:

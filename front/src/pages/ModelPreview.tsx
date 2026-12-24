@@ -9,6 +9,7 @@ import {
 } from './PreviewPanels';
 import { ViewCube } from './ViewCube';
 import { ClashPanel } from './ClashPanel';
+import { useClashAnswer } from './useClashAnswer';
 import { useClashes } from './useClashes';
 import { useClashMarks } from './useClashMarks';
 import { useResource } from '../components/ResourceState';
@@ -183,6 +184,7 @@ export function ModelPreview({
     adoptCut: tools.adopt,
     color: colors.adopt,
     refresh: refreshVisibility,
+    clashes,
   });
   const { stopWriting } = notes;
   useEffect(() => {
@@ -486,6 +488,7 @@ export function ModelPreview({
     },
     [nodes, itemOf]
   );
+  useClashAnswer(clashes, clashMarks, clashName);
   const openForItem = (item: ModelryxBomItem, x: number, y: number, trigger: HTMLElement) => {
     const ids = selectedRef.current.includes(item.occurrenceId)
       ? selectedRef.current

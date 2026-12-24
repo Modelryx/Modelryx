@@ -7,8 +7,10 @@ import { clashComponents, clashRows, kindOfName, millimeters } from '../clash/cl
 import type { ModelryxBomItem, ModelryxViewer, ModelViewState } from '../viewer';
 import { api } from '../api';
 import { ClashPanel } from './ClashPanel';
+import { useClashAnswer } from './useClashAnswer';
 import { useClashMarks } from './useClashMarks';
 import { useClashes } from './useClashes';
+import { ViewerSteps, ViewerStepsContext } from '../assistant/viewerSteps';
 import type { NoteTarget } from './useModelNotes';
 
 vi.mock('../api', async (original) => ({
@@ -117,11 +119,12 @@ describe('clash panel', () => {
   const startWritingAt = vi.fn();
   const viewer = {
     canClash: () => true,
-    getClashInput: vi.fn((selected?: string[]) => ({
+    getClashInput: vi.fn((selected?: string[], against?: string[]) => ({
       input: 'the shapes',
       parts: 26,
       hidden: 2,
       chosen: selected?.length ?? 0,
+      others: against?.length ?? 0,
     })),
     getClashPlace: vi.fn(() => target),
     isOccurrenceVisible: (id: string) => (id === 'no shape' ? undefined : id !== 'hidden'),
@@ -137,6 +140,8 @@ describe('clash panel', () => {
   function Page({ model = viewer, selected = [], writing, canWrite = true }: Props) {
     const clashes = useClashes({ viewer: model as ModelryxViewer, adopt });
     const marks = useClashMarks('rev', clashes.open);
+    useClashAnswer(clashes, marks, nameOf);
+    ask = clashes.ask;
     return (
       <>
         <button onClick={clashes.toggle}>Clashes</button>
@@ -150,6 +155,7 @@ describe('clash panel', () => {
       </>
     );
   }
+  let ask: ReturnType<typeof useClashes>['ask'];
   const worker = () => workers[workers.length - 1];
   const say = (data: ClashMessage) => act(() => worker().onmessage?.({ data }));
   const report = (places: ClashPlace[], open: string[] = [], failed = 0) =>
@@ -246,7 +252,7 @@ describe('clash panel', () => {
     await click(/^Base and Bolt/);
     viewer.getClashInput.mockImplementationOnce(() => {
       expect(picture).toBe('start');
-      return { input: 'again', parts: 26, hidden: 0, chosen: 0 };
+      return { input: 'again', parts: 26, hidden: 0, chosen: 0, others: 0 };
     });
     await click('Check again');
     expect(worker().sent).toBe('again');
@@ -256,18 +262,18 @@ describe('clash panel', () => {
     const { rerender } = render(<Page />);
     await click('Clashes');
     report([]);
-    expect(viewer.getClashInput).toHaveBeenLastCalledWith(undefined);
+    expect(viewer.getClashInput).toHaveBeenLastCalledWith(undefined, undefined);
     expect(screen.queryByRole('button', { name: /Check only/ })).not.toBeInTheDocument();
     rerender(<Page selected={['hidden', 'no shape']} />);
     expect(screen.queryByRole('button', { name: /Check only/ })).not.toBeInTheDocument();
     rerender(<Page selected={['Pin', 'hidden', 'Arm']} />);
     await click('Check only the selected parts');
-    expect(viewer.getClashInput).toHaveBeenLastCalledWith(['Pin', 'Arm']);
+    expect(viewer.getClashInput).toHaveBeenLastCalledWith(['Pin', 'Arm'], undefined);
     report([place('Pin', 'Base', 0.2)]);
-    expect(screen.getByText('1 overlap found, only for 2 selected parts.')).toBeInTheDocument();
+    expect(screen.getByText('1 overlap found, only for 2 parts.')).toBeInTheDocument();
     // It must be clear how to get back to all of them.
     await click('Check all parts');
-    expect(viewer.getClashInput).toHaveBeenLastCalledWith(undefined);
+    expect(viewer.getClashInput).toHaveBeenLastCalledWith(undefined, undefined);
   });
 
   it('starts a note at the overlap, and keeps the picture while it is written', async () => {
@@ -312,6 +318,79 @@ describe('clash panel', () => {
     await userEvent.click(list.getByRole('button', { name: 'Report Base and Bolt again' }));
     expect(await screen.findByText('2 overlaps found, 26 parts checked.')).toBeInTheDocument();
     expect(stored).toHaveLength(1);
+  });
+
+  describe('for an answer of Ask Modelryx', () => {
+    let steps: ViewerSteps;
+    const told = vi.fn();
+    const start = (id: string, ...parts: string[][]) => act(() => ask(id, ...parts));
+    beforeEach(() => {
+      steps = new ViewerSteps();
+      steps.report = told;
+      render(
+        <ViewerStepsContext.Provider value={steps}>
+          <Page />
+        </ViewerStepsContext.Provider>
+      );
+    });
+
+    it('opens the list and tells the answer what was found', async () => {
+      start('one');
+      expect(told).toHaveBeenLastCalledWith('one', 'Checking for clashes…');
+      report([place('Bolt-1', 'Base', 0.7), place('Bolt-2', 'Base', 0.6), place('Nut', 'Arm', 1)]);
+      expect(screen.getByText('3 overlaps found, 26 parts checked.')).toBeInTheDocument();
+      expect(told).toHaveBeenLastCalledWith(
+        'one',
+        '3 overlaps found. The thickest: Arm and Nut, 1.0 mm.'
+      );
+      await screen.findByRole('button', { name: 'Mark Base and Bolt as intended' });
+      await click('Mark Base and Bolt as intended');
+      await screen.findByText(/1 intended pair left out/);
+      expect(told).toHaveBeenLastCalledWith(
+        'one',
+        '1 overlap found: Arm and Nut, 1.0 mm. 1 intended pair was left out.'
+      );
+      // A check from the list has nothing to do with the answer.
+      told.mockClear();
+      await click('Check again');
+      report([]);
+      expect(told).not.toHaveBeenCalled();
+    });
+
+    it('compares two kinds of parts, and says what it could not check', () => {
+      start('one', ['Bolt-1', 'Bolt-2'], ['Base']);
+      expect(viewer.getClashInput).toHaveBeenLastCalledWith(['Bolt-1', 'Bolt-2'], ['Base']);
+      report([], ['Base']);
+      expect(
+        screen.getByText('No overlaps thicker than 0.05 mm found, 2 parts compared with 1 part.')
+      ).toBeInTheDocument();
+      expect(told).toHaveBeenLastCalledWith(
+        'one',
+        'No overlaps thicker than 0.05 mm found. Some parts could not be checked, see the list.'
+      );
+    });
+
+    it('does not leave an answer waiting', async () => {
+      const stopped = 'The clash check was stopped.';
+      start('one');
+      await click('Close clashes');
+      expect(told).toHaveBeenLastCalledWith('one', stopped);
+      start('two');
+      start('three');
+      expect(told).toHaveBeenCalledWith('two', stopped);
+      expect(told).toHaveBeenLastCalledWith('three', 'Checking for clashes…');
+      await click('Stop');
+      expect(told).toHaveBeenLastCalledWith('three', stopped);
+      start('four');
+      say({ type: 'failed', message: '' });
+      expect(told).toHaveBeenLastCalledWith('four', 'The clash check could not be finished.');
+      // What was found stays below the answer when the list is closed.
+      start('five');
+      report([]);
+      told.mockClear();
+      await click('Close clashes');
+      expect(told).not.toHaveBeenCalled();
+    });
   });
 
   it('knows marks from others, in any order, and who may change them', async () => {

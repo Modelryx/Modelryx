@@ -13,6 +13,8 @@ type Check =
       hidden: number;
       /** Of the parts, how many were compared with the others. Undefined for all. */
       chosen?: number;
+      /** With how many they were compared. Undefined for all others. */
+      others?: number;
     }
   | { state: 'stopped' }
   | { state: 'failed' };
@@ -30,8 +32,10 @@ export function useClashes({
   const [open, setOpen] = useState(false);
   const [check, setCheck] = useState<Check>();
   const [shown, setShown] = useState<ClashPlace>();
+  /** The answer of Ask Modelryx that started the check. */
+  const [askedBy, setAskedBy] = useState<string>();
   /** The picture before the first place was shown. */
-  const [before, setBefore] = useState<ModelViewState>();
+  const before = useRef<ModelViewState>(undefined);
   const worker = useRef<Worker>(undefined);
   const latest = useRef(adopt);
   latest.current = adopt;
@@ -45,24 +49,26 @@ export function useClashes({
     setOpen(false);
     setCheck(undefined);
     setShown(undefined);
-    setBefore(undefined);
+    before.current = undefined;
     return terminate;
   }, [viewer, terminate]);
 
   const back = () => {
-    if (!viewer || !before) return;
-    viewer.applyViewState(before);
-    latest.current(before);
-    setBefore(undefined);
+    const earlier = before.current;
+    if (!viewer || !earlier) return;
+    before.current = undefined;
+    viewer.applyViewState(earlier);
+    latest.current(earlier);
     setShown(undefined);
   };
-  /** With structure items, only their parts are compared with the others. */
-  const start = (selected?: string[]) => {
+  /** With structure items, only their parts are compared with the others, or with `against`. */
+  const start = (selected?: string[], against?: string[], asker?: string) => {
     if (!viewer) return;
+    setAskedBy(asker);
     terminate();
     back();
     // `back` has shown the parts again that a place had hidden.
-    const { input, parts, hidden, chosen } = viewer.getClashInput(selected);
+    const { input, parts, hidden, chosen, others } = viewer.getClashInput(selected, against);
     setCheck({ state: 'running', done: 0, total: 0 });
     const current = new ClashWorker();
     worker.current = current;
@@ -82,6 +88,7 @@ export function useClashes({
           parts,
           hidden,
           ...(selected && { chosen }),
+          ...(against && { others }),
         });
       else finish({ state: 'failed' });
     };
@@ -94,7 +101,25 @@ export function useClashes({
     check,
     shown,
     available: !!viewer?.canClash(),
-    start,
+    start: (selected?: string[]) => start(selected),
+    askedBy,
+    /** Opens the list with a check for an answer of Ask Modelryx. */
+    ask: (answer: string, selected?: string[], against?: string[]) => {
+      start(selected, against, answer);
+      setOpen(true);
+    },
+    /** Another picture was put on the screen, so there is no place to go back from. */
+    forgetPlace: () => {
+      before.current = undefined;
+      setShown(undefined);
+    },
+    closeList: () => {
+      terminate();
+      before.current = undefined;
+      setShown(undefined);
+      setCheck(undefined);
+      setOpen(false);
+    },
     stop: () => {
       terminate();
       setCheck({ state: 'stopped' });
@@ -110,7 +135,7 @@ export function useClashes({
     show: (place: ClashPlace) => {
       const now = viewer?.getViewState();
       if (!viewer || !now) return;
-      setBefore((earlier) => earlier ?? now);
+      before.current ??= now;
       viewer.showClash(place.components, place.overlap);
       setShown(place);
       const state = viewer.getViewState();

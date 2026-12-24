@@ -85,6 +85,7 @@ you press **Show in 3D**.
 | "Explode it" | The exploded view, also "by 30%". "Put it together" closes it |
 | "Color by release state" | [Colors](../architecture/model-colors.md) by release state, material, class or standard status |
 | "Look from the top" | Turns the model, also "isometric view" or "fit all" |
+| "Check for clashes" | Finds parts that take up the same space, also "does the bolt overlap the cover?" |
 
 Say several things at once: "isolate the bolts and look from the top". That is one step with one
 **Undo**. "Hide these" and "cut through this part" are about the parts you have selected. "Show what

@@ -28,6 +28,15 @@ class Section:
 
 
 @dataclass(frozen=True)
+class ClashCheck:
+    """Look for parts that take up the same space. The page does it and shows the result."""
+
+    # Only these parts, and only against the second ones. Without them, all.
+    first: PartQuery | None = None
+    second: PartQuery | None = None
+
+
+@dataclass(frozen=True)
 class ViewRequest:
     """What stays None is left as it is."""
 
@@ -38,6 +47,7 @@ class ViewRequest:
     color_by: str | None = None
     look_from: str | None = None
     fit: bool = False
+    clashes: ClashCheck | None = None
     # "Show the notes" can mean something else than parts of the model.
     certain: bool = True
 
@@ -54,8 +64,10 @@ class ViewRequest:
 
     @property
     def view_only(self) -> bool:
-        return not self.parts and not (
-            isinstance(self.section, Section) and self.section.through
+        return (
+            not self.parts
+            and not (isinstance(self.section, Section) and self.section.through)
+            and not (self.clashes and self.clashes.first)
         )
 
 
@@ -147,6 +159,41 @@ _THROUGH = _full(
 )
 _MIDDLE = _full(rf"{_MODEL}|(?:the )?(?:middle|center|centre)(?: of {_MODEL})?")
 
+_OVERLAP = r"(?:clash(?:es)?|collisions?|interferences?|overlaps?|intersections?)"
+_MEET = r"(?:touch|overlap|clash|collide|interfere|intersect)"
+_MEETS = rf"{_MEET}(?:s|es)?"
+_THINGS = r"(?:parts|components|things)"
+_ALL_CLASHES = _full(
+    rf"(?:(?:check|look|search|test|scan)(?: {_MODEL})?(?: for)?|find|show(?: me)?|list|run|start"
+    r"|do)"
+    rf"(?: an?| the| all| any)? (?:{_OVERLAP}|(?:overlapping|clashing|colliding) {_THINGS}|"
+    r"(?:clash|collision|interference|overlap) (?:check|detection|analysis|test))|"
+    r"(?:clash|collision|interference|overlap) (?:check|detection|analysis|test)|"
+    rf"(?:are|is) there (?:an? |any )?(?:{_OVERLAP}|"
+    rf"(?:overlapping|clashing|colliding) {_THINGS}|"
+    rf"{_THINGS} (?:that|which) {_MEET}(?: each other)?)|"
+    r"(?:do|does|which|what)(?: any| some)?(?: of the| of these)? ?"
+    rf"(?:{_THINGS}|anything|something)"
+    rf" {_MEET}(?: each other)?"
+)
+# These can contain "and", so they are tried on the whole message first.
+_CLASHES_OF = tuple(
+    _full(pattern)
+    for pattern in (
+        rf"(?:do|does|check (?:if|whether)) (?P<first>.+?) and (?P<second>.+?) {_MEET}"
+        r"(?: each other)?",
+        rf"(?:(?:are|is) there|check for|find|look for|show me)(?: an?| any| the)? {_OVERLAP}"
+        r" (?:between|of) (?P<first>.+?) (?:and|with) (?P<second>.+)",
+        rf"(?:what|which parts) (?:does|do) (?P<first>.+?) {_MEET}(?: with)?",
+        rf"(?:what|which parts) {_MEETS}(?: with)? (?P<first>.+)",
+        rf"(?:do|does|check (?:if|whether)) (?P<first>.+?) {_MEETS}(?: with| into)? (?P<second>.+)",
+        rf"(?:check|test) (?P<first>.+?) for {_OVERLAP}(?: with (?P<second>.+))?",
+    )
+)
+_ANYTHING = _full(
+    r"(?:anything|something|everything)(?: else)?|(?:any |another |the )?(?:other )?parts?|the rest"
+)
+
 _PARTS_VERBS: tuple[tuple[re.Pattern[str], PartsDo], ...] = (
     (
         _full(
@@ -172,6 +219,8 @@ _QUESTION = _full(
 def parse_view_request(message: str) -> ViewRequest | None:
     """None if any piece of the message is something else."""
     text = re.sub(r"\s+", " ", message.casefold()).strip(" .!?")
+    if clashes := _clashes(_clean(text)):
+        return ViewRequest(clashes=clashes)
     pieces = _BETWEEN.split(text)
     # Each request with the text of its parts, which "and ..." can continue.
     found: list[tuple[str, dict]] = []
@@ -205,7 +254,32 @@ def _clean(piece: str) -> str:
     return piece
 
 
+def _clashes(text: str) -> ClashCheck | None:
+    if _ALL_CLASHES.match(text):
+        return ClashCheck()
+    match = next((match for pattern in _CLASHES_OF if (match := pattern.match(text))), None)
+    if match is None:
+        return None
+    names = match.groupdict()
+    first = None if _ANYTHING.match(names["first"]) else parse_parts(names["first"])
+    second = names.get("second")
+    if second == "each other":
+        other = first
+    elif not second or _ANYTHING.match(second):
+        other = None
+    else:
+        other = parse_parts(second)
+    if first is None:
+        # "Does anything touch the bolt?"
+        first, other = other, None
+    if (first and first.empty) or (other and other.empty):
+        return None
+    return ClashCheck(first, other)
+
+
 def _command(piece: str) -> tuple[str, dict] | None:
+    if clashes := _clashes(piece):
+        return "set", {"clashes": clashes}
     if _RESET.match(piece):
         return "reset", {}
     if _SHOW_ALL.match(piece):

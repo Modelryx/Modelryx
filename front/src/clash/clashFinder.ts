@@ -19,6 +19,8 @@ export interface ClashInput {
   shapes: ClashShape[];
   /** Only pairs with one of these parts. */
   only?: string[];
+  /** And of these, only pairs with one of these. */
+  against?: string[];
 }
 export interface ClashPlace {
   /** Of the two parts that share this space. */
@@ -64,14 +66,18 @@ type Piece = { thickness: number; volume: number; positions: Float32Array; indic
 /** Yields how many pairs are done, and returns what it found. */
 export function* findClashes(
   { Manifold, Mesh }: Pick<ManifoldToplevel, 'Manifold' | 'Mesh'>,
-  { geometries, shapes, only }: ClashInput
+  { geometries, shapes, only, against }: ClashInput
 ): Generator<{ done: number; total: number }, ClashReport> {
   const boxes = worldBoxes(geometries, shapes);
   const wanted = only && new Set(only);
+  const others = against && new Set(against);
+  const asked = (one: string, other: string) =>
+    (!wanted || wanted.has(one)) && (!others || others.has(other));
   const pairs = nearPairs(boxes).filter(
     ([a, b]) =>
       shapes[a].component !== shapes[b].component &&
-      (!wanted || wanted.has(shapes[a].component) || wanted.has(shapes[b].component))
+      (asked(shapes[a].component, shapes[b].component) ||
+        asked(shapes[b].component, shapes[a].component))
   );
   // Solids take a lot of memory, so they are made when needed, and released after the last use.
   const uses = new Map<number, number>();

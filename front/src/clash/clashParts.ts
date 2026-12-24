@@ -1,6 +1,6 @@
 import { structureChains } from '../viewer/explode';
 import type { ModelryxBomItem } from '../viewer';
-import type { ClashPlace } from './clashFinder';
+import type { ClashPlace, ClashReport } from './clashFinder';
 
 /**
  * The part that a shape belongs to. Bodies, meshes and features are pieces of their part, and joints
@@ -78,6 +78,30 @@ export function clashRows(
       parts[i].size === 1 ? nameOf([...parts[i]][0]).name : name
     ) as [string, string],
   }));
+}
+
+/** The result of a check in a few sentences, without the rows that are left out as intended. */
+export function clashSummary(
+  rows: ClashRow[],
+  intended: number,
+  { open, failed }: Pick<ClashReport, 'open' | 'failed'>,
+  thinnest: number
+): string {
+  const found = rows.reduce((sum, row) => sum + row.places.length, 0);
+  const sentences = [`No ${intended ? 'other ' : ''}overlaps thicker than ${thinnest} mm found.`];
+  if (found) {
+    const [{ names, places }] = rows;
+    const thickest = `${names.join(' and ')}, ${millimeters(places[0].thickness)}`;
+    sentences[0] =
+      found === 1
+        ? `1 overlap found: ${thickest}.`
+        : `${found.toLocaleString()} overlaps found. The thickest: ${thickest}.`;
+  }
+  if (intended)
+    sentences.push(`${intended} intended ${intended === 1 ? 'pair was' : 'pairs were'} left out.`);
+  // Without this, "none found" would promise too much.
+  if (open.length || failed) sentences.push('Some parts could not be checked, see the list.');
+  return sentences.join(' ');
 }
 
 /** The text to start a note about an overlap with. */

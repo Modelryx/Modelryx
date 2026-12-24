@@ -9,6 +9,17 @@ const onlyShows = ({ command }: ViewerStep) =>
   !command.color_by &&
   !command.look_from;
 
+/** Nothing else than the clash check. */
+const onlyChecks = ({ command }: ViewerStep) =>
+  !!command.clashes &&
+  !command.show_all &&
+  !command.parts.length &&
+  !command.section &&
+  command.explosion === null &&
+  !command.color_by &&
+  !command.look_from &&
+  !command.fit;
+
 function textOf(step: ViewerStep): string {
   switch (step.state) {
     case 'waiting':
@@ -17,7 +28,10 @@ function textOf(step: ViewerStep): string {
       return 'Not shown yet, because you are writing a note or measuring.';
     case 'shown':
       return [
-        onlyShows(step) ? 'Shown in the 3D view.' : 'The 3D view was changed.',
+        ...(onlyChecks(step)
+          ? []
+          : [onlyShows(step) ? 'Shown in the 3D view.' : 'The 3D view was changed.']),
+        ...(step.result ? [step.result] : []),
         ...(step.notes ?? []),
         ...(step.missing && step.missing < (step.total ?? 0)
           ? [

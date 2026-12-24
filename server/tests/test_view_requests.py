@@ -5,7 +5,13 @@ import uuid
 import pytest
 from modelryx.assistant.models import AssistantContext
 from modelryx.assistant.service import classify_intent
-from modelryx.assistant.view_requests import Section, ViewRequest, parse_view_request
+from modelryx.assistant.view_requests import (
+    ClashCheck,
+    Section,
+    ViewRequest,
+    parse_view_request,
+)
+from modelryx.assistant.view_tool import SetViewArguments, as_arguments
 from modelryx.services.viewer_parts import PartQuery
 
 
@@ -100,6 +106,59 @@ def _names(*kinds: str) -> PartQuery:
 )
 def test_changes_of_the_view(message, expected) -> None:
     assert parse_view_request(message) == ViewRequest(**expected)
+
+
+@pytest.mark.parametrize(
+    "message, check",
+    [
+        ("Check for clashes", ClashCheck()),
+        ("check the assembly for collisions", ClashCheck()),
+        ("Are there any clashes in this assembly?", ClashCheck()),
+        ("run a clash check", ClashCheck()),
+        ("Interference check, please", ClashCheck()),
+        ("Do any parts overlap?", ClashCheck()),
+        ("Which parts collide with each other?", None),
+        ("which parts overlap each other", ClashCheck()),
+        ("does anything touch?", ClashCheck()),
+        ("find overlapping parts", ClashCheck()),
+        ("Does the bolt touch the cover?", ClashCheck(_names("bolt"), _names("cover"))),
+        (
+            "do the bolts or the nut overlap with the base",
+            ClashCheck(_names("bolts", "nut"), _names("base")),
+        ),
+        ("Do the bolt and the cover overlap?", ClashCheck(_names("bolt"), _names("cover"))),
+        (
+            "Is there a clash between the lock nut and the cover?",
+            ClashCheck(_names("lock nut"), _names("cover")),
+        ),
+        (
+            "check whether the pin collides with the lever",
+            ClashCheck(_names("pin"), _names("lever")),
+        ),
+        ("Do the bolts touch each other?", ClashCheck(_names("bolts"), _names("bolts"))),
+        ("does the pin touch anything else", ClashCheck(_names("pin"))),
+        ("Does anything touch the pin?", ClashCheck(_names("pin"))),
+        ("what does the pin overlap?", ClashCheck(_names("pin"))),
+        ("what overlaps the pin", ClashCheck(_names("pin"))),
+        ("Check the bolts and nuts for clashes", ClashCheck(_names("bolts", "nuts"))),
+        ("check these for clashes", ClashCheck(PartQuery(selected=True))),
+        ("check the bolts for clashes with the base", ClashCheck(_names("bolts"), _names("base"))),
+    ],
+)
+def test_clash_checks(message, check) -> None:
+    request = parse_view_request(message)
+    if check is None:
+        assert request is None or request.clashes != ClashCheck()
+        return
+    assert request == ViewRequest(clashes=check)
+    # What an AI model would have asked instead means the same.
+    assert SetViewArguments.model_validate(as_arguments(request)).request() == request
+
+
+def test_a_clash_check_with_other_changes() -> None:
+    assert parse_view_request("Isolate the bolts, then check for clashes") == ViewRequest(
+        parts=(("isolate", _names("bolts")),), clashes=ClashCheck()
+    )
 
 
 OBSOLETE = ("OBSOLETE", "STANDARD:OBSOLETE")
@@ -199,6 +258,10 @@ def test_a_state_in_a_name_is_a_name() -> None:
         ("Show what ECO-12 affects", "VIEWER_CHANGE"),
         ("Hide the bearings", "VIEWER_CHANGE"),
         ("Color by material", "VIEWER_CHANGE"),
+        ("Check for clashes", "VIEWER_CHANGE"),
+        ("Check this part", "REVISION_INSIGHTS"),
+        ("Check the latest validation result", "VALIDATION_DIAGNOSIS"),
+        ("Do any parts have holes?", "ITEM_METADATA"),
     ],
 )
 def test_other_questions_keep_their_answers(message, intent) -> None:

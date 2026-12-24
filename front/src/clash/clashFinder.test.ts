@@ -169,12 +169,19 @@ describe('finding clashes', () => {
   it('can compare only some parts with the others', () => {
     const box = geometry(wasm.Manifold.cube([20, 20, 20]));
     const shapes = [shape('a', 0), shape('b', 0, at(15)), shape('c', 0, at(30))];
-    const pairs = (only?: string[]) =>
-      run({ geometries: [box], shapes, only }).places.map(({ components }) => components.join());
+    const pairs = (only?: string[], against?: string[]) =>
+      run({ geometries: [box], shapes, only, against }).places.map(({ components }) =>
+        components.join()
+      );
     expect(pairs()).toEqual(['a,b', 'b,c']);
     expect(pairs(['c'])).toEqual(['b,c']);
     expect(pairs(['b'])).toEqual(['a,b', 'b,c']);
     expect(pairs([])).toEqual([]);
+    expect(pairs(['b'], ['c'])).toEqual(['b,c']);
+    expect(pairs(['c'], ['b'])).toEqual(['b,c']);
+    expect(pairs(['a'], ['c'])).toEqual([]);
+    // Several of one kind among each other.
+    expect(pairs(['a', 'b'], ['a', 'b'])).toEqual(['a,b']);
   });
 
   it('names parts that are not closed', () => {

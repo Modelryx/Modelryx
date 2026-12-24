@@ -957,13 +957,18 @@ export class ModelryxViewer {
 
   /**
    * The visible shapes with the parts that they belong to, placed as in the assembled model.
-   * `selected` are structure items; then only their parts are compared with the others.
+   * `selected` are structure items; then only their parts are compared with the others, or with
+   * those of `against`.
    */
-  getClashInput(selected?: string[]): {
+  getClashInput(
+    selected?: string[],
+    against?: string[]
+  ): {
     input: ClashInput;
     parts: number;
     hidden: number;
     chosen: number;
+    others: number;
   } {
     this.modelRoot.updateMatrixWorld(true);
     const componentOf = clashComponents(this.bom?.items ?? []);
@@ -974,6 +979,8 @@ export class ModelryxViewer {
     // An item below a joint only repeats a part, so the shapes count and not the items.
     const wanted = new Set(this.meshesOf(selected ?? []));
     const only = new Set<string>();
+    const wantedOthers = new Set(this.meshesOf(against ?? []));
+    const others = new Set<string>();
     this.getExplodeMoves().forEach(({ mesh, offset }) => {
       const metadata = this.findMetadata(mesh);
       const component = componentOf(metadata?.occurrenceId ?? metadata?.partId ?? WHOLE_MODEL);
@@ -983,6 +990,7 @@ export class ModelryxViewer {
       if (!this.isVisibleInScene(mesh)) return;
       visible.add(component);
       if (wanted.has(mesh)) only.add(component);
+      if (wantedOthers.has(mesh)) others.add(component);
       let geometry = known.get(mesh.geometry);
       if (geometry === undefined) {
         geometry = input.geometries.length;
@@ -1001,11 +1009,13 @@ export class ModelryxViewer {
       input.shapes.push({ component, geometry, matrix });
     });
     if (selected) input.only = [...only];
+    if (against) input.against = [...others];
     return {
       input,
       parts: visible.size,
       hidden: all.size - visible.size,
       chosen: only.size,
+      others: others.size,
     };
   }
   /** Whether the model has at least two parts to compare. */

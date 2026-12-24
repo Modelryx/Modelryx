@@ -48,6 +48,13 @@ const adopt = vi.fn();
 const refresh = vi.fn();
 const adoptCut = vi.fn();
 const color = vi.fn();
+const clashes = {
+  available: true,
+  ask: vi.fn(),
+  back: vi.fn(),
+  forgetPlace: vi.fn(),
+  closeList: vi.fn(),
+};
 
 const nothing = {
   type: 'SET_VIEW',
@@ -92,6 +99,7 @@ function Model(props: Partial<Parameters<typeof useAssistantSteps>[0]>) {
     adopt,
     adoptCut,
     color,
+    clashes,
     refresh,
     ...props,
   });
@@ -334,6 +342,46 @@ describe('answers that change the 3D view', () => {
     add('two', ['a'], { snapshot_id: 'v3' });
     expect(answer('two')).toHaveTextContent('There is a newer version of this model.');
     expect(picture).toEqual([]);
+  });
+
+  it('starts the clash check, for all parts or for those that were named', async () => {
+    show(<Model />);
+    const parts = (...ids: string[]) => ({ ids, selected: false });
+    // First the whole picture, which is also the one to return to.
+    clashes.back.mockImplementationOnce(() => (picture = ['whole']));
+    add('one', [], { clashes: { first: null, second: null } });
+    expect(clashes.ask).toHaveBeenLastCalledWith('one', undefined, undefined);
+    expect(picture).toEqual(['whole']);
+    act(() => steps.report('one', 'No overlaps found.'));
+    expect(answer('one').querySelector('p, span')).toHaveTextContent(/^No overlaps found\.$/);
+    // Hidden parts would not be compared.
+    add('two', [], { clashes: { first: parts('a', 'x'), second: parts('b') } });
+    expect(clashes.ask).toHaveBeenLastCalledWith('two', ['a'], ['b']);
+    expect(picture).toEqual(['whole', 'show a+b']);
+    expect(answer('two')).toHaveTextContent('1 of 3 parts has no shape there.');
+    // Other changes leave the list open.
+    add('three', ['c']);
+    await press('three', 'Undo');
+    expect(clashes.closeList).not.toHaveBeenCalled();
+    expect(clashes.forgetPlace).toHaveBeenCalledOnce();
+    await press('one', 'Undo');
+    expect(clashes.closeList).toHaveBeenCalledOnce();
+    expect(picture).toEqual(['whole']);
+    // It is too late for a result.
+    act(() => steps.report('one', 'Late.'));
+    expect(answer('one')).not.toHaveTextContent('Late.');
+  });
+
+  it('does not start a clash check that says nothing', () => {
+    const next = show(<Model clashes={{ ...clashes, available: false }} />);
+    add('one', [], { clashes: { first: null, second: null } });
+    expect(answer('one')).toHaveTextContent('This model has only one part. Nothing was changed.');
+    const parts = (id: string) => ({ ids: [id], selected: false });
+    next(<Model />);
+    // Without the second part it would be another question.
+    add('two', [], { clashes: { first: parts('a'), second: parts('x') } });
+    expect(answer('two')).toHaveTextContent('These parts have no shape in the 3D model.');
+    expect(clashes.ask).not.toHaveBeenCalled();
   });
 
   it('says when there is no model to show it in', () => {

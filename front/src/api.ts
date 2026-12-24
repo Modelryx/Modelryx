@@ -174,6 +174,8 @@ export type AssistantViewerAction = {
   color_by: 'material' | 'class' | 'standard' | 'release' | 'cad' | null;
   look_from: 'iso' | 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | null;
   fit: boolean;
+  /** Starts the clash check: the first parts against the second ones or all others, or all parts. */
+  clashes?: { first: AssistantViewerParts | null; second: AssistantViewerParts | null } | null;
 };
 export type AssistantViewerCommand = AssistantViewerAction & { id: string };
 export type AssistantAction =

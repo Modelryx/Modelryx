@@ -1,7 +1,7 @@
 # Clash check in the 3D preview
 
-**Status:** steps 1 to 3 of the [order of work](#order-of-work) are built: the check, the list, the picture
-of each place, notes from there, and intended overlaps. The calculation is in `front/src/clash/`, the panel in `front/src/pages/ClashPanel.tsx`.
+**Status:** built: the check, the list, the picture of each place, notes from there, intended overlaps, and
+questions in Ask Modelryx. The calculation is in `front/src/clash/`, the panel in `front/src/pages/ClashPanel.tsx`.
 
 The clash check finds parts of an assembly that take up the same space: a screw that is too long, a
 bracket that cuts into a housing. It is a quick look during a review. It does not replace the
@@ -110,6 +110,9 @@ is relied on.
 - Below the list, the panel says what was not checked: parts that are not a closed shape, by name. It never
   says "no clashes" without that.
 - An exploded model is checked as assembled. Hidden parts are left out, and the panel says how many.
+- **Ask Modelryx** starts the check: "check for clashes", "check the bolts for clashes", "does the bolt overlap
+  the cover?". Hidden parts that the question names are shown first. The result appears below the answer. The
+  server and an AI provider do not get it, because the check runs in the browser.
 
 ## The rules
 
@@ -153,7 +156,7 @@ deleted with any of their three items.
    **Done.**
 2. Starting a note from a clash, and the choice to check only the selected parts. **Done.**
 3. **Intended**: the table, the API and the list. **Done.**
-4. "Check for clashes" and "does the bolt touch the cover?" in Ask Modelryx.
+4. "Check for clashes" and "does the bolt touch the cover?" in Ask Modelryx. **Done.**
 
 Each step can be committed on its own. Step 1 is useful alone.
 

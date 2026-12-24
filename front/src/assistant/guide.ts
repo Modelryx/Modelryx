@@ -66,6 +66,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
       'Explode it',
       'Color by release state',
       'Look from the top',
+      'Check for clashes',
     ],
   },
   {

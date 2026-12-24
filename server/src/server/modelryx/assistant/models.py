@@ -171,6 +171,13 @@ class AssistantViewerSection(StrictModel):
     flip: bool = False
 
 
+class AssistantViewerClashes(StrictModel):
+    """Which parts to compare. Without the second ones, with all others; without any, all."""
+
+    first: AssistantViewerParts | None = None
+    second: AssistantViewerParts | None = None
+
+
 class AssistantViewerAction(StrictModel):
     """Changes the picture of the open 3D model. See docs/ai/viewer-control.md.
 
@@ -189,6 +196,8 @@ class AssistantViewerAction(StrictModel):
     color_by: Literal["material", "class", "standard", "release", "cad"] | None = None
     look_from: Literal["iso", "front", "back", "left", "right", "top", "bottom"] | None = None
     fit: bool = False
+    # Start the clash check of the page, after everything else.
+    clashes: AssistantViewerClashes | None = None
 
 
 class AssemblyImpactRevision(BaseModel):

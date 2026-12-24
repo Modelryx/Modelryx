@@ -22,6 +22,8 @@ export type ViewerStep = {
   total?: number;
   /** What could not be done, while the rest was. */
   notes?: string[];
+  /** What the clash check found, or that it is still running. */
+  result?: string;
 };
 
 /** What the 3D view that is open can do with a step. */
@@ -105,6 +107,12 @@ export class ViewerSteps {
   undo(id: string) {
     const undone = this.viewer?.undo(id) ?? [];
     this.change((step) => undone.includes(step.id), { state: 'undone' });
+  }
+
+  report(id: string, result: string) {
+    const known = this.steps.find((step) => step.id === id);
+    if (known?.state === 'shown' && known.result !== result)
+      this.change((step) => step.id === id, { result });
   }
 
   /** There will be no 3D view for the steps that wait for one. */

@@ -31,6 +31,7 @@ from modelryx.services.viewer_parts import (
 from .models import (
     AssistantReference,
     AssistantViewerAction,
+    AssistantViewerClashes,
     AssistantViewerMove,
     AssistantViewerParts,
     AssistantViewerPartsStep,
@@ -120,6 +121,12 @@ class ViewerAnswers:
         queries = [query for _, query in request.parts]
         if isinstance(request.section, Section) and request.section.through:
             queries.append(request.section.through)
+        clash_queries = (
+            [query for query in (request.clashes.first, request.clashes.second) if query]
+            if request.clashes
+            else []
+        )
+        queries.extend(clash_queries)
         if self.item.part_type != "ASSEMBLY" and any(query.about_items for query in queries):
             raise HTTPException(status_code=409, detail="Current item is not an assembly")
         if not self.parts.has_model:
@@ -160,11 +167,19 @@ class ViewerAnswers:
                 if through or not section.through
                 else None
             )
+        clashes = None
+        if request.clashes:
+            sides = [self._choose(query, answer) for query in clash_queries]
+            # Comparing only one of two sides would answer another question.
+            if all(sides):
+                first, second = [*sides, None, None][:2]
+                clashes = AssistantViewerClashes(first=first, second=second)
         # Nothing was found, so there is nothing to clear the selection or fit the picture for.
         lost = (
             any(not query.empty for query in queries)
             and not any(step.ids or step.selected for step in steps)
             and not isinstance(section, AssistantViewerSection)
+            and clashes is None
             and _only_prepares(request)
         )
         if lost:
@@ -178,12 +193,16 @@ class ViewerAnswers:
             color_by=request.color_by,
             look_from=request.look_from,
             fit=request.fit and not lost,
+            clashes=clashes,
         )
         changes = action.model_dump(
             mode="json", exclude_defaults=True, exclude={"snapshot_id", "parts"}
         )
         if changes and self.parts.has_model:
-            answer.sentences.append(_describe(action))
+            if set(changes) - {"clashes"}:
+                answer.sentences.append(_describe(action))
+            if clashes:
+                answer.sentences.append(_describe_check(clashes))
         elif not steps and queries and self.parts.has_model:
             answer.sentences.append("The 3D view stays as it is.")
         if queries and not self.parts.has_model:
@@ -191,6 +210,8 @@ class ViewerAnswers:
         if isinstance(changes.get("section"), dict):
             # The parts are counted already.
             changes["section"].pop("through", None)
+        if "clashes" in changes:
+            changes["clashes"] = sorted(changes["clashes"])
         return ToolResult(
             " ".join(answer.sentences),
             [_reference(line) for line in list(answer.components.values())[:MAX_REFERENCES]],
@@ -396,6 +417,20 @@ def _only_prepares(request: ViewRequest) -> bool:
         and request.explosion is None
         and request.color_by is None
         and request.look_from is None
+    )
+
+
+def _describe_check(clashes: AssistantViewerClashes) -> str:
+    """The page does the check, so the result is not known here."""
+    if clashes.second:
+        what = "compares them with each other"
+    elif clashes.first:
+        what = "compares them with all other parts"
+    else:
+        what = "compares all visible parts"
+    return (
+        f"The clash check {what}. It finds parts that take up the same space, not parts that "
+        "only touch. The result is shown below."
     )
 
 

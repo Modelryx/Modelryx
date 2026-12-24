@@ -165,6 +165,7 @@ def _view(assembly, ids=None, do="select", **changes):
             "color_by": None,
             "look_from": None,
             "fit": False,
+            "clashes": None,
             **changes,
         }
     ]
@@ -640,3 +641,33 @@ def test_what_cannot_be_told_is_said() -> None:
     assert body["actions"] == []
     body = _ask("Highlight the obsolete parts", *single, is_assembly=False)
     assert body["actions"] == []
+
+
+# ---------------------------------------------------------------------- clash check
+
+
+def test_the_clash_check_is_started_and_its_result_left_to_the_page(assembly) -> None:
+    body = _answer(assembly, "Check for clashes")
+    assert body["intent"] == "VIEWER_CHANGE"
+    assert body["actions"] == _view(assembly, clashes={"first": None, "second": None})
+    assert body["answer"] == (
+        "The clash check compares all visible parts. It finds parts that take up the same space, "
+        "not parts that only touch. The result is shown below."
+    )
+    body = _answer(assembly, "Does the housing touch the shaft unit?")
+    first, second = ({"ids": ids, "selected": False} for ids in (["occ-1"], ["p4"]))
+    assert body["actions"] == _view(assembly, clashes={"first": first, "second": second})
+    assert "compares them with each other" in body["answer"]
+    body = _answer(assembly, "Hide the housing and check this for clashes")
+    assert body["actions"] == _view(
+        assembly,
+        parts=[_step(["occ-1"], "hide")],
+        clashes={"first": {"ids": [], "selected": True}, "second": None},
+    )
+
+
+def test_a_clash_check_needs_both_sides(assembly) -> None:
+    body = _answer(assembly, "Does the housing overlap the gearwheel?")
+    assert body["actions"] == []
+    assert 'I found no part that matches "gearwheel"' in body["answer"]
+    assert body["answer"].endswith("The 3D view stays as it is.")

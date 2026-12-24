@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from modelryx.assistant.view_requests import Section, ViewRequest
+from modelryx.assistant.view_requests import ClashCheck, Section, ViewRequest
 from modelryx.services.viewer_parts import PartQuery, named_parts
 
 TOOL_NAME = "set_3d_view"
@@ -135,6 +135,22 @@ class SectionArguments(BaseModel):
         return self
 
 
+class ClashArguments(BaseModel):
+    """Without parts, all visible parts are compared."""
+
+    model_config = ConfigDict(extra="forbid")
+    parts: PartsDescription | None = None
+    against: PartsDescription | None = Field(
+        default=None, description="Only with parts. Without it, all other parts"
+    )
+
+    @model_validator(mode="after")
+    def has_a_first_side(self) -> "ClashArguments":
+        if self.against and not self.parts:
+            raise ValueError("name the parts that are compared against these")
+        return self
+
+
 class SetViewArguments(BaseModel):
     model_config = ConfigDict(extra="forbid")
     parts: list[PartsStep] = Field(
@@ -155,6 +171,11 @@ class SetViewArguments(BaseModel):
         default=False,
         description="Brings everything visible into the picture. Selected and isolated parts are "
         "brought into it anyway",
+    )
+    check_clashes: ClashArguments | None = Field(
+        default=None,
+        description="Start the check for parts that take up the same space, for all parts ({}), "
+        "for some, or between two kinds. The user sees the result, you do not",
     )
 
     @model_validator(mode="after")
@@ -187,12 +208,18 @@ class SetViewArguments(BaseModel):
             color_by=self.color_by,
             look_from=self.look_from,
             fit=self.fit,
+            clashes=self.check_clashes
+            and ClashCheck(
+                self.check_clashes.parts and self.check_clashes.parts.query(),
+                self.check_clashes.against and self.check_clashes.against.query(),
+            ),
         )
 
 
 def as_arguments(request: ViewRequest) -> dict | None:
     """A fixed phrase as the model would have asked it, so that it can build on that."""
     section = request.section if isinstance(request.section, Section) else None
+    clashes = request.clashes
     try:
         return SetViewArguments(
             parts=[
@@ -211,6 +238,11 @@ def as_arguments(request: ViewRequest) -> dict | None:
             color_by=request.color_by,
             look_from=request.look_from,
             fit=request.fit,
+            check_clashes=clashes
+            and ClashArguments(
+                parts=clashes.first and PartsDescription.of(clashes.first),
+                against=clashes.second and PartsDescription.of(clashes.second),
+            ),
         ).model_dump(mode="json", exclude_defaults=True)
     except ValueError:
         # More than the tool can take at once.

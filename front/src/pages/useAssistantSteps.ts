@@ -3,6 +3,7 @@ import type { AssistantViewerCommand, AssistantViewerParts } from '../api';
 import { useViewerSteps } from '../assistant/viewerSteps';
 import type { ModelryxViewer, ModelViewState } from '../viewer';
 import type { ColorBy } from './partColors';
+import type { Clashes } from './useClashes';
 
 /** Of so many selected parts, an AI model gets to know the names. */
 const MOST_SELECTED = 20;
@@ -14,6 +15,8 @@ type Controls = {
   adoptCut: (state: ModelViewState) => void;
   /** Colors the parts by data, or shows the colors of the CAD file. */
   color: (by: ColorBy | undefined) => void;
+  /** The list of clashes. */
+  clashes: Pick<Clashes, 'available' | 'ask' | 'back' | 'forgetPlace' | 'closeList'>;
   /** Redraws the structure after parts were hidden or shown. */
   refresh: () => void;
 };
@@ -120,6 +123,18 @@ function change(viewer: ModelryxViewer, command: AssistantViewerCommand, control
     controls.color(colorBy === 'cad' ? undefined : colorBy);
     done = true;
   }
+  if (command.clashes) {
+    const { first, second } = command.clashes;
+    const [one, other] = [first && shown(first), second && shown(second)];
+    if (!controls.clashes.available) problems.add('This model has only one part.');
+    else if ((one || !first) && (other || !second)) {
+      // Hidden parts are not checked, but these were asked for.
+      const named = [...(one ?? []), ...(other ?? [])];
+      if (named.length) viewer.showOccurrences(named);
+      controls.clashes.ask(command.id, one ?? undefined, other ?? undefined);
+      done = true;
+    }
+  }
   if (section || explosion !== null) {
     const state = viewer.getViewState();
     if (state) controls.adoptCut(state);
@@ -157,7 +172,7 @@ export function useAssistantSteps({
   useEffect(() => {
     if (!viewer || snapshotId) return;
     // The pictures before each step, in the order in which the steps were shown.
-    let history: { id: string; before: ModelViewState }[] = [];
+    let history: { id: string; before: ModelViewState; checks: boolean }[] = [];
     return steps.attach({
       revisionId,
       busy: () => latest.current.busy,
@@ -178,11 +193,13 @@ export function useAssistantSteps({
         const { shownVersion: shown, controls: around } = latest.current;
         if (snapshot_id && shown && snapshot_id !== shown)
           return { problem: 'There is a newer version of this model. Reload the page to see it.' };
+        // The check starts from the whole picture, not from the two parts of an earlier clash.
+        if (command.clashes) around.clashes.back();
         const before = viewer.getViewState();
         if (!before) return { problem: 'The 3D model is empty.' };
         const { done, missing, total, problems } = change(viewer, command, around);
         if (!done) return { problem: [...problems, 'Nothing was changed.'].join(' ') };
-        history.push({ id, before });
+        history.push({ id, before, checks: !!command.clashes });
         around.refresh();
         return { missing, total, notes: problems };
       },
@@ -192,7 +209,10 @@ export function useAssistantSteps({
         const undone = history.slice(index);
         history = history.slice(0, index);
         viewer.applyViewState(undone[0].before);
-        latest.current.controls.adopt(undone[0].before);
+        const { adopt, clashes } = latest.current.controls;
+        adopt(undone[0].before);
+        if (undone.some(({ checks }) => checks)) clashes.closeList();
+        else clashes.forgetPlace();
         return undone.map((step) => step.id);
       },
     });

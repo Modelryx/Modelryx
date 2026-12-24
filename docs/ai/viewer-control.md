@@ -31,6 +31,7 @@ For decision 2, saving views and notes can follow later on the same base.
 | "Look from the top", "fit all", "reset the view" | The standard views, or the model as it was opened |
 | "Which parts are not released?", "show the obsolete parts", "show everything made of steel" | An answer with the number of parts, and these parts selected |
 | "Show what ECO-12 affects", "highlight modified components" | The parts of the open assembly whose items are in the change, or that differ from the previous revision |
+| "Check for clashes", "does the bolt overlap the cover?" | The [clash check](../architecture/clash-check.md) of all parts, of some with all others, or of two kinds. The page does it, and shows the result below the answer |
 | "Isolate the bolts and look from the top" | Both, in one step with one **Undo** |
 
 These phrases work without an AI provider, like the other fixed questions. Every piece of a sentence must
@@ -112,14 +113,17 @@ There is one action:
   "explosion": 0.5,
   "color_by": "release",
   "look_from": "top",
-  "fit": true
+  "fit": true,
+  "clashes": {"first": {"ids": ["root/12"], "selected": false}, "second": null}
 }
 ```
 
 What is `null` stays as it is. `do` is `select`, `isolate`, `hide` or `show`; several can follow each other.
 With `selected`, the page takes what is selected in the view. `section` can be `"off"`, `explosion` 0
 puts the model together, and `color_by` can be `"cad"`. `section` also takes a `position`, a `move` or `flip`,
-which only an AI model asks for. Answers in the history keep their text and change nothing.
+which only an AI model asks for. `clashes` starts the clash check: `first` against `second`, without
+`second` against all others, and without both for all parts. Answers in the history keep their text and
+change nothing.
 
 `front/src/assistant/viewerSteps.ts` keeps the steps of the open conversation and hands them to the
 model when it is ready. `front/src/pages/useAssistantSteps.ts` carries them out and remembers the
@@ -139,7 +143,8 @@ revision has a preview. Its fields are those of the action, but parts are descri
 names, release states, standard status, materials, engineering change, or as what is selected. The server
 finds them as for the fixed phrases. A cut can also be moved `left`, `right`, `up`, `down`, `nearer` or
 `farther`, as the user sees it; the viewer translates that to the axis of the cut, because the model does
-not know from where the user looks. Several calls for one answer become one step with one **Undo**. The
+not know from where the user looks. With `check_clashes` the model starts the clash check, but it does not
+get the result; it can only say that the result is below the answer. Several calls for one answer become one step with one **Undo**. The
 tool is not part of the [MCP server](mcp-server.md), which has no viewer.
 
 What the provider gets, besides the question and earlier requests:

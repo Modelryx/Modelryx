@@ -110,6 +110,11 @@ CATALOG: tuple[Phrasing, ...] = (
     ),
     _phrasing("Color by release state", "assembly", "color colour paint state status view"),
     _phrasing(
+        "Check for clashes",
+        "assembly",
+        "clash collision interference overlap touch intersect check collide fit",
+    ),
+    _phrasing(
         "Cut through the middle", "item", "cut section slice open inside view explode exploded"
     ),
     _phrasing("What is this selected component?", "selection", "selected selection this component"),
