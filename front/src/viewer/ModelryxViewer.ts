@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { ClashInput, ClashPlace } from '../clash/clashFinder';
 import { clashComponents } from '../clash/clashParts';
+import { AnnotationLayer } from './annotations';
 import { displayProfiles } from './profiles';
 import { CadEdges, edgeLength, type CadEdge } from './cadEdges';
 import { EdgeShapes } from './edgeShapes';
@@ -44,6 +45,8 @@ import {
   type ViewStateResult,
 } from './viewState';
 import type {
+  AnnotationMode,
+  AnnotationTarget,
   ColorShape,
   ComparisonLoadOptions,
   ComparisonMode,
@@ -109,6 +112,8 @@ const PIN_CHECK_MS = 180;
 const PIN_CHECK_BUDGET_MS = 10;
 /** A press that moves further than this turns the model instead of choosing a place. */
 const CLICK_PIXELS = 5;
+/** A click this close to a line or letter of an annotation means the annotation. */
+const ANNOTATION_PIXELS = 6;
 /** Around an overlap, how see-through the two parts are, and how much of them is in the picture. */
 const CLASH_TRANSPARENCY = 65;
 const CLASH_SURROUNDINGS = 0.2;
@@ -242,6 +247,11 @@ export class ModelryxViewer {
     side: THREE.DoubleSide,
     flatShading: true,
   });
+  private readonly annotations = new AnnotationLayer();
+  private annotationMode: AnnotationMode | undefined;
+  /** For an annotation without a picture. */
+  private annotationLabel: { position: THREE.Vector3; element: HTMLElement } | undefined;
+  private overAnnotation = false;
   private readonly measurementRoot = new THREE.Group();
   private readonly measurementPointGeometry = new THREE.SphereGeometry(1, 16, 12);
   private readonly measurementPointMaterial = new THREE.MeshBasicMaterial({
@@ -333,6 +343,7 @@ export class ModelryxViewer {
       this.sectionFaces,
       this.jointMarkers,
       this.clashRoot,
+      this.annotations.root,
       this.measurementRoot,
       this.snapPreview,
       this.hoverOverlays,
@@ -621,6 +632,8 @@ export class ModelryxViewer {
     this.stopPlacing();
     this.setPins([]);
     this.clearClash();
+    this.showAnnotations(undefined);
+    this.annotations.clear();
     this.colorParts(undefined);
     this.shapesById = undefined;
     this.setSection(undefined);
@@ -784,6 +797,7 @@ export class ModelryxViewer {
     this.hoverMaterial.dispose();
     this.hoverEdgeMaterial.dispose();
     this.clashMaterial.dispose();
+    this.annotations.dispose();
     this.measurementPointGeometry.dispose();
     this.measurementPointMaterial.dispose();
     this.measurementLineMaterial.dispose();
@@ -794,8 +808,12 @@ export class ModelryxViewer {
     this.listeners.clear();
   }
 
-  fitAll(): void {
-    this.fitObject(this.modelRoot);
+  /** `covered` is the share of the picture that a panel covers from the left. */
+  fitAll(covered = 0): void {
+    this.fitBox(
+      new THREE.Box3().setFromObject(this.modelRoot).union(this.annotations.bounds()),
+      covered
+    );
   }
   /** Frames the currently visible model objects without changing the view direction. */
   fitVisible(): void {
@@ -827,6 +845,7 @@ export class ModelryxViewer {
         this.hoverMaterial,
         this.hoverEdgeMaterial,
       ].forEach((material) => (material.clippingPlanes = planes));
+      this.annotations.setClipping(planes);
       this.groundShadow.setClipping(planes);
       this.contactShading.setClipping(section ? [this.sectionShadingPlane] : null);
       this.applyRenderMode();
@@ -938,8 +957,9 @@ export class ModelryxViewer {
       mesh.updateMatrix();
     });
     this.modelRoot.updateMatrixWorld(true);
-    // Joints are placed for the assembled model.
+    // Joints are placed for the assembled model, and so are annotations.
     this.jointMarkers.visible = next === 0;
+    this.annotations.setAssembled(next === 0);
     this.selectionOverlays.children.forEach((overlay) =>
       overlay.matrix.copy((overlay.userData[SOURCE_MESH] as THREE.Mesh).matrixWorld)
     );
@@ -1089,6 +1109,71 @@ export class ModelryxViewer {
     this.invalidate();
   }
 
+  /** Reads the pictures of dimensions, tolerances and notes that belong to the open model. */
+  async loadAnnotations(source: Blob | ArrayBuffer): Promise<void> {
+    this.assertActive();
+    const model = this.modelRoot.children[0];
+    const { scene } = await this.parseGltf(
+      source instanceof Blob ? await source.arrayBuffer() : source
+    );
+    // Another model can have been opened in the meantime.
+    if (this.disposed || model !== this.modelRoot.children[0]) return this.disposeObject(scene);
+    this.annotations.load(scene);
+    this.invalidate();
+  }
+  /** Shows these pictures of `loadAnnotations`. Without a mode, annotations are switched off. */
+  showAnnotations(mode: AnnotationMode | undefined, pictures: string[] = []): void {
+    this.annotationMode = mode;
+    if (!mode) this.selectAnnotation(undefined);
+    this.annotations.show(mode ? pictures : []);
+    this.invalidate();
+  }
+  /** Marks an annotation and the faces that it applies to. */
+  selectAnnotation(target: AnnotationTarget | undefined): void {
+    this.annotationLabel?.element.remove();
+    this.annotationLabel = undefined;
+    this.annotations.select(target);
+    const faces = target && !target.picture && this.annotations.facesBox(target.id);
+    if (target?.label && faces) {
+      const element = document.createElement('span');
+      element.className = 'measurement-label';
+      element.textContent = target.label;
+      this.container.append(element);
+      this.annotationLabel = { position: faces.getCenter(new THREE.Vector3()), element };
+    }
+    this.invalidate();
+  }
+  /** Turns the model so that an annotation can be read, beside a panel at the left. */
+  lookAtAnnotation(target: AnnotationTarget, covered = 0): void {
+    const place = this.annotations.target(target);
+    if (!place) return;
+    const { direction, textUp, box } = place;
+    if (direction) {
+      const up = this.camera.up.dot(direction);
+      // Straight from above or below, any turn is possible. Take the one with upright text.
+      if (Math.abs(up) > 0.999 && textUp)
+        direction.addScaledVector(textUp, -1e-3 * Math.sign(up)).normalize();
+      this.lookFrom(direction);
+    }
+    // Something of the model around it shows where it is.
+    const around = this.visibleBounds().getSize(new THREE.Vector3()).length() * 0.4;
+    const size = box.getSize(new THREE.Vector3()).length();
+    this.fitBox(box.expandByScalar(Math.max(0, around - size) / 4), covered);
+  }
+  private pickAnnotation({ clientX, clientY }: PointerEvent): string | undefined {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const found = this.annotations.nearest(
+      new THREE.Vector2(clientX - rect.left, clientY - rect.top),
+      this.camera,
+      new THREE.Vector2(rect.width, rect.height),
+      ANNOTATION_PIXELS
+    );
+    if (!found) return undefined;
+    const hit = this.pick(clientX, clientY);
+    const distance = this.camera.position.distanceTo(found.point);
+    return hit && hit.distance < distance - this.pinTolerance() ? undefined : found.picture;
+  }
+
   /** What can have a color of its own, with what the CAD file knows about it. */
   getColorShapes(): ColorShape[] {
     const chainOf = structureChains(this.bom?.items ?? []);
@@ -1221,6 +1306,7 @@ export class ModelryxViewer {
       ),
       display: { mode: this.renderMode, transparency: this.transparency },
       ...(this.colorBy && { colorBy: this.colorBy }),
+      ...(this.annotationMode && { pmi: this.annotationMode }),
       selected: [...this.selectedOccurrenceIds],
       measurements: this.measurementLabels.map(({ record }) => structuredClone(record)),
     };
@@ -1238,6 +1324,8 @@ export class ModelryxViewer {
     // The page knows the data, and paints the parts after this.
     if (state.colorBy) this.colorBy = state.colorBy;
     else this.colorParts(undefined);
+    if (state.pmi) this.annotationMode = state.pmi;
+    else this.showAnnotations(undefined);
     this.setUpAxis(state.camera.up);
     this.setProjection(state.camera.projection);
     this.setRenderMode(state.display.mode);
@@ -1688,6 +1776,7 @@ export class ModelryxViewer {
     this.fillLight.intensity = value.fillIntensity;
     this.rimLight.intensity = value.rimIntensity;
     this.applyEnvironmentIntensity();
+    this.annotations.setColors(profile === 'studio');
     this.shadowOutdated = true;
     this.sectionOutdated = true;
     this.batchTableOutdated = true;
@@ -2515,7 +2604,7 @@ export class ModelryxViewer {
     (Array.isArray(value) ? value : [value]).forEach((object) => box.expandByObject(object));
     this.fitBox(box);
   }
-  private fitBox(box: THREE.Box3): void {
+  private fitBox(box: THREE.Box3, covered = 0): void {
     if (box.isEmpty()) return;
     const center = box.getCenter(new THREE.Vector3());
     // Keep the user's current viewing direction. Fit is a framing action, not
@@ -2523,10 +2612,17 @@ export class ModelryxViewer {
     const direction = this.camera.position.clone().sub(this.controls.target);
     if (direction.lengthSq() < Number.EPSILON) direction.copy(viewDirection('iso', this.upAxis));
     direction.normalize();
+    const aspect = this.camera.aspect * (1 - covered);
     const distance = Math.max(
-      framingDistance(box, direction, this.camera.up, this.camera.fov, this.camera.aspect),
+      framingDistance(box, direction, this.camera.up, this.camera.fov, aspect),
       1e-4
     );
+    if (covered) {
+      const halfWidth =
+        Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * this.camera.aspect * distance;
+      const right = new THREE.Vector3().crossVectors(this.camera.up, direction);
+      if (right.lengthSq() > 1e-9) center.addScaledVector(right.normalize(), -covered * halfWidth);
+    }
     this.controls.target.copy(center);
     this.camera.position.copy(direction.multiplyScalar(distance).add(center));
     this.controls.update();
@@ -2625,6 +2721,7 @@ export class ModelryxViewer {
     this.updateSectionFaces();
     this.updateShadow();
     this.updateDepthRange();
+    this.annotations.update(this.camera);
     this.renderer.render(this.scene, this.camera);
     if (this.canShadeContacts()) {
       if (this.contactShading.isCurrent(this.renderer, this.camera))
@@ -2634,7 +2731,10 @@ export class ModelryxViewer {
     this.announceRedrawn();
     this.updatePins();
     const rect = this.renderer.domElement.getBoundingClientRect();
-    this.measurementLabels.forEach(({ position, element }) => {
+    const labels = this.annotationLabel
+      ? [...this.measurementLabels, this.annotationLabel]
+      : this.measurementLabels;
+    labels.forEach(({ position, element }) => {
       const projected = position.clone().project(this.camera);
       element.hidden = projected.z < -1 || projected.z > 1;
       element.style.left = `${(projected.x * 0.5 + 0.5) * rect.width}px`;
@@ -2673,7 +2773,13 @@ export class ModelryxViewer {
   /** A tight depth range keeps thin gaps and edge lines clean at every zoom level. */
   private updateDepthRange(): void {
     if (this.modelSphere.isEmpty()) return;
-    const radius = Math.max(this.modelSphere.radius, 1e-4) * 2.2;
+    const { center } = this.modelSphere;
+    const pictures = this.annotations.bounds();
+    const reach = pictures.isEmpty()
+      ? 0
+      : pictures.getCenter(new THREE.Vector3()).distanceTo(center) +
+        pictures.getSize(new THREE.Vector3()).length() / 2;
+    const radius = Math.max(this.modelSphere.radius * 2.2, reach * 1.05, 2.2e-4);
     const distance = this.camera.position.distanceTo(this.modelSphere.center);
     this.camera.near = Math.max(distance - radius, radius / 500);
     this.camera.far = distance + radius;
@@ -2691,6 +2797,7 @@ export class ModelryxViewer {
       this.contactShading.compute(this.renderer, this.camera, this.modelSphere.radius * 0.12, [
         this.groundShadow.object,
         this.jointMarkers,
+        this.annotations.root,
         this.measurementRoot,
         this.snapPreview,
         this.hoverOverlays,
@@ -2764,6 +2871,8 @@ export class ModelryxViewer {
       this.pressedAt = { x: event.clientX, y: event.clientY };
       return;
     }
+    const picture = this.pickAnnotation(event);
+    if (picture) return this.emit('annotationPicked', { picture });
     const hit = this.pick(event.clientX, event.clientY);
     const metadata = hit ? this.findMetadata(hit.object) : undefined;
     if (!metadata?.occurrenceId) {
@@ -2812,6 +2921,13 @@ export class ModelryxViewer {
     if (event.buttons !== 0) {
       this.clearHover();
       return;
+    }
+    const overAnnotation = !this.placing && !!this.pickAnnotation(event);
+    if (overAnnotation || this.overAnnotation) {
+      this.overAnnotation = overAnnotation;
+      this.clearHover();
+      this.renderer.domElement.style.cursor = overAnnotation ? 'pointer' : '';
+      if (overAnnotation) return;
     }
     const hit = this.pick(event.clientX, event.clientY);
     const mesh: THREE.Mesh | undefined =

@@ -226,7 +226,22 @@ def test_step_upload_is_primary_and_publishes_glb_preview(monkeypatch) -> None:
         "y_mm": 20,
         "z_mm": 30,
     }
-    assert properties.json()["current"]["metadata"]["pmi"][0]["lower"] == 0.02
+    pmi_url = f"/api/v1/revisions/{committed['revision_id']}/preview/pmi"
+    shown = client.get(pmi_url, headers=AUTH)
+    assert shown.status_code == 200, shown.text
+    assert shown.json()["pictures"] is True
+    assert [(entry["value"], entry["lower"]) for entry in shown.json()["annotations"]] == [
+        (20.0, 0.02)
+    ]
+    pictures = client.get(f"{pmi_url}/model", headers=AUTH)
+    assert pictures.status_code == 200, pictures.text
+    assert pictures.content == _minimal_glb()
+    assert client.get(pmi_url).status_code == 401
+    # The pictures are no second model.
+    representations = client.get(
+        f"/api/v1/revisions/{committed['revision_id']}/preview/representations", headers=AUTH
+    ).json()
+    assert [entry["filename"] for entry in representations] == ["model.glb"]
 
     library = client.post(
         "/api/v1/search",

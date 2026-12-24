@@ -1,0 +1,255 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Search, X } from 'lucide-react';
+import { fetchPreviewBlob } from '../api';
+import { useResource } from '../components/ResourceState';
+import type { AnnotationMode, ModelryxViewer } from '../viewer';
+import { PMI_GROUPS, pmiLine, pmiText, type PmiAnnotation } from './pmiText';
+import './ModelPmi.css';
+
+const MOST_ROWS = 300;
+
+/** Dimensions, tolerances and notes that the CAD system placed on the open model. */
+export function useModelPmi({
+  viewer,
+  revisionId,
+  snapshotId,
+}: {
+  /** The viewer once its model is ready. */
+  viewer: ModelryxViewer | null;
+  revisionId: string;
+  snapshotId?: string;
+}) {
+  const [mode, setMode] = useState<AnnotationMode>();
+  const [selected, setSelected] = useState<string>();
+  /** The viewer that has the pictures. */
+  const [loaded, setLoaded] = useState<ModelryxViewer>();
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const path = `/revisions/${encodeURIComponent(revisionId)}/preview/pmi`;
+  const query = snapshotId ? `?snapshot_id=${encodeURIComponent(snapshotId)}` : '';
+  const { data } = useResource<{ annotations: PmiAnnotation[]; pictures: boolean }>(
+    viewer ? path + query : null
+  );
+  const annotations = useMemo(() => data?.annotations ?? [], [data]);
+  const open = !!mode && annotations.length > 0;
+  const ready = !!viewer && loaded === viewer;
+  /** The user turned them on, so the pictures around the model should be visible at once. */
+  const fit = useRef(false);
+  const panel = useRef<HTMLElement>(null);
+
+  const wanted = open && !!data?.pictures && !ready;
+  useEffect(() => {
+    if (!viewer || !wanted) return;
+    const controller = new AbortController();
+    setError('');
+    fetchPreviewBlob(`${path}/model${query}`, controller.signal)
+      .then((blob) => viewer.loadAnnotations(blob))
+      .then(() => !controller.signal.aborted && setLoaded(viewer))
+      .catch((reason) => {
+        if (controller.signal.aborted) return;
+        setError(reason instanceof Error ? reason.message : 'Something went wrong.');
+      });
+    return () => controller.abort();
+  }, [viewer, wanted, path, query, attempt]);
+
+  useEffect(() => {
+    if (!viewer) return;
+    if (!open) {
+      viewer.showAnnotations(undefined);
+      return;
+    }
+    const pictures = annotations
+      .filter(({ picture, hidden }) => picture && (mode === 'all' || !hidden))
+      .map(({ picture }) => picture!);
+    viewer.showAnnotations(mode, ready ? pictures : []);
+    if (ready && fit.current) {
+      fit.current = false;
+      viewer.fitAll(coveredBy(panel.current));
+    }
+  }, [viewer, open, mode, ready, annotations]);
+
+  const entry = open ? annotations.find(({ stable_id }) => stable_id === selected) : undefined;
+  useEffect(() => {
+    if (!viewer || !ready) return;
+    viewer.selectAnnotation(entry && targetOf(entry));
+  }, [viewer, ready, entry]);
+
+  useEffect(
+    () =>
+      viewer?.on('annotationPicked', ({ picture }) =>
+        // A second click goes on to the next annotation of the same picture.
+        setSelected((current) => {
+          const ids = annotations
+            .filter((candidate) => candidate.picture === picture)
+            .map(({ stable_id }) => stable_id);
+          return ids[(ids.indexOf(current ?? '') + 1) % ids.length];
+        })
+      ),
+    [viewer, annotations]
+  );
+
+  return {
+    panel,
+    available: annotations.length > 0,
+    annotations,
+    open,
+    all: mode === 'all',
+    loading: wanted && !error,
+    error,
+    retry: () => setAttempt((value) => value + 1),
+    selected: entry?.stable_id,
+    /** Turns the model to the annotation. A second time, it is not marked any more. */
+    select: (chosen: PmiAnnotation) => {
+      const again = chosen.stable_id === selected;
+      setSelected(again ? undefined : chosen.stable_id);
+      if (!again && viewer && ready)
+        viewer.lookAtAnnotation(targetOf(chosen), coveredBy(panel.current));
+    },
+    showHidden: (value: boolean) => setMode(value ? 'all' : 'shown'),
+    toggle: () => {
+      setSelected(undefined);
+      fit.current = !mode;
+      setMode(mode ? undefined : 'shown');
+    },
+    /** For a newly opened model. */
+    reset: useCallback(() => {
+      setMode(undefined);
+      setSelected(undefined);
+      setLoaded(undefined);
+      setError('');
+      fit.current = false;
+    }, []),
+    /** For a saved view, which the viewer already shows. */
+    adopt: (value: AnnotationMode | undefined) => {
+      setMode(value);
+      setSelected(undefined);
+      fit.current = false;
+    },
+  };
+}
+export type ModelPmi = ReturnType<typeof useModelPmi>;
+
+/** The share of the 3D view that the panel covers. On a small screen it is nearly everything. */
+function coveredBy(panel: HTMLElement | null): number {
+  const stage = panel?.closest('.model-stage')?.getBoundingClientRect();
+  if (!panel || !stage?.width) return 0;
+  const share = (panel.getBoundingClientRect().right - stage.left) / stage.width;
+  return share > 0 && share < 0.6 ? share : 0;
+}
+
+const targetOf = (entry: PmiAnnotation) => ({
+  id: entry.stable_id,
+  picture: entry.picture,
+  label: pmiLine(entry),
+});
+
+function Row({ entry, pmi }: { entry: PmiAnnotation; pmi: ModelPmi }) {
+  const { kind, text, datums } = pmiText(entry);
+  const current = pmi.selected === entry.stable_id;
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // It can have been clicked on in the model.
+    if (current) button.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [current]);
+  return (
+    <li>
+      <button
+        ref={button}
+        aria-pressed={current}
+        title={[
+          entry.type !== 'OTHER' && entry.name,
+          entry.picture ? 'Show it on the model' : 'Show the faces that it applies to',
+        ]
+          .filter(Boolean)
+          .join(': ')}
+        onClick={() => pmi.select(entry)}
+      >
+        <span>
+          {kind && <em>{kind} </em>}
+          <b className={entry.basic ? 'pmi-basic' : undefined}>{text}</b>
+          {datums.map((datum, i) => (
+            <i key={i}>{datum}</i>
+          ))}
+        </span>
+        {entry.hidden && <small title="The CAD system hides it at first">hidden</small>}
+      </button>
+    </li>
+  );
+}
+
+export function ModelPmiPanel({ pmi, exploded }: { pmi: ModelPmi; exploded: boolean }) {
+  const [filter, setFilter] = useState('');
+  if (!pmi.open) return null;
+  const wanted = filter.trim().toLowerCase();
+  const found = pmi.annotations.filter(
+    (entry) => !wanted || `${pmiLine(entry)} ${entry.name ?? ''}`.toLowerCase().includes(wanted)
+  );
+  const rows = found.slice(0, MOST_ROWS);
+  const hidden = pmi.annotations.filter((entry) => entry.hidden).length;
+  return (
+    <section className="model-pmi" aria-label="Dimensions and tolerances" ref={pmi.panel}>
+      <header>
+        <strong>PMI</strong>
+        <label className="model-filter">
+          <Search />
+          <input
+            type="search"
+            aria-label="Find a dimension, tolerance or note"
+            placeholder={`Find in ${pmi.annotations.length.toLocaleString()}`}
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+          />
+        </label>
+        <button
+          aria-label="Hide dimensions and tolerances"
+          title="Hide dimensions and tolerances"
+          onClick={pmi.toggle}
+        >
+          <X />
+        </button>
+      </header>
+      {pmi.loading && <p role="status">Loading the pictures…</p>}
+      {pmi.error && (
+        <p role="alert" className="pmi-warning">
+          The pictures could not be loaded. {pmi.error}{' '}
+          <button onClick={pmi.retry}>Try again</button>
+        </p>
+      )}
+      {exploded && <p>Not shown on the model while it is exploded.</p>}
+      {hidden > 0 && (
+        <label>
+          <input
+            type="checkbox"
+            checked={pmi.all}
+            onChange={(event) => pmi.showHidden(event.target.checked)}
+          />
+          Also show {hidden === 1 ? '1 that is' : `${hidden.toLocaleString()} that are`} hidden in
+          the CAD system
+        </label>
+      )}
+      <div>
+        {PMI_GROUPS.map(([type, label]) => {
+          const entries = rows.filter((entry) => entry.type === type);
+          return (
+            entries.length > 0 && (
+              <section key={type}>
+                <h4>
+                  {label} <small>{entries.length}</small>
+                </h4>
+                <ul aria-label={label}>
+                  {entries.map((entry) => (
+                    <Row key={entry.stable_id} entry={entry} pmi={pmi} />
+                  ))}
+                </ul>
+              </section>
+            )
+          );
+        })}
+        {!found.length && <p role="status">Nothing found.</p>}
+        {found.length > MOST_ROWS && (
+          <p>{(found.length - MOST_ROWS).toLocaleString()} more. Search to find them.</p>
+        )}
+      </div>
+    </section>
+  );
+}

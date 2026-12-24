@@ -9,9 +9,10 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
-- The STEP worker reads dimensions, tolerances, datums and notes on the 3D model (PMI) from STEP AP242 files, with
-  their pictures and the faces that they apply to. Modelryx stores them; the 3D preview does not show them yet.
-  Update the server together with the STEP worker, now version 2.1.0. See
+- **PMI** in the 3D preview shows the dimensions, tolerances, datums and notes that a CAD system placed on the
+  model, with a list that finds them and the faces that each applies to. The STEP worker reads them from STEP
+  AP242 files, with their units and the signs of their limits. Update the server together with the STEP worker,
+  now version 2.1.0; existing models need a new preview. See
   [dimensions and tolerances on the model](docs/architecture/model-pmi.md).
 - **Clashes** in the 3D preview finds parts of an assembly that take up the same space, lists them with the
   thickness of the overlap, and shows each place, where a note can be started. Intended overlaps, such as a

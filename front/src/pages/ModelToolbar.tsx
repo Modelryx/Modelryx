@@ -1,6 +1,7 @@
 import {
   Bookmark,
   Box,
+  DraftingCompass,
   Eye,
   EyeOff,
   Focus,
@@ -54,6 +55,7 @@ export function ModelToolbar({
   tools,
   colors,
   clashes,
+  pmi,
   writing,
   savedViews,
   notes,
@@ -74,6 +76,8 @@ export function ModelToolbar({
   tools: ViewTools;
   colors?: { open: boolean; toggle: () => void };
   clashes?: { open: boolean; available: boolean; toggle: () => void };
+  /** Missing when the model has no dimensions or tolerances. */
+  pmi?: { open: boolean; toggle: () => void };
   /** A note is being written, and the picture must stay. */
   writing?: boolean;
   /** Missing when views cannot be saved here. */
@@ -234,6 +238,17 @@ export function ModelToolbar({
           >
             <Palette />
             <span>Color</span>
+          </button>
+        )}
+        {pmi && (
+          <button
+            title="PMI: dimensions, tolerances and notes on the model"
+            aria-label="Dimensions and tolerances"
+            aria-pressed={pmi.open}
+            onClick={pmi.toggle}
+          >
+            <DraftingCompass />
+            <span>PMI</span>
           </button>
         )}
         {clashes && (

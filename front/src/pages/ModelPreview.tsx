@@ -16,6 +16,7 @@ import { useResource } from '../components/ResourceState';
 import { ModelColorsPanel, useModelColors } from './ModelColors';
 import { kindOfName, type PartName } from '../clash/clashParts';
 import { ModelNotesPanel, ModelPins } from './ModelNotes';
+import { ModelPmiPanel, useModelPmi } from './ModelPmi';
 import { ModelViewsPanel } from './ModelViews';
 import { useModelNotes } from './useModelNotes';
 import type { ColorBy, PreviewPartData } from './partColors';
@@ -146,6 +147,8 @@ export function ModelPreview({
   const viewer = ready ? viewerRef.current : null;
   const colors = useModelColors({ viewer, revisionId, snapshotId });
   const resetColors = colors.reset;
+  const pmi = useModelPmi({ viewer, revisionId, snapshotId });
+  const resetPmi = pmi.reset;
   const adopt = (state: ModelViewState) => {
     setMode(state.display.mode);
     setTransparency(state.display.transparency);
@@ -154,6 +157,7 @@ export function ModelPreview({
     setUpAxis(state.camera.up);
     tools.adopt(state);
     colors.adopt(state.colorBy as ColorBy | undefined);
+    pmi.adopt(state.pmi);
     setMeasurement('');
     refreshVisibility();
   };
@@ -233,6 +237,7 @@ export function ModelPreview({
     setProjection('perspective');
     resetTools.current();
     resetColors();
+    resetPmi();
     const initialUpAxis = readUpAxis(cadSystem);
     setUpAxis(initialUpAxis);
     setMeasurement('');
@@ -370,7 +375,17 @@ export function ModelPreview({
       viewer?.dispose();
       if (viewerRef.current === viewer) viewerRef.current = null;
     };
-  }, [revisionId, revisionCode, cadSystem, filename, modelUrl, snapshotId, attempt, resetColors]);
+  }, [
+    revisionId,
+    revisionCode,
+    cadSystem,
+    filename,
+    modelUrl,
+    snapshotId,
+    attempt,
+    resetColors,
+    resetPmi,
+  ]);
   useEffect(() => {
     const dialog = propertiesDialogRef.current;
     if (propertiesItem && !dialog?.open) dialog?.showModal();
@@ -536,6 +551,7 @@ export function ModelPreview({
           tools={tools}
           colors={colors}
           clashes={clashes}
+          pmi={pmi.available ? pmi : undefined}
           writing={!!notes.draft}
           savedViews={
             savedViews.available
@@ -612,6 +628,7 @@ export function ModelPreview({
                 selected={selected}
                 refresh={refreshVisibility}
               />
+              <ModelPmiPanel pmi={pmi} exploded={!!tools.explosion} />
               <ClashPanel
                 clashes={clashes}
                 marks={clashMarks}

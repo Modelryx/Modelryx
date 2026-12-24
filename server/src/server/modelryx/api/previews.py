@@ -46,6 +46,7 @@ from modelryx.services.artifact_content import (
 )
 from modelryx.services.glb_thumbnail import THUMBNAIL_NAME, render_glb_thumbnail
 from modelryx.services.preview_links import link_preview
+from modelryx.services.processing import PMI_FILENAME
 from modelryx.services.storage import StorageProvider, get_storage, work_root
 
 router = APIRouter(prefix="/api/v1", tags=["processing"])
@@ -627,6 +628,60 @@ def revision_preview_model(
     artifact = preview_artifact(db, revision_id, "GLB", snapshot_id)
     return get_storage(settings).file_response(
         artifact.storage_key, media_type="model/gltf-binary", filename="model.glb"
+    )
+
+
+def _output_file(files: list[ArtifactFile], kind: str, filename: str) -> ArtifactFile | None:
+    return next(
+        (item for item in files if item.kind == kind and item.original_filename == filename), None
+    )
+
+
+@router.get("/revisions/{revision_id}/preview/pmi")
+def revision_preview_annotations(
+    revision_id: uuid.UUID,
+    db: Db,
+    principal: Actor,
+    settings: Config,
+    snapshot_id: uuid.UUID | None = None,
+) -> dict:
+    """Dimensions, tolerances and notes that a CAD system placed on the 3D model."""
+    require_readable_revision(db, revision_id, principal)
+    files = preview_files(db, revision_id, snapshot_id)
+    metadata = _output_file(files, "METADATA", "part-metadata.json")
+    annotations = []
+    if metadata is not None:
+        try:
+            data = get_storage(settings).read_bytes(metadata.storage_key)
+            # Most models have none, and the metadata of an assembly can be large.
+            if b'"pmi"' in data:
+                annotations = json.loads(data).get("pmi") or []
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise HTTPException(
+                status_code=409, detail="The dimensions and tolerances are unavailable"
+            ) from error
+    return {
+        "annotations": annotations,
+        "pictures": bool(annotations) and _output_file(files, "OTHER", PMI_FILENAME) is not None,
+    }
+
+
+@router.get("/revisions/{revision_id}/preview/pmi/model", response_class=FileResponse)
+def revision_preview_annotation_pictures(
+    revision_id: uuid.UUID,
+    db: Db,
+    principal: Actor,
+    settings: Config,
+    snapshot_id: uuid.UUID | None = None,
+) -> Response:
+    require_readable_revision(db, revision_id, principal)
+    pictures = _output_file(preview_files(db, revision_id, snapshot_id), "OTHER", PMI_FILENAME)
+    if pictures is None:
+        raise HTTPException(
+            status_code=404, detail="This model has no pictures of dimensions or tolerances"
+        )
+    return get_storage(settings).file_response(
+        pictures.storage_key, media_type="model/gltf-binary", filename=PMI_FILENAME
     )
 
 

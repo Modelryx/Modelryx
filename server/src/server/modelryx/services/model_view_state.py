@@ -108,6 +108,8 @@ class ModelViewStateV1(StrictState):
     display: DisplayState
     # What the parts are colored by, not the colors: opening the view shows the data of that day.
     colorBy: Literal["material", "class", "standard", "release"] | None = None
+    # Dimensions and tolerances on the model, without or with those that the CAD system hides.
+    pmi: Literal["shown", "all"] | None = None
     selected: PartIds
     measurements: list[MeasurementState] = Field(max_length=50)
 

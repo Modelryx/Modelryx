@@ -11,6 +11,8 @@ export type MeasurementType = 'distance' | 'edge' | 'diameter' | 'angle' | 'poin
 export type SectionAxis = 'x' | 'y' | 'z';
 /** As the user sees it; `nearer` is towards the user. */
 export type ScreenDirection = 'left' | 'right' | 'up' | 'down' | 'nearer' | 'farther';
+/** `all` also shows the annotations that the CAD system hides at first. */
+export type AnnotationMode = 'shown' | 'all';
 /** `changes` colors every part by what happened to it. */
 export type ComparisonMode = 'changes' | 'from' | 'to' | 'overlay';
 
@@ -104,6 +106,15 @@ export interface MeasurementChangedEvent {
   formattedValue?: string;
 }
 
+/** An annotation on the model, such as a dimension. */
+export interface AnnotationTarget {
+  id: string;
+  /** Several annotations can share one. */
+  picture?: string;
+  /** Shown at its faces if there is no picture. */
+  label?: string;
+}
+
 /** Something with a color of its own, to be colored by `colorParts`. */
 export interface ColorShape {
   id: string;
@@ -142,6 +153,8 @@ export interface ViewerEvents {
   /** With every picture while there are pins. */
   pinsMoved: PinPosition[];
   placePicked: PlacePickedEvent;
+  /** The picture of an annotation was clicked on. */
+  annotationPicked: { picture: string };
   loadError: Error;
   loaded: { partCount: number };
   bomLoaded: { itemCount: number };

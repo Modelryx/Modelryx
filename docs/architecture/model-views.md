@@ -20,10 +20,11 @@ used for table layouts in the Library (`ui_saved_views`).
 | Parts shown | The hidden parts, or the only visible ones, whichever list is shorter |
 | Display | Shaded, edges, metal or wireframe, and transparency |
 | Colors | What the parts are [colored by](model-colors.md), not the colors: opening the view shows the data of that day |
+| PMI | Whether [dimensions and tolerances](model-pmi.md) are shown, also with the hidden ones |
 | Selection | The selected parts |
 | Measurements | Type and points, in meters. A round edge is kept as its center, axis and angle, and a freeform edge as up to 49 points and its length |
 
-Theme, open panels and measuring units stay as each user has them.
+Theme, other open panels and measuring units stay as each user has them.
 
 Shares are used instead of coordinates because a preview can be generated again with a different
 scale. The STEP worker's change from millimeters to meters would have broken every stored

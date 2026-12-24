@@ -3,6 +3,8 @@ export type { PartStatus } from './partComparison';
 export type { ModelPin, PartPlace, PinPosition, PinState } from './pins';
 export type { ModelViewState, ViewMeasurement, ViewStateResult } from './viewState';
 export type {
+  AnnotationMode,
+  AnnotationTarget,
   ColorShape,
   ComparisonMode,
   DisplayProfileName,

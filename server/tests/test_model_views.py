@@ -389,6 +389,14 @@ def test_a_view_keeps_what_the_parts_are_colored_by(setup) -> None:
         assert refused.status_code == 422, refused.text
 
 
+def test_a_view_keeps_whether_dimensions_are_shown(setup) -> None:
+    for shown in ("shown", "all"):
+        view = setup.saved(setup.owner, shown, state={**STATE, "pmi": shown})
+        assert _view(view["id"], setup.owner).json()["state"]["pmi"] == shown
+    refused = setup.create(setup.owner, "x", state={**STATE, "pmi": True})
+    assert refused.status_code == 422, refused.text
+
+
 def test_unusual_part_ids_and_a_visible_list_are_kept(setup) -> None:
     ids = ["Gehäuse/Schraube:1", "零件/螺栓:2", "a b\\c\"d'e", "🙂"]
     state = _changed(["parts"], {"visible": ids})

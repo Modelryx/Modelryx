@@ -1,6 +1,13 @@
 import * as THREE from 'three';
 import { circleThrough, type CadEdge } from './cadEdges';
-import type { MeasurementType, Projection, RenderMode, SectionView, UpAxis } from './types';
+import type {
+  AnnotationMode,
+  MeasurementType,
+  Projection,
+  RenderMode,
+  SectionView,
+  UpAxis,
+} from './types';
 
 type Vector = [number, number, number];
 
@@ -38,6 +45,8 @@ export interface ModelViewState {
   display: { mode: RenderMode; transparency: number };
   /** What the parts are colored by. The colors follow from the data at the time of opening. */
   colorBy?: string;
+  /** Dimensions and tolerances on the model, without or with those that the CAD system hides. */
+  pmi?: AnnotationMode;
   selected: string[];
   measurements: ViewMeasurement[];
 }
