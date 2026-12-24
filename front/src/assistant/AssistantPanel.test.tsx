@@ -159,6 +159,8 @@ describe('Ask Modelryx panel', () => {
     expect(first.context).toEqual({
       workspace: { page: 'item-revision' },
       item: { item_id: 'i1', revision_id: 'r1' },
+      // The page has a 3D view, on another tab.
+      view: { open: false },
     });
     expect(second.message).toBe('Show revision history');
     expect(second.conversation_id).toBe('c1');

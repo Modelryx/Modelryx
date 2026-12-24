@@ -1,5 +1,5 @@
 import { createContext, useContext, useSyncExternalStore } from 'react';
-import type { AssistantViewerCommand } from '../api';
+import type { AssistantViewContext, AssistantViewerCommand } from '../api';
 
 /** A change of the 3D view that an answer asked for. The answer shows what became of it. */
 export type ViewerStep = {
@@ -27,6 +27,8 @@ export type ViewerStep = {
 /** What the 3D view that is open can do with a step. */
 export type StepViewer = {
   revisionId: string;
+  /** What the view is set to, for questions about it. */
+  state: () => AssistantViewContext;
   /** The user is writing a note or measuring, and is not to be disturbed. */
   busy: () => boolean;
   show: (
@@ -64,6 +66,13 @@ export class ViewerSteps {
     this.steps = [...this.steps, { id, revisionId, command, state: 'waiting' }];
     this.notify();
     this.start(id);
+  }
+
+  /** What the 3D view of this revision is set to. It can be on another tab, and not open yet. */
+  view(revisionId?: string | null): AssistantViewContext {
+    return this.viewer && this.viewer.revisionId === revisionId
+      ? this.viewer.state()
+      : { open: false };
   }
 
   /** Called when a model is ready. The result is to be called when it is gone. */

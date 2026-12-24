@@ -349,6 +349,9 @@ class ViewerParts:
             matched.update((part.id, part) for part in hits)
         return matched, unknown
 
+    def names_of(self, ids: Iterable[str]) -> list[str]:
+        return [self._parts[key].name for key in ids if key in self._parts]
+
     def examples(self, count: int = 5) -> list[str]:
         """Names of a few different parts, the main ones that can be shown first."""
         names: dict[str, str] = {}

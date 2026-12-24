@@ -1,7 +1,8 @@
 # Ask Modelryx controls the 3D view
 
-**Status:** steps 1 and 2 of the [order of work](#order-of-work) are built. Everything below works with
-fixed phrases. Step 3, free wording with an AI provider, is planned.
+**Status:** built. The table below works with fixed phrases, without an AI provider. With one, the
+[wording is free](#free-wording-with-an-ai-provider). How well a provider's model does this has not been
+measured yet; the [evaluation set](model-evaluation.md) has cases for it.
 
 Ask Modelryx shows and hides parts, cuts, explodes, colors and turns the model, and finds parts by what
 Modelryx knows about them: "isolate all bearings", "cut through the bearing", "which parts are not
@@ -34,8 +35,7 @@ For decision 2, saving views and notes can follow later on the same base.
 
 These phrases work without an AI provider, like the other fixed questions. Every piece of a sentence must
 be understood (`assistant/view_requests.py`). Otherwise the sentence is not about the view, and the other
-question types get their turn: "show the drawing notes" is still about the drawing. With step 3, the
-wording is free and can refer to earlier answers: "now hide those", "cut a bit further to the left".
+question types get their turn: "show the drawing notes" is still about the drawing.
 
 ## Finding the parts
 
@@ -118,31 +118,46 @@ There is one action:
 
 What is `null` stays as it is. `do` is `select`, `isolate`, `hide` or `show`; several can follow each other.
 With `selected`, the page takes what is selected in the view. `section` can be `"off"`, `explosion` 0
-puts the model together, and `color_by` can be `"cad"`. Answers in the history keep their text and change
-nothing.
+puts the model together, and `color_by` can be `"cad"`. `section` also takes a `position`, a `move` or `flip`,
+which only an AI model asks for. Answers in the history keep their text and change nothing.
 
 `front/src/assistant/viewerSteps.ts` keeps the steps of the open conversation and hands them to the
 model when it is ready. `front/src/pages/useAssistantSteps.ts` carries them out and remembers the
 [view state](../architecture/model-views.md) before each. `ViewerStepStatus.tsx` is the line below the
 answer.
 
-With step 3, the AI model gets one new tool, `set_3d_view`, offered only while a 3D preview can be
-shown. Parts are described, not listed: by words, item numbers, or data such as `material`, `class`,
-`standard_status`, `release_state` and `change_number`. The result tells the model how many parts were
-found and up to 20 of their names. The tool is not part of the [MCP server](mcp-server.md), which has
-no viewer.
+## Free wording with an AI provider
 
-The question is then sent with what the view is set to: selected parts, section, exploded view and
-coloring. This is what makes "a bit further to the left" possible.
+With a [provider](providers.md), a request that the fixed phrases do not understand completely goes to the
+model: "cut a bit further to the left", "get rid of those for a moment", "the housing is in the way". So
+does a name that matches nothing, because the user may call the part something else. Fixed phrases that are
+understood stay fast and cost nothing. If the provider does not answer, the part that the fixed phrases
+understood is done.
+
+The model gets one tool, `set_3d_view` (`assistant/view_tool.py`), only on a page with a 3D view and if the
+revision has a preview. Its fields are those of the action, but parts are described, not listed: by
+names, release states, standard status, materials, engineering change, or as what is selected. The server
+finds them as for the fixed phrases. A cut can also be moved `left`, `right`, `up`, `down`, `nearer` or
+`farther`, as the user sees it; the viewer translates that to the axis of the cut, because the model does
+not know from where the user looks. Several calls for one answer become one step with one **Undo**. The
+tool is not part of the [MCP server](mcp-server.md), which has no viewer.
+
+What the provider gets, besides the question and earlier requests:
+
+- what the view is set to: the cut, how far it is exploded, what it is colored by, and the number of selected
+  parts with the names of up to 20 of them;
+- for each request, how many parts match and up to 20 of their names, never the names of others.
+
+It gets no picture and no IDs from the 3D file. To look for another name, the model can read the parts list
+with `get_bom`, as for other questions.
 
 ## Order of work
 
 1. **Built.** The new action in the viewer, with **Undo**, for highlight and isolate, and with the
    better way to find parts.
 2. **Built.** The fixed phrases for cutting, exploding, coloring, turning, and finding by data.
-3. The tool for the AI provider, with cases in the [evaluation set](model-evaluation.md).
-
-Step 3 needs a run with your provider, which costs tokens.
+3. **Built.** The tool for the AI provider, with cases in the [evaluation set](model-evaluation.md). A run
+   with a real provider is still to be done.
 
 ## Not included
 

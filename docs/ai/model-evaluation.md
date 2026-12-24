@@ -84,7 +84,7 @@ times (default 2), never past the request deadline.
 - six published knowledge entries in `dataset.knowledge` (a torque procedure, a known issue, a
   change notice, a best practice, a surface finish standard and a draft procedure), seeded into
   the knowledge layer by `key`;
-- 127 assistant questions (set version 2) across lookups, current-item context, filtered searches, where-used,
+- 135 assistant questions (set version 3) across lookups, current-item context, filtered searches, where-used,
   comparisons, empty results, unsupported write requests, ambiguous questions, assembly
   structure (BOM contents and quantities, CAD feature counts, revision history; added with the
   AI-04 tools), follow-ups (AI-06: a case's `setup` questions are asked first in the same
@@ -96,7 +96,8 @@ times (default 2), never past the request deadline.
   `FLC-4001`), shape similarity (recorded geometry on five similar plates and a pin), fix
   guidance (a missing-reference failure, a timeout, a succeeded job), revision insights (a
   material and hole-count mismatch, a likely duplicate, a missing material) and action proposals
-  (L4). Each case lists
+  (L4). Version 3 adds eight `viewer` questions about the 3D view of `KST-2001`, asked from a page
+  that has one. Each case lists
   the tools the answer needs, the facts it must state, the part numbers it must reference, facts
   it must not state, and whether evidence citations are required;
 - 10 `/ai/search` result-membership cases and 5 ranking cases on the same data.
@@ -108,6 +109,12 @@ only authors are offered the proposal tools and open changes need the designer o
 plain question or a delete request). A proposal the assistant prepares is never applied: the
 runner fails any case whose proposal is not pending (`applied_proposal_count`, gate 0) and
 reports `proposal_accuracy` (gate 90%, models only).
+
+Viewer cases (category `viewer`) send what the 3D view is set to (`view`), and `expected_view` is the
+change the answer must make: which parts it hides or selects, how it cuts or colors. `null` means that
+the view must stay as it is, as for a plain question about the parts. `view_accuracy` (gate 90%, models
+only) is the share of cases with exactly that change. Six of the eight cases need the model. To run only
+these, add `--category viewer`.
 
 To run only the newer features, for example on Haiku in Docker, with `ANTHROPIC_API_KEY` set in
 the shell (it is passed through, never typed into the command):

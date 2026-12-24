@@ -9,6 +9,8 @@ export type UpAxis = 'y' | 'z';
 export type MeasurementUnit = 'mm' | 'cm' | 'm' | 'in';
 export type MeasurementType = 'distance' | 'edge' | 'diameter' | 'angle' | 'point';
 export type SectionAxis = 'x' | 'y' | 'z';
+/** As the user sees it; `nearer` is towards the user. */
+export type ScreenDirection = 'left' | 'right' | 'up' | 'down' | 'nearer' | 'farther';
 /** `changes` colors every part by what happened to it. */
 export type ComparisonMode = 'changes' | 'from' | 'to' | 'overlay';
 

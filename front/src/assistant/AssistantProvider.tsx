@@ -226,6 +226,9 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
               context: {
                 workspace: { page: pageName(pathRef.current) },
                 ...(page?.context ?? {}),
+                ...(page?.onViewerAction
+                  ? { view: viewerSteps.view(page.context.item?.revision_id) }
+                  : {}),
               },
             },
             {

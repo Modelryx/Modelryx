@@ -24,6 +24,7 @@ from modelryx.actions.models import (
 )
 from modelryx.api.assemblies import WhereUsedScope, find_where_used, read_bom
 from modelryx.api.items import readable_item_revision
+from modelryx.api.previews import preview_artifact
 from modelryx.assistant.change_impact import analyze_change_impact, render_change_impact
 from modelryx.assistant.drawing_questions import drawing_report, render_drawing_report
 from modelryx.assistant.feature_search import SUPPORTED_FEATURES, UNSUPPORTED_FEATURES
@@ -39,9 +40,13 @@ from modelryx.assistant.models import (
     AssistantProposal,
     AssistantReference,
     AssistantSource,
+    AssistantViewerAction,
 )
 from modelryx.assistant.service import AssistantToolGateway, ToolResult
 from modelryx.assistant.shape_similarity import find_similar_shapes, render_shape_search
+from modelryx.assistant.view_tool import DESCRIPTION as VIEW_DESCRIPTION
+from modelryx.assistant.view_tool import TOOL_NAME as VIEW_TOOL
+from modelryx.assistant.view_tool import SetViewArguments
 from modelryx.core.auth import Principal
 from modelryx.core.config import Settings
 from modelryx.core.roles import AUTHOR
@@ -178,7 +183,7 @@ class EvidenceResult:
     data: dict
     summary: str
     references: list[AssistantReference] = field(default_factory=list)
-    actions: list[AssistantAction] = field(default_factory=list)
+    actions: list[AssistantAction | AssistantViewerAction] = field(default_factory=list)
     # A revision alone does not identify mutable working content.
     versions: list[tuple[uuid.UUID, uuid.UUID, uuid.UUID | None]] = field(default_factory=list)
     where_used_check: WhereUsedCheck | None = None
@@ -557,6 +562,54 @@ class EngineeringToolRegistry:
                 EditCADArguments,
                 lambda arguments: self._propose("edit_cad_parameter", arguments),
             )
+
+    def enable_viewer(self, context: AssistantContext) -> dict | None:
+        """Offer ``set_3d_view`` for a page with a 3D view, and say what the view is set to.
+
+        Not offered to the MCP server, which has no view. The names of the selected parts are the
+        only thing here that the page did not send.
+        """
+        view = context.view
+        if self.settings is None or view is None or context.item is None:
+            return None
+        item, revision = self._gateway.resolve_item_revision(context)
+        try:
+            preview_artifact(self.db, revision.id, "METADATA")
+        except HTTPException:
+            return None
+        gateway = AssistantToolGateway(self.db, self.principal, self.settings)
+
+        def set_view(arguments: SetViewArguments) -> EvidenceResult:
+            answers = gateway.viewer_answers(item, revision)
+            try:
+                result = answers.answer(arguments.request())
+            except HTTPException as error:
+                # What does not fit a single part can be asked in another way.
+                raise HTTPException(422, error.detail) from None
+            return EvidenceResult(
+                data={
+                    "item_number": item.part_number,
+                    "revision_id": str(revision.id),
+                    "revision_code": revision.revision_code,
+                    "view_changes": bool(result.actions),
+                    "parts": answers.details,
+                },
+                summary=result.answer,
+                references=result.references,
+                actions=result.actions,
+                versions=[(item.id, revision.id, answers.parts.snapshot_id)],
+            )
+
+        self.tools[VIEW_TOOL] = RegisteredTool(
+            ToolDefinition(VIEW_TOOL, VIEW_DESCRIPTION, SetViewArguments.model_json_schema()),
+            SetViewArguments,
+            set_view,
+        )
+        described = view.model_dump(mode="json", exclude={"selected"})
+        if view.selected:
+            parts = gateway.viewer_answers(item, revision).parts
+            described["selected_parts"] = parts.names_of(view.selected)
+        return described
 
     @property
     def definitions(self) -> list[ToolDefinition]:

@@ -1,21 +1,29 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AssistantViewerCommand } from '../api';
+import type { AssistantViewerCommand, AssistantViewerSection } from '../api';
 import { ViewerSteps, ViewerStepsContext } from '../assistant/viewerSteps';
 import { ViewerStepStatus } from '../assistant/ViewerStepStatus';
-import type { ModelryxViewer, ModelViewState } from '../viewer';
+import type { ModelryxViewer, ModelViewState, SectionView } from '../viewer';
 import { useAssistantSteps } from './useAssistantSteps';
 
 /** A viewer whose picture is only a list of what was done to it. */
 let picture: string[];
 let selected: string[];
 let explodes: boolean;
+let section: SectionView | undefined;
 const done = (what: string) => (ids?: string[]) => {
   picture = [...picture, ids ? `${what} ${ids.join('+')}` : what];
 };
 const viewer = {
-  getViewState: () => ({ version: 1, selected: picture }) as unknown as ModelViewState,
+  getViewState: () =>
+    ({ version: 1, selected: picture, section, explosion: 0 }) as unknown as ModelViewState,
+  getSection: () => section,
+  moveSection: (toward: string, by: number) => {
+    if (toward === 'up') return false;
+    done(`move ${toward} ${by}`)();
+    return true;
+  },
   applyViewState: vi.fn((state: ModelViewState) => {
     picture = state.selected;
   }),
@@ -27,9 +35,9 @@ const viewer = {
   canExplode: () => explodes,
   setExplosion: (amount: number) => done(`explode ${amount}`)(),
   setView: (side: string) => done(`look from ${side}`)(),
-  setSection: () => done('no cut')(),
-  cutThrough: (ids?: string[], axis?: string) =>
-    done(`cut ${axis ?? 'any'} ${ids?.join('+') ?? 'middle'}`)(),
+  setSection: (value?: SectionView) => done(value ? `flipped ${value.flipped}` : 'no cut')(),
+  cutThrough: (ids?: string[], axis?: string, position?: number) =>
+    done(`cut ${axis ?? 'any'} ${ids?.join('+') ?? position ?? 'middle'}`)(),
   selectOccurrences: done('select'),
   isolateOccurrences: done('isolate'),
   showOccurrences: done('show'),
@@ -53,6 +61,14 @@ const nothing = {
   fit: false,
 } as const;
 type Step = AssistantViewerCommand['parts'][number];
+const cut = (change: Partial<AssistantViewerSection> = {}): AssistantViewerSection => ({
+  axis: null,
+  through: null,
+  position: null,
+  move: null,
+  flip: false,
+  ...change,
+});
 const step = (ids: string[], what: Step['do'] = 'select'): Step => ({
   ids,
   selected: false,
@@ -112,6 +128,7 @@ beforeEach(() => {
   picture = [];
   selected = [];
   explodes = true;
+  section = undefined;
   steps = new ViewerSteps();
 });
 
@@ -159,7 +176,7 @@ describe('answers that change the 3D view', () => {
     show(<Model />);
     add('one', ['a'], {
       do: 'isolate',
-      section: { axis: 'x', through: { ids: ['a'], selected: false } },
+      section: cut({ axis: 'x', through: { ids: ['a'], selected: false } }),
       explosion: 0.3,
       color_by: 'release',
       look_from: 'top',
@@ -181,12 +198,47 @@ describe('answers that change the 3D view', () => {
     expect(picture).toEqual(['explode 0', 'no cut', 'fit visible']);
     expect(color).toHaveBeenLastCalledWith(undefined);
     picture = [];
-    add('three', [], { section: { axis: null, through: null } });
+    add('three', [], { section: cut() });
     expect(picture).toEqual(['cut any middle']);
     picture = [];
     add('four', [], { explosion: 1 });
     // Parts that moved apart would leave the picture.
     expect(picture).toEqual(['explode 1', 'fit visible']);
+  });
+
+  it('moves and turns around the cut that is there', () => {
+    show(<Model />, ['one', 'two', 'three', 'four', 'five']);
+    const left = cut({ move: { toward: 'left', by: 0.1 } });
+    add('one', [], { section: left });
+    expect(answer('one')).toHaveTextContent('There is no cut to move. Nothing was changed.');
+    section = { axis: 'x', position: 0.5, flipped: false };
+    add('two', [], { section: left });
+    expect(picture).toEqual(['move left 0.1']);
+    add('three', [], { section: cut({ move: { toward: 'up', by: 0.1 } }) });
+    expect(answer('three')).toHaveTextContent('the cut does not move in that direction');
+    picture = [];
+    add('four', [], { section: cut({ flip: true }) });
+    expect(picture).toEqual(['flipped true']);
+    picture = [];
+    add('five', [], { section: cut({ axis: 'y', position: 0.25, flip: true }) });
+    expect(picture).toEqual(['cut y 0.25', 'flipped true']);
+  });
+
+  it('says what the view is set to', () => {
+    const next = show(<Model viewer={null} />);
+    expect(steps.view('rev')).toEqual({ open: false });
+    next(<Model />);
+    selected = Array.from({ length: 30 }, (_, i) => `p${i}`);
+    section = { axis: 'x', position: 0.5, flipped: false };
+    expect(steps.view('rev')).toEqual({
+      open: true,
+      selected: selected.slice(0, 20),
+      selected_count: 30,
+      section,
+      explosion: 0,
+      color_by: null,
+    });
+    expect(steps.view('other')).toEqual({ open: false });
   });
 
   it('knows what is selected', () => {
@@ -215,7 +267,7 @@ describe('answers that change the 3D view', () => {
     expect(answer('two')).toHaveTextContent(
       'The 3D view was changed. This model has no parts to take apart.'
     );
-    add('three', ['x'], { section: { axis: 'y', through: null } });
+    add('three', ['x'], { section: cut({ axis: 'y' }) });
     expect(picture).toEqual(['look from top', 'cut y middle']);
     expect(answer('three')).toHaveTextContent('These parts have no shape in the 3D model.');
   });

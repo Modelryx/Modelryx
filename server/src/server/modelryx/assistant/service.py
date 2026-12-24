@@ -66,6 +66,7 @@ from .models import (
 )
 from .shape_similarity import find_similar_shapes, render_shape_search
 from .view_requests import ViewRequest, parse_view_request
+from .view_tool import as_arguments
 from .viewer_answers import ViewerAnswers, view_request
 
 AssistantIntent = Literal[
@@ -358,16 +359,16 @@ class AssistantToolGateway:
             result = self._validation_diagnosis(item, revision, context)
         elif intent == "VIEWER_HIGHLIGHT":
             tool_name = "highlight_occurrences"
-            result = self._change_view(item, revision, message)
+            result = self._change_view(item, revision, message, context)
         elif intent == "VIEWER_ISOLATE":
             tool_name = "isolate_occurrences"
-            result = self._change_view(item, revision, message)
+            result = self._change_view(item, revision, message, context)
         elif intent == "VIEWER_MODIFIED_COMPONENTS":
             tool_name = "highlight_modified_components"
-            result = self._change_view(item, revision, message)
+            result = self._change_view(item, revision, message, context)
         elif intent == "VIEWER_CHANGE":
             tool_name = "set_3d_view"
-            result = self._change_view(item, revision, message)
+            result = self._change_view(item, revision, message, context)
         elif intent == "DRAWING_QUESTION":
             tool_name = "get_drawing_annotations"
             result = self._drawing_question(item, revision, message)
@@ -938,8 +939,8 @@ class AssistantToolGateway:
             impact.data(),
         )
 
-    def _change_view(self, item: Item, revision: Revision, message: str) -> ToolResult:
-        answers = ViewerAnswers(
+    def viewer_answers(self, item: Item, revision: Revision) -> ViewerAnswers:
+        return ViewerAnswers(
             self.db,
             self.principal,
             self.settings or get_settings(),
@@ -947,7 +948,22 @@ class AssistantToolGateway:
             revision,
             self._visible_revisions(item),
         )
-        return answers.answer(view_request(message))
+
+    def _change_view(
+        self, item: Item, revision: Revision, message: str, context: AssistantContext
+    ) -> ToolResult:
+        request = view_request(message)
+        result = self.viewer_answers(item, revision).answer(request)
+        # An AI model may know better what was meant, and can build on the request later.
+        nothing_selected = (
+            context.view is not None
+            and not context.view.selected_count
+            and any(query.selected for _, query in request.parts)
+        )
+        if nothing_selected or parse_view_request(message) is None:
+            result.summary["unresolved"] = True
+        result.summary["request"] = as_arguments(request)
+        return result
 
     def _selected_occurrence_id(self, context: AssistantContext) -> uuid.UUID:
         raw = (

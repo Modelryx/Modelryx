@@ -47,6 +47,21 @@ PROPOSAL_TOOL = {
 }
 
 
+# What a good model asks of the 3D view, by case.
+VIEW_ARGUMENTS = {
+    "viewer-free-hide": {"parts": [{"do": "hide", "parts": {"names": ["housing"]}}]},
+    "viewer-move-cut": {"section": {"move": {"toward": "left"}}},
+    "viewer-those-from-before": {"parts": [{"do": "hide", "parts": {"names": ["spacer"]}}]},
+    "viewer-not-released": {
+        "parts": [
+            {"do": "select", "parts": {"release_states": ["RELEASED"], "negate_states": True}}
+        ]
+    },
+    "viewer-normal-colors": {"color_by": "cad"},
+    "viewer-nothing-matches": {"parts": [{"do": "select", "parts": {"names": ["impeller"]}}]},
+}
+
+
 def drawing_focus(question):
     lowered = question.casefold()
     if "note" in lowered:
@@ -87,6 +102,11 @@ def oracle_for(cases):
         for turn in case.get("setup", [])
     }
     plans = {**setup, **plans}
+    views = {
+        case["question"]: VIEW_ARGUMENTS[case["id"]]
+        for case in cases
+        if case["id"] in VIEW_ARGUMENTS
+    }
 
     def target(question, workspace, results):
         """The revision a follow-up tool should use: the open item, else a search match."""
@@ -148,6 +168,8 @@ def oracle_for(cases):
                 if not numbers and question in setup and FAMILY.search(question):
                     terms = [FAMILY.search(question).group(1).casefold()]
                     arguments = {"request": {"text": {"terms": terms}, "limit": 20}}
+            elif name == "set_3d_view":
+                arguments = views[question]
             elif name == "search_knowledge":
                 arguments = {"query": question}
             elif name == "get_revision_history":
@@ -215,6 +237,12 @@ def oracle_for(cases):
             elif "metadata_excerpt" in data:
                 text = data["metadata_excerpt"]
             else:
+                if "view_changes" in data and "section" in str(views.get(question)):
+                    data = {"note": "The cut moved to the left"}
+                elif "view_changes" in data and "color_by" in views.get(question, {}):
+                    data = {"note": "The CAD colors are back"}
+                elif "view_changes" in data and not data["view_changes"]:
+                    data = {"note": "There is no such part in the model"}
                 # The newer tools (L2-L4) return structured records; copy their values.
                 text = "; ".join(flatten(data))[:3000]
             parts.append(f"{text} [{result['evidence_id']}]")
@@ -322,6 +350,12 @@ def test_oracle_reaches_the_tool_loop_and_needed_tools_for_every_question(
     actions = [case for case in report["cases"] if case["category"] == "action"]
     assert len(actions) == 5 and report["metrics"]["proposal_accuracy"] == 1.0
     assert report["metrics"]["applied_proposal_count"] == 0
+    viewer = [case for case in report["cases"] if case["category"] == "viewer"]
+    assert len(viewer) == 8
+    assert [(case["id"], case["failures"]) for case in viewer if not case["view_ok"]] == []
+    assert all(case["passed"] for case in viewer), [
+        (case["id"], case["failures"]) for case in viewer if not case["passed"]
+    ]
     structure.extend(actions)
     assert all(case["passed"] for case in structure), [
         (case["id"], case["failures"]) for case in structure if not case["passed"]

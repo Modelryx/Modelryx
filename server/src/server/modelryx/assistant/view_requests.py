@@ -19,6 +19,12 @@ class Section:
     axis: Axis | None = None
     # What to cut through. Without it, the middle of the model.
     through: PartQuery | None = None
+    # Only an AI model asks for the rest: a place on the axis,
+    position: float | None = None
+    # a move of the cut that is there, on the screen, by a share of the model,
+    move: tuple[str, float] | None = None
+    # and the other side of the cut.
+    flip: bool = False
 
 
 @dataclass(frozen=True)

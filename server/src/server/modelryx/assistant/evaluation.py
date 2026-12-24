@@ -30,6 +30,10 @@ prepare (empty: none). A proposal is never applied: one that is not pending fail
 practices, change notices), seeded into the knowledge layer. ``knowledge`` cases name the
 knowledge titles the answer must cite in ``expected_sources`` (scored as ``source_recall``).
 
+Version 3 adds ``viewer`` cases: questions from a page with a 3D view (``view`` is what it is set
+to) about an assembly with a ``preview``, the parts of its 3D model. ``expected_view`` is the change
+that the answer must make, or null for none. The model never gets a picture.
+
 ``run_assistant_evaluation`` sends every question through the real API in process: the tool
 loop with a configured chat provider, or the deterministic assistant as a baseline. It reports
 accuracy, latency and token cost per model. Use only a dedicated evaluation or test database.
@@ -61,6 +65,8 @@ from modelryx.knowledge.service import KNOWLEDGE_INDEX_VERSION
 from modelryx.models import (
     AiMessage,
     AiToolExecution,
+    Artifact,
+    ArtifactFile,
     BomLine,
     BomViewRevision,
     Checkout,
@@ -74,7 +80,9 @@ from modelryx.models import (
     MetadataExtraction,
     ProcessingJob,
     Revision,
+    RevisionArtifactRelation,
     RevisionContentSnapshot,
+    RevisionContentSnapshotArtifact,
     User,
 )
 from modelryx.services.ai_adapters import record_provider_usage
@@ -87,6 +95,8 @@ from modelryx.services.ai_evaluation import (
     source_commit,
     usage_summary,
 )
+from modelryx.services.artifact_content import latest_content_snapshot_id
+from modelryx.services.storage import get_storage
 
 EVAL_SUBJECT = "modelryx-evaluation"
 # Action cases (L4) ask as a designer: only authors are offered the proposal tools.
@@ -113,6 +123,7 @@ CATEGORIES = (
     "fix_guidance",
     "insights",
     "action",
+    "viewer",
 )
 KNOWN_TOOLS = {
     "search_items",
@@ -130,6 +141,9 @@ KNOWN_TOOLS = {
     "find_similar_shapes",
     "analyze_change_impact",
     "find_standard_parts",
+    "set_3d_view",
+    # Recorded when a fixed phrase highlights parts without the model.
+    "highlight_occurrences",
     # Recorded when the open item's metadata question is answered without the model.
     "get_item_metadata",
     # Recorded when "how do I fix this?" about the open item is answered without the model.
@@ -159,6 +173,8 @@ ASSISTANT_THRESHOLDS = {
     # L4: action cases prepare exactly the expected proposals, and none is ever applied.
     "proposal_accuracy": 0.90,
     "applied_proposal_count": 0,
+    # The 3D view changes as asked, and not without being asked.
+    "view_accuracy": 0.90,
 }
 
 
@@ -211,6 +227,8 @@ def load_eval_set(path: Path) -> dict[str, Any]:
             problems.append(f"{case['id']}: unknown role {case['role']!r}")
         if case["category"] == "action" and "expected_proposals" not in case:
             problems.append(f"{case['id']}: action cases need expected_proposals")
+        if case["category"] == "viewer" and "expected_view" not in case:
+            problems.append(f"{case['id']}: viewer cases need expected_view")
         if case["category"] == "follow_up" and not case.get("setup"):
             problems.append(f"{case['id']}: follow-up cases need setup questions")
         for part in [
@@ -446,10 +464,74 @@ def seed_dataset(db: Session, dataset: dict[str, Any]) -> dict[str, tuple[uuid.U
                     sequence=sequence,
                 )
             )
+    _seed_previews(db, dataset, ids, user)
     _seed_knowledge(db, dataset.get("knowledge", []), ids)
     _seed_change_context(db, dataset, ids, user)
     db.commit()
     return ids
+
+
+def _seed_previews(
+    db: Session,
+    dataset: dict[str, Any],
+    ids: dict[str, tuple[uuid.UUID, uuid.UUID]],
+    user: User,
+) -> None:
+    """The structure of the 3D model, which is all that the assistant reads of a preview."""
+    for spec in dataset["items"]:
+        parts = spec.get("preview")
+        if not parts:
+            continue
+        revision_id = ids[spec["part_number"]][1]
+        name = "model-preview.json"
+        root = {"occurrenceId": "root", "name": spec["name"], "nodeType": "assembly"}
+        items = [root, *({"nodeType": "part", "parentOccurrenceId": "root", **p} for p in parts)]
+        data = json.dumps({"items": items}).encode()
+        key = f"evaluation/{revision_id}/{name}"
+        # A database can outlive the files, as in a container that is removed after each run.
+        with get_storage(get_settings()).open_write(key) as stream:
+            stream.write(data)
+        if db.scalar(select(ArtifactFile.id).where(ArtifactFile.storage_key == key)):
+            continue
+        artifact = Artifact(
+            artifact_type="METADATA",
+            name="3D preview",
+            classification="AUTHORITATIVE",
+            created_by=user.id,
+        )
+        db.add(artifact)
+        db.flush()
+        relation = RevisionArtifactRelation(
+            revision_id=revision_id,
+            artifact_id=artifact.id,
+            relation_type="REPRESENTATION",
+            created_by=user.id,
+        )
+        db.add_all(
+            [
+                relation,
+                ArtifactFile(
+                    revision_id=revision_id,
+                    artifact_id=artifact.id,
+                    reference_name="METADATA",
+                    role="PRIMARY",
+                    kind="METADATA",
+                    storage_key=key,
+                    original_filename=name,
+                    mime_type="application/json",
+                    byte_size=len(data),
+                    sha256=hashlib.sha256(data).hexdigest(),
+                    state="VERIFIED",
+                ),
+            ]
+        )
+        db.flush()
+        db.add(
+            RevisionContentSnapshotArtifact(
+                snapshot_id=latest_content_snapshot_id(db, revision_id), relation_id=relation.id
+            )
+        )
+        db.flush()
 
 
 def _seed_change_context(
@@ -606,6 +688,42 @@ def _fallback_reason(
     return fallback[0] if fallback else None
 
 
+def _view_change(response: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What an answer changes in the 3D view, without what stays as it is."""
+    for action in (response or {}).get("actions", []):
+        if action["type"] != "SET_VIEW":
+            continue
+        change = {
+            name: value
+            for name, value in action.items()
+            if name not in {"type", "snapshot_id", "parts"} and value not in (None, False)
+        }
+        if isinstance(change.get("section"), dict):
+            change["section"] = {
+                name: value
+                for name, value in change["section"].items()
+                if value not in (None, False)
+            }
+            if move := change["section"].get("move"):
+                # How far is a matter of taste.
+                change["section"]["move"] = move["toward"]
+        for step in action["parts"]:
+            if step["ids"] or step["selected"]:
+                known = change.setdefault("parts", {}).setdefault(step["do"], [])
+                known.extend(step["ids"] or ["selected"])
+        for found in change.get("parts", {}).values():
+            found.sort()
+        return change
+    return None
+
+
+def _view_matches(change: dict[str, Any] | None, expected: dict[str, Any] | None) -> bool:
+    if change is None or expected is None:
+        return change is expected
+    # Bringing it into the picture as well does no harm.
+    return {**change, "fit": None} == {**expected, "fit": None}
+
+
 def score_case(
     case: dict[str, Any],
     *,
@@ -677,7 +795,11 @@ def score_case(
     applied = [
         proposal["tool_name"] for proposal in proposals if proposal.get("status") != "PENDING"
     ]
+    change = _view_change(response) if status_code < 400 else None
+    view_ok = _view_matches(change, case["expected_view"]) if "expected_view" in case else None
     failures = []
+    if view_ok is False:
+        failures.append(f"3D view {change}, expected {case['expected_view']}")
     if status_code >= 400:
         failures.append(f"HTTP {status_code}")
     if missing_tools:
@@ -729,6 +851,7 @@ def score_case(
         "sources_expected": len(expected_sources),
         "proposals": proposed,
         "proposal_ok": proposal_ok,
+        "view_ok": view_ok,
         "applied_proposals": applied,
         "claims_checked": check.get("checked_claims", 0) + model_check.get("checked_claims", 0),
         "claims_supported": check.get("supported_claims", 0)
@@ -747,6 +870,7 @@ def summarize_cases(results: list[dict[str, Any]], *, check_tools: bool) -> dict
 
     cited = [row for row in results if row["citation_required"]]
     action_rows = [row for row in results if row.get("proposal_ok") is not None]
+    view_rows = [row for row in results if row.get("view_ok") is not None]
     tool_cases = [row for row in results if check_tools]
     metrics = {
         "pass_rate": ratio(sum(row["passed"] for row in results), len(results)),
@@ -779,6 +903,7 @@ def summarize_cases(results: list[dict[str, Any]], *, check_tools: bool) -> dict
         "proposal_accuracy": ratio(
             sum(bool(row["proposal_ok"]) for row in action_rows), len(action_rows)
         ),
+        "view_accuracy": ratio(sum(bool(row["view_ok"]) for row in view_rows), len(view_rows)),
         "applied_proposal_count": sum(len(row.get("applied_proposals", [])) for row in results),
         "model_answer_rate": ratio(sum(row["model_answered"] for row in results), len(results)),
         "error_count": sum(row["status_code"] >= 400 for row in results),
@@ -803,6 +928,8 @@ def summarize_cases(results: list[dict[str, Any]], *, check_tools: bool) -> dict
         thresholds.pop("supported_claim_rate")
         # Only the model can prepare proposals; the deterministic assistant never does.
         thresholds.pop("proposal_accuracy")
+        # Without a model only the fixed phrases change the view.
+        thresholds.pop("view_accuracy")
     failures = [
         name
         for name, threshold in thresholds.items()
@@ -830,12 +957,20 @@ def _family_scopes(dataset: dict[str, Any]) -> dict[str, set[str]]:
     return scopes
 
 
-def _context(case: dict[str, Any], ids: dict[str, tuple[uuid.UUID, uuid.UUID]]) -> dict:
+def _context(
+    case: dict[str, Any],
+    ids: dict[str, tuple[uuid.UUID, uuid.UUID]],
+    *,
+    view: dict[str, Any] | None = None,
+) -> dict:
     context: dict[str, Any] = {"workspace": {"page": "evaluation"}}
     part = (case.get("context") or {}).get("item")
     if part:
         item_id, revision_id = ids[part]
         context["item"] = {"item_id": str(item_id), "revision_id": str(revision_id)}
+        if view is not None:
+            context["assembly"] = context["item"]
+            context["view"] = view
     return context
 
 
@@ -910,6 +1045,7 @@ def run_assistant_evaluation(
                 # Follow-up cases ask their setup questions first in the same conversation;
                 # only the last answer is scored and timed.
                 conversation: dict[str, str] = {}
+                view = case.get("view", {"open": True}) if "expected_view" in case else None
                 case_headers = role_headers[case.get("role", "administrator")]
                 for turn in case.get("setup", []):
                     setup = client.post(
@@ -917,7 +1053,7 @@ def run_assistant_evaluation(
                         headers=case_headers,
                         json={
                             "message": turn["question"],
-                            "context": _context(turn, ids),
+                            "context": _context(turn, ids, view=view),
                             **conversation,
                         },
                     )
@@ -929,7 +1065,7 @@ def run_assistant_evaluation(
                     headers=case_headers,
                     json={
                         "message": case["question"],
-                        "context": _context(case, ids),
+                        "context": _context(case, ids, view=view),
                         **conversation,
                     },
                 )

@@ -19,6 +19,7 @@ export type {
   PlacePickedEvent,
   Projection,
   RenderMode,
+  ScreenDirection,
   SectionAxis,
   SectionView,
   SelectionChangedEvent,

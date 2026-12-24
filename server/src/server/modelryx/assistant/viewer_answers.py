@@ -31,6 +31,7 @@ from modelryx.services.viewer_parts import (
 from .models import (
     AssistantReference,
     AssistantViewerAction,
+    AssistantViewerMove,
     AssistantViewerParts,
     AssistantViewerPartsStep,
     AssistantViewerSection,
@@ -47,6 +48,14 @@ _COLORED = {
     "standard": "colored by standard status",
     "release": "colored by release state",
     "cad": "with the colors of the CAD file",
+}
+_WAYS = {
+    "left": "to the left",
+    "right": "to the right",
+    "up": "up",
+    "down": "down",
+    "nearer": "towards you",
+    "farther": "away from you",
 }
 _EFFECTS = {
     "hide": "hidden",
@@ -67,6 +76,8 @@ class _Answer:
     sentences: list[str] = field(default_factory=list)
     components: dict[uuid.UUID, Any] = field(default_factory=dict)
     summary: dict = field(default_factory=lambda: {"match_count": 0, "in_model_count": 0})
+    # What an AI model gets to see of the parts: names of those that match, no others.
+    details: list[dict] = field(default_factory=list)
 
 
 def view_request(message: str) -> ViewRequest:
@@ -101,6 +112,7 @@ class ViewerAnswers:
         self.revision = revision
         self.revisions = revisions
         self.parts = ViewerParts(db, principal, settings, item, revision)
+        self.details: list[dict] = []
 
     def answer(self, request: ViewRequest):
         from .service import ToolResult
@@ -119,6 +131,7 @@ class ViewerAnswers:
                 raise HTTPException(status_code=409, detail="This revision has no 3D preview")
 
         answer = _Answer()
+        self.details = answer.details
         steps = []
         alone = len(request.parts) == 1
         for do, query in request.parts[:MAX_STEPS]:
@@ -136,7 +149,14 @@ class ViewerAnswers:
             if section.through:
                 through = self._choose(section.through, answer)
             section = (
-                AssistantViewerSection(axis=section.axis, through=through)
+                AssistantViewerSection(
+                    axis=section.axis,
+                    through=through,
+                    position=section.position,
+                    move=section.move
+                    and AssistantViewerMove(toward=section.move[0], by=section.move[1]),
+                    flip=section.flip,
+                )
                 if through or not section.through
                 else None
             )
@@ -161,7 +181,7 @@ class ViewerAnswers:
             answer.sentences.append("This revision has no 3D preview to show them in.")
         if isinstance(changes.get("section"), dict):
             # The parts are counted already.
-            changes["section"] = {"axis": action.section.axis}
+            changes["section"].pop("through", None)
         return ToolResult(
             " ".join(answer.sentences),
             [_reference(line) for line in list(answer.components.values())[:MAX_REFERENCES]],
@@ -187,9 +207,30 @@ class ViewerAnswers:
             found, one, many, noun = self._find(query)
         except NothingToShow as reason:
             answer.sentences.append(str(reason))
+            answer.details.append({"count": 0, "problem": str(reason)})
             return None
         everything = [*found.parts, *found.not_in_model]
         unknown = " or ".join(f'"{name}"' for name in found.unknown)
+        if found.unknown:
+            summary["unresolved"] = True
+        answer.details.append(
+            {
+                "count": len(everything),
+                "matching": many,
+                "names": _first_names(everything),
+                **({"not_found": found.unknown} if found.unknown else {}),
+                **(
+                    {"not_in_3d_model": _first_names(found.not_in_model)}
+                    if found.not_in_model
+                    else {}
+                ),
+                **(
+                    {"subassemblies_not_shown": _first_names(found.subassemblies)}
+                    if found.subassemblies
+                    else {}
+                ),
+            }
+        )
         summary["match_count"] += len(everything)
         summary["in_model_count"] += len(found.parts)
         if not everything:
@@ -346,11 +387,19 @@ def _describe(action: AssistantViewerAction) -> str:
     if action.section == "off":
         pieces.append("without a cut")
     elif action.section:
+        cut = action.section
         axis = f" across {action.section.axis.upper()}" if action.section.axis else ""
         through = " through the part" if action.section.through else " through the middle"
         if action.section.through and len(action.section.through.ids) != 1:
             through = " through the parts"
-        pieces.append(f"cut{axis}{through}")
+        if cut.move:
+            pieces.append(f"the cut moved {_WAYS[cut.move.toward]}")
+        elif cut.position is not None:
+            pieces.append(f"cut{axis} at {cut.position:.0%}")
+        elif not cut.flip or cut.through or cut.axis:
+            pieces.append(f"cut{axis}{through}")
+        if cut.flip:
+            pieces.append("the other side of the cut removed")
     if action.explosion is not None:
         pieces.append(f"exploded by {action.explosion:.0%}" if action.explosion else "assembled")
     if action.color_by:
@@ -378,6 +427,29 @@ def _reference(line: Any) -> AssistantReference:
             f"revision {line.child_revision.revision_code}"
         ),
     )
+
+
+def merge_views(actions: list[AssistantViewerAction]) -> AssistantViewerAction | None:
+    """Several changes for one answer, as one step with one undo. The last word counts."""
+    if not actions:
+        return None
+    values: dict = {}
+    steps: list = []
+    for action in actions:
+        if action.show_all:
+            # Everything comes first in a step, and would bring back what was hidden before.
+            steps = []
+        steps.extend(action.parts)
+        for name, value in action:
+            if name not in {"type", "parts"} and value is not None and value is not False:
+                values[name] = value
+    return AssistantViewerAction(
+        **{"snapshot_id": actions[-1].snapshot_id, **values, "parts": steps[-MAX_STEPS:]}
+    )
+
+
+def _first_names(parts: list[FindablePart], limit: int = 20) -> list[str]:
+    return list(dict.fromkeys(part.name for part in parts))[:limit]
 
 
 def _some_names(parts: Iterable[FindablePart], limit: int = 5) -> str:

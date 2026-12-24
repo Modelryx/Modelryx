@@ -9,6 +9,9 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- With an AI provider, the 3D view follows free wording: "cut a bit further to the left", "get rid of those
+  for a moment". The provider gets names of matching parts and what the view is set to, but no picture.
+  See [viewer control](docs/ai/viewer-control.md).
 - Ask Modelryx controls the 3D view: "cut through the bearing", "explode it", "color by release state",
   "look from the top", "hide these", also several at once. It finds parts by what Modelryx knows about
   them: "which parts are not released?", "show everything made of steel", "show what ECO-12AB affects".

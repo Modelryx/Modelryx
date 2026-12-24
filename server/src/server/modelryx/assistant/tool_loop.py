@@ -24,6 +24,7 @@ from modelryx.assistant.models import (
     AssistantProposal,
     AssistantReference,
     AssistantSource,
+    AssistantViewerAction,
 )
 from modelryx.assistant.progress import (
     CHECKING_SOURCES,
@@ -40,6 +41,8 @@ from modelryx.assistant.tools import (
     WhereUsedArguments,
     WhereUsedCheck,
 )
+from modelryx.assistant.view_tool import TOOL_NAME as VIEW_TOOL
+from modelryx.assistant.viewer_answers import merge_views
 from modelryx.core.config import Settings
 from modelryx.services.ai_adapters import ChatAdapter
 from modelryx.services.ai_capacity import REQUEST_SCOPE
@@ -129,6 +132,20 @@ and checks the rebuild; the user then reviews the result and saves it as a new v
 Never say the model was changed. Creating new features is not supported from Ask Modelryx.
 """
 
+# Added only when a page with a 3D view of the open item asks (Ask Modelryx).
+VIEWER_SYSTEM = """
+The user has a page with the 3D model of the open item, and set_3d_view changes its picture.
+Workspace view says what the picture is set to now. Call set_3d_view when the user wants to see,
+hide, cut, explode, color or turn something, or asks which parts of the open model have a state,
+a material or belong to an engineering change. Do not call it for other questions. Resolve words
+such as "those" from the parts described in previous_turns, or use selected when the user means
+what is selected in the picture. "A bit further to the left" moves the cut that is there. When
+nothing matches a name, read the names of the components with get_bom and try once more with a name
+from there; do not guess others. You do not see the picture: never describe shapes, positions or
+colors in it. Say in one or two sentences what you changed and how many parts match, with the
+evidence ID. View changes are not changes of records, and the user can undo them.
+"""
+
 # Shown when no tool evidence backs an answer. The model's own text is never shown without
 # evidence, so this also answers requests to change, release, delete or export records.
 NO_EVIDENCE_ANSWER = (
@@ -216,7 +233,7 @@ class ToolRun:
     answer: str
     warnings: list[str] = field(default_factory=list)
     references: list[AssistantReference] = field(default_factory=list)
-    actions: list[AssistantAction] = field(default_factory=list)
+    actions: list[AssistantAction | AssistantViewerAction] = field(default_factory=list)
     executions: list[ToolExecution] = field(default_factory=list)
     where_used_checks: list[WhereUsedCheck] = field(default_factory=list)
     evidence: list[tuple[str, EvidenceResult]] = field(default_factory=list)
@@ -244,6 +261,10 @@ def _named_references(refs: dict, answer: str, cites_evidence: bool) -> dict:
         and re.search(rf"(?<![\w-]){re.escape(ref.item_number.casefold())}(?![\w-])", folded)
     }
     return named or (refs if cites_evidence else {})
+
+
+def _view_changes(result: EvidenceResult) -> list[AssistantViewerAction]:
+    return [action for action in result.actions if isinstance(action, AssistantViewerAction)]
 
 
 def run_tool_loop(
@@ -274,6 +295,8 @@ def run_tool_loop(
     definitions = registry.definitions
     if PROPOSAL_TOOLS & set(registry.tools):
         system += ACTIONS_SYSTEM
+    if VIEW_TOOL in registry.tools:
+        system += VIEWER_SYSTEM
     if "propose_cad_edit" in registry.tools:
         system += CAD_ACTIONS_SYSTEM
     if assembly_scope is not None:
@@ -334,6 +357,8 @@ def run_tool_loop(
                 answer != NO_EVIDENCE_ANSWER
                 and (is_change_request(message) or _CHANGE_START.search(message))
                 and not any(result.proposals for result in evidence)
+                # "Move the cut" and "remove the colors" change only the picture.
+                and not any(_view_changes(result) for result in evidence)
             ):
                 # A request to change records whose model answer was not used: the user still
                 # needs to hear that Ask Modelryx cannot do it, not only what the tools read.
@@ -368,7 +393,9 @@ def run_tool_loop(
             for ref in result.references:
                 refs[(ref.item_id, ref.revision_id)] = ref
             for action in result.actions:
-                actions[(action.item_id, action.revision_id)] = action
+                if not isinstance(action, AssistantViewerAction):
+                    actions[(action.item_id, action.revision_id)] = action
+        view = merge_views([action for result in evidence for action in _view_changes(result)])
         citation_check = None
         if model_answer is not None and answer == model_answer:
             pairs = list(zip(citations_in_order, evidence, strict=True))
@@ -400,7 +427,7 @@ def run_tool_loop(
             answer,
             list(dict.fromkeys(warnings)),
             list(refs.values()),
-            list(actions.values()),
+            [*actions.values(), *([view] if view else [])],
             executions,
             where_used_checks,
             list(zip(citations_in_order, evidence, strict=True)),

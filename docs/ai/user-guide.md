@@ -91,6 +91,9 @@ Say several things at once: "isolate the bolts and look from the top". That is o
 ECO-12AB affects" selects the parts of an assembly that are in an engineering change; the beginning of
 its number is enough. "Reset the view" shows the model as it was when you opened it.
 
+With an AI provider you can also ask in your own words, and refer to what is there: "cut a bit further to
+the left", "get rid of those for a moment", "the housing is in the way".
+
 ### With a component selected in the 3D viewer
 
 | Ask | What you get |

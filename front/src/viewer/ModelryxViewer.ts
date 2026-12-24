@@ -56,6 +56,7 @@ import type {
   PartChange,
   Projection,
   RenderMode,
+  ScreenDirection,
   SectionAxis,
   SectionView,
   StandardView,
@@ -818,9 +819,10 @@ export class ModelryxViewer {
   }
   /**
    * Cuts through the middle of these parts, or of the whole model, and opens the side that faces
-   * the user. Of several parts, the cut goes through as many as it can.
+   * the user. Of several parts, the cut goes through as many as it can. With a position, the cut
+   * is there instead.
    */
-  cutThrough(occurrenceIds?: string[], axis?: SectionAxis): void {
+  cutThrough(occurrenceIds?: string[], axis?: SectionAxis, position?: number): void {
     const facing = this.camera.position.clone().sub(this.controls.target).normalize();
     // In a view from a corner the axes face the user alike, and the cut stands upright.
     const sides: SectionAxis[] = this.upAxis === 'z' ? ['x', 'y', 'z'] : ['x', 'z', 'y'];
@@ -840,8 +842,8 @@ export class ModelryxViewer {
       .filter((box) => !box.isEmpty())
       .map(({ min, max }) => ({ from: min[across], to: max[across] }));
     const depth = model.max[across] - model.min[across];
-    if (!spans.length || !(depth > 0)) {
-      this.setSection({ axis: across, position: 0.5, flipped });
+    if (position !== undefined || !spans.length || !(depth > 0)) {
+      this.setSection({ axis: across, position: position ?? 0.5, flipped });
       return;
     }
     const met = (at: number) => spans.filter(({ from, to }) => from <= at && at <= to).length;
@@ -850,6 +852,24 @@ export class ModelryxViewer {
       .map((at) => ({ at, count: met(at) }))
       .sort((a, b) => b.count - a.count);
     this.setSection({ axis: across, position: (place.at - model.min[across]) / depth, flipped });
+  }
+  /**
+   * Moves the cut as the user sees it, by a share of the size of the model. False if there is no
+   * cut, or if it only moves in other directions on the screen.
+   */
+  moveSection(toward: ScreenDirection, by: number): boolean {
+    if (!this.section) return false;
+    this.camera.updateMatrixWorld();
+    const column = { left: 0, right: 0, up: 1, down: 1, nearer: 2, farther: 2 }[toward];
+    const way = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, column);
+    if (toward === 'left' || toward === 'down' || toward === 'farther') way.negate();
+    const along = way[this.section.axis];
+    if (Math.abs(along) < 0.15) return false;
+    this.setSection({
+      ...this.section,
+      position: this.section.position + Math.sign(along) * by,
+    });
+    return true;
   }
   getSection(): SectionView | undefined {
     return this.section && { ...this.section };

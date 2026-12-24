@@ -86,6 +86,7 @@ _REGISTRY_TOOLS = {
     "get_drawing_annotations",
     "find_standard_parts",
     "get_revision_insights",
+    "set_3d_view",
 }
 
 
@@ -164,10 +165,16 @@ def build_turn_state(
             break
     # Deterministic handlers record the browser context as their arguments; only registry
     # tool arguments (validated against each tool's schema) are replayed to the model.
+    # A fixed phrase about the 3D view notes what the model would have asked instead.
     tools = [
-        {"name": execution.name, "arguments": execution.arguments}
+        {
+            "name": "set_3d_view" if (view := (execution.summary or {}).get("request"))
+            else execution.name,
+            "arguments": view or execution.arguments,
+        }
         for execution in executions
-        if execution.status == "COMPLETED" and execution.name in _REGISTRY_TOOLS
+        if execution.status == "COMPLETED"
+        and ((execution.summary or {}).get("request") or execution.name in _REGISTRY_TOOLS)
     ][:8]
     evidence = [
         {
@@ -288,7 +295,7 @@ def _visible_revisions(db, principal, item: Item) -> list[Revision]:
 
 def _context_with(state: TurnState, current: AssistantContext, **changes) -> AssistantContext:
     base = AssistantContext.model_validate(state.context)
-    updates = {"workspace": current.workspace, **changes}
+    updates = {"workspace": current.workspace, "view": current.view, **changes}
     return base.model_copy(update=updates)
 
 

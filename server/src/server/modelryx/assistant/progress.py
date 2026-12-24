@@ -19,6 +19,7 @@ TOOL_STATUS = {
     "find_similar_parts": "Looking for similar parts",
     "search_documents": "Searching indexed documents",
     "search_knowledge": "Searching engineering knowledge",
+    "set_3d_view": "Changing the 3D view",
     "suggest_questions": "Finding questions that fit",
 }
 READING_QUESTION = "Reading the question"

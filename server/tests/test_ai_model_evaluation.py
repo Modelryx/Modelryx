@@ -208,7 +208,8 @@ def test_assistant_eval_set_is_consistent_and_sized_for_s2():
     assert {case["category"] for case in cases} == set(CATEGORIES)
     # v2: every newer feature (L2-L4) has at least four cases.
     counts = Counter(case["category"] for case in cases)
-    for category in ("change_impact", "drawing", "shape", "fix_guidance", "insights", "action"):
+    newer = {"change_impact", "drawing", "shape", "fix_guidance", "insights", "action", "viewer"}
+    for category in newer:
         assert counts[category] >= 4, category
     assert len(eval_set["search_result_cases"]) >= 10
     assert len(eval_set["search_ranking_cases"]) >= 5

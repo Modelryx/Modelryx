@@ -1,6 +1,6 @@
 {
-  "version": "2",
-  "description": "Ask Modelryx assistant evaluation set on a seeded synthetic dataset (AI-01 / S2). Part numbers are resolved to IDs at run time. Follow-up cases (AI-06) ask setup questions in the same conversation first. Knowledge cases (L1) ask about the procedures, standards, known issues, best practices and change notices in dataset.knowledge; expected_sources names the knowledge titles the answer must cite. Version 2 adds the newer features on the Falcon family (FLC-): change impact, drawing questions, shape similarity, fix guidance, revision insights and action proposals. Action cases, and change impact cases that need open engineering changes, run as a designer (role) and name the proposals the answer must and must not prepare (expected_proposals); a proposal is never applied.",
+  "version": "3",
+  "description": "Ask Modelryx assistant evaluation set on a seeded synthetic dataset (AI-01 / S2). Part numbers are resolved to IDs at run time. Follow-up cases (AI-06) ask setup questions in the same conversation first. Knowledge cases (L1) ask about the procedures, standards, known issues, best practices and change notices in dataset.knowledge; expected_sources names the knowledge titles the answer must cite. Version 2 adds the newer features on the Falcon family (FLC-): change impact, drawing questions, shape similarity, fix guidance, revision insights and action proposals. Action cases, and change impact cases that need open engineering changes, run as a designer (role) and name the proposals the answer must and must not prepare (expected_proposals); a proposal is never applied. Version 3 adds viewer cases on KST-2001, asked from a page with a 3D view; expected_view is the change the answer must make, or null for none.",
   "dataset": {
     "name": "modelryx-eval-synthetic-v2",
     "items": [
@@ -229,6 +229,12 @@
         "hole_count": null,
         "feature_counts": {},
         "lifecycle_state": "WORKING",
+        "preview": [
+          {"occurrenceId": "KST-1002-0", "name": "Bearing housing"},
+          {"occurrenceId": "KST-1003-1", "name": "Drive shaft"},
+          {"occurrenceId": "KST-1005-2", "name": "Spacer"},
+          {"occurrenceId": "KST-1009-3", "name": "Bushing"}
+        ],
         "revision_code": "C",
         "metadata": {
           "supplier": "in-house"
@@ -3564,6 +3570,105 @@
       "citations_required": false,
       "role": "designer",
       "expected_proposals": []
+    },
+    {
+      "id": "viewer-phrase-two-changes",
+      "category": "viewer",
+      "question": "Isolate the bushings and look from the top",
+      "context": {"item": "KST-2001"},
+      "expected_tools": ["set_3d_view"],
+      "expected_facts": [["Bushing"]],
+      "expected_references": ["KST-1009"],
+      "forbidden_facts": [],
+      "citations_required": false,
+      "expected_view": {"parts": {"isolate": ["KST-1009-3"]}, "look_from": "top"}
+    },
+    {
+      "id": "viewer-free-hide",
+      "category": "viewer",
+      "question": "The housing is in the way, I want to see what is behind it",
+      "context": {"item": "KST-2001"},
+      "expected_tools": ["set_3d_view"],
+      "expected_facts": [["housing"]],
+      "expected_references": [],
+      "forbidden_facts": [],
+      "citations_required": true,
+      "expected_view": {"parts": {"hide": ["KST-1002-0"]}}
+    },
+    {
+      "id": "viewer-move-cut",
+      "category": "viewer",
+      "question": "Cut a bit further to the left",
+      "context": {"item": "KST-2001"},
+      "view": {"open": true, "section": {"axis": "x", "position": 0.5, "flipped": false}},
+      "expected_tools": ["set_3d_view"],
+      "expected_facts": [["left"]],
+      "expected_references": [],
+      "forbidden_facts": [],
+      "citations_required": true,
+      "expected_view": {"section": {"move": "left"}}
+    },
+    {
+      "id": "viewer-those-from-before",
+      "category": "viewer",
+      "question": "Get rid of those for a moment",
+      "setup": [{"question": "Highlight the spacers", "context": {"item": "KST-2001"}}],
+      "context": {"item": "KST-2001"},
+      "expected_tools": ["set_3d_view"],
+      "expected_facts": [["spacer"]],
+      "expected_references": [],
+      "forbidden_facts": [],
+      "citations_required": true,
+      "expected_view": {"parts": {"hide": ["KST-1005-2"]}}
+    },
+    {
+      "id": "viewer-not-released",
+      "category": "viewer",
+      "question": "Mark whatever in here has not been released yet",
+      "context": {"item": "KST-2001"},
+      "expected_tools": ["set_3d_view"],
+      "expected_facts": [["shaft"], ["bushing"]],
+      "expected_references": [],
+      "forbidden_facts": ["spacer"],
+      "citations_required": true,
+      "expected_view": {"parts": {"select": ["KST-1003-1", "KST-1009-3"]}}
+    },
+    {
+      "id": "viewer-normal-colors",
+      "category": "viewer",
+      "question": "Too colorful for me, give me the normal look back",
+      "context": {"item": "KST-2001"},
+      "view": {"open": true, "color_by": "release"},
+      "expected_tools": ["set_3d_view"],
+      "expected_facts": [["color", "colour"]],
+      "expected_references": [],
+      "forbidden_facts": [],
+      "citations_required": true,
+      "expected_view": {"color_by": "cad"}
+    },
+    {
+      "id": "viewer-nothing-matches",
+      "category": "viewer",
+      "question": "Highlight the impellers",
+      "context": {"item": "KST-2001"},
+      "expected_tools": ["set_3d_view"],
+      "expected_facts": [["no part", "no component", "not find", "no impeller", "couldn't find", "could not find", "doesn't have", "does not have", "none", "not in this", "isn't", "there are no", "there is no"]],
+      "expected_references": [],
+      "forbidden_facts": [],
+      "citations_required": false,
+      "expected_view": null
+    },
+    {
+      "id": "viewer-question-about-parts",
+      "category": "viewer",
+      "question": "How many spacers does it take to build one of these?",
+      "context": {"item": "KST-2001"},
+      "expected_tools": ["get_bom"],
+      "expected_facts": [["4", "four"]],
+      "expected_references": [],
+      "forbidden_facts": [],
+      "citations_required": true,
+      "expected_view": null
     }
   ],
   "search_result_cases": [

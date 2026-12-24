@@ -4,6 +4,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from modelryx.services.model_view_state import PartId
 from modelryx.services.viewer_parts import MAX_ID, MAX_PARTS
 
 
@@ -43,6 +44,25 @@ class SearchContext(StrictModel):
     session_id: uuid.UUID
 
 
+class ViewSectionContext(StrictModel):
+    axis: Literal["x", "y", "z"]
+    position: float = Field(ge=0, le=1)
+    flipped: bool = False
+
+
+class ViewContext(StrictModel):
+    """What the 3D view of the open item is set to. Its presence says that the page has one."""
+
+    # The model is on the screen, not on another tab.
+    open: bool = False
+    # The first few, by their IDs in the 3D file.
+    selected: list[PartId] = Field(default_factory=list, max_length=20)
+    selected_count: int = Field(default=0, ge=0, le=1_000_000)
+    section: ViewSectionContext | None = None
+    explosion: float = Field(default=0, ge=0, le=1)
+    color_by: Literal["material", "class", "standard", "release"] | None = None
+
+
 class AssistantContext(StrictModel):
     workspace: WorkspaceContext | None = None
     item: ItemContext | None = None
@@ -52,6 +72,7 @@ class AssistantContext(StrictModel):
     validation: ValidationContext | None = None
     search: SearchContext | None = None
     where_used_scope: Literal["current", "released"] | None = None
+    view: ViewContext | None = None
 
 
 class AssistantMessageRequest(StrictModel):
@@ -132,11 +153,22 @@ class AssistantViewerPartsStep(AssistantViewerParts):
     do: Literal["select", "isolate", "hide", "show"]
 
 
+class AssistantViewerMove(StrictModel):
+    toward: Literal["left", "right", "up", "down", "nearer", "farther"]
+    by: float = Field(gt=0, le=1)
+
+
 class AssistantViewerSection(StrictModel):
     # Without an axis, the one that faces the user the most.
     axis: Literal["x", "y", "z"] | None = None
-    # Without parts, through the middle of the model.
+    # Without parts, a place or a move, through the middle of the model.
     through: AssistantViewerParts | None = None
+    # Share of the size of the model on the axis.
+    position: float | None = Field(default=None, ge=0, le=1)
+    # Moves the cut that is there, as the user sees it.
+    move: AssistantViewerMove | None = None
+    # Removes the other side of the cut.
+    flip: bool = False
 
 
 class AssistantViewerAction(StrictModel):

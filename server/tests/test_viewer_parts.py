@@ -148,6 +148,10 @@ def _step(ids, do="select", selected=False):
     return {"ids": ids, "selected": selected, "do": do}
 
 
+def _cut(axis, through=None):
+    return {"axis": axis, "through": through, "position": None, "move": None, "flip": False}
+
+
 def _view(assembly, ids=None, do="select", **changes):
     """One change of the 3D view. What is not named stays as it is."""
     return [
@@ -370,7 +374,7 @@ def _answer(assembly, message, **options):
     [
         (
             "Cut along X",
-            {"section": {"axis": "x", "through": None}},
+            {"section": _cut("x")},
             "cut across X through the middle",
         ),
         ("Remove the cut", {"section": "off"}, "without a cut"),
@@ -398,7 +402,7 @@ def test_the_view_changes_without_naming_parts(assembly, message, changes, answe
 def test_a_cut_goes_through_a_part(assembly) -> None:
     body = _answer(assembly, "Cut through the shaft unit along y")
     through = {"ids": ["p4"], "selected": False}
-    assert body["actions"] == _view(assembly, section={"axis": "y", "through": through})
+    assert body["actions"] == _view(assembly, section=_cut("y", through))
     assert body["answer"] == (
         '1 part matches "shaft unit": Shaft unit. 3D view: cut across Y through the part.'
     )

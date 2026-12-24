@@ -290,6 +290,10 @@ def answer_assistant_message(
         registry = EngineeringToolRegistry(db, principal, settings)
         registry.enable_proposals(trace_id)
         context = registry.validate_context(payload.context)
+        if payload.context.view is not None:
+            view = registry.enable_viewer(payload.context)
+            if view is not None:
+                context["view"] = view
         return run_tool_loop(
             gateway.chat_adapter,
             registry,
@@ -343,6 +347,8 @@ def answer_assistant_message(
             executions = impact_run.executions
             warnings = impact_run.warnings
             where_used_checks = impact_run.where_used_checks
+    # What the fixed phrases made of a request that then goes to the model.
+    understood = None
     use_tools = (
         impact_run is None
         and preset is None
@@ -385,6 +391,15 @@ def answer_assistant_message(
                 tool_name, tool_result, _ = deterministic.execute(
                     intent, payload.context, payload.message
                 )
+                if (
+                    tools_enabled
+                    and payload.context.view is not None
+                    and tool_result.summary.get("unresolved")
+                ):
+                    # A request for the 3D view that the fixed phrases understand only in part,
+                    # or that names parts under other names. The model can try.
+                    use_tools = True
+                    understood = (intent, tool_name, tool_result)
             except HTTPException as exc:
                 # The question was understood but cannot be answered in this context
                 # (no item open, not an assembly, nothing selected, unsupported filter).
@@ -419,6 +434,16 @@ def answer_assistant_message(
         executions = tool_result.executions
         warnings = tool_result.warnings
         where_used_checks = tool_result.where_used_checks
+        if understood is not None and not any(
+            execution.status == "COMPLETED" and not execution.arguments.get("automatic")
+            for execution in executions
+        ):
+            # The model is not available, or found nothing out.
+            intent, tool_name, tool_result = understood
+            executions = [
+                *executions,
+                ToolExecution(tool_name, context_snapshot, "COMPLETED", 0.0, tool_result.summary),
+            ]
     response = AssistantMessageResponse(
         conversation_id=conversation.id,
         message_id=uuid.uuid4(),

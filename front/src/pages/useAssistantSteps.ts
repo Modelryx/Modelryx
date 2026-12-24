@@ -4,6 +4,9 @@ import { useViewerSteps } from '../assistant/viewerSteps';
 import type { ModelryxViewer, ModelViewState } from '../viewer';
 import type { ColorBy } from './partColors';
 
+/** Of so many selected parts, an AI model gets to know the names. */
+const MOST_SELECTED = 20;
+
 type Controls = {
   /** Brings the controls around the model in line with a picture that was just shown. */
   adopt: (state: ModelViewState) => void;
@@ -90,9 +93,22 @@ function change(viewer: ModelryxViewer, command: AssistantViewerCommand, control
     viewer.setSection(undefined);
     done = true;
   } else if (section) {
-    const ids = section.through && shown(section.through);
-    if (ids || !section.through) {
-      viewer.cutThrough(ids ?? undefined, section.axis ?? undefined);
+    const { axis, through, position, move, flip } = section;
+    const cut = viewer.getSection();
+    if (move) {
+      if (!cut) problems.add('There is no cut to move.');
+      else if (viewer.moveSection(move.toward, move.by)) done = true;
+      else problems.add('Seen from here, the cut does not move in that direction.');
+    } else if (!(flip && cut) || axis || through || position !== null) {
+      const ids = through && shown(through);
+      if (ids || !through) {
+        viewer.cutThrough(ids ?? undefined, axis ?? undefined, position ?? undefined);
+        done = true;
+      }
+    }
+    const now = flip && viewer.getSection();
+    if (now) {
+      viewer.setSection({ ...now, flipped: !now.flipped });
       done = true;
     }
   }
@@ -145,6 +161,18 @@ export function useAssistantSteps({
     return steps.attach({
       revisionId,
       busy: () => latest.current.busy,
+      state: () => {
+        const state = viewer.getViewState();
+        const selected = viewer.getSelectedOccurrences().map(({ occurrenceId }) => occurrenceId);
+        return {
+          open: true,
+          selected: selected.slice(0, MOST_SELECTED),
+          selected_count: selected.length,
+          section: state?.section ?? null,
+          explosion: state?.explosion ?? 0,
+          color_by: (state?.colorBy as ColorBy | undefined) ?? null,
+        };
+      },
       show: (command: AssistantViewerCommand) => {
         const { id, snapshot_id } = command;
         const { shownVersion: shown, controls: around } = latest.current;
