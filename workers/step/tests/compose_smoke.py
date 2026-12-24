@@ -3,6 +3,7 @@ import io
 import json
 import os
 import struct
+import tempfile
 import time
 import urllib.request
 import uuid
@@ -24,8 +25,8 @@ from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.XCAFDoc import XCAFDoc_ColorSurf, XCAFDoc_DocumentTool
 
 
-root = Path("/tmp/modelryx-step-worker-smoke")
-root.mkdir(exist_ok=True)
+workspace = tempfile.TemporaryDirectory(prefix="modelryx-step-worker-smoke-")
+root = Path(workspace.name)
 step = root / "smoke-box.step"
 writer = STEPControl_Writer()
 writer.Transfer(BRepPrimAPI_MakeBox(10, 20, 30).Shape(), STEPControl_AsIs)
@@ -62,12 +63,15 @@ def submit_and_wait(filename: str, payload: bytes) -> dict:
 
 request = urllib.request.Request(f"{base_url}/capabilities", headers=headers)
 with urllib.request.urlopen(request, timeout=30) as response:
-    capabilities = json.load(response)["capabilities"]
+    advertised = json.load(response)
+capabilities = advertised["capabilities"]
+worker_version = advertised["worker_version"]
+assert isinstance(worker_version, str) and worker_version.strip(), advertised
 assert capabilities["component_bundle_to_glb"] is True, capabilities
 assert "millimeter" in capabilities.get("component_bundle_input_units", []), capabilities
 
 job = submit_and_wait("smoke-box.step", step.read_bytes())
-assert job["worker_version"] == "2.0.0", job
+assert job["worker_version"] == worker_version, job
 outputs = {}
 for name in ("glb", "metadata", "preview", "raw-metadata"):
     request = urllib.request.Request(
@@ -81,6 +85,7 @@ metadata = json.loads(outputs["metadata"])
 preview = json.loads(outputs["preview"])
 raw_metadata = json.loads(outputs["raw-metadata"])
 assert metadata["schema"] == "modelryx.part-metadata"
+assert metadata["source"]["worker_version"] == worker_version, metadata["source"]
 assert metadata["identity"]["name"] == "smoke-box"
 assert preview["items"][0]["source"]["filename"] == "smoke-box.step"
 assert raw_metadata == metadata

@@ -914,6 +914,54 @@ def run_step_processing_job(
             record = status.json()
 
 
+def validate_dependency_output(report: object) -> None:
+    """Validate a worker's published inventory without resolving paths on the server."""
+    if not isinstance(report, dict) or report.get("contract_version") != "1.0":
+        raise RuntimeError("Unsupported dependency report")
+    summary = report.get("summary")
+    if not isinstance(summary, dict):
+        raise RuntimeError("Missing dependency report summary")
+    for field, count in (
+        ("files", "file_count"),
+        ("references", "resolved_reference_count"),
+        ("document_links", "document_link_count"),
+        ("missing_references", "missing_reference_count"),
+        ("duplicate_filenames", "duplicate_filename_count"),
+    ):
+        records = report.get(field)
+        if (
+            not isinstance(records, list)
+            or not all(isinstance(record, dict) for record in records)
+            or type(summary.get(count)) is not int
+            or summary[count] != len(records)
+        ):
+            raise RuntimeError("Invalid dependency report inventory")
+    paths = set()
+    roots = []
+    for entry in report["files"]:
+        path = entry.get("logical_path")
+        if (
+            not isinstance(path, str)
+            or any(part in {"", ".", ".."} for part in path.split("/"))
+            or "\\" in path
+            or ":" in path
+            or path in paths
+        ):
+            raise RuntimeError("Invalid dependency file path")
+        paths.add(path)
+        if entry.get("is_root") is True:
+            roots.append(path)
+    if roots != [report.get("root_logical_path")]:
+        raise RuntimeError("Invalid dependency root")
+    for collection in ("document_links", "references"):
+        for edge in report[collection]:
+            for field in ("parent_logical_path", "child_logical_path"):
+                if not isinstance(edge.get(field), str) or edge[field] not in paths:
+                    raise RuntimeError("Invalid dependency link")
+    if report["missing_references"] and report.get("isolated_reopen_validated") is True:
+        raise RuntimeError("Incomplete dependency report claims isolated reopening")
+
+
 def external_output_filename(role: str, cad_system: str, index: int) -> str:
     """Return a safe local filename that preserves the output's meaningful suffix."""
     names = {
@@ -921,6 +969,7 @@ def external_output_filename(role: str, cad_system: str, index: int) -> str:
         "part-metadata": "part-metadata.json",
         "model-preview": "model-preview.json",
         "xref-dependencies": "xref-dependencies.json",
+        "dependency-report": "dependency-report.json",
         "step": "model.step",
         "glb": "model.glb",
         "drawing-pdf": "drawing.pdf",
@@ -2090,6 +2139,9 @@ def _dispatch_external_cad_job(
                     settings.max_pdf_preview_bytes,
                     contract=contract,
                 )
+        if "dependency-report" in downloaded:
+            report = json.loads(downloaded["dependency-report"][0].read_text(encoding="utf-8"))
+            validate_dependency_output(report)
         if "xref-dependencies" in downloaded:
             xrefs = json.loads(downloaded["xref-dependencies"][0].read_text(encoding="utf-8"))
             if (
@@ -2216,6 +2268,7 @@ def _dispatch_external_cad_job(
             ("presentation-representations", "presentation-representations.zip", "BUNDLE"),
             ("xref-dependencies", "xref-dependencies.json", "OTHER"),
             ("pmi", PMI_FILENAME, "OTHER"),
+            ("dependency-report", "dependency-report.json", "OTHER"),
         ):
             if role in downloaded:
                 path, manifest = downloaded[role]

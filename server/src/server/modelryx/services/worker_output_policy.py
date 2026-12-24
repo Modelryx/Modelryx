@@ -16,6 +16,7 @@ BASE_OUTPUTS = {
     "xref-dependencies": ("application/json", "metadata"),
     # Pictures of dimensions and tolerances on the model. Their values are in the metadata.
     "pmi": ("model/gltf-binary", "glb"),
+    "dependency-report": ("application/json", "metadata"),
 }
 
 
