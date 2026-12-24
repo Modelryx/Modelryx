@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { unzipSync } from 'fflate';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import type { ClashInput, ClashPlace } from '../clash/clashFinder';
+import { clashComponents } from '../clash/clashParts';
 import { displayProfiles } from './profiles';
 import { CadEdges, edgeLength, type CadEdge } from './cadEdges';
 import { EdgeShapes } from './edgeShapes';
@@ -106,6 +108,9 @@ const PIN_CHECK_MS = 180;
 const PIN_CHECK_BUDGET_MS = 10;
 /** A press that moves further than this turns the model instead of choosing a place. */
 const CLICK_PIXELS = 5;
+/** Around an overlap, how see-through the two parts are, and how much of them is in the picture. */
+const CLASH_TRANSPARENCY = 65;
+const CLASH_SURROUNDINGS = 0.2;
 /** Wait for the view to settle before computing contact shading. */
 const SHADING_DELAY_MS = 120;
 
@@ -228,6 +233,14 @@ export class ModelryxViewer {
   private readonly resolvedAppearanceMeshes = new WeakSet<THREE.Mesh>();
   private readonly selectionOverlays = new THREE.Group();
   private readonly hoverOverlays = new THREE.Group();
+  /** Space that two parts share. */
+  private readonly clashRoot = new THREE.Group();
+  private readonly clashMaterial = new THREE.MeshLambertMaterial({
+    color: 0xe0242c,
+    emissive: 0x7a0d12,
+    side: THREE.DoubleSide,
+    flatShading: true,
+  });
   private readonly measurementRoot = new THREE.Group();
   private readonly measurementPointGeometry = new THREE.SphereGeometry(1, 16, 12);
   private readonly measurementPointMaterial = new THREE.MeshBasicMaterial({
@@ -318,6 +331,7 @@ export class ModelryxViewer {
       this.batches.root,
       this.sectionFaces,
       this.jointMarkers,
+      this.clashRoot,
       this.measurementRoot,
       this.snapPreview,
       this.hoverOverlays,
@@ -605,6 +619,7 @@ export class ModelryxViewer {
     this.clearMeasurements();
     this.stopPlacing();
     this.setPins([]);
+    this.clearClash();
     this.colorParts(undefined);
     this.shapesById = undefined;
     this.setSection(undefined);
@@ -767,6 +782,7 @@ export class ModelryxViewer {
     this.paintedSelectionEdges.dispose();
     this.hoverMaterial.dispose();
     this.hoverEdgeMaterial.dispose();
+    this.clashMaterial.dispose();
     this.measurementPointGeometry.dispose();
     this.measurementPointMaterial.dispose();
     this.measurementLineMaterial.dispose();
@@ -938,6 +954,74 @@ export class ModelryxViewer {
     this.modelChanged();
   }
 
+  /** The visible shapes with the parts that they belong to, placed as in the assembled model. */
+  getClashInput(): { input: ClashInput; parts: number; hidden: number } {
+    this.modelRoot.updateMatrixWorld(true);
+    const componentOf = clashComponents(this.bom?.items ?? []);
+    const input: ClashInput = { geometries: [], shapes: [] };
+    const known = new Map<THREE.BufferGeometry, number>();
+    const visible = new Set<string>();
+    const all = new Set<string>();
+    this.getExplodeMoves().forEach(({ mesh, offset }) => {
+      const metadata = this.findMetadata(mesh);
+      const component = componentOf(metadata?.occurrenceId ?? metadata?.partId ?? WHOLE_MODEL);
+      const position = mesh.geometry.getAttribute('position');
+      if (component === undefined || !position) return;
+      all.add(component);
+      if (!this.isVisibleInScene(mesh)) return;
+      visible.add(component);
+      let geometry = known.get(mesh.geometry);
+      if (geometry === undefined) {
+        geometry = input.geometries.length;
+        known.set(mesh.geometry, geometry);
+        const { index } = mesh.geometry;
+        const positions = new Float32Array(position.count * 3);
+        for (let v = 0; v < position.count; v += 1)
+          positions.set([position.getX(v), position.getY(v), position.getZ(v)], v * 3);
+        input.geometries.push({
+          positions,
+          ...(index && { indices: Uint32Array.from(index.array) }),
+        });
+      }
+      const matrix = mesh.matrixWorld.toArray();
+      offset.toArray().forEach((value, i) => (matrix[12 + i] -= value * this.explosion));
+      input.shapes.push({ component, geometry, matrix });
+    });
+    return { input, parts: visible.size, hidden: all.size - visible.size };
+  }
+  /** Whether the model has at least two parts to compare. */
+  canClash(): boolean {
+    const componentOf = clashComponents(this.bom?.items ?? []);
+    const parts = new Set([...this.shapes().keys()].map(componentOf));
+    parts.delete(undefined);
+    return parts.size > 1;
+  }
+  /** Shows only these two parts, see-through and assembled, with the space that both take up. */
+  showClash(components: string[], overlap: ClashPlace['overlap']): void {
+    this.assertActive();
+    this.clearClash();
+    this.setExplosion(0);
+    this.setSection(undefined);
+    this.selectOccurrences([]);
+    this.isolateOccurrences(components);
+    this.setTransparency(CLASH_TRANSPARENCY);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(overlap.positions, 3));
+    geometry.setIndex(new THREE.BufferAttribute(overlap.indices, 1));
+    this.clashRoot.add(new THREE.Mesh(geometry, this.clashMaterial));
+    const box = new THREE.Box3().setFromObject(this.clashRoot);
+    // A small overlap needs some of the parts around it, to be recognized.
+    const around = this.visibleBounds().getSize(new THREE.Vector3()).length() * CLASH_SURROUNDINGS;
+    const size = box.getSize(new THREE.Vector3()).length();
+    this.fitBox(box.expandByScalar(Math.max(size, around) / 2));
+    this.modelChanged();
+  }
+  private clearClash(): void {
+    this.clashRoot.children.forEach((child) => (child as THREE.Mesh).geometry.dispose());
+    this.clashRoot.clear();
+    this.invalidate();
+  }
+
   /** What can have a color of its own, with what the CAD file knows about it. */
   getColorShapes(): ColorShape[] {
     const chainOf = structureChains(this.bom?.items ?? []);
@@ -1083,6 +1167,7 @@ export class ModelryxViewer {
     this.assertActive();
     if (state.version !== 1) throw new Error('This view was saved by a newer version.');
     this.clearMeasurements();
+    this.clearClash();
     // The page knows the data, and paints the parts after this.
     if (state.colorBy) this.colorBy = state.colorBy;
     else this.colorParts(undefined);
@@ -2361,6 +2446,9 @@ export class ModelryxViewer {
   private fitObject(value: THREE.Object3D | THREE.Object3D[]): void {
     const box = new THREE.Box3();
     (Array.isArray(value) ? value : [value]).forEach((object) => box.expandByObject(object));
+    this.fitBox(box);
+  }
+  private fitBox(box: THREE.Box3): void {
     if (box.isEmpty()) return;
     const center = box.getCenter(new THREE.Vector3());
     // Keep the user's current viewing direction. Fit is a framing action, not

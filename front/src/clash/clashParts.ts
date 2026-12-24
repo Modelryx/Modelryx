@@ -1,0 +1,85 @@
+import { structureChains } from '../viewer/explode';
+import type { ModelryxBomItem } from '../viewer';
+import type { ClashPlace } from './clashFinder';
+
+/**
+ * The part that a shape belongs to. Bodies, meshes and features are pieces of their part, and joints
+ * only repeat parts, so their shapes have none.
+ */
+export function clashComponents(items: ModelryxBomItem[]): (shape: string) => string | undefined {
+  const chainOf = structureChains(items);
+  return (shape) => {
+    const chain = chainOf(shape);
+    if (!chain.length) return shape;
+    if (chain.some(({ nodeType }) => nodeType === 'joint')) return undefined;
+    const part = [...chain]
+      .reverse()
+      .find(({ nodeType }) => nodeType === undefined || nodeType === 'part');
+    // Without a part, the lowest item: a body can lie in an assembly directly.
+    return (part ?? chain[chain.length - 1]).occurrenceId;
+  };
+}
+
+/** What a part is called, and what it has in common with others of its kind. */
+export interface PartName {
+  kind: string;
+  kindName: string;
+  name: string;
+}
+export interface ClashRow {
+  key: string;
+  names: [string, string];
+  /** The thickest first. */
+  places: ClashPlace[];
+}
+
+/** One row for each two kinds of parts, so that a hundred equal screws are not a hundred rows. */
+export function clashRows(
+  places: ClashPlace[],
+  nameOf: (component: string) => PartName,
+  thinnest: number
+): ClashRow[] {
+  const rows = new Map<string, ClashRow & { parts: [Set<string>, Set<string>] }>();
+  [...places]
+    .filter(({ thickness }) => thickness > thinnest)
+    .sort((a, b) => b.thickness - a.thickness)
+    .forEach((place) => {
+      const both = place.components
+        .map((component) => ({ component, ...nameOf(component) }))
+        .sort(
+          (a, b) =>
+            a.kindName.localeCompare(b.kindName) ||
+            a.kind.localeCompare(b.kind) ||
+            a.name.localeCompare(b.name)
+        );
+      const key = both.map(({ kind }) => kind).join('\n');
+      let row = rows.get(key);
+      if (!row) {
+        row = {
+          key,
+          names: [both[0].kindName, both[1].kindName],
+          places: [],
+          parts: [new Set(), new Set()],
+        };
+        rows.set(key, row);
+      }
+      row.places.push(place);
+      both.forEach(({ component }, i) => row.parts[i].add(component));
+    });
+  return [...rows.values()].map(({ parts, ...row }) => ({
+    ...row,
+    // A single part can be called by its own name.
+    names: row.names.map((name, i) =>
+      parts[i].size === 1 ? nameOf([...parts[i]][0]).name : name
+    ) as [string, string],
+  }));
+}
+
+/** Bolt-1 and Bolt-2 are two of a kind. */
+export const kindOfName = (name: string) => name.replace(/[\s_.:-]*\d+$/, '') || name;
+
+export function millimeters(value: number): string {
+  const digits = value < 1 ? 2 : value < 10 ? 1 : 0;
+  const options = { minimumFractionDigits: digits, maximumFractionDigits: digits };
+  return `${value.toLocaleString(undefined, options)} mm`;
+}

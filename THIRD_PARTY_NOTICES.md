@@ -47,6 +47,7 @@ runtime list. Regenerate this list and its notices when the lockfile changes.
 | `fflate` | 0.8.3 | [MIT notice](front/licenses/third-party/npm-fflate-LICENSE.txt) |
 | `js-tokens` | 4.0.0 | [MIT notice](front/licenses/third-party/npm-js-tokens-LICENSE.txt) |
 | `loose-envify` | 1.4.0 | [MIT notice](front/licenses/third-party/npm-loose-envify-LICENSE.txt) |
+| `manifold-3d` | 4.0.0 | [Apache-2.0 notice](front/licenses/third-party/npm-manifold-3d-LICENSE.txt) |
 | `pdfjs-dist` | 6.5.438 | [Apache-2.0 notice](front/licenses/third-party/npm-pdfjs-dist-LICENSE.txt) |
 | `react` | 18.3.1 | [MIT notice](front/licenses/third-party/npm-react-LICENSE.txt) |
 | `react-dom` | 18.3.1 | [MIT notice](front/licenses/third-party/npm-react-dom-LICENSE.txt) |

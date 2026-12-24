@@ -10,6 +10,7 @@ import {
   PanelRight,
   Ruler,
   Scan,
+  SquaresIntersect,
   SquareSplitHorizontal,
   Trash2,
   Ungroup,
@@ -52,6 +53,7 @@ export function ModelToolbar({
   changeUpAxis,
   tools,
   colors,
+  clashes,
   savedViews,
   notes,
   structure,
@@ -70,6 +72,7 @@ export function ModelToolbar({
   changeUpAxis: (upAxis: UpAxis) => void;
   tools: ViewTools;
   colors?: { open: boolean; toggle: () => void };
+  clashes?: { open: boolean; available: boolean; toggle: () => void };
   /** Missing when views cannot be saved here. */
   savedViews?: { open: boolean; toggle: () => void };
   /** Missing when this preview cannot have notes. */
@@ -228,6 +231,22 @@ export function ModelToolbar({
           >
             <Palette />
             <span>Color</span>
+          </button>
+        )}
+        {clashes && (
+          <button
+            title={
+              viewer && !clashes.available
+                ? 'This model has only one part'
+                : 'Clashes: find parts that take up the same space'
+            }
+            aria-label="Clashes"
+            aria-pressed={clashes.open}
+            disabled={!viewer || !clashes.available}
+            onClick={clashes.toggle}
+          >
+            <SquaresIntersect />
+            <span>Clashes</span>
           </button>
         )}
         {savedViews && (

@@ -128,6 +128,13 @@
     "url": "https://unpkg.com/csstype@3.2.3/LICENSE",
     "sha256": "11d55bd4541c75ee7879547ac49089c489163dae49551389713c3d026cab383e"
   },
+  "npm-manifold-3d-LICENSE.txt": {
+    "package": "manifold-3d",
+    "version": "4.0.0",
+    "url": "https://registry.npmjs.org/manifold-3d/-/manifold-3d-4.0.0.tgz",
+    "archive_member": "package/LICENSE",
+    "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+  },
   "npm-pdfjs-dist-LICENSE.txt": {
     "package": "pdfjs-dist",
     "version": "6.5.438",

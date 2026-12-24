@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PanelResize, usePanelWidth } from '../components/PanelResize';
 import { missingShapeReason, ModelStructure } from './ModelStructure';
 import {
@@ -8,7 +8,10 @@ import {
   type AssemblyLinks,
 } from './PreviewPanels';
 import { ViewCube } from './ViewCube';
+import { ClashPanel } from './ClashPanel';
+import { useClashes } from './useClashes';
 import { ModelColorsPanel, useModelColors } from './ModelColors';
+import { kindOfName, type PartName } from '../clash/clashParts';
 import { ModelNotesPanel, ModelPins } from './ModelNotes';
 import { ModelViewsPanel } from './ModelViews';
 import { useModelNotes } from './useModelNotes';
@@ -153,6 +156,7 @@ export function ModelPreview({
   };
   const savedViews = useModelViews({ viewer, revisionId, versions, compact, adopt });
   const notes = useModelNotes({ viewer, revisionId, versions, compact, adopt });
+  const clashes = useClashes({ viewer, adopt });
   const { listOpen, setListOpen } = savedViews;
   const notesOpen = notes.listOpen || !!notes.open || !!notes.draft;
   const closeNotes = () => {
@@ -452,6 +456,17 @@ export function ModelPreview({
       ),
     [assembly?.records]
   );
+  const clashName = useCallback(
+    (component: string): PartName => {
+      const node = nodes.get(component);
+      const item = links.get(component)?.node.child_item;
+      const name = node?.name || component;
+      return item
+        ? { kind: item.id, kindName: item.name, name: `${item.name} · ${name}` }
+        : { kind: kindOfName(name), kindName: kindOfName(name), name };
+    },
+    [nodes, links]
+  );
   const openForItem = (item: ModelryxBomItem, x: number, y: number, trigger: HTMLElement) => {
     const ids = selectedRef.current.includes(item.occurrenceId)
       ? selectedRef.current
@@ -498,6 +513,7 @@ export function ModelPreview({
           changeUpAxis={changeUpAxis}
           tools={tools}
           colors={colors}
+          clashes={clashes}
           savedViews={
             savedViews.available
               ? {
@@ -573,6 +589,7 @@ export function ModelPreview({
                 selected={selected}
                 refresh={refreshVisibility}
               />
+              <ClashPanel clashes={clashes} nameOf={clashName} />
               {viewer && <ModelViewsPanel views={savedViews} />}
               {viewer && <ModelNotesPanel notes={notes} revisionPath={revisionPath} />}
             </div>
