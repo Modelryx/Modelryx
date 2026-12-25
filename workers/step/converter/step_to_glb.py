@@ -65,6 +65,44 @@ def warn_once(key: str, message: str, *args: object) -> None:
 BASE_FRAME = "modelryx-step"
 
 
+# As many as a saved view of Modelryx can name.
+MAX_HIDDEN_PARTS = 2000
+
+
+def add_hidden_parts(annotations, children):
+    """Names the parts that views hide by their IDs in the preview.
+
+    `children` has the occurrences below each one, as pairs of a name and an ID.
+    """
+    for view in annotations.views:
+        found, lost = [], 0
+        for path in annotations.hidden_parts.get(view["stable_id"], []):
+            occurrence, names = "step-root", []
+            for candidates in path:
+                below = children.get(occurrence, [])
+                matching = next(
+                    (hits for name in candidates if (hits := [i for n, i in below if n == name])), []
+                )
+                if len(matching) != 1:
+                    # Without a name of its own, another part could be hidden instead.
+                    occurrence = None
+                    break
+                occurrence = matching[0]
+                names.append(next(name for name, i in below if i == occurrence)[:255])
+            if occurrence is None:
+                lost += 1
+            else:
+                found.append({"id": occurrence, "path": names})
+        if len(found) > MAX_HIDDEN_PARTS:
+            found, lost = [], len(found) + lost
+        if found:
+            view["hidden_parts"] = found
+        if lost:
+            annotations.warnings.append(
+                f'PMI: {lost} × part that the view "{view["name"]}" hides could not be found.'
+            )
+
+
 def save_step_glb(value, output_path):
     """Open CASCADE reads every STEP unit as millimeters; glTF world coordinates are meters."""
     if isinstance(value, trimesh.Trimesh):
@@ -759,7 +797,11 @@ class StepToGlbConverter:
                 if shape_tool.GetReferredShape(component, definition):
                     yield index, component, definition
 
+        self.children = {}
+
         def add_occurrence(label, occurrence_id, parent_id, matrix, instance_name=""):
+            if parent_id is not None:
+                self.children.setdefault(parent_id, []).append((instance_name, occurrence_id))
             components = list(components_of(label)) if shape_tool.IsAssembly(label) else []
             # XCAF can wrap a single STEP product's solids and shells in an
             # assembly label. Those generated references belong to one occurrence.
@@ -846,6 +888,7 @@ class StepToGlbConverter:
     def add_annotations(self, step_file_path, output_glb_path):
         """Adds dimensions, tolerances and notes on the model (PMI) to the outputs."""
         annotations = read_annotations(step_file_path)
+        add_hidden_parts(annotations, getattr(self, "children", {}))
         if not annotations.entries and not annotations.warnings:
             return
         output = Path(output_glb_path)

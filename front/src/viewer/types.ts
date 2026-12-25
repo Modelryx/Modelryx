@@ -123,6 +123,8 @@ export interface AnnotationView {
   up: UpAxis;
   /** A cut across an axis, and the side of it that is taken away. */
   section?: { axis: SectionAxis; position_mm: number; removed: 'above' | 'below' };
+  /** Parts of an assembly that it hides, by their structure IDs. */
+  hidden_parts?: { id: string; path: string[] }[];
 }
 
 /** Something with a color of its own, to be colored by `colorParts`. */

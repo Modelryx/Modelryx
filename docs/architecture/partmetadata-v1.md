@@ -668,6 +668,7 @@ See [model-cad-views.md](model-cad-views.md).
 | `direction` | From the model to the reader, with a length of 1 |
 | `up` | The axis that is up: `x`, `-x`, `y`, `-y`, `z` or `-z` |
 | `section` | Optional cut with one plane: its `axis`, `position_mm`, and which side is `removed`, `above` or `below` |
+| `hidden_parts` | Optional, up to 2,000 parts of an assembly that the view hides: the occurrence `id` in the 3D preview, and the `path` of its names from the top down |
 | `annotations` | The `stable_id` of each annotation that the view shows, at least one |
 
 ---

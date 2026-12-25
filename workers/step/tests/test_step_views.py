@@ -78,6 +78,52 @@ def test_views_of_another_cad_system(tmp_path: Path) -> None:
     assert annotations.views[1]["direction"] == pytest.approx([-0.58, 0.40, -0.71], abs=0.01)
 
 
+@pytest.fixture(scope="module")
+def assembly() -> str:
+    file = FIXTURES / "inventor-assembly-views.stp.gz"
+    return gzip.decompress(file.read_bytes()).decode("utf-8")
+
+
+def hidden_parts(annotations: Annotations) -> dict[str, list]:
+    names = {view["stable_id"]: view["name"] for view in annotations.views}
+    return {names[number]: paths for number, paths in annotations.hidden_parts.items()}
+
+
+def test_a_view_of_an_assembly_hides_a_part(tmp_path: Path, assembly: str) -> None:
+    annotations = read(tmp_path, assembly)
+    assert [view["name"] for view in annotations.views] == ["Both parts", "One part"]
+    # The part is hidden in the saved assembly as well, which is not a matter of the view.
+    assert hidden_parts(annotations) == {"One part": [[["inv_mm:2"]]]}
+    assert annotations.warnings == []
+
+
+def test_a_hidden_part_in_a_subassembly(tmp_path: Path, assembly: str) -> None:
+    # The part becomes a part of a subassembly "Frame:1", whose placement comes last in the file.
+    text, count = re.subn(
+        r"(#39=NEXT_ASSEMBLY_USAGE_OCCURRENCE\('inv_mm:2',)'inv_mm:2','inv_mm:2',#1070,",
+        r"\1'','',#90010,",
+        assembly,
+    )
+    text, contexts = re.subn(r"(#1066,#651,\(#215,\s*#35)\)\);", r"\1,#90001));", text)
+    assert (count, contexts) == (1, 1)
+    lines = (
+        "#90001=(REPRESENTATION_RELATIONSHIP($,$,#1066,#1065)"
+        "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#33)SHAPE_REPRESENTATION_RELATIONSHIP());\n"
+        "#90002=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#90001,#90003);\n"
+        "#90003=PRODUCT_DEFINITION_SHAPE($,$,#90004);\n"
+        "#90004=NEXT_ASSEMBLY_USAGE_OCCURRENCE('Frame:1','Frame:1','',#1070,#90010,$);\n"
+        "#90010=PRODUCT_DEFINITION('Frame','',#1073,#1067);\n"
+    )
+    annotations = read(tmp_path, with_line(text, lines))
+    assert hidden_parts(annotations) == {"One part": [[["Frame:1"], ["inv_mm:2"]]]}
+    # Without the way to it, no part is hidden instead of a wrong one.
+    annotations = read(tmp_path, with_line(text, lines.replace("$,$,#90004", "$,$,#90005")))
+    assert hidden_parts(annotations) == {}
+    assert annotations.warnings == ["PMI: 1 × hidden part of a view could not be read."]
+    # What is left of the view is the same as the other one.
+    assert [view["name"] for view in annotations.views] == ["Both parts"]
+
+
 @pytest.mark.parametrize(
     "planes, normal, section",
     [

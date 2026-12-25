@@ -180,6 +180,7 @@ export function ModelPreview({
     adopt: (state) => {
       setUpAxis(state.camera.up);
       tools.adopt(state);
+      refreshVisibility();
     },
   });
   const clashes = useClashes({ viewer, adopt });

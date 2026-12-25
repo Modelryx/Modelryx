@@ -1,6 +1,6 @@
 # Views from the CAD file
 
-**Status:** steps 1 to 5 of the [order of work](#order-of-work) are done: the views are read, stored and shown in the 3D
+**Status:** steps 1 to 5, and the hidden parts of step 6, of the [order of work](#order-of-work) are done: the views are read, stored and shown in the 3D
 preview, saved views remember them, and Ask Modelryx opens them and says what is in them.
 
 A designer who puts [dimensions and tolerances](model-pmi.md) on a 3D model also saves views for them: one shows
@@ -63,6 +63,8 @@ label was a nameless "other symbol". Now it takes the one that stands for nothin
 - A click turns the model, applies the cut, switches PMI on, and shows only the annotations of this view, also those
   that the CAD system hides at first. The PMI panel lists the same ones, with **Show all**, as it does after a
   question to Ask Modelryx.
+- A view of an assembly shows all parts except those that it hides in the CAD system. The list says how many: "2 parts
+  hidden". **Show all** in the toolbar brings them back.
 - The PMI panel has a choice at the top, **All** or one of these views, if the file has any. It is where somebody
   who reads tolerances is already.
 - As with other views, the name is shown above the model. When the user turns it, it says "changed" and offers
@@ -99,6 +101,10 @@ example of a view with a cut:
 - `direction` points from the model to the reader. `up` is one of `x`, `-x`, `y`, `-y`, `z` and `-z`.
 - `section` is only there for a cut with one plane across an axis, which is what the viewer can show. For
   other cuts the view is shown uncut, and the metadata has a warning.
+- `hidden_parts` is only there if a view of an assembly hides parts, with the ID of each in the 3D preview and its names
+  from the top down: `{"id": "step-root/1/2", "path": ["Frame:1", "Pin:2"]}`. A part whose name is not unique next to
+  its neighbors is left out, with a warning, because the wrong part could be hidden. Hidden bodies of a part stay
+  visible.
 - If a camera is behind all its annotations, the view is turned round.
 - Views without annotations and copies of another view are left out, and so is "[Primary]" of Inventor if there are
   others. Two views with the same name get a number.
@@ -116,7 +122,8 @@ updated before or together with the workers. The state of a [saved view](model-v
 directions for what is up, and `cadView` with the name of a view, which needs `pmi`. The name is kept and not the
 annotations, because these get new IDs with every version. No new table or migration is needed.
 
-**Inventor worker.** It takes the list over from the STEP worker, like the annotations.
+**Inventor worker.** It takes the list over from the STEP worker, like the annotations. The hidden parts get their IDs in
+the preview of Inventor.
 
 **Viewer and page.** The viewer can turn the model with any axis up, in both directions (`viewer/upAxis.ts`).
 `showAnnotationView` sets the direction and the cut; the size follows when the pictures of the annotations are loaded.
@@ -133,8 +140,9 @@ Files without views are not affected. Existing models need a new preview to get 
 3. **Preview: the group in Views, the choice in the PMI panel, and links. Done.**
 4. **Saved views and approval requests** that remember a view of the CAD file. **Done**, also for notes.
 5. **Ask Modelryx**: "show view MBD_B", "which tolerances are in view MBD_B?". **Done.**
-6. **Later, if wanted**: the cut of an Inventor view, which the Inventor worker has to read itself, and parts that a view
-   of an assembly hides.
+6. **Parts that a view of an assembly hides. Done** for files that are written like those of Inventor. The marking was
+   checked with a file from Inventor 2027, for a part directly in the assembly; parts in subassemblies only with a
+   changed file. **Still open**: the cut of an Inventor view, which the Inventor worker has to read itself.
 
 ## Not included
 

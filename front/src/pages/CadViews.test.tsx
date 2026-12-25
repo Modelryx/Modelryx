@@ -38,6 +38,7 @@ const bore: PmiView = {
   direction: [1, 0, 0],
   up: 'z',
   section: { axis: 'x', position_mm: 12, removed: 'above' },
+  hidden_parts: [{ id: 'step-root/2', path: ['Cover:1'] }],
   annotations: ['c'],
 };
 
@@ -172,7 +173,7 @@ describe('views from the CAD file', () => {
       within(list)
         .getAllByRole('listitem')
         .map((row) => row.textContent)
-    ).toEqual(['Holes2 annotations', 'Bore & seat1 annotation · cut']);
+    ).toEqual(['Holes2 annotations', 'Bore & seat1 annotation · cut · 1 part hidden']);
     // There are views, although nobody saved one here.
     expect(within(list).queryByText(/No views yet/)).toBeNull();
     await press(user, /^Holes/);
@@ -225,6 +226,9 @@ describe('views from the CAD file', () => {
     expect(viewer.showAnnotationView).toHaveBeenLastCalledWith(bore);
     expect(address()).toEqual({ section: 'preview', cadView: 'Bore & seat' });
     await waitFor(() => expect(drawn()).toEqual(['shown', ['picture-c'], 'Bore & seat']));
+    expect(await openBar()).toHaveTextContent('from the CAD file · 1 part hidden');
+    // What it hides does not take up room.
+    expect(viewer.fitAll).toHaveBeenLastCalledWith(0, true);
     await user.selectOptions(choice, 'All');
     expect(address()).toEqual({ section: 'preview' });
     expect(screen.queryByRole('group', { name: 'Open view of the CAD file' })).toBeNull();

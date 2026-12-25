@@ -15,6 +15,7 @@ type Dialog =
   | { kind: 'link'; view: SavedView; copied: boolean }
   | { kind: 'cad-link'; view: PmiView; link: string; copied: boolean };
 
+const hiddenParts = (count: number) => `${count} ${plural(count, 'part', 'parts')} hidden`;
 const plural = (count: number, one: string, many: string) => (count === 1 ? one : many);
 
 function DetailsDialog({
@@ -314,7 +315,11 @@ function CadViewBar({ views }: { views: CadViews }) {
       <div>
         <Bookmark />
         <strong title={open.name}>{open.name}</strong>
-        <span>from the CAD file{changed && ' · changed'}</span>
+        <span>
+          from the CAD file
+          {open.hidden_parts && ` · ${hiddenParts(open.hidden_parts.length)}`}
+          {changed && ' · changed'}
+        </span>
         <button aria-label="Close view" title="Close view" onClick={views.close}>
           <X />
         </button>
@@ -385,6 +390,7 @@ export function ModelViewsPanel({ views, cadViews }: { views: ModelViews; cadVie
                         {view.annotations.length}{' '}
                         {plural(view.annotations.length, 'annotation', 'annotations')}
                         {view.section && ' · cut'}
+                        {view.hidden_parts && ` · ${hiddenParts(view.hidden_parts.length)}`}
                       </small>
                     </button>
                     {cadViews.linkTo && (

@@ -7,7 +7,7 @@ def test_step_metadata_preserves_required_quality_contract() -> None:
     metadata = extract_part_metadata(BRepPrimAPI_MakeBox(10, 20, 30).Shape(), "box.step")
 
     assert metadata["source"]["worker"] == "modelryx-step-worker"
-    assert metadata["source"]["worker_version"] == "2.2.0"
+    assert metadata["source"]["worker_version"] == "2.3.0"
     assert metadata["quality"] == {
         "geometry": "complete",
         "physical": "unavailable",

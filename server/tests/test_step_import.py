@@ -25,6 +25,7 @@ VIEWS = [
         "direction": [1.0, 0.0, 0.0],
         "up": "-z",
         "section": {"axis": "x", "position_mm": 12.5, "removed": "above"},
+        "hidden_parts": [{"id": "step-root/1/2", "path": ["Frame:1", "Pin:2"]}],
         "annotations": ["pmi-110"],
     }
 ]

@@ -813,11 +813,20 @@ export class ModelryxViewer {
   }
 
   /** `covered` is the share of the picture that a panel covers from the left. */
-  fitAll(covered = 0): void {
+  /** With `visible`, only what is not hidden. */
+  fitAll(covered = 0, visible = false): void {
+    const model = visible ? this.visibleBox() : undefined;
     this.fitBox(
-      new THREE.Box3().setFromObject(this.modelRoot).union(this.annotations.bounds()),
+      (model ?? new THREE.Box3().setFromObject(this.modelRoot)).union(this.annotations.bounds()),
       covered
     );
+  }
+  private visibleBox(): THREE.Box3 | undefined {
+    const box = new THREE.Box3();
+    new Set([...this.partIndex.values()].flat()).forEach((object) => {
+      if (this.isVisibleInScene(object)) box.expandByObject(object);
+    });
+    return box.isEmpty() ? undefined : box;
   }
   /** Frames the currently visible model objects without changing the view direction. */
   fitVisible(): void {
@@ -1142,8 +1151,11 @@ export class ModelryxViewer {
    * Looks at the model as a view of the CAD system does. Its size is up to `fitAll`, once the
    * pictures of its annotations are shown.
    */
-  showAnnotationView({ direction, up, section }: AnnotationView): void {
+  showAnnotationView({ direction, up, section, hidden_parts = [] }: AnnotationView): void {
     this.setUpAxis(up);
+    // Also what the view before this one, or the user, has hidden.
+    this.showAll();
+    if (hidden_parts.length) this.hideOccurrences(hidden_parts.map(({ id }) => id));
     this.setExplosion(0);
     if (section) {
       const { min, max } = this.meshBounds(this.modelRoot);

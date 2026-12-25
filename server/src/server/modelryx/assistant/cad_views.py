@@ -144,6 +144,14 @@ def annotations_in(view: dict, entries: list[dict]) -> list[dict]:
     return [entry for entry in entries if entry.get("stable_id") in ids]
 
 
+def hidden_text(view: dict, limit: int = 5) -> str:
+    """The parts of an assembly that the view hides, such as "2 parts: Cover:1, Pin:3"."""
+    parts = [part for part in view.get("hidden_parts") or [] if part.get("path")]
+    names = ", ".join(part["path"][-1] for part in parts[:limit])
+    more = f" and {len(parts) - limit:,} more" if len(parts) > limit else ""
+    return f"{len(parts):,} part{'' if len(parts) == 1 else 's'}: {names}{more}" if parts else ""
+
+
 def no_such_view(name: str, views: list[dict], limit: int = 10) -> str:
     """For the user, with the names that exist."""
     if not views:

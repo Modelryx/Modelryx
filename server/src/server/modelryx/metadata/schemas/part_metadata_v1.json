@@ -89,6 +89,21 @@
             "removed": {"enum": ["above", "below"]}
           }
         },
+        "hidden_parts": {
+          "type": "array", "minItems": 1, "maxItems": 2000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "path"],
+            "properties": {
+              "id": {"type": "string", "minLength": 1, "maxLength": 2000},
+              "path": {
+                "type": "array", "minItems": 1, "maxItems": 100,
+                "items": {"type": "string", "minLength": 1, "maxLength": 255}
+              }
+            }
+          }
+        },
         "annotations": {
           "type": "array", "minItems": 1, "maxItems": 5000,
           "items": {"type": "string", "minLength": 1, "maxLength": 255}

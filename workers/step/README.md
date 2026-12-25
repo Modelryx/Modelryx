@@ -85,7 +85,8 @@ Capabilities report `pmi: true`.
 
 The list `pmi_views` has the views that the CAD system saved for its annotations
 ([design](../../docs/architecture/model-cad-views.md)). An older Modelryx server refuses metadata with this list, so
-update the server before or together with STEP worker 2.2.
+update the server before or together with STEP worker 2.2. The same is true of 2.3, which adds the parts of an assembly
+that a view hides (`hidden_parts`).
 
 ### Job states
 

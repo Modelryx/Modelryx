@@ -95,7 +95,7 @@ export function useModelPmi({
       const one = annotations.find(({ stable_id }) => stable_id === fit.current);
       fit.current = false;
       if (one) viewer.lookAtAnnotation(targetOf(one), coveredBy(panel.current));
-      else viewer.fitAll(coveredBy(panel.current));
+      else viewer.fitAll(coveredBy(panel.current), !!view?.hidden_parts);
       fitted.current?.();
       fitted.current = undefined;
     }

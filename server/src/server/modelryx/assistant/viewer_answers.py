@@ -34,7 +34,7 @@ from modelryx.services.viewer_parts import (
     named_parts,
 )
 
-from .cad_views import annotations_in, find_view, no_such_view, views_of
+from .cad_views import annotations_in, find_view, hidden_text, no_such_view, views_of
 from .drawing_questions import current_metadata
 from .models import (
     AssistantReference,
@@ -269,6 +269,8 @@ class ViewerAnswers:
             shown = annotations_in(view, annotations_of(metadata))
             cut = ", with its cut" if view.get("section") else ""
             sentence = f'View "{view["name"]}" of the CAD file{cut}: {count_text(shown)}.'
+            if hidden := hidden_text(view):
+                sentence += f" It hides {hidden}."
             answer.details.append({"cad_view": view["name"], "annotations": len(shown)})
         answer.sentences.append(sentence)
         return view

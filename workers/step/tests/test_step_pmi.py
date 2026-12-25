@@ -13,6 +13,7 @@ import trimesh
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "converter"))
 
 import step_to_glb  # noqa: E402
+from step_annotations import Annotations  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures" / "pmi"
 
@@ -62,6 +63,24 @@ def test_views_are_in_the_metadata(tmp_path: Path) -> None:
     assert [view["name"] for view in metadata["pmi_views"]] == ["Holes", "Datums from below", "Cut"]
     assert all(set(view["annotations"]) <= known for view in metadata["pmi_views"])
     assert "pmi_views" not in convert(tmp_path, "inventor-part-mm")
+
+
+def test_a_view_hides_a_part_of_the_preview(tmp_path: Path) -> None:
+    both, one = convert(tmp_path, "inventor-assembly-views")["pmi_views"]
+    assert "hidden_parts" not in both
+    assert one["hidden_parts"] == [{"id": "step-root/2", "path": ["inv_mm:2"]}]
+
+
+def test_only_a_part_that_is_certain_is_hidden() -> None:
+    children = {
+        "step-root": [("Frame:1", "step-root/1"), ("Pin", "step-root/2"), ("Pin", "step-root/3")],
+        "step-root/1": [("Pin", "step-root/1/1")],
+    }
+    paths = [[["Frame:1"], ["", "Pin"]], [["Pin"]], [["Frame:1"], ["Gone"]]]
+    found = Annotations(views=[{"stable_id": "v", "name": "A"}], hidden_parts={"v": paths})
+    step_to_glb.add_hidden_parts(found, children)
+    assert found.views[0]["hidden_parts"] == [{"id": "step-root/1/1", "path": ["Frame:1", "Pin"]}]
+    assert found.warnings == ['PMI: 2 × part that the view "A" hides could not be found.']
 
 
 def test_an_assembly_shows_its_own_dimension(tmp_path: Path) -> None:

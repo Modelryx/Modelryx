@@ -21,7 +21,13 @@ from typing import Literal
 
 from sqlalchemy.orm import Session
 
-from modelryx.assistant.cad_views import annotations_in, find_view, no_such_view, views_of
+from modelryx.assistant.cad_views import (
+    annotations_in,
+    find_view,
+    hidden_text,
+    no_such_view,
+    views_of,
+)
 from modelryx.metadata.derived import _drawing_tolerance_count
 from modelryx.models import Item, MetadataExtraction, Revision
 from modelryx.services.artifact_content import latest_content_snapshot_id
@@ -227,6 +233,7 @@ class DrawingReport:
                     "name": view["name"],
                     "annotations": len(view.get("annotations") or []),
                     "cut": bool(view.get("section")),
+                    "hidden_parts": len(view.get("hidden_parts") or []),
                 }
                 for view in self.views[:MAX_ENTITIES]
             ],
@@ -451,6 +458,8 @@ def _render_annotations(report: DrawingReport, *, shown: bool) -> list[str]:
         cut = ", with a cut" if report.view.get("section") else ""
         shows = count_text(report.annotations) or "nothing that is recorded"
         lines = [f'View "{name}" in the CAD file of {head} shows {shows}{cut}.']
+        if hidden := hidden_text(report.view):
+            lines[0] += f" It hides {hidden}."
     else:
         lines = [f"The 3D model of {head} has {count_text(report.annotations)}."]
     where = "in this view" if report.view else "on the 3D model"

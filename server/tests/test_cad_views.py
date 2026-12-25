@@ -233,6 +233,14 @@ def test_an_unknown_view_names_the_others(model) -> None:
     assert "no other views" in Model().ask("Show view MBD_A")["answer"]
 
 
+def test_hidden_parts_are_named() -> None:
+    hidden = [{"id": f"step-root/{n}", "path": ["Frame:1", f"Pin:{n}"]} for n in range(1, 8)]
+    model = Model(views=[{**VIEWS[0], "hidden_parts": hidden}], part_type="ASSEMBLY")
+    text = "It hides 7 parts: Pin:1, Pin:2, Pin:3, Pin:4, Pin:5 and 2 more."
+    assert text in model.ask("Show view MBD_A")["answer"]
+    assert text in model.ask("What is in view MBD_A?")["answer"]
+
+
 def test_the_views_are_listed(model) -> None:
     lines = model.ask("Which views does the CAD file have?")["answer"].splitlines()
     assert lines[0].endswith("has 3 views with dimensions and tolerances:")
@@ -269,7 +277,7 @@ def test_the_tools_of_an_ai_model(model) -> None:
     assert described["cad_view"] == "MBD_A"
     assert described["cad_views"] == ["MBD_A", "Bore & seat", "Datums from below"]
     assert read["cad_view"] == "MBD_A" and read["model_annotations"]["matching"] == 4
-    assert read["cad_views"][1] == {"name": "Bore & seat", "annotations": 1, "cut": True}
+    assert read["cad_views"][1] == {"name": "Bore & seat", "annotations": 1, "cut": True, "hidden_parts": 0}
     assert (shown.actions[0].cad_view, shown.actions[0].pmi.ids) == ("MBD_A", ["a"])
     assert shown.data["parts"][0] == {"cad_view": "MBD_A", "annotations": 4}
     assert missing.actions == [] and "MBD_A" in missing.data["parts"][0]["problem"]

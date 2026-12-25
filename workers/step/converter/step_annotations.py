@@ -108,6 +108,9 @@ class Annotations:
     pictures: dict[str, Picture] = field(default_factory=dict)
     # The views that the CAD system saved for them, as in the list `pmi_views` of PartMetadata.
     views: list[dict] = field(default_factory=list)
+    # Of the views, the parts that each hides: from the top down, the names that the file has for
+    # the occurrence. Their IDs are only known to the preview, which adds them to the views.
+    hidden_parts: dict[str, list[list[list[str]]]] = field(default_factory=dict)
     # Of the entries, the numbers of the faces in the file that they apply to.
     faces: dict[str, list[int]] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
@@ -191,6 +194,8 @@ class _View:
     callouts: set[int]
     # Of the planes that cut the model.
     cuts: list[np.ndarray]
+    # The parts of an assembly that it hides, see `Annotations.hidden_parts`.
+    hidden: list[list[list[str]]]
 
 
 def _axis(vector: np.ndarray) -> str:
@@ -205,6 +210,7 @@ class _Reader:
         self.result = Annotations()
         self.problems: dict[str, int] = defaultdict(int)
         self.identifiers: set[str] = set()
+        self.usages: dict[int, list] | None = None
         # The callout whose picture an entry has, if any.
         self.callout_of: dict[str, int | None] = {}
 
@@ -952,6 +958,11 @@ class _Reader:
         }
         if camera is None or not callouts:
             return None
+        hidden = []
+        for item in items:
+            path = self.attempt("hidden part of a view", self.hidden_path, item)
+            if path and path not in hidden:
+                hidden.append(path)
         # The third axis of a camera points into the scene, and the first to its left.
         place = self.placement(camera[1][1])
         scale = self.length_scale(values[2])
@@ -968,7 +979,49 @@ class _Reader:
             -place[:3, 0], place[:3, 1], -place[:3, 2],
             callouts | {part for callout in callouts for part in self.occurrences(callout)},
             cuts,
+            hidden,
         )
+
+    def hidden_path(self, item: int) -> list[list[str]] | None:
+        """The occurrence that a view hides with this item, as names from the top down.
+
+        A view has a style of its own for the occurrence, which the file marks as invisible. Its
+        context names the placements that lead to the occurrence.
+        """
+        values = self.attributes(item, "CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM")
+        if not values or item not in self.hidden:
+            return None
+        target = self.step.entity(values[2])
+        if not any(name.endswith("REPRESENTATION") or name == "MAPPED_ITEM" for name in target):
+            # One body or face. The preview can only hide whole parts.
+            return None
+        if self.usages is None:
+            self.usages = self.read_usages()
+        usages = [self.usages[n] for n in self.references(values[4]) if n in self.usages]
+        path, products = [], set(self.roots)
+        while usages:
+            following = next((u for u in usages if u[3] in products), None)
+            if following is None:
+                raise ValueError("the placements do not start at the top")
+            usages.remove(following)
+            names = [str(following[index] or "").strip() for index in (1, 0, 5)]
+            path.append(list(dict.fromkeys(name for name in names if name)))
+            products = {following[4]}
+        return path
+
+    def read_usages(self) -> dict[int, list]:
+        """For the placement of an occurrence, its entry in the structure."""
+        result = {}
+
+        def placement(_, entity):
+            relationship, definition = entity["CONTEXT_DEPENDENT_SHAPE_REPRESENTATION"][:2]
+            usage = self.attributes(definition, "PRODUCT_DEFINITION_SHAPE", "PROPERTY_DEFINITION")[2]
+            values = self.attributes(usage, "NEXT_ASSEMBLY_USAGE_OCCURRENCE")
+            if values:
+                result[relationship] = [*values, None][:6]
+
+        self.collect(placement, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION")
+        return result
 
     def check_planes(self, drawn: dict[int, Picture]) -> None:
         """The plane of an annotation says from where it is read. Some files are wrong about it."""
@@ -1005,7 +1058,7 @@ class _Reader:
 
     def add_views(self, drawn: dict[int, Picture], with_picture: dict[int, int]) -> None:
         with_entry = {self.callout_of.get(entry["stable_id"]) for entry in self.result.entries}
-        seen: list[tuple[list[str], np.ndarray, str]] = []
+        seen: list[tuple[list[str], np.ndarray, str, list]] = []
         names: dict[str, int] = defaultdict(int)
         # Without the default view, if there are others.
         views = [view for view in self.views if view.name != DEFAULT_VIEW] or self.views
@@ -1029,9 +1082,12 @@ class _Reader:
             is_behind = bool(sides) and max(sides) < 0.05 and min(sides) < -0.05
             reader = -view.reader if is_behind else view.reader
             up = _axis(view.up)
-            if any(a == annotations and u == up and d @ reader > 0.999 for a, d, u in seen):
+            if any(
+                a == annotations and u == up and h == view.hidden and d @ reader > 0.999
+                for a, d, u, h in seen
+            ):
                 continue
-            seen.append((annotations, reader, up))
+            seen.append((annotations, reader, up, view.hidden))
             names[view.name] += 1
             count = names[view.name]
             entry = {
@@ -1047,6 +1103,8 @@ class _Reader:
                 else:
                     self.problems["cut of a view"] += 1
             self.result.views.append({**entry, "annotations": annotations})
+            if view.hidden:
+                self.result.hidden_parts[entry["stable_id"]] = view.hidden
 
     @staticmethod
     def section_of(cuts: list[np.ndarray]) -> dict | None:
