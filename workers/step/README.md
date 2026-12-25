@@ -47,6 +47,11 @@ Legacy bundles without `geometryUnits` retain their previous unit behavior.
 Authenticated `/capabilities` advertises `component_bundle_input_units: ["millimeter"]` alongside
 `component_bundle_to_glb`. External workers require this declaration before submitting assembly bundles.
 
+The manifest may state the edges of STL components under `edges`: for each geometry file a flat list of
+line pieces, `[x1, y1, z1, x2, y2, z2, ...]`, in the coordinates and unit of that file. They are written to the GLB
+and the viewer draws and measures them. Without them the viewer finds edges by the angle between faces.
+An invalid list is ignored with a warning.
+
 Within a conversion job, repeated references to the same resolved geometry file reuse one read,
 tessellation and edge extraction. Each placement retains its own transform, identity and color;
 the cache is discarded after the job. This reduces repeated CAD processing without merging occurrences.

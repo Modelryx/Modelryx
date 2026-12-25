@@ -21,6 +21,40 @@ from component_bundle_to_glb import (  # noqa: E402
 )
 
 
+class ComponentEdgeTests(unittest.TestCase):
+
+    def convert(self, edges):
+        """The extras of the node of one STL component, whose edges are in the manifest."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = {
+                "components": [{"occurrenceId": "a", "partId": "a", "file": "a.stl", "translation": [5, 0, 0]}],
+                **({} if edges is None else {"edges": edges}),
+            }
+            with zipfile.ZipFile(root / "components.zip", "w") as archive:
+                archive.writestr("manifest.json", json.dumps(manifest))
+                archive.writestr(
+                    "a.stl",
+                    "solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n"
+                    "endloop\nendfacet\nendsolid a\n",
+                )
+            output = root / "preview.glb"
+            with patch.object(sys, "argv", ["x", str(root / "components.zip"), "-o", str(output)]):
+                main()
+            data = output.read_bytes()
+            document = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
+            return next(node for node in document["nodes"] if node.get("name") == "a")["extras"]["modelryx"]
+
+    def test_an_stl_component_gets_the_edges_of_the_manifest(self):
+        line = [0, 0, 0, 1, 0, 0]
+        self.assertEqual(self.convert({"a.stl": line})["edgeSegments"], line)
+
+    def test_without_valid_edges_the_viewer_finds_them_itself(self):
+        for edges in (None, {}, [], {"b.stl": [0] * 6}, {"a.stl": [0] * 5}, {"a.stl": []},
+                      {"a.stl": [0, 0, 0, 0, 0, "1"]}, {"a.stl": [0, 0, 0, 0, 0, float("nan")]}):
+            self.assertNotIn("edgeSegments", self.convert(edges), edges)
+
+
 class ComponentColorTests(unittest.TestCase):
 
     def test_bundle_preserves_occurrence_ids_in_glb_nodes(self):

@@ -32,6 +32,9 @@ summaries, not evidence of a shipped 1.0.0 release.
   Ask Modelryx opens one with "show view MBD_B" and answers "which tolerances are in view MBD_B?".
   From STEP AP242 files, and from Inventor for design views with **Publish** on. Needs STEP worker 2.2.0 and a new
   preview of existing models. See [views from the CAD file](docs/architecture/model-cad-views.md).
+- The 3D preview of **AutoCAD solids and surfaces** draws the edges that AutoCAD knows, also where a rounding runs
+  smoothly into a flat face, and measures them. Spheres, tori and meshes keep the edges that the viewer finds.
+  Needs an updated STEP worker and AutoCAD worker, in any order, and a new preview of existing drawings.
 - **Clashes** in the 3D preview finds parts of an assembly that take up the same space, lists them with the
   thickness of the overlap, and shows each place, where a note can be started. Intended overlaps, such as a
   screw in its thread, can be marked and are left out for everybody (migration `0016`). Ask Modelryx

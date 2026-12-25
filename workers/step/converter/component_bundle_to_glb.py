@@ -28,6 +28,23 @@ def component_color(component):
     return np.rint(np.clip(values, 0.0, 1.0) * 255.0).astype(np.uint8)
 
 
+def stated_edges(manifest, filename):
+    """The edges that the manifest has for an STL file, which cannot contain any.
+
+    A flat list with the start and the end of each short line, in the coordinates of the file.
+    """
+    edges = manifest.get("edges")
+    raw = edges.get(filename) if isinstance(edges, dict) else None
+    if raw is None:
+        return None
+    if (not isinstance(raw, list) or not raw or len(raw) % 6
+            or any(type(value) not in {int, float} for value in raw)
+            or not np.all(np.isfinite(raw))):
+        logger.warning("Ignoring invalid edges for %s", filename)
+        return None
+    return raw
+
+
 _STEP_COLOR = re.compile(
     r"COLOUR_RGB\s*\(\s*'[^']*'\s*,\s*"
     r"([-+0-9.eE]+)\s*,\s*([-+0-9.eE]+)\s*,\s*([-+0-9.eE]+)\s*\)",
@@ -152,6 +169,7 @@ def main() -> None:
                     edge_segments = converter.edge_segments(edge_vertices, edge_indices)
                 else:
                     source_mesh = trimesh.load(path, force="mesh", process=True)
+                    edge_segments = stated_edges(manifest, filename)
                 if not isinstance(source_mesh, trimesh.Trimesh) or source_mesh.is_empty:
                     raise ValueError(f"component geometry is empty: {filename}")
                 geometry_cache[path] = (source_mesh, edge_segments, source_color)
