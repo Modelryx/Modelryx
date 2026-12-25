@@ -169,3 +169,7 @@ export function pmiLine(entry: PmiAnnotation): string {
   const { kind, text, datums } = pmiText(entry);
   return [kind, text, ...datums].filter(Boolean).join(' ');
 }
+
+/** For a saved picture on a version whose file has no such view. */
+export const missingCadViewText = (name: string) =>
+  `The CAD file of this version has no view “${name}”, so its choice of dimensions and tolerances is not used.`;

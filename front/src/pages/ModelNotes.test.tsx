@@ -128,13 +128,22 @@ beforeEach(() => {
   });
 });
 
-function Harness({ version, compact }: { version: string; compact: boolean }) {
+function Harness({
+  version,
+  compact,
+  missingCadView,
+}: {
+  version: string;
+  compact: boolean;
+  missingCadView?: string;
+}) {
   const { search } = useLocation();
   const notes = useModelNotes({
     viewer: viewer as unknown as ModelryxViewer,
     revisionId: 'rev',
     versions: { shown: version, current: 'v2' },
     compact,
+    missingCadView,
     adopt,
   });
   return (
@@ -153,10 +162,13 @@ function Harness({ version, compact }: { version: string; compact: boolean }) {
     </>
   );
 }
-const start = (address = '/', { version = 'v2', compact = false } = {}) => {
+const start = (
+  address = '/',
+  { version = 'v2', compact = false, ...more }: Partial<Parameters<typeof Harness>[0]> = {}
+) => {
   render(
     <MemoryRouter initialEntries={[address]}>
-      <Harness version={version} compact={compact} />
+      <Harness version={version} compact={compact} {...more} />
     </MemoryRouter>
   );
   return userEvent.setup();
@@ -290,6 +302,17 @@ describe('notes on the model', () => {
     expect(shown).toEqual(picture('mine'));
     expect(address()).toEqual({ section: 'preview' });
     expect(await panel('Notes')).toBeInTheDocument();
+  });
+
+  it('says when its view of the CAD file is not in this version, and does not pass it on', async () => {
+    const user = start('/?section=preview&note=n3', { missingCadView: 'MBD_B' });
+    expect(await panel('Note 3')).toHaveTextContent('has no view “MBD_B”');
+    shown = { ...picture('mine'), pmi: 'shown', cadView: 'MBD_B' };
+    await user.click(screen.getByRole('button', { name: 'Note here' }));
+    await user.click(within(await panel('New note')).getByRole('button', { name: 'Save note' }));
+    await waitFor(() => expect(sent('POST')).toHaveLength(1));
+    expect(sent('POST')[0][1]).toMatchObject({ state: { ...picture('mine'), pmi: 'shown' } });
+    expect((sent('POST')[0][1] as { state: object }).state).not.toHaveProperty('cadView');
   });
 
   it('opens a link and offers the version of the note', async () => {

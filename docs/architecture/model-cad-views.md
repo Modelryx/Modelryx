@@ -1,7 +1,7 @@
 # Views from the CAD file
 
-**Status:** steps 1 to 3 of the [order of work](#order-of-work) are done: the views are read, stored and shown in the 3D
-preview.
+**Status:** steps 1 to 4 of the [order of work](#order-of-work) are done: the views are read, stored and shown in the 3D
+preview, and saved views remember them.
 
 A designer who puts [dimensions and tolerances](model-pmi.md) on a 3D model also saves views for them: one shows
 the holes from the front, another the datums from below, a third a cut through the bore. Each view shows only its
@@ -68,9 +68,10 @@ label was a nameless "other symbol". Now it takes the one that stands for nothin
 - As with other views, the name is shown above the model. When the user turns it, it says "changed" and offers
   **Reset**.
 - **Copy link** opens this view of this version for everybody who can read the revision.
-- **Save this view** makes a saved view of one's own from it, for example with a part selected. In step 4 it will also
-  remember which view of the CAD file it came from, and so which annotations are shown. The same is true of views in
-  approval requests.
+- **Save this view** makes a saved view of one's own from it, for example with a part selected. It remembers which view
+  of the CAD file it came from, and so which annotations are shown. The same is true of the views in approval requests
+  and of the picture of a note. On a version that has no view of that name, the usual annotations are shown, and a
+  message says so.
 - In the exploded view, annotations are hidden, as today.
 
 The address of the page has the name of the open view (`cadView`), so it is found on another version too. If that
@@ -109,8 +110,9 @@ from every side.
 
 **Server.** The list is checked and stored with the metadata ([contract](partmetadata-v1.md)). `GET
 /api/v1/revisions/{id}/preview/pmi` also returns `views`. An older server refuses metadata with the list, so it has to be
-updated before or together with the workers. In step 4, the state of a saved view gets two additions: the four new directions for what is up, and `cadView` with
-the name of a view. No new table or migration is needed.
+updated before or together with the workers. The state of a [saved view](model-views.md) has two additions: four new
+directions for what is up, and `cadView` with the name of a view, which needs `pmi`. The name is kept and not the
+annotations, because these get new IDs with every version. No new table or migration is needed.
 
 **Inventor worker.** It takes the list over from the STEP worker, like the annotations.
 
@@ -127,7 +129,7 @@ Files without views are not affected. Existing models need a new preview to get 
 2. **STEP worker: the list `pmi_views`. Done**, with the server that stores it and the Inventor worker that passes it on.
    Also the right picture for a datum, and the right side of the annotations in FTC-09.
 3. **Preview: the group in Views, the choice in the PMI panel, and links. Done.**
-4. **Saved views and approval requests** that remember a view of the CAD file.
+4. **Saved views and approval requests** that remember a view of the CAD file. **Done**, also for notes.
 5. **Ask Modelryx**: "show view MBD_B", "which tolerances are in view MBD_B?".
 6. **Later, if wanted**: the cut of an Inventor view, which the Inventor worker has to read itself, and parts that a view
    of an assembly hides.

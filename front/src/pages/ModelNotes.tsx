@@ -6,6 +6,7 @@ import { Button } from '../components/Button';
 import { shortDate } from '../components/ListTools';
 import { ResourceState } from '../components/ResourceState';
 import { copyText, useRequest } from '../components/useRequest';
+import { missingCadViewText } from './pmiText';
 import { DRAFT_PIN, type ModelNotes, type Note, type NoteReply } from './useModelNotes';
 import './ModelNotes.css';
 
@@ -250,6 +251,7 @@ function NoteCard({ notes }: { notes: ModelNotes }) {
     remarks.push(
       `Measurements are not shown, because ${onItsVersion ? 'the preview was generated again' : 'this is another version'}.`
     );
+  if (notes.missingCadView !== undefined) remarks.push(missingCadViewText(notes.missingCadView));
   return (
     <section ref={panel} className="model-note-panel" aria-labelledby={heading}>
       <header>

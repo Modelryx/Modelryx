@@ -251,6 +251,8 @@ export class ModelryxViewer {
   });
   private readonly annotations = new AnnotationLayer();
   private annotationMode: AnnotationMode | undefined;
+  /** Name of the view of the CAD file whose annotations are shown. */
+  private annotationView: string | undefined;
   /** For an annotation without a picture. */
   private annotationLabel: { position: THREE.Vector3; element: HTMLElement } | undefined;
   private overAnnotation = false;
@@ -1125,9 +1127,13 @@ export class ModelryxViewer {
     this.annotations.load(scene);
     this.invalidate();
   }
-  /** Shows these pictures of `loadAnnotations`. Without a mode, annotations are switched off. */
-  showAnnotations(mode: AnnotationMode | undefined, pictures: string[] = []): void {
+  /**
+   * Shows these pictures of `loadAnnotations`. Without a mode, annotations are switched off. If they
+   * are those of a view of the CAD file, its name is kept in the view state.
+   */
+  showAnnotations(mode: AnnotationMode | undefined, pictures: string[] = [], view?: string): void {
     this.annotationMode = mode;
+    this.annotationView = mode && view;
     if (!mode) this.selectAnnotation(undefined);
     this.annotations.show(mode ? pictures : []);
     this.invalidate();
@@ -1330,6 +1336,7 @@ export class ModelryxViewer {
       display: { mode: this.renderMode, transparency: this.transparency },
       ...(this.colorBy && { colorBy: this.colorBy }),
       ...(this.annotationMode && { pmi: this.annotationMode }),
+      ...(this.annotationView !== undefined && { cadView: this.annotationView }),
       selected: [...this.selectedOccurrenceIds],
       measurements: this.measurementLabels.map(({ record }) => structuredClone(record)),
     };
@@ -1347,8 +1354,11 @@ export class ModelryxViewer {
     // The page knows the data, and paints the parts after this.
     if (state.colorBy) this.colorBy = state.colorBy;
     else this.colorParts(undefined);
-    if (state.pmi) this.annotationMode = state.pmi;
-    else this.showAnnotations(undefined);
+    if (state.pmi) {
+      // The page knows which these are, and shows them after this.
+      this.annotationMode = state.pmi;
+      this.annotationView = state.cadView;
+    } else this.showAnnotations(undefined);
     this.setUpAxis(state.camera.up);
     this.setProjection(state.camera.projection);
     this.setRenderMode(state.display.mode);

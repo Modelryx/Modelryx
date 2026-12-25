@@ -78,6 +78,7 @@ export function useModelNotes({
   revisionId,
   versions,
   compact,
+  missingCadView,
   adopt,
 }: {
   /** The viewer once its model is ready. */
@@ -86,6 +87,8 @@ export function useModelNotes({
   versions?: PreviewVersions;
   /** There is little room, so the list closes when a note is opened. */
   compact?: boolean;
+  /** The picture names a view of the CAD file that this version does not have. */
+  missingCadView?: string;
   /** Brings the controls around the model in line with a picture that was just shown. */
   adopt: (state: ModelViewState) => void;
 }) {
@@ -242,6 +245,7 @@ export function useModelNotes({
     showClosed,
     setShowClosed,
     open,
+    missingCadView,
     error,
     uncover,
     dismissError: () => {
@@ -277,6 +281,7 @@ export function useModelNotes({
     write: async (body: string) => {
       const state = viewer?.getViewState();
       if (!state || !versions || !draft?.target) throw new Error('The model is not ready.');
+      if (missingCadView !== undefined) delete state.cadView;
       const { occurrenceId, name, place } = draft.target;
       await api<NoteDetail>(listPath, 'POST', {
         body,

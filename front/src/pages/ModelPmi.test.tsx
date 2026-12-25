@@ -92,7 +92,7 @@ describe('dimensions and tolerances on the model', () => {
   it('loads the pictures when they are wanted, and lists everything', async () => {
     await open();
     await waitFor(() =>
-      expect(viewer.showAnnotations).toHaveBeenLastCalledWith('shown', ['p1', 'p1'])
+      expect(viewer.showAnnotations).toHaveBeenLastCalledWith('shown', ['p1', 'p1'], undefined)
     );
     expect(fetchPreviewBlob).toHaveBeenCalledExactlyOnceWith(
       '/revisions/rev/preview/pmi/model',
@@ -107,13 +107,13 @@ describe('dimensions and tolerances on the model', () => {
       '4 × R 1 mm',
     ]);
     await userEvent.click(screen.getByRole('checkbox', { name: /Also show 1 that is hidden/ }));
-    expect(viewer.showAnnotations).toHaveBeenLastCalledWith('all', ['p1', 'p1', 'p2']);
+    expect(viewer.showAnnotations).toHaveBeenLastCalledWith('all', ['p1', 'p1', 'p2'], undefined);
     // Switched off and on again, nothing is loaded twice.
     await userEvent.click(row('Hide dimensions and tolerances'));
     expect(viewer.showAnnotations).toHaveBeenLastCalledWith(undefined);
     expect(screen.queryByRole('region')).not.toBeInTheDocument();
     await userEvent.click(row('PMI'));
-    expect(viewer.showAnnotations).toHaveBeenLastCalledWith('shown', ['p1', 'p1']);
+    expect(viewer.showAnnotations).toHaveBeenLastCalledWith('shown', ['p1', 'p1'], undefined);
     expect(fetchPreviewBlob).toHaveBeenCalledOnce();
   });
 
@@ -166,17 +166,17 @@ describe('dimensions and tolerances on the model', () => {
     // The answer can be faster than the list of annotations.
     act(() => void expect(pmi.ask(['hole', 'radii'], 'look')).toBe(true));
     await waitFor(() => expect(viewer.fitAll).toHaveBeenCalledOnce());
-    expect(viewer.showAnnotations).toHaveBeenLastCalledWith('shown', ['p1']);
+    expect(viewer.showAnnotations).toHaveBeenLastCalledWith('shown', ['p1'], undefined);
     expect(screen.getAllByRole('listitem')).toHaveLength(2);
     expect(screen.getByText(/^2 of 5, as asked\./)).toBeInTheDocument();
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     await userEvent.click(row('Show all'));
     expect(screen.getAllByRole('listitem')).toHaveLength(5);
-    expect(viewer.showAnnotations).toHaveBeenLastCalledWith('shown', ['p1', 'p1']);
+    expect(viewer.showAnnotations).toHaveBeenLastCalledWith('shown', ['p1', 'p1'], undefined);
     expect(viewer.fitAll).toHaveBeenCalledTimes(2);
     // Asked for by itself, a hidden one is shown too, and the model turns to it.
     act(() => void pmi.ask(['inside'], 'look'));
-    expect(viewer.showAnnotations).toHaveBeenLastCalledWith('shown', ['p2']);
+    expect(viewer.showAnnotations).toHaveBeenLastCalledWith('shown', ['p2'], undefined);
     const target = { id: 'inside', picture: 'p2', label: '5 mm' };
     expect(viewer.lookAtAnnotation).toHaveBeenCalledExactlyOnceWith(target, 0);
     expect(viewer.selectAnnotation).toHaveBeenLastCalledWith(target);
@@ -199,7 +199,7 @@ describe('dimensions and tolerances on the model', () => {
     await screen.findByRole('button', { name: 'PMI' });
     act(() => adopt('all'));
     await waitFor(() =>
-      expect(viewer.showAnnotations).toHaveBeenLastCalledWith('all', ['p1', 'p1', 'p2'])
+      expect(viewer.showAnnotations).toHaveBeenLastCalledWith('all', ['p1', 'p1', 'p2'], undefined)
     );
     expect(viewer.fitAll).not.toHaveBeenCalled();
     act(() => adopt(undefined));

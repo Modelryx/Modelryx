@@ -111,8 +111,16 @@ class ModelViewStateV1(StrictState):
     colorBy: Literal["material", "class", "standard", "release"] | None = None
     # Dimensions and tolerances on the model, without or with those that the CAD system hides.
     pmi: Literal["shown", "all"] | None = None
+    # The view of the CAD file whose annotations these are, by its name (`pmi_views`).
+    cadView: Annotated[StorableText, Field(min_length=1, max_length=255)] | None = None
     selected: PartIds
     measurements: list[MeasurementState] = Field(max_length=50)
+
+    @model_validator(mode="after")
+    def a_view_of_the_cad_file_shows_annotations(self):
+        if self.cadView is not None and self.pmi is None:
+            raise ValueError("A view of the CAD file needs dimensions and tolerances")
+        return self
 
     @model_validator(mode="after")
     def bounded_size(self):

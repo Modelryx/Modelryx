@@ -20,7 +20,7 @@ used for table layouts in the Library (`ui_saved_views`).
 | Parts shown | The hidden parts, or the only visible ones, whichever list is shorter |
 | Display | Shaded, edges, metal or wireframe, and transparency |
 | Colors | What the parts are [colored by](model-colors.md), not the colors: opening the view shows the data of that day |
-| PMI | Whether [dimensions and tolerances](model-pmi.md) are shown, also with the hidden ones |
+| PMI | Whether [dimensions and tolerances](model-pmi.md) are shown, also with the hidden ones, or only those of a [view from the CAD file](model-cad-views.md), by its name (`cadView`) |
 | Selection | The selected parts |
 | Measurements | Type and points, in meters. A round edge is kept as its center, axis and angle, and a freeform edge as up to 49 points and its length |
 
@@ -41,6 +41,7 @@ A newer version adds the action **Try on the current version**, which follows th
 | Camera, section, exploded view, display | Applied |
 | Hidden and selected parts | Matched by occurrence ID. Parts that no longer exist are counted: "2 parts are not in this version" |
 | Measurements | Left out, with a message. The points may no longer be on the part |
+| View from the CAD file | Found by its name. If there is none, the usual dimensions and tolerances are shown, with a message |
 
 Measurements are also left out when the preview of the same version was generated again, because
 the new surface can differ. The view stores the checksum of the preview file to notice this.

@@ -4,7 +4,7 @@ import { ActionDialog } from '../components/ActionDialog';
 import { Button } from '../components/Button';
 import { ResourceState } from '../components/ResourceState';
 import { copyText, useRequest } from '../components/useRequest';
-import type { PmiView } from './pmiText';
+import { missingCadViewText, type PmiView } from './pmiText';
 import type { CadViews } from './useCadViews';
 import type { ModelViews, SavedView, ViewDetails } from './useModelViews';
 
@@ -234,7 +234,7 @@ function ViewRow({
 /** Name of the open view, and what can be done with it. */
 function OpenViewBar({ views }: { views: ModelViews }) {
   const { busy, error, run } = useRequest();
-  const { open, changed, versions } = views;
+  const { open, changed, versions, missingCadView } = views;
   if (!open || !versions) return null;
   const { view, result } = open;
   const onItsVersion = view.snapshot_id === versions.shown;
@@ -247,6 +247,7 @@ function OpenViewBar({ views }: { views: ModelViews }) {
     notes.push(
       `${result.measurementsLeftOut} ${plural(result.measurementsLeftOut, 'measurement is', 'measurements are')} not shown, because ${onItsVersion ? 'the preview was generated again' : 'this is another version'}.`
     );
+  if (missingCadView !== undefined) notes.push(missingCadViewText(missingCadView));
   return (
     <div className="model-view-bar" role="group" aria-label="Open view">
       <div>

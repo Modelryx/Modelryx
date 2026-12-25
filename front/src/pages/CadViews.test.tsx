@@ -43,21 +43,36 @@ const bore: PmiView = {
 
 let camera: number;
 let redrawn: () => void;
+/** What the viewer remembers about the annotations. */
+let kept: Pick<ModelViewState, 'pmi' | 'cadView'>;
+/** The state of the saved view that the server has. */
+let stored: ModelViewState;
 const listeners: Record<string, () => void> = {};
 const state = () =>
-  ({ version: 1, explosion: 0, camera: { up: '-y', size: camera } }) as unknown as ModelViewState;
+  ({
+    version: 1,
+    explosion: 0,
+    camera: { up: '-y', size: camera },
+    ...kept,
+  }) as unknown as ModelViewState;
 const viewer = {
   loadAnnotations: vi.fn(() => Promise.resolve()),
-  showAnnotations: vi.fn(),
+  showAnnotations: vi.fn((pmi?: 'shown' | 'all', _?: string[], cadView?: string) => {
+    kept = { ...(pmi && { pmi }), ...(pmi && cadView !== undefined && { cadView }) };
+  }),
   selectAnnotation: vi.fn(),
   lookAtAnnotation: vi.fn(),
   showAnnotationView: vi.fn(),
-  applyViewState: vi.fn(() => ({ missingParts: 0, measurementsLeftOut: 0 })),
+  applyViewState: vi.fn(({ pmi, cadView }: ModelViewState) => {
+    kept = { ...(pmi && { pmi }), ...(cadView !== undefined && { cadView }) };
+    return { missingParts: 0, measurementsLeftOut: 0 };
+  }),
   fitAll: vi.fn(() => {
     camera = 2;
   }),
   getViewState: () => state(),
-  isShowing: (shown: ModelViewState) => shown.camera.size === camera,
+  isShowing: (shown: ModelViewState) =>
+    shown.camera.size === camera && shown.pmi === kept.pmi && shown.cadView === kept.cadView,
   on: (event: string, listener: () => void) => {
     listeners[event] = listener;
     return () => undefined;
@@ -71,7 +86,13 @@ function Page({ shown = 'v2', compact = false }: { shown?: string; compact?: boo
   const versions = { shown, current: 'v2' };
   const shared = { viewer: viewer as unknown as ModelryxViewer, versions, adopt };
   const pmi = useModelPmi({ ...shared, revisionId: 'rev' });
-  const views = useModelViews({ ...shared, revisionId: 'rev', compact });
+  const views = useModelViews({
+    ...shared,
+    revisionId: 'rev',
+    compact,
+    missingCadView: pmi.missingView,
+    adopt: (saved) => pmi.adopt(saved.pmi, saved.cadView),
+  });
   const cadViews = useCadViews({
     ...shared,
     pmi,
@@ -98,7 +119,17 @@ const start = (address = '/', props: Parameters<typeof Page>[0] = {}) => {
 const address = () =>
   Object.fromEntries(new URLSearchParams(screen.getByTestId('address').textContent!));
 const openBar = () => screen.findByRole('group', { name: 'Open view of the CAD file' });
+const savedBar = () => screen.findByRole('group', { name: 'Open view' });
 const drawn = () => viewer.showAnnotations.mock.lastCall;
+const posted = () =>
+  (vi.mocked(api).mock.calls.find(([, method]) => method === 'POST')?.[2] as { state: object })
+    .state;
+const saveAs = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+  await press(user, 'Views');
+  await press(user, 'Save this view');
+  await user.type(screen.getByRole('textbox', { name: 'Name' }), name);
+  await press(user, 'Save');
+};
 const rows = () =>
   within(screen.getByRole('region', { name: 'Dimensions and tolerances' }))
     .getAllByRole('listitem')
@@ -110,14 +141,23 @@ describe('views from the CAD file', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     camera = 1;
+    kept = {};
+    stored = state();
     pictures = true;
     redrawn = () => listeners.redrawn();
     vi.mocked(fetchPreviewBlob).mockResolvedValue(new Blob(['glb']));
-    vi.mocked(api).mockImplementation(async (path) => {
+    vi.mocked(api).mockImplementation(async (path, method) => {
       if (path.includes('/preview/pmi'))
         return { annotations, views: [holes, bore], pictures } as never;
-      if (path.endsWith('/model-views')) return { views: [], can_share: true } as never;
-      return { id: 'saved', revision_id: 'rev', snapshot_id: 'v2', name: 'Mine', state } as never;
+      if (path.endsWith('/model-views') && method !== 'POST')
+        return { views: [], can_share: true } as never;
+      return {
+        id: 'saved',
+        revision_id: 'rev',
+        snapshot_id: 'v2',
+        name: 'Mine',
+        state: stored,
+      } as never;
     });
   });
 
@@ -137,7 +177,7 @@ describe('views from the CAD file', () => {
     expect(address()).toEqual({ section: 'preview', cadView: 'Holes' });
     expect(await openBar()).toHaveTextContent('Holesfrom the CAD file');
     expect(viewer.showAnnotationView).toHaveBeenCalledExactlyOnceWith(holes);
-    await waitFor(() => expect(drawn()).toEqual(['shown', ['picture-a', 'picture-b']]));
+    await waitFor(() => expect(drawn()).toEqual(['shown', ['picture-a', 'picture-b'], 'Holes']));
     // Once the pictures are there, everything fits into the window.
     expect(viewer.fitAll).toHaveBeenCalledOnce();
     expect(rows()).toEqual(['10 mm', '20 mm']);
@@ -178,11 +218,11 @@ describe('views from the CAD file', () => {
         .map((option) => option.textContent)
     ).toEqual(['All', 'Holes (2)', 'Bore & seat (1)']);
     // Without a view, those that the CAD system hides stay hidden.
-    await waitFor(() => expect(drawn()).toEqual(['shown', ['picture-a']]));
+    await waitFor(() => expect(drawn()).toEqual(['shown', ['picture-a'], undefined]));
     await user.selectOptions(choice, 'Bore & seat');
     expect(viewer.showAnnotationView).toHaveBeenLastCalledWith(bore);
     expect(address()).toEqual({ section: 'preview', cadView: 'Bore & seat' });
-    await waitFor(() => expect(drawn()).toEqual(['shown', ['picture-c']]));
+    await waitFor(() => expect(drawn()).toEqual(['shown', ['picture-c'], 'Bore & seat']));
     await user.selectOptions(choice, 'All');
     expect(address()).toEqual({ section: 'preview' });
     expect(screen.queryByRole('group', { name: 'Open view of the CAD file' })).toBeNull();
@@ -223,6 +263,74 @@ describe('views from the CAD file', () => {
     await openBar();
     expect(address()).toEqual({ section: 'preview', cadView: 'Holes' });
     expect(screen.queryByRole('group', { name: 'Open view' })).toBeNull();
+  });
+
+  it('are remembered by a saved view, which shows the same annotations', async () => {
+    const user = start('/?cadView=Holes');
+    await waitFor(() => expect(viewer.fitAll).toHaveBeenCalledOnce());
+    await saveAs(user, 'Mine');
+    await savedBar();
+    expect(posted()).toMatchObject({ pmi: 'shown', cadView: 'Holes' });
+    expect(address()).toEqual({ section: 'preview', view: 'saved' });
+  });
+
+  it('are found again by a saved view, before their annotations are known', async () => {
+    kept = { pmi: 'shown', cadView: 'Holes' };
+    stored = state();
+    kept = {};
+    const user = start('/?view=saved');
+    expect(await savedBar()).toHaveTextContent('Mine');
+    await waitFor(() => expect(drawn()).toEqual(['shown', ['picture-a', 'picture-b'], 'Holes']));
+    // The camera is that of the saved view.
+    expect(viewer.fitAll).not.toHaveBeenCalled();
+    expect(viewer.showAnnotationView).not.toHaveBeenCalled();
+    expect(rows()).toEqual(['10 mm', '20 mm']);
+    expect(screen.getByRole('combobox', { name: 'View' })).toHaveValue('Holes');
+    act(redrawn);
+    expect(await savedBar()).not.toHaveTextContent('changed');
+    // Another choice of annotations is another picture.
+    await user.selectOptions(screen.getByRole('combobox', { name: 'View' }), 'All');
+    act(redrawn);
+    expect(await savedBar()).toHaveTextContent('changed');
+    expect(rows()).toHaveLength(3);
+    await press(user, 'Reset');
+    act(redrawn);
+    expect(await savedBar()).not.toHaveTextContent('changed');
+    expect(rows()).toEqual(['10 mm', '20 mm']);
+  });
+
+  it('are named by a saved view when this version does not have them', async () => {
+    kept = { pmi: 'shown', cadView: 'Gone' };
+    stored = state();
+    kept = {};
+    const user = start('/?view=saved');
+    expect(await savedBar()).toHaveTextContent('has no view “Gone”');
+    // The usual annotations are shown instead, and this is not a change by the user.
+    await waitFor(() => expect(drawn()).toEqual(['shown', ['picture-a'], 'Gone']));
+    expect(rows()).toHaveLength(3);
+    act(redrawn);
+    expect(await savedBar()).not.toHaveTextContent('changed');
+    // A view that is saved from this has no reason to name it.
+    await saveAs(user, 'New');
+    await waitFor(() => expect(posted()).toMatchObject({ pmi: 'shown' }));
+    expect(posted()).not.toHaveProperty('cadView');
+  });
+
+  it('do not come back when a saved view was opened before their pictures were there', async () => {
+    let arrive: (blob: Blob) => void = () => undefined;
+    vi.mocked(fetchPreviewBlob).mockReturnValue(new Promise((resolve) => (arrive = resolve)));
+    kept = { pmi: 'shown', cadView: 'Bore & seat' };
+    stored = state();
+    kept = {};
+    const user = start('/?cadView=Holes');
+    await openBar();
+    await saveAs(user, 'Mine');
+    await savedBar();
+    await act(async () => arrive(new Blob(['glb'])));
+    await waitFor(() => expect(drawn()).toEqual(['shown', ['picture-c'], 'Bore & seat']));
+    await press(user, 'Show all');
+    expect(viewer.fitAll).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('group', { name: 'Open view of the CAD file' })).toBeNull();
   });
 
   it('works without pictures, and closes the list where there is little room', async () => {

@@ -47,6 +47,8 @@ export interface ModelViewState {
   colorBy?: string;
   /** Dimensions and tolerances on the model, without or with those that the CAD system hides. */
   pmi?: AnnotationMode;
+  /** Only those of this view of the CAD file, by its name. It comes with `pmi`. */
+  cadView?: string;
   selected: string[];
   measurements: ViewMeasurement[];
 }

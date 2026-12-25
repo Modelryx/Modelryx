@@ -21,7 +21,7 @@ export function useCadViews({
   viewer: ModelryxViewer | null;
   /** Missing where a view cannot be linked to. */
   versions?: PreviewVersions;
-  pmi: Pick<ModelPmi, 'views' | 'known' | 'asked' | 'showView' | 'showAll'>;
+  pmi: Pick<ModelPmi, 'views' | 'known' | 'view' | 'showView' | 'showAll'>;
   /** Called when a view is chosen where there is little room. */
   compact?: () => void;
   /** Brings the controls around the model in line with a view that was just shown. */
@@ -81,7 +81,7 @@ export function useCadViews({
   return {
     list: views,
     open: open?.view,
-    changed: !!open && (turned || pmi.asked?.view !== open.view.name),
+    changed: !!open && (turned || pmi.view !== open.view.name),
     /** The address names a view that this version does not have. */
     missing: viewer && known && name !== null && !wanted ? name : undefined,
     select: (view: PmiView) => {

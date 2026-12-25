@@ -397,6 +397,18 @@ def test_a_view_keeps_whether_dimensions_are_shown(setup) -> None:
     assert refused.status_code == 422, refused.text
 
 
+def test_a_view_remembers_the_view_of_the_cad_file(setup) -> None:
+    state = {**STATE, "pmi": "shown", "cadView": "Bore & seat \u2300"}
+    view = setup.saved(setup.owner, state=state)
+    assert _view(view["id"], setup.owner).json()["state"] == state
+    for wrong in ("", "x" * 256, "a\x00", 1):
+        refused = setup.create(setup.owner, "x", state={**state, "cadView": wrong})
+        assert refused.status_code == 422, refused.text
+    # It names annotations, so they have to be shown.
+    refused = setup.create(setup.owner, "x", state={**STATE, "cadView": "MBD_B"})
+    assert refused.status_code == 422, refused.text
+
+
 def test_a_view_can_turn_the_model_over(setup) -> None:
     for up in ("x", "-x", "y", "-y", "-z"):
         view = setup.saved(

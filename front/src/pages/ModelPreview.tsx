@@ -158,12 +158,20 @@ export function ModelPreview({
     setUpAxis(state.camera.up);
     tools.adopt(state);
     colors.adopt(state.colorBy as ColorBy | undefined);
-    pmi.adopt(state.pmi);
+    pmi.adopt(state.pmi, state.cadView);
     setMeasurement('');
     refreshVisibility();
   };
-  const savedViews = useModelViews({ viewer, revisionId, versions, compact, adopt });
-  const notes = useModelNotes({ viewer, revisionId, versions, compact, adopt });
+  const pictures = {
+    viewer,
+    revisionId,
+    versions,
+    compact,
+    missingCadView: pmi.missingView,
+    adopt,
+  };
+  const savedViews = useModelViews(pictures);
+  const notes = useModelNotes(pictures);
   const cadViews = useCadViews({
     viewer,
     versions,

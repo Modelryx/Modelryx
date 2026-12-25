@@ -119,6 +119,13 @@ def test_the_copy_stays_as_it_was_submitted(review) -> None:
                 assert "cannot be changed" in response.json()["detail"]
 
 
+def test_the_copy_remembers_the_view_of_the_cad_file(review) -> None:
+    state = {**STATE, "pmi": "shown", "cadView": "MBD_B"}
+    approval = review.submitted(review.view(review.owner, state=state))
+    copied = _view(approval["views"][0]["id"], review.reviewer).json()
+    assert copied["state"] == state
+
+
 def test_views_stay_after_the_decision_and_can_be_sent_again(review) -> None:
     own = review.view(review.owner)
     approval = review.submitted(own)

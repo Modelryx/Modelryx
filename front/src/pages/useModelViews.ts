@@ -45,6 +45,7 @@ export function useModelViews({
   revisionId,
   versions,
   compact,
+  missingCadView,
   adopt,
 }: {
   /** The viewer once its model is ready. */
@@ -53,6 +54,8 @@ export function useModelViews({
   versions?: PreviewVersions;
   /** There is little room, so the list closes when a view is opened. */
   compact?: boolean;
+  /** The picture names a view of the CAD file that this version does not have. */
+  missingCadView?: string;
   /** Brings the controls around the model in line with a view that was just shown. */
   adopt: (state: ModelViewState) => void;
 }) {
@@ -152,6 +155,7 @@ export function useModelViews({
     canShare: !!list.data?.can_share,
     open,
     changed,
+    missingCadView,
     error,
     dismissError: () => {
       setError('');
@@ -167,6 +171,7 @@ export function useModelViews({
     save: async ({ name, description, shared }: ViewDetails) => {
       const state = viewer?.getViewState();
       if (!state || !versions) throw new Error('The model is not ready.');
+      if (missingCadView !== undefined) delete state.cadView;
       const saved = await api<SavedViewDetail>(listPath, 'POST', {
         name,
         description: description.trim() || null,
