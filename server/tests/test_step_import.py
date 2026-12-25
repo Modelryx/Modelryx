@@ -18,6 +18,17 @@ from modelryx.services.storage import LocalStorageProvider
 from sqlalchemy import select
 
 client = TestClient(app)
+VIEWS = [
+    {
+        "stable_id": "view-7",
+        "name": "Bore",
+        "direction": [1.0, 0.0, 0.0],
+        "up": "-z",
+        "section": {"axis": "x", "position_mm": 12.5, "removed": "above"},
+        "hidden_parts": [{"id": "step-root/1/2", "path": ["Frame:1", "Pin:2"]}],
+        "annotations": ["pmi-110"],
+    }
+]
 
 
 def test_licensed_step_output_keeps_converter_compatible_extension() -> None:
@@ -119,6 +130,20 @@ def test_step_upload_is_primary_and_publishes_glb_preview(monkeypatch) -> None:
             },
             "assembly": {"is_assembly": False},
             "properties": {"source_format": "STEP"},
+            "pmi_views": VIEWS,
+            "pmi": [
+                {
+                    "stable_id": "pmi-110",
+                    "type": "DIMENSION",
+                    "subtype": "diameter",
+                    "value": 20.0,
+                    "unit": "mm",
+                    "decimals": 2,
+                    "lower": 0.02,
+                    "upper": 0.05,
+                    "picture": "picture-164",
+                }
+            ],
             "quality": {
                 "geometry": "complete",
                 "physical": "unavailable",
@@ -127,6 +152,7 @@ def test_step_upload_is_primary_and_publishes_glb_preview(monkeypatch) -> None:
                 "warnings": [],
             },
         }
+        (output / "pmi.glb").write_bytes(_minimal_glb())
         (output / "part-metadata.json").write_text(
             json.dumps(metadata), encoding="utf-8"
         )
@@ -186,6 +212,12 @@ def test_step_upload_is_primary_and_publishes_glb_preview(monkeypatch) -> None:
     )
     assert authoritative["artifact"]["artifact_type"] == "STEP"
     assert authoritative["is_primary"] is True
+    pictures = [
+        row["artifact"]
+        for row in relations.json()
+        if row["artifact"]["name"] == "pmi.glb"
+    ]
+    assert [picture["artifact_type"] for picture in pictures] == ["OTHER"]
 
     preview = client.get(
         f"/api/v1/revisions/{committed['revision_id']}/preview", headers=AUTH
@@ -206,6 +238,23 @@ def test_step_upload_is_primary_and_publishes_glb_preview(monkeypatch) -> None:
         "y_mm": 20,
         "z_mm": 30,
     }
+    pmi_url = f"/api/v1/revisions/{committed['revision_id']}/preview/pmi"
+    shown = client.get(pmi_url, headers=AUTH)
+    assert shown.status_code == 200, shown.text
+    assert shown.json()["pictures"] is True
+    assert shown.json()["views"] == VIEWS
+    assert [(entry["value"], entry["lower"]) for entry in shown.json()["annotations"]] == [
+        (20.0, 0.02)
+    ]
+    pictures = client.get(f"{pmi_url}/model", headers=AUTH)
+    assert pictures.status_code == 200, pictures.text
+    assert pictures.content == _minimal_glb()
+    assert client.get(pmi_url).status_code == 401
+    # The pictures are no second model.
+    representations = client.get(
+        f"/api/v1/revisions/{committed['revision_id']}/preview/representations", headers=AUTH
+    ).json()
+    assert [entry["filename"] for entry in representations] == ["model.glb"]
 
     library = client.post(
         "/api/v1/search",

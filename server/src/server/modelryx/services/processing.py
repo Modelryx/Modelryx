@@ -818,13 +818,17 @@ def download_worker_output(
     return received
 
 
+PMI_FILENAME = "pmi.glb"
 STEP_WORKER_OUTPUTS = {
     # link name: (filename, settings attribute holding the size limit)
     "glb": ("model.glb", "max_preview_glb_bytes"),
     "metadata": ("part-metadata.json", "max_preview_bom_bytes"),
     "preview": ("model-preview.json", "max_preview_bom_bytes"),
     "raw_metadata": ("step-raw-metadata.json", "max_preview_bom_bytes"),
+    # Pictures of dimensions and tolerances. Only models that have some offer this link.
+    "pmi": (PMI_FILENAME, "max_preview_glb_bytes"),
 }
+OPTIONAL_STEP_WORKER_OUTPUTS = {"pmi"}
 
 
 def run_step_processing_job(
@@ -881,6 +885,11 @@ def run_step_processing_job(
                 for link_name, (filename, limit_name) in STEP_WORKER_OUTPUTS.items():
                     if cancellation_callback:
                         cancellation_callback()
+                    if (
+                        link_name in OPTIONAL_STEP_WORKER_OUTPUTS
+                        and link_name not in record["links"]
+                    ):
+                        continue
                     download_worker_output(
                         client,
                         urljoin(base_url, record["links"][link_name].lstrip("/")),
@@ -905,6 +914,54 @@ def run_step_processing_job(
             record = status.json()
 
 
+def validate_dependency_output(report: object) -> None:
+    """Validate a worker's published inventory without resolving paths on the server."""
+    if not isinstance(report, dict) or report.get("contract_version") != "1.0":
+        raise RuntimeError("Unsupported dependency report")
+    summary = report.get("summary")
+    if not isinstance(summary, dict):
+        raise RuntimeError("Missing dependency report summary")
+    for field, count in (
+        ("files", "file_count"),
+        ("references", "resolved_reference_count"),
+        ("document_links", "document_link_count"),
+        ("missing_references", "missing_reference_count"),
+        ("duplicate_filenames", "duplicate_filename_count"),
+    ):
+        records = report.get(field)
+        if (
+            not isinstance(records, list)
+            or not all(isinstance(record, dict) for record in records)
+            or type(summary.get(count)) is not int
+            or summary[count] != len(records)
+        ):
+            raise RuntimeError("Invalid dependency report inventory")
+    paths = set()
+    roots = []
+    for entry in report["files"]:
+        path = entry.get("logical_path")
+        if (
+            not isinstance(path, str)
+            or any(part in {"", ".", ".."} for part in path.split("/"))
+            or "\\" in path
+            or ":" in path
+            or path in paths
+        ):
+            raise RuntimeError("Invalid dependency file path")
+        paths.add(path)
+        if entry.get("is_root") is True:
+            roots.append(path)
+    if roots != [report.get("root_logical_path")]:
+        raise RuntimeError("Invalid dependency root")
+    for collection in ("document_links", "references"):
+        for edge in report[collection]:
+            for field in ("parent_logical_path", "child_logical_path"):
+                if not isinstance(edge.get(field), str) or edge[field] not in paths:
+                    raise RuntimeError("Invalid dependency link")
+    if report["missing_references"] and report.get("isolated_reopen_validated") is True:
+        raise RuntimeError("Incomplete dependency report claims isolated reopening")
+
+
 def external_output_filename(role: str, cad_system: str, index: int) -> str:
     """Return a safe local filename that preserves the output's meaningful suffix."""
     names = {
@@ -912,6 +969,7 @@ def external_output_filename(role: str, cad_system: str, index: int) -> str:
         "part-metadata": "part-metadata.json",
         "model-preview": "model-preview.json",
         "xref-dependencies": "xref-dependencies.json",
+        "dependency-report": "dependency-report.json",
         "step": "model.step",
         "glb": "model.glb",
         "drawing-pdf": "drawing.pdf",
@@ -919,6 +977,7 @@ def external_output_filename(role: str, cad_system: str, index: int) -> str:
         "drawing-representations": "drawing-representations.zip",
         "presentation-representations": "presentation-representations.zip",
         "manufacturing-outputs": "manufacturing-outputs.zip",
+        "pmi": PMI_FILENAME,
     }
     return names.get(role, f"output-{index}")
 
@@ -1639,6 +1698,25 @@ def process_step_job(db: Session, job: ProcessingJob, settings: Settings) -> Non
             generator_version=worker_version,
         )
         outputs.append(raw_artifact)
+        pmi_path = Path(directory) / PMI_FILENAME
+        if pmi_path.is_file():
+            if not is_valid_glb2(pmi_path):
+                raise RuntimeError("STEP converter produced invalid pictures of annotations")
+            outputs.append(
+                store_output(
+                    db,
+                    storage,
+                    revision,
+                    source_snapshot,
+                    # Not GLB, which stands for the model itself.
+                    kind="OTHER",
+                    filename=PMI_FILENAME,
+                    mime_type="model/gltf-binary",
+                    source=pmi_path,
+                    generator="modelryx-step-worker",
+                    generator_version=worker_version,
+                )
+            )
         if thumbnail is not None:
             outputs.append(
                 store_output(
@@ -2061,6 +2139,9 @@ def _dispatch_external_cad_job(
                     settings.max_pdf_preview_bytes,
                     contract=contract,
                 )
+        if "dependency-report" in downloaded:
+            report = json.loads(downloaded["dependency-report"][0].read_text(encoding="utf-8"))
+            validate_dependency_output(report)
         if "xref-dependencies" in downloaded:
             xrefs = json.loads(downloaded["xref-dependencies"][0].read_text(encoding="utf-8"))
             if (
@@ -2098,6 +2179,8 @@ def _dispatch_external_cad_job(
         preview_document = validate_model_preview(
             json.loads(preview_path.read_text(encoding="utf-8"))
         )
+        if "pmi" in downloaded and not is_valid_glb2(downloaded["pmi"][0]):
+            raise RuntimeError("External CAD worker produced invalid pictures of annotations")
         thumbnail = None
         if glb_entry is not None:
             update_stage(db, job, "RENDERING_PREVIEW", 85)
@@ -2184,6 +2267,8 @@ def _dispatch_external_cad_job(
             ("manufacturing-outputs", "manufacturing-outputs.zip", "BUNDLE"),
             ("presentation-representations", "presentation-representations.zip", "BUNDLE"),
             ("xref-dependencies", "xref-dependencies.json", "OTHER"),
+            ("pmi", PMI_FILENAME, "OTHER"),
+            ("dependency-report", "dependency-report.json", "OTHER"),
         ):
             if role in downloaded:
                 path, manifest = downloaded[role]

@@ -50,6 +50,7 @@ number. A test runs each one against the assistant, so the list stays accurate.
 | "How many fillets and chamfers are there?" | Each feature counted on its own |
 | "Find similar parts" | Parts with similar recorded metadata (needs the AI index) |
 | "Find parts with a similar shape" | Parts (not assemblies) whose recorded geometry has a similar form at any size, with a shape score; add "and similar size" to keep parts within 25% of its size |
+| "Which tolerances are on this part?" | Geometric tolerances and toleranced dimensions from its drawing and from its 3D model, if the CAD system [placed them there](../architecture/model-pmi.md) (PMI). Name a kind to get only that: "which flatness tolerances are there?" |
 | "What tolerances are on the drawing?" | Toleranced dimensions and GD&T frames recorded from its Inventor or AutoCAD drawing, with the verified tolerance count; ask "Is there an 8 mm dimension?" to check one value |
 | "Show the drawing notes" | The notes text recorded on its drawing (ask for the title block the same way) |
 | "Why did validation fail?" | The failed stage, recorded errors, source files and what to fix |
@@ -62,9 +63,40 @@ number. A test runs each one against the assistant, so the list stays accurate.
 | --- | --- |
 | "What components are in this assembly?" | The BOM with quantities and component revisions |
 | "How many holes are in this assembly?" | Holes in all components, multiplied by quantity |
-| "Highlight all bearings" | Highlights matching components in the 3D viewer |
-| "Isolate all bearings" | Shows only matching components |
-| "Highlight modified components" | Highlights components changed since the previous revision |
+| "Highlight all bearings" | Selects matching parts in the 3D view |
+| "Isolate all bearings" | Shows only matching parts |
+| "Highlight modified components" | Selects components added or changed since the previous revision |
+| "Which parts are not released?" | Counts and selects them, also "obsolete", "in approval" or "without material" |
+| "Show everything made of steel" | Selects parts by their material |
+
+Name parts by their name in the 3D model, item number, name or class, also several kinds at once:
+"isolate the bolts and the pin". Parts inside subassemblies are found too. "Highlight" and "Isolate" also
+work for the bodies of a single part.
+
+Below the answer you see whether the parts are shown. **Undo** returns to the view before that answer,
+also when you asked for more since. While you write a note or measure, the view does not change until
+you press **Show in 3D**.
+
+### In the 3D view of a part or assembly
+
+| Ask | What you get |
+| --- | --- |
+| "Hide the bearings" | Hides matching parts. "Show everything" brings them back |
+| "Cut through the middle" | A section view, also "along X" or "through the bearing" |
+| "Explode it" | The exploded view, also "by 30%". "Put it together" closes it |
+| "Color by release state" | [Colors](../architecture/model-colors.md) by release state, material, class or standard status |
+| "Look from the top" | Turns the model, also "isometric view" or "fit all" |
+| "Check for clashes" | Finds parts that take up the same space, also "does the bolt overlap the cover?" |
+| "Show the position tolerances" | Lists them and shows only these on the model, also "show the dimensions", "show the datums" or "show the PMI" for all. "Hide the PMI" switches them off |
+| "Which views does the CAD file have?" | Lists the [views from the CAD file](../architecture/model-cad-views.md). "Show view MBD_B" opens one, with its direction, cut, dimensions and tolerances, and "which tolerances are in view MBD_B?" or "in this view?" says what is in one |
+
+Say several things at once: "isolate the bolts and look from the top". That is one step with one
+**Undo**. "Hide these" and "cut through this part" are about the parts you have selected. "Show what
+ECO-12AB affects" selects the parts of an assembly that are in an engineering change; the beginning of
+its number is enough. "Reset the view" shows the model as it was when you opened it.
+
+With an AI provider you can also ask in your own words, and refer to what is there: "cut a bit further to
+the left", "get rid of those for a moment", "the housing is in the way".
 
 ### With a component selected in the 3D viewer
 

@@ -77,23 +77,58 @@ times (default 2), never past the request deadline.
 
 `server/tests/ai_eval/assistant_eval_v1.json` holds:
 
-- a synthetic dataset of 43 items in four product lines (Kestrel gearbox `KST-`, Osprey pump
-  `OSP-`, Heron conveyor `HRN-`, Wren valve `WRN-`) with materials, masses, dimensions, feature
+- a synthetic dataset of 57 items in five product lines (Kestrel gearbox `KST-`, Osprey pump
+  `OSP-`, Heron conveyor `HRN-`, Wren valve `WRN-`, Falcon robot gripper `FLC-`) with materials, masses, dimensions, feature
   counts, lifecycle states, finishes, suppliers and BOMs. An item may list
   `previous_revisions` (WRN-1001 has revision A with another material);
 - six published knowledge entries in `dataset.knowledge` (a torque procedure, a known issue, a
   change notice, a best practice, a surface finish standard and a draft procedure), seeded into
   the knowledge layer by `key`;
-- 100 assistant questions across lookups, current-item context, filtered searches, where-used,
+- 135 assistant questions (set version 3) across lookups, current-item context, filtered searches, where-used,
   comparisons, empty results, unsupported write requests, ambiguous questions, assembly
   structure (BOM contents and quantities, CAD feature counts, revision history; added with the
   AI-04 tools), follow-ups (AI-06: a case's `setup` questions are asked first in the same
   conversation, and only the last question is scored) and knowledge (L1: questions answered from
   the published knowledge, with the knowledge titles the answer must cite in
-  `expected_sources`). Each case lists
+  `expected_sources`). Version 2 adds 27 questions on the newer features (L2-L4), all on the
+  Falcon line so the earlier cases keep their answers: change impact (an open change
+  `ECO-FLC-0042`, a checkout), drawing questions (structured Inventor drawing data on
+  `FLC-4001`), shape similarity (recorded geometry on five similar plates and a pin), fix
+  guidance (a missing-reference failure, a timeout, a succeeded job), revision insights (a
+  material and hole-count mismatch, a likely duplicate, a missing material) and action proposals
+  (L4). Version 3 adds eight `viewer` questions about the 3D view of `KST-2001`, asked from a page
+  that has one. Each case lists
   the tools the answer needs, the facts it must state, the part numbers it must reference, facts
   it must not state, and whether evidence citations are required;
 - 10 `/ai/search` result-membership cases and 5 ranking cases on the same data.
+
+Action cases (category `action`), and the change impact cases that need open engineering
+changes, ask as a designer (`"role": "designer"`, user `modelryx-evaluation-designer`), because
+only authors are offered the proposal tools and open changes need the designer or reviewer role.
+`expected_proposals` lists exactly the proposals the answer must prepare (`[]`: none, for a
+plain question or a delete request). A proposal the assistant prepares is never applied: the
+runner fails any case whose proposal is not pending (`applied_proposal_count`, gate 0) and
+reports `proposal_accuracy` (gate 90%, models only).
+
+Viewer cases (category `viewer`) send what the 3D view is set to (`view`), and `expected_view` is the
+change the answer must make: which parts it hides or selects, how it cuts or colors. `null` means that
+the view must stay as it is, as for a plain question about the parts. `view_accuracy` (gate 90%, models
+only) is the share of cases with exactly that change. Six of the eight cases need the model. To run only
+these, add `--category viewer`.
+
+To run only the newer features, for example on Haiku in Docker, with `ANTHROPIC_API_KEY` set in
+the shell (it is passed through, never typed into the command):
+
+```powershell
+docker compose --profile test build test
+docker compose --profile test run --rm -e ANTHROPIC_API_KEY -v "${PWD}\eval-results:/out" test `
+  python -m modelryx.assistant.evaluation --eval-set tests/ai_eval/assistant_eval_v1.json `
+  --provider anthropic:claude-haiku-5-5 --no-deterministic `
+  --category change_impact --category drawing --category shape `
+  --category fix_guidance --category insights --category action `
+  --output /out/assistant-v2-newer.json
+docker compose --profile test rm -sf db-test
+```
 
 The runner seeds the dataset (idempotently, by part number) and sends every question through the
 real API in process. Use a dedicated evaluation database, never a live one; it refuses
@@ -117,7 +152,7 @@ citation validity, supported-claim rate, source recall (knowledge cases), forbid
 replaced by a server fallback), pass rate per category, latency, cost, and the `/ai/search` result
 and ranking metrics. Release thresholds: pass rate 85%, fact recall 90%, tool selection 90%,
 reference recall 90%, source recall 90%, citation validity 95%, supported claims 98%, no
-forbidden facts.
+forbidden facts, proposal accuracy 90% and no applied proposals.
 
 Citation validity only says that an answer's `[Tn]` IDs exist. The supported-claim rate (AI-11)
 says whether the cited evidence actually states what the answer claims: the server checks every
@@ -275,3 +310,105 @@ Scoring rules changed afterwards, for cases where the model's answer matched the
   parts. Search `length_mm` is now the longest bounding-box side (it was the Y extent, so a
   shaft modelled along X was never "longer than 200 mm"), and "longer/shorter than X" without
   a trailing "long" is parsed as length.
+
+## Haiku on eval set v2 (2026-12-20)
+
+First run of the 127-question set (`anthropic:claude-haiku-5-5`): pass 93.7%, facts 96.0%,
+tools 98.4%, refs 96.9%, citations 98.9%, supported claims 99.2% of 263, proposal accuracy
+100%, no applied proposals, p50 7.9 s. Shape, fix guidance, insights and action cases all
+passed. The only gate missed was forbidden facts (8, gate 0). Fixes that followed:
+
+- Text search terms may now match different fields: "osprey" in the item name and "anodized"
+  in the revision metadata used to find nothing, so the model fell back to listing whole
+  families (the source of all 8 forbidden facts).
+- New search filter `geometry.thickness_mm` (shortest bounding-box side) for "thinner than"
+  and "N mm thick". Size filters no longer match parts without recorded geometry (stored as 0).
+- With a drawing open, "What size are the holes on this drawing?" and "Who drew this drawing?"
+  read the drawing data and the title block.
+- Administrators see open engineering changes, in change impact and in the change list.
+- Prompt: candidates from a search that did not apply every filter are never listed, also when
+  the tool budget runs out; always call a tool before answering.
+- Citation check: a part number the user mistyped and no evidence contains is a quote, not a
+  claim; search results now carry each revision's lifecycle state.
+
+Rerun after those fixes (2026-12-21): pass 92.1%, facts 99.6%, tools 100%, refs 100%,
+supported claims 98.0% of 256, p50 6.6 s, p95 11.4 s; six of the eight failures fixed, eight
+others failed (run variance plus four causes), forbidden facts 10. Follow-up fixes:
+every single-revision tool result carries the revision's lifecycle state (answers cited
+"working" to results without it); `material_presence: missing` matches parts only (assemblies
+never record a material); `search_items` rows carry uploaded properties such as finish and
+supplier, so the model needs no read per item; prompt: no unrequested where-used or BOM
+lookups, and never name excluded search results.
+
+Rerun after those fixes (2026-12-21): pass 96.9% (123 of 127), facts 99.1%, tools 100%,
+refs 99.5%, citations 100%, supported claims 99.6% of 246, proposal accuracy 100%, p50 5.6 s,
+p95 11.8 s; forbidden facts 1 (was 10), the only gate missed. Follow-up fixes: the model's
+answer is tidied before the citation check. A part number with one wrong prefix letter that
+matches exactly one evidence part number ("OP-2001" for OSP-2001, written by the model) is
+rewritten, and an uncited sentence that names a part found only in an uncited knowledge
+passage (the model explaining a passage it did not use) is dropped. Prompt: change impact
+answers name the affected assemblies, or say plainly that the part is used in none. The
+`impact-flc-1004-unused` case also accepts "no downstream impact".
+
+Run with those fixes (2026-12-21): pass 98.4% (125 of 127), supported claims 100% of 259,
+forbidden facts 3, all from `search-kestrel-titanium` (Haiku listed the three Kestrel gearbox
+assemblies and asked which one was meant). Prompt: a product or family name in a question
+about part attributes is the search scope, not an assembly to pick. The
+`compare-osp-1003-hrn-1003-material` case also accepts "they are not".
+
+## gpt-5.4-nano on eval set v2 (2026-12-21)
+
+A full run cost about $0.50 (2.1M input, 55k output tokens): pass 80.3%, six gates missed.
+Ten cases ended at the tool round limit; in six of them no tool call ever completed (each
+rejected call only said "match the argument schema"). General fixes, for every model:
+- A rejected tool call now tells the model where its arguments failed (field and problem,
+  never the rejected values), and the stored tool execution keeps the same list.
+- When the model still asks for tools after its last round, it gets one more turn whose tool
+  calls never run; a cited answer from that turn is used instead of the round-limit summary.
+- Reports count failed tool calls (`failed_tool_call_count`, per case `tools_failed`).
+- Fact matching ignores typographic quotes ("can’t") and Markdown emphasis ("**A**").
+The other failures (mangled part numbers, wrong tool, missing refusal) are the model's.
+
+## 3D view questions with gpt-5.5 (2026-12-24)
+
+The eight `viewer` cases of eval set v3 with `openai:gpt-5.5`. The model described the right parts and
+directions in both runs. Median time per answer was 4 to 5 s, and the eight questions cost about $0.63.
+
+| Run | Pass | Missed |
+| --- | --- | --- |
+| First | 6 of 8 | `viewer-nothing-matches`, `viewer-not-released` |
+| Second, after shorter instructions | 6 of 8 | The same two |
+| Only these two, after the fixes below | 2 of 2 | |
+
+- "Highlight the impellers" matched nothing, but the picture still moved, because the model also asked to
+  clear the selection and to fit the picture. The server now leaves such preparations out when no part is
+  found.
+- "Not released yet" was ambiguous: a superseded part was released once. The case now asks for the parts
+  that somebody is still working on (`viewer-in-work`).
+
+The other six cases were not repeated after these fixes. Use `--category viewer --max-cases 8`: without
+`--max-cases`, a run also asks the 15 search questions, which cost another $0.50.
+
+## Classification suggestions (C3, 2026-12-21)
+
+`python -m modelryx.classification_eval` (from `server/`) scores class and attribute-value
+suggestions on `tests/ai_eval/classification_eval_v1.json` (35 items, 16-class starter tree,
+five "hard" items that need standard numbers or synonyms). Add `--model` to include the
+configured chat model and `--set my_set.json` for your own items. With rules only, all 30
+plain and no-class items are right and 0 of 5 hard items. A model run has not been recorded
+yet; it should lift the hard items without losing plain ones. Details:
+[part classification](../architecture/part-classification.md#classification-suggestions-c3).
+
+Second nano run with those fixes (2026-12-21, about $0.52): pass 84.3%, round-limit
+fallbacks 0 (was 10), citations 100%, forbidden facts 9; 37 rejected search_items calls.
+Follow-up fixes:
+- Part numbers the question names are resolved up front (`resolved_parts`: item and current
+  revision IDs, readable items only), so the model can call revision tools without a search.
+- A search with no results carries a `hint` to drop filters the question did not ask for
+  and to search a part number as one exact term.
+- A tool's 400/422 rejection goes back to the model as a fixable argument error with its
+  problem (403/404 stay "unavailable" so inaccessible items are not revealed).
+- `get_item_properties` returns mass and bounding box; a missing or zero mass is "not
+  recorded", never 0 kg.
+- When the model's answer to a change request is not used, the fallback still opens with the
+  read-only notice instead of only the evidence summary.

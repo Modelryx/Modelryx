@@ -20,8 +20,8 @@ publication and managed BOM relationships. Worker and local preprocessor are sep
 Register this external HTTP service in **Administrator > External CAD Workers**, with CAD system
 `freecad` and the same internal worker key. Multiple matching registrations are an error.
 Extraction, metadata, geometry and previews run on this server. The main platform contains no
-embedded FreeCAD service. Set `MODELRYX_FREECAD_EDITING_ENABLED=true` to let it apply
-confirmed edit plans (see [Controlled CAD editing](../../docs/workers/cad-editing.md)). STEP retains its separate service.
+embedded FreeCAD service. It applies confirmed edit plans by default; set
+`MODELRYX_FREECAD_EDITING_ENABLED=false` to stop that (see [Controlled CAD editing](../../docs/workers/cad-editing.md)). STEP retains its separate service.
 
 The worker accepts TechDraw-bearing FreeCAD files as drawings and extracts metadata, model
 previews and a PDF containing the TechDraw pages. The PDF is generated with FreeCAD's native

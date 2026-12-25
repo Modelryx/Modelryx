@@ -4,7 +4,6 @@ import type { ColumnDef } from '@tanstack/react-table';
 import {
   api,
   downloadManagedFile,
-  type AssistantViewerCommand,
   type Item,
   type Revision,
   type Attachment,
@@ -28,6 +27,8 @@ import type { ProcessingJob as StageJob } from './revisionProperties/types';
 import { StagesPanel } from './Stages';
 import { BOMIntelligenceSection } from './revisionProperties/BOMIntelligenceSection';
 import { PropertiesSection } from './revisionProperties/PropertiesSection';
+import { ClassificationSection } from './classification/ClassificationSection';
+import { STANDARD_STATUS_LABELS, type StandardStatus } from './classification/types';
 import { VersionHistory } from './VersionHistory';
 import {
   REVISION_TASKS,
@@ -41,6 +42,7 @@ import { GeneratePreviewPage } from './GeneratePreview';
 import { RevisionOverview } from './RevisionOverview';
 import { RevisionThumbnail } from './RevisionThumbnail';
 import { useAssistantPage } from '../assistant/AssistantProvider';
+import { useViewerSteps } from '../assistant/viewerSteps';
 import { itemAssistantPage, revisionAssistantPage } from '../assistant/pages';
 import './revisionProperties/properties.css';
 
@@ -76,6 +78,16 @@ function OverviewProperties({ item }: { item: Item }) {
     ['Name', item.name],
     ['Type', item.item_type],
     ['Item status', item.status],
+    ...(item.class_name
+      ? [
+          [
+            'Class',
+            item.standard_status
+              ? `${item.class_name} (${STANDARD_STATUS_LABELS[item.standard_status as StandardStatus] ?? item.standard_status} standard part)`
+              : item.class_name,
+          ],
+        ]
+      : []),
     ['Description', item.description || 'Not provided'],
   ];
   return (
@@ -633,10 +645,7 @@ export function ItemWorkspace({
     revisionId: string;
     id?: string;
   }>();
-  const [viewerCommandState, setViewerCommandState] = useState<{
-    revisionId: string;
-    command: AssistantViewerCommand;
-  }>();
+  const viewerSteps = useViewerSteps();
   const onManagedSelection = useCallback(
     (id?: string) => {
       setSelectedOccurrence((current) =>
@@ -679,10 +688,6 @@ export function ItemWorkspace({
     selectedOccurrence && selectedOccurrence.revisionId === revisionId && !historicalSnapshotId
       ? selectedOccurrence.id
       : undefined;
-  const viewerCommand =
-    viewerCommandState && viewerCommandState.revisionId === revisionId && !historicalSnapshotId
-      ? viewerCommandState.command
-      : undefined;
   const sections = revisionId
     ? [
         { id: 'overview', label: 'Overview', group: 'Overview' },
@@ -719,8 +724,9 @@ export function ItemWorkspace({
     : 'overview';
   useEffect(() => {
     setSelectedOccurrence(undefined);
-    setViewerCommandState(undefined);
-  }, [revisionId, historicalSnapshotId]);
+    if (!revisionId) return;
+    return () => viewerSteps.close(revisionId);
+  }, [revisionId, historicalSnapshotId, viewerSteps]);
   // Longer tasks open in a side panel over the Overview instead of replacing the page.
   const panelTask =
     revisionId && (['edit', 'cad-edit', 'generate', 'compare'] as string[]).includes(activeSection)
@@ -752,8 +758,9 @@ export function ItemWorkspace({
               ? (selectedVersion?.sequence ?? null)
               : undefined,
             onViewerAction: (command) => {
-              setViewerCommandState({ revisionId, command });
-              navigate(`${basePath}?section=preview`);
+              viewerSteps.add(command, revisionId);
+              // An open preview keeps its address, and with it an open note.
+              if (activeSection !== 'preview') navigate(`${basePath}?section=preview`);
             },
           })
         : null
@@ -1119,10 +1126,16 @@ export function ItemWorkspace({
                       key={`${revisionId}:${historicalSnapshotId ?? 'current'}`}
                       revisionId={revisionId}
                       revisionCode={revision.data.revision_code}
+                      cadSystem={revision.data.cad_system}
                       item={item.data}
                       snapshotId={historicalSnapshotId}
+                      versions={
+                        currentVersion && {
+                          shown: historicalSnapshotId ?? currentVersion.id,
+                          current: currentVersion.id,
+                        }
+                      }
                       onManagedSelection={onManagedSelection}
-                      viewerCommand={viewerCommand}
                     />
                   </Suspense>
                 )}
@@ -1151,6 +1164,7 @@ export function ItemWorkspace({
                 {pageSection === 'intelligence' && (
                   <BOMIntelligenceSection key={revisionId} revisionId={revisionId} />
                 )}
+                {pageSection === 'properties' && <ClassificationSection itemId={itemId} />}
                 {pageSection === 'properties' && versionReady && (
                   <MetadataSection
                     key={revisionId}

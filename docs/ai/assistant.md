@@ -352,20 +352,22 @@ component used?” against the selected occurrence in the current authorized BOM
 remain references only: an occurrence must be found in the readable assembly graph before its component
 or relationships are returned.
 
-Three read-only visualization intents are supported:
+Four read-only visualization intents are supported:
 
-- `VIEWER_HIGHLIGHT` matches requested component terms against readable BOM item numbers, names,
-  classifications, occurrence keys, source references, and reference designators;
-- `VIEWER_ISOLATE` uses the same grounded matching boundary but requests isolation;
-- `VIEWER_MODIFIED_COMPONENTS` compares stable occurrence keys in the current and previous readable
-  assembly revisions and highlights current occurrences whose component revision or quantity changed,
-  plus newly added occurrences.
+- `VIEWER_HIGHLIGHT` finds the named parts by their names in the 3D preview, and by item number, name,
+  class, occurrence key, source reference and reference designator in the readable BOM;
+- `VIEWER_ISOLATE` finds parts in the same way but requests isolation;
+- `VIEWER_MODIFIED_COMPONENTS` compares the lines of the current and previous readable assembly
+  revisions, each in its place in the structure, and highlights those whose component revision or
+  quantity changed, plus newly added ones;
+- `VIEWER_CHANGE` covers everything else: hiding, cutting, exploding, coloring and turning, parts found by
+  state, material or engineering change, and several of these in one sentence.
 
-The server returns only typed `HIGHLIGHT_OCCURRENCES` or `ISOLATE_OCCURRENCES` actions containing at
-most 100 authorized occurrence UUIDs. The React workspace command bus recognizes only those action
-types. The viewer translates them into its existing selection, isolation, and fit operations; no model
-text, selector, or generated JavaScript is executed. Tool traces retain search terms, comparison
-revision IDs, matched occurrence IDs, and bounded counts for auditability.
+The server returns one typed `SET_VIEW` action with at most 2,000 part IDs of the 3D preview. The page
+recognizes only that action type and carries it out with its existing selection, isolation, and fit
+operations; no model text, selector, or generated JavaScript is executed. The user can undo every
+change. Tool traces retain search terms, comparison revision IDs, the first 100 part IDs, and counts
+for auditability. See [viewer-control.md](viewer-control.md) for the rules and the next steps.
 
 
 ## Hole metadata questions
@@ -464,24 +466,35 @@ The plan is also in the tool data as `fix_plan` and `metadata_issues`, with `own
 
 ## Drawing and PMI questions (L2)
 
-With a revision open, questions about its drawing, such as "What tolerances are on the
-drawing?", "Show the drawing notes", "What GD&T is called out?" or "Is there an 8 mm
-dimension?", use the read-only `DRAWING_QUESTION` intent; with a provider the model can call
+With a revision open, questions about its dimensions and tolerances, such as "Which tolerances
+are on this part?", "What tolerances are on the drawing?", "Show the drawing notes", "What GD&T is
+called out?" or "Is there an 8 mm dimension?", use the read-only `DRAWING_QUESTION` intent; with a provider the model can call
 the `get_drawing_annotations` tool. Questions that also ask to find, search, or about overall
 size, components or the BOM keep their existing intents.
 
-Answers come only from the structured drawing data the CAD worker stored in the revision's
-current metadata extraction (`drawings` in PartMetadata v1): dimension, tolerance, GD&T,
-annotation, view, weld and finish entities with their sheet and view, and notes and title-block
-text. Today the Inventor and AutoCAD workers record these for drawing files. The extraction must
-have succeeded and describe the revision's latest content; otherwise the answer says why.
+Answers come only from what the CAD worker stored in the revision's current metadata extraction,
+from two sources:
 
-Nothing is inferred. A value asked for ("8 mm", "Ø12.5") matches recorded dimensions within
-0.01 mm, and a value that is not recorded is reported as not found, with the note that
-dimensions the worker did not extract are not checked. The verified tolerance count is the same
-one stored for search, and it is reported as unknown when the worker did not report complete
-dimension and GD&T coverage. A PDF without structured entities and PMI inside 3D models
-(model-based definition) are not read yet; extracting 3D PMI needs worker support first.
+- **Drawings** (`drawings` in PartMetadata v1): dimension, tolerance, GD&T, annotation, view, weld and
+  finish entities with their sheet and view, and notes and title-block text. Today the Inventor and
+  AutoCAD workers record these for drawing files.
+- **The 3D model** (`pmi`, see [dimensions and tolerances on the model](../architecture/model-pmi.md)):
+  dimensions, geometric tolerances, datums and notes that a CAD system placed on the model. They come
+  from STEP AP242 files and from Inventor models. For an assembly, those of its parts are not included, and
+  the answer says so.
+
+If both exist, the answer has both, unless the question names one: "on the drawing", "on the model",
+"PMI". A question that names a kind, such as "which position tolerances are there?", gets only that kind.
+"Show the position tolerances" also [shows them in the 3D view](viewer-control.md#dimensions-and-tolerances).
+The extraction must have succeeded and describe the revision's latest content; otherwise the answer
+says why.
+
+Nothing is inferred. A value asked for ("8 mm", "Ø12.5", "0.5 inch") matches recorded dimensions
+within 0.01 mm, also those in inches; the answer shows each value in the unit of its file. A value
+that is not recorded is reported as not found, with the note that dimensions the worker did not
+extract are not checked. The verified tolerance count is the same one stored for search, and it is
+reported as unknown when the worker did not report complete dimension and GD&T coverage. It counts
+drawings only. A PDF without structured entities is not read.
 
 ## Insights on upload (L3)
 
@@ -553,6 +566,21 @@ Assembly lists show up to 12 rows each with the full count; changes, approvals a
 show up to 10. `coverage` is `partial` when a list or traversal hit its limit or open changes
 could not be checked, and the answer says so. The analysis reports facts only: it does not
 judge whether a change is safe or propose any action.
+
+## Standard parts (classification C2)
+
+With an AI provider, Ask Modelryx answers reuse questions such as "Is there a standard M6
+socket screw up to 25 mm long?" or "Which bearings are preferred?" with the
+`find_standard_parts` tool. It searches classified parts by class (code or name, subclasses
+included), attribute values and standard status, Preferred first. The answer should recommend
+Preferred or Approved parts and say when a match is Restricted or Obsolete. When the class name
+matches no class, or several, the tool returns the class list so the answer can ask which one
+was meant. See [part classification](../architecture/part-classification.md). The search
+filter `classification` also matches part classes.
+
+Classification suggestions (C3) are not an Ask Modelryx tool: they run from the item's
+Classification section and the **Classify items** queue, and use the chat model only to refine
+the rule result (`MODELRYX_AI_CLASSIFICATION_SUGGESTIONS_ENABLED`).
 
 ## Explicit feedback and candidate review
 

@@ -14,6 +14,9 @@ BASE_OUTPUTS = {
     "drawing-pdf": ("application/pdf", "pdf"),
     "step": ("model/step", "package"),
     "xref-dependencies": ("application/json", "metadata"),
+    # Pictures of dimensions and tolerances on the model. Their values are in the metadata.
+    "pmi": ("model/gltf-binary", "glb"),
+    "dependency-report": ("application/json", "metadata"),
 }
 
 
@@ -82,7 +85,10 @@ def preferred_worker_outputs(
     if document_kind == "assembly":
         outputs.append("component-geometry")
     if profile is not None:
-        outputs = profile["preferredOutputs"][document_kind]
+        outputs = list(profile["preferredOutputs"][document_kind])
+    # Not part of the profile, because an older Modelryx would refuse a worker that prefers it.
+    if "glb" in outputs and "pmi" in (supported_roles or ()) and "pmi" not in outputs:
+        outputs.append("pmi")
     publishable = set(BASE_OUTPUTS)
     publishable.update(
         role

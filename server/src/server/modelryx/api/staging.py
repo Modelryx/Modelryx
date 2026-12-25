@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -20,7 +20,9 @@ from modelryx.api.duplicate_checks import (
 from modelryx.api.parts import require_engineer
 from modelryx.core.access import (
     apply_reuse_access,
+    can_access_item,
     item_project_ids,
+    item_scope_condition,
     require_member_project,
     reuse_restriction,
 )
@@ -891,6 +893,7 @@ def upload_preflight(
         .where(
             Item.status == "ACTIVE",
             Revision.state.in_(["READY", "READY_WITH_WARNINGS"]),
+            item_scope_condition(db, principal),
         )
     ).all()
     hashes_by_revision = {
@@ -931,8 +934,11 @@ def upload_preflight(
         results.append(
             UploadPreflightResult(
                 logical_path=entry.logical_path,
+                # Item numbers are unique across projects, so a conflict is always reported.
                 item_number_exists=existing_item is not None,
-                existing_item_id=existing_item.id if existing_item else None,
+                existing_item_id=existing_item.id
+                if existing_item is not None and can_access_item(db, existing_item, principal)
+                else None,
                 duplicates=matches,
             )
         )
@@ -972,6 +978,7 @@ def create_staging(
         base_revision = db.get(Revision, payload.base_revision_id)
         if (
             item is None
+            or not can_access_item(db, item, principal)
             or base_revision is None
             or base_revision.part_id != item.id
             or item.current_revision_id != base_revision.id
@@ -1009,7 +1016,9 @@ def create_staging(
     if len(payload.files) == 1:
         visible = Revision.state.in_(["READY", "READY_WITH_WARNINGS"])
         if not principal.can("system.administer"):
-            visible = or_(visible, Item.created_by == user.id)
+            visible = and_(
+                or_(visible, Item.created_by == user.id), item_scope_condition(db, principal)
+            )
         rows = db.execute(
             select(Revision, Item)
             .join(Item, Item.id == Revision.part_id)
@@ -1027,7 +1036,9 @@ def create_staging(
     else:
         visible = Revision.state.in_(["READY", "READY_WITH_WARNINGS"])
         if not principal.can("system.administer"):
-            visible = or_(visible, Item.created_by == user.id)
+            visible = and_(
+                or_(visible, Item.created_by == user.id), item_scope_condition(db, principal)
+            )
         rows = db.execute(
             select(Revision, Item)
             .join(Item, Item.id == Revision.part_id)
@@ -1088,7 +1099,12 @@ def create_edit_staging(
     actor = user_for_principal(db, principal)
     item = db.get(Item, item_id)
     revision = db.scalar(select(Revision).where(Revision.id == revision_id).with_for_update())
-    if item is None or revision is None or revision.part_id != item.id:
+    if (
+        item is None
+        or not can_access_item(db, item, principal)
+        or revision is None
+        or revision.part_id != item.id
+    ):
         raise HTTPException(status_code=404, detail="Item revision not found")
     if revision.created_by != actor.id:
         raise HTTPException(status_code=403, detail="Only the revision creator can edit it")
@@ -1590,6 +1606,7 @@ def mark_staging_ready(
         revision = db.get(Revision, proposal.destination.revision_id)
         if (
             item is None
+            or not can_access_item(db, item, principal)
             or revision is None
             or revision.part_id != item.id
             or item.current_revision_id != revision.id

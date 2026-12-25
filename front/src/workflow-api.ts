@@ -36,6 +36,8 @@ export type UserNotification = {
   created_at: string;
   read_at: string | null;
 };
+/** A copy of a saved 3D view that came with an approval request. */
+export type ApprovalView = { id: string; name: string; description: string | null };
 export type ApprovalRequest = {
   id: string;
   revision_id: string;
@@ -57,9 +59,13 @@ export type ApprovalRequest = {
   decided_at: string | null;
   can_withdraw: boolean;
   can_decide: boolean;
+  views?: ApprovalView[];
 };
+/** An open note on the 3D model, which an approval has to confirm. */
+export type OpenNote = { id: string; number: number; part_name: string; text: string };
 export type ReviewInboxEntry = {
   approval: ApprovalRequest;
+  open_notes?: OpenNote[];
   item_id: string;
   item_number: string;
   item_name: string;
@@ -483,9 +489,39 @@ export type AssistantNavigationAction = {
   to_revision_id?: string | null;
   comparison_id?: string | null;
 };
+/** Parts of the 3D preview, or what the user has selected in it. */
+export type AssistantViewerParts = { ids: string[]; selected: boolean };
+/** A new cut, or with `move` or `flip` a change of the one that is there. */
+export type AssistantViewerSection = {
+  /** Without one, across the axis that faces the user the most. */
+  axis: 'x' | 'y' | 'z' | null;
+  /** Without parts, a place or a move, through the middle of the model. */
+  through: AssistantViewerParts | null;
+  /** Share of the size of the model on the axis. */
+  position: number | null;
+  /** As the user sees it on the screen. */
+  move: { toward: 'left' | 'right' | 'up' | 'down' | 'nearer' | 'farther'; by: number } | null;
+  /** Removes the other side of the cut. */
+  flip: boolean;
+};
+/** Changes the picture of the open 3D model; nothing is stored. What is null stays as it is. */
 export type AssistantViewerAction = {
-  type: 'HIGHLIGHT_OCCURRENCES' | 'ISOLATE_OCCURRENCES';
-  occurrence_ids: string[];
+  type: 'SET_VIEW';
+  /** The content that the part IDs belong to. */
+  snapshot_id: string | null;
+  show_all: boolean;
+  /** One after the other. Selecting no parts clears the selection. */
+  parts: (AssistantViewerParts & { do: 'select' | 'isolate' | 'hide' | 'show' })[];
+  section: AssistantViewerSection | 'off' | null;
+  /** 0 is assembled, 1 the furthest apart. */
+  explosion: number | null;
+  color_by: 'material' | 'class' | 'standard' | 'release' | 'cad' | null;
+  look_from: 'iso' | 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | null;
+  fit: boolean;
+  /** Dimensions, tolerances and notes to show on the model. Without IDs, all. */
+  pmi?: { ids: string[] } | 'off' | null;
+  /** Starts the clash check: the first parts against the second ones or all others, or all parts. */
+  clashes?: { first: AssistantViewerParts | null; second: AssistantViewerParts | null } | null;
 };
 export type AssistantAction = AssistantNavigationAction | AssistantViewerAction;
 export type AssistantMessageResponse = {
@@ -508,6 +544,7 @@ export type AssistantMessageResponse = {
     | 'VIEWER_HIGHLIGHT'
     | 'VIEWER_ISOLATE'
     | 'VIEWER_MODIFIED_COMPONENTS'
+    | 'VIEWER_CHANGE'
     | 'SELECTED_WHERE_USED'
     | 'CHANGE_IMPACT'
     | 'SIMILAR_SHAPE_SEARCH'

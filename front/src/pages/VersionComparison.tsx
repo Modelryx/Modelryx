@@ -5,7 +5,7 @@ import { DataTable } from '../components/DataTable';
 import { ResourceState, useResource } from '../components/ResourceState';
 
 const ComparisonViewer = lazy(() =>
-  import('./Comparison').then((module) => ({ default: module.ComparisonViewer }))
+  import('./ComparisonViewer').then((module) => ({ default: module.ComparisonViewer }))
 );
 
 type Occurrence = {
@@ -82,8 +82,8 @@ export function VersionComparison({
     <section className="version-comparison" aria-label="Engineering version comparison">
       <h4>Engineering comparison</h4>
       <p className="section-description">
-        The BOM comparison covers direct occurrences in the selected assembly. A 3D overlay shows
-        the two stored representations when both are available; it does not certify geometry
+        The BOM comparison covers direct occurrences in the selected assembly. The 3D comparison
+        colors the parts that differ between the two stored previews; it does not certify geometry
         compatibility.
       </p>
       {isAssembly && (

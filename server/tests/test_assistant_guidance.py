@@ -158,7 +158,8 @@ def test_unsupported_question_is_answered_with_suggestions_and_stored():
 @pytest.mark.parametrize(
     "message, part_context, reason",
     [
-        ("Highlight all bearings", True, "Current item is not an assembly."),
+        ("Highlight all bearings", True, "This revision has no 3D preview."),
+        ("Highlight modified components", True, "Current item is not an assembly."),
         ("What is selected?", True, "Current item is not an assembly."),
         ("Which assemblies use bolts?", False, "Name the exact part number"),
         ("Summarize this item", False, "Open a part or assembly revision"),

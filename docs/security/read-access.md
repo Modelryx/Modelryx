@@ -92,9 +92,28 @@ The policy lives in one module, `server/src/server/modelryx/core/access.py`:
 `readable_revision_condition` for list and search queries, and `reuse_needs_choice` /
 `apply_reuse_access` for reuse during check-in. Every router uses them, including item and part
 reads, lists, history, keyword search, engineering search and AI search, duplicate detection,
-previews, metadata, artifacts and downloads, BOMs and where-used, comparisons, and the
-assistant's tools and stored history. `server/tests/test_project_access.py` checks the read
+previews, metadata, artifacts and downloads, BOMs and where-used, comparisons, approval requests,
+attachments, processing jobs, checkouts, and the assistant's tools and stored history. `server/tests/test_project_access.py` checks the read
 paths, the reuse rules, and that the Python check and SQL predicate agree.
+
+The same rule applies to changes: uploading, checking out, adding a revision or restarting a job on
+an item needs access to it, in addition to the role. `server/tests/test_attachment_access.py` checks
+this and calls every GET page that takes the ID of an item, revision or file as an outsider, so a
+new page without the check fails the test.
+
+- **Unfinished revisions.** The author of a revision can see its attachments before it is ready,
+  also when someone else created the item (`can_follow_revision`). Processing jobs are visible to
+  everyone who can open the item.
+- **Leaving a project.** People can still release their own checkouts, and cancel their own uploads
+  and approval requests, on an item they can no longer open. Nothing else.
+- **Known checksums.** Reusing stored content without uploading it works only for content the caller
+  can already read. Otherwise the file is uploaded again; the bytes are still stored once.
+
+Approval requests of a restricted item reach only reviewers who can open the item:
+`item_reader_condition` chooses them for notifications, reviewer groups and the number of available
+reviewers. Access is checked again when someone decides, so a reviewer who has left the project
+cannot approve. People can always withdraw their own request.
+`server/tests/test_approval_access.py` checks this.
 
 Assemblies: a BOM is shown only when the caller can read every component. If a component is
 restricted to projects the caller is not in, the BOM, its download bundle and its comparison

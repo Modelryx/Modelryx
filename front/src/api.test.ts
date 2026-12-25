@@ -88,4 +88,42 @@ describe('fetchPreviewBlob', () => {
       fetchPreviewBlob('/api/v1/revisions/r1/preview', new AbortController().signal)
     ).rejects.toThrow('Preview not generated yet');
   });
+
+  it('reports progress and keeps the file and its type', async () => {
+    signIn();
+    const respond = (headers: Record<string, string>) =>
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          async () =>
+            new Response(
+              new ReadableStream({
+                start(controller) {
+                  controller.enqueue(new Uint8Array([1, 2, 3]));
+                  controller.enqueue(new Uint8Array([4]));
+                  controller.close();
+                },
+              }),
+              { headers: { 'content-type': 'application/zip', ...headers } }
+            )
+        )
+      );
+    const signal = new AbortController().signal;
+    const progress = vi.fn();
+    respond({ 'content-length': '4' });
+    const blob = await fetchPreviewBlob('/revisions/r1/preview', signal, progress);
+    expect(progress.mock.calls).toEqual([
+      [3, 4],
+      [4, 4],
+    ]);
+    expect([blob.size, blob.type]).toEqual([4, 'application/zip']);
+
+    progress.mockClear();
+    respond({ 'content-length': '2', 'content-encoding': 'gzip' });
+    await fetchPreviewBlob('/revisions/r1/preview', signal, progress);
+    expect(progress.mock.calls).toEqual([
+      [3, undefined],
+      [4, undefined],
+    ]);
+  });
 });

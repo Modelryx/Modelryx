@@ -25,10 +25,13 @@ from modelryx.api.assistant import router as assistant_router
 from modelryx.api.attachments import router as attachments_router
 from modelryx.api.auth import router as auth_router
 from modelryx.api.bom_analysis import router as bom_analysis_router
+from modelryx.api.bom_export import router as bom_export_router
 from modelryx.api.bundles import router as bundles_router
 from modelryx.api.cad import editing_router as cad_editing_router
 from modelryx.api.cad import router as cad_router
 from modelryx.api.checkouts import router as checkouts_router
+from modelryx.api.clash_exceptions import router as clash_exceptions_router
+from modelryx.api.classification import router as classification_router
 from modelryx.api.duplicate_checks import router as duplicate_checks_router
 from modelryx.api.engineering_changes import router as engineering_changes_router
 from modelryx.api.engineering_search import router as engineering_search_router
@@ -40,8 +43,11 @@ from modelryx.api.knowledge import router as knowledge_router
 from modelryx.api.mcp import router as mcp_router
 from modelryx.api.mcp import tokens_router as mcp_tokens_router
 from modelryx.api.metadata import router as metadata_router
+from modelryx.api.model_notes import router as model_notes_router
+from modelryx.api.model_views import router as model_views_router
 from modelryx.api.operations import router as operations_router
 from modelryx.api.organization import router as organization_router
+from modelryx.api.part_data import router as part_data_router
 from modelryx.api.parts import router as parts_router
 from modelryx.api.personal import router as personal_router
 from modelryx.api.previews import router as previews_router
@@ -101,6 +107,7 @@ app.include_router(ai_router)
 app.include_router(ai_capacity_router)
 app.include_router(ai_feedback_router)
 app.include_router(glossary_router)
+app.include_router(classification_router)
 app.include_router(index_generations_router)
 app.include_router(assistant_router)
 app.include_router(artifacts_router)
@@ -115,11 +122,16 @@ app.include_router(attachments_router)
 app.include_router(parts_router)
 app.include_router(personal_router)
 app.include_router(assemblies_router)
+app.include_router(bom_export_router)
 app.include_router(checkouts_router)
 app.include_router(duplicate_checks_router)
 app.include_router(engineering_changes_router)
 app.include_router(engineering_search_router)
 app.include_router(previews_router)
+app.include_router(part_data_router)
+app.include_router(model_views_router)
+app.include_router(model_notes_router)
+app.include_router(clash_exceptions_router)
 app.include_router(revision_approvals_router)
 app.include_router(relationships_router)
 app.include_router(revision_comparisons_router)

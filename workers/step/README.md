@@ -38,6 +38,10 @@ Component ZIP bundles may declare `geometryUnits: "millimeter"` in `manifest.jso
 contract, every component needs explicit `partId`/`occurrenceId`, `transformUnits: "millimeter"`
 and a finite row-major world affine transform. Conversion preserves placement identities and adds
 a meter-scale scene parent so mesh coordinates, translations and local edge metadata scale together.
+
+STEP files need no declaration: they are read in millimeters whatever unit they use,
+and their GLB is in meters.
+
 Legacy bundles without `geometryUnits` retain their previous unit behavior.
 
 Authenticated `/capabilities` advertises `component_bundle_input_units: ["millimeter"]` alongside
@@ -63,6 +67,26 @@ with `docker compose up -d --build step-worker`. Restarting an existing image do
 - `GET /api/v1/jobs/{id}/metadata` — authenticated metadata download when `READY`
 - `GET /api/v1/jobs/{id}/preview` — authenticated structure-preview download when `READY`
 - `GET /api/v1/jobs/{id}/raw-metadata` — authenticated raw STEP metadata download when `READY`
+- `GET /api/v1/jobs/{id}/pmi` — authenticated download of the pictures of dimensions and tolerances. Only if the
+  STEP file has some; the job then has the link `pmi`
+
+### Dimensions and tolerances on the model
+
+Construction surfaces, lines and points that a STEP file marks as hidden (`INVISIBILITY`, also through a layer)
+are left out of the preview and of its size, area and volume. OpenCascade reads them like the rest of the
+model, so `converter/step_visibility.py` gives it a copy of the file without them. Solids stay even if
+they are hidden, as does a model that consists of hidden surfaces only. Files over 400 MB are read as they are.
+
+STEP AP242 files can contain dimensions, tolerances, datums and notes on the model (PMI). Their values are in the
+list `pmi` of the metadata, their pictures and the faces that they apply to in `pmi.glb`. Both are read from the
+text of the file, not by OpenCASCADE; see [the design](../../docs/architecture/model-pmi.md) for the reasons.
+If that fails, the model is converted without them, and `quality.warnings` or the log says why.
+Capabilities report `pmi: true`.
+
+The list `pmi_views` has the views that the CAD system saved for its annotations
+([design](../../docs/architecture/model-cad-views.md)). An older Modelryx server refuses metadata with this list, so
+update the server before or together with STEP worker 2.2. The same is true of 2.3, which adds the parts of an assembly
+that a view hides (`hidden_parts`).
 
 ### Job states
 
@@ -88,10 +112,12 @@ submission return the original durable job instead of creating another conversio
 
 ## Verification
 
+`tests/test_step_pmi.py` and `tests/test_step_hidden.py` convert files and need OpenCascade, so they run in the image.
+
 The CI STEP-worker job runs the API and converter contract suites without OpenCascade:
 
 ```sh
-python -m pytest -q tests/test_api_contract.py tests/test_component_bundle_api.py tests/test_component_bundle_units.py tests/test_glb_utils.py
+python -m pytest -q tests/test_api_contract.py tests/test_component_bundle_api.py tests/test_component_bundle_units.py tests/test_glb_utils.py tests/test_step_text.py tests/test_step_annotations.py tests/test_step_views.py tests/test_step_visibility.py
 ```
 
 Run from `workers/step/` with the API/test, NumPy and trimesh dependencies installed. The API integration

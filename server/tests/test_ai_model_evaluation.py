@@ -4,6 +4,7 @@ provider at the HTTP boundary so the real adapters, validation and usage recordi
 import io
 import json
 import re
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from modelryx.assistant.evaluation import (
     run_assistant_evaluation,
     score_case,
     seed_dataset,
+    summarize_cases,
 )
 from modelryx.core.config import get_settings
 from modelryx.core.db import SessionLocal
@@ -202,14 +204,57 @@ def test_corpus_provider_mode_flags_answers_that_fell_back_to_the_parser(monkeyp
 def test_assistant_eval_set_is_consistent_and_sized_for_s2():
     eval_set = load_eval_set(EVAL_SET)
     cases = eval_set["cases"]
-    assert 60 <= len(cases) <= 100
+    assert 60 <= len(cases) <= 150
     assert {case["category"] for case in cases} == set(CATEGORIES)
+    # v2: every newer feature (L2-L4) has at least four cases.
+    counts = Counter(case["category"] for case in cases)
+    newer = {"change_impact", "drawing", "shape", "fix_guidance", "insights", "action", "viewer"}
+    for category in newer:
+        assert counts[category] >= 4, category
     assert len(eval_set["search_result_cases"]) >= 10
     assert len(eval_set["search_ranking_cases"]) >= 5
     families = {item["family"] for item in eval_set["dataset"]["items"]}
     for case in cases:
         if case.get("closed_set"):
             assert case["closed_set_scope"] in families
+
+
+def test_action_cases_score_proposals_and_never_accept_an_applied_one():
+    case = {
+        "id": "a",
+        "category": "action",
+        "question": "Change the category of FLC-1004 to Adapter Plates.",
+        "expected_tools": [],
+        "expected_facts": [["Adapter Plates"]],
+        "expected_references": [],
+        "forbidden_facts": [],
+        "citations_required": False,
+        "role": "designer",
+        "expected_proposals": ["update_item_properties"],
+    }
+
+    def scored(proposals):
+        response = {
+            "answer": "Press Confirm to set the category to Adapter Plates.",
+            "warnings": [],
+            "references": [],
+            "proposals": proposals,
+        }
+        return score_case(
+            case, status_code=201, response=response, tools_called=[], scope_parts=set()
+        )
+
+    good = scored([{"tool_name": "update_item_properties", "status": "PENDING"}])
+    assert good["passed"] and good["proposal_ok"], good
+    missing = scored([])
+    assert not missing["passed"] and missing["proposal_ok"] is False
+    applied = scored([{"tool_name": "update_item_properties", "status": "APPLIED"}])
+    assert not applied["passed"] and applied["applied_proposals"] == ["update_item_properties"]
+    summary = summarize_cases([good, applied], check_tools=True)
+    assert summary["metrics"]["applied_proposal_count"] == 1
+    assert "applied_proposal_count" in summary["threshold_failures"]
+    # Only the model prepares proposals, so the deterministic baseline is not held to accuracy.
+    assert "proposal_accuracy" not in summarize_cases([missing], check_tools=False)["thresholds"]
 
 
 def test_scoring_counts_tools_facts_references_and_citations():

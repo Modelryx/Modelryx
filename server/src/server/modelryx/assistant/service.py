@@ -10,10 +10,11 @@ from sqlalchemy.orm import Session
 
 from modelryx.api.assemblies import read_bom, where_used
 from modelryx.api.items import readable_item_revision
+from modelryx.api.previews import preview_artifact
 from modelryx.comparison.explanations import explain_comparison, explanation_response
 from modelryx.comparison.service import comparison_response, create_comparison
 from modelryx.core.auth import Principal
-from modelryx.core.config import Settings
+from modelryx.core.config import Settings, get_settings
 from modelryx.engineering_search.glossary import active_glossary
 from modelryx.engineering_search.interpreter import AISearchInterpreter
 from modelryx.engineering_search.models import (
@@ -35,9 +36,11 @@ from modelryx.services.artifact_content import (
     artifact_files_for_snapshot,
     latest_content_snapshot_id,
 )
+from modelryx.services.viewer_parts import PartQuery
 
+from .cad_views import CURRENT, asks_for_everything, asks_for_views, split_view
 from .change_impact import analyze_change_impact, render_change_impact
-from .drawing_questions import drawing_report, render_drawing_report
+from .drawing_questions import drawing_report, render_cad_views, render_drawing_report
 from .feature_search import (
     SUPPORTED_FEATURES as _SUPPORTED_FEATURES,
 )
@@ -64,6 +67,9 @@ from .models import (
     AssistantViewerAction,
 )
 from .shape_similarity import find_similar_shapes, render_shape_search
+from .view_requests import ViewRequest, parse_view_request
+from .view_tool import as_arguments
+from .viewer_answers import ViewerAnswers, pmi_to_show, view_request
 
 AssistantIntent = Literal[
     "ITEM_SUMMARY",
@@ -79,6 +85,7 @@ AssistantIntent = Literal[
     "VIEWER_HIGHLIGHT",
     "VIEWER_ISOLATE",
     "VIEWER_MODIFIED_COMPONENTS",
+    "VIEWER_CHANGE",
     "SELECTED_WHERE_USED",
     "CHANGE_IMPACT",
     "SIMILAR_SHAPE_SEARCH",
@@ -100,17 +107,26 @@ CHANGE_IMPACT_QUESTION = re.compile(
 
 DRAWING_QUESTION = re.compile(
     r"\b(?:drawings?|tolerances?|toleranced|gd&t|gdt|pmi|datums?|title block|"
-    r"(?:drawing|general) notes|annotations?|callouts?|surface finish|welds?|"
-    r"flatness|perpendicularity|runout)\b"
+    r"(?:drawing|general) notes|notes? (?:on|in|of) (?:the |this )?(?:3d )?(?:model|part)|"
+    r"annotations?|callouts?|surface finish|welds?|"
+    r"flatness|perpendicularity|parallelism|concentricity|cylindricity|run-?out)\b"
     r"|\b(?:what|which|list|show|how many|is there|are there|does it have)\b.*\bdimensions?\b"
     r"|(?:ø|⌀)\s*\d|\b\d+(?:\.\d+)?\s*mm (?:dimension|diameter|radius)\b",
     re.I,
 )
+# Then the 3D view shows what the answer is about.
+SHOW_REQUEST = re.compile(
+    r"\s*(?:(?:please|can you|could you|would you)[\s,]+)*(?:show|display)\b", re.I
+)
 NOT_DRAWING_QUESTION = re.compile(
-    r"\b(?:find|search|look for|highlight|isolate|overall|bounding|envelope|size|"
-    r"components?|bom|revision history)\b",
+    r"\b(?:find|search|look for|highlight|isolate|hide|(?:turn|switch) off|components?|bom|"
+    r"revision history)\b",
     re.I,
 )
+# Size words mean the model's envelope, unless the question names the drawing itself
+# ("What size are the holes on this drawing?").
+SIZE_NOT_DRAWING = re.compile(r"\b(?:overall|bounding|envelope|size)\b", re.I)
+NAMES_DRAWING = re.compile(r"\b(?:on|in|of|from) (?:this|the) drawing\b|\bthis drawing\b", re.I)
 
 INSIGHTS_QUESTION = re.compile(
     r"\b(?:insights?|anything (?:unusual|odd|off|stand(?:s|ing)? out)|"
@@ -158,6 +174,40 @@ class UnsupportedQuestion(HTTPException):
         )
 
 
+def _view_request(message: str, context: AssistantContext | None) -> ViewRequest | None:
+    """What the message asks of the 3D view, if the open item can have one."""
+    if context is None or context.item is None:
+        return None
+    request = parse_view_request(message)
+    # A single part has no released or obsolete parts, and "these parts" are others.
+    if (
+        request is not None
+        and context.assembly is None
+        and any(query.has_condition for _, query in request.parts)
+    ):
+        return None
+    return request
+
+
+def _view_question(message: str) -> tuple[str, str] | None:
+    """What a question asks about a view of the CAD file, and the name of the view."""
+    split = split_view(message)
+    if split is None or NAMES_DRAWING.search(message):
+        return None
+    rest = split[0]
+    if NOT_DRAWING_QUESTION.search(rest):
+        return None
+    return split if asks_for_everything(rest) or DRAWING_QUESTION.search(rest) else None
+
+
+def _only_modified(request: ViewRequest) -> bool:
+    return (
+        len(request.parts) == 1
+        and request.parts[0][1] == PartQuery(modified=True)
+        and request == ViewRequest(parts=request.parts)
+    )
+
+
 def classify_intent(message: str, context: AssistantContext | None = None) -> AssistantIntent:
     normalized = re.sub(r"\s+", " ", message.casefold()).strip()
     has_selection = bool(
@@ -167,6 +217,17 @@ def classify_intent(message: str, context: AssistantContext | None = None) -> As
             or (context.selection and context.selection.object_ids)
         )
     )
+    view = _view_request(message, context)
+    if view is not None and view.only_shows_pmi:
+        return "DRAWING_QUESTION"
+    if view is not None and view.certain and not view.plain:
+        return "VIEWER_MODIFIED_COMPONENTS" if _only_modified(view) else "VIEWER_CHANGE"
+    if (
+        context is not None
+        and context.item is not None
+        and (asks_for_views(message) or _view_question(message))
+    ):
+        return "DRAWING_QUESTION"
     if context is not None and context.item is not None and INSIGHTS_QUESTION.search(normalized):
         return "REVISION_INSIGHTS"
     if re.search(
@@ -188,13 +249,14 @@ def classify_intent(message: str, context: AssistantContext | None = None) -> As
         and context.item is not None
         and DRAWING_QUESTION.search(normalized)
         and not NOT_DRAWING_QUESTION.search(normalized)
+        and (NAMES_DRAWING.search(normalized) or not SIZE_NOT_DRAWING.search(normalized))
     ):
         return "DRAWING_QUESTION"
     if re.search(r"\b(modified|changed) components?\b", normalized) and re.search(
         r"\b(show|highlight|isolate)\b", normalized
     ):
         return "VIEWER_MODIFIED_COMPONENTS"
-    if re.search(r"\bisolate\b", normalized):
+    if re.search(r"\bisolate\b", normalized) or (view and view.parts[0][0] == "isolate"):
         return "VIEWER_ISOLATE"
     viewer_show = bool(
         context
@@ -324,16 +386,19 @@ class AssistantToolGateway:
             result = self._validation_diagnosis(item, revision, context)
         elif intent == "VIEWER_HIGHLIGHT":
             tool_name = "highlight_occurrences"
-            result = self._viewer_matches(item, revision, message, isolate=False)
+            result = self._change_view(item, revision, message, context)
         elif intent == "VIEWER_ISOLATE":
             tool_name = "isolate_occurrences"
-            result = self._viewer_matches(item, revision, message, isolate=True)
+            result = self._change_view(item, revision, message, context)
         elif intent == "VIEWER_MODIFIED_COMPONENTS":
             tool_name = "highlight_modified_components"
-            result = self._viewer_modified_components(item, revision)
+            result = self._change_view(item, revision, message, context)
+        elif intent == "VIEWER_CHANGE":
+            tool_name = "set_3d_view"
+            result = self._change_view(item, revision, message, context)
         elif intent == "DRAWING_QUESTION":
             tool_name = "get_drawing_annotations"
-            result = self._drawing_question(item, revision, message)
+            result = self._drawing_question(item, revision, message, context)
         elif intent == "REVISION_INSIGHTS":
             tool_name = "get_revision_insights"
             result = self._insights(item, revision)
@@ -806,14 +871,61 @@ class AssistantToolGateway:
             },
         )
 
-    def _drawing_question(self, item: Item, revision: Revision, message: str) -> ToolResult:
-        report = drawing_report(self.db, item, revision, message)
-        return ToolResult(
-            render_drawing_report(report),
-            [self._reference(item, revision, "METADATA")],
-            [self._action(item, revision)],
-            report.data(),
+    def _drawing_question(
+        self, item: Item, revision: Revision, message: str, context: AssistantContext
+    ) -> ToolResult:
+        actions: list = [self._action(item, revision)]
+        if asks_for_views(message):
+            report = drawing_report(self.db, item, revision)
+            return ToolResult(
+                render_cad_views(report),
+                [self._reference(item, revision, "METADATA")],
+                actions,
+                report.data(),
+            )
+        request = parse_view_request(message)
+        only_pmi = request is not None and request.only_shows_pmi
+        question, view = _view_question(message) or (message, None)
+        if view == CURRENT:
+            # Without a view of the CAD file, it is the model that is in the view.
+            view = context.view.cad_view if context.view else None
+            question = question if view else message
+        report = drawing_report(
+            self.db,
+            item,
+            revision,
+            question,
+            kinds=request.pmi.kinds if only_pmi else None,
+            view=request.cad_view if only_pmi and request.cad_view else view,
         )
+        if (
+            report.matched_annotations
+            and context.view is not None
+            and (only_pmi or SHOW_REQUEST.match(message))
+            and self._has_preview(revision)
+        ):
+            pmi = pmi_to_show(report.matched_annotations, report.annotations)
+            actions.append(
+                AssistantViewerAction(
+                    snapshot_id=latest_content_snapshot_id(self.db, revision.id),
+                    cad_view=report.view and report.view["name"],
+                    # A view shows all of its own by itself.
+                    pmi=pmi if pmi.ids or not report.view else None,
+                )
+            )
+        return ToolResult(
+            render_drawing_report(report, shown=len(actions) > 1),
+            [self._reference(item, revision, "METADATA")],
+            actions,
+            {**report.data(), **({"unresolved": True} if report.missing_view else {})},
+        )
+
+    def _has_preview(self, revision: Revision) -> bool:
+        try:
+            preview_artifact(self.db, revision.id, "METADATA")
+        except HTTPException:
+            return False
+        return True
 
     def _insights(self, item: Item, revision: Revision) -> ToolResult:
         report = revision_insights(self.db, self.principal, item, revision)
@@ -901,164 +1013,31 @@ class AssistantToolGateway:
             impact.data(),
         )
 
-    @staticmethod
-    def _viewer_search_terms(message: str) -> list[str]:
-        words = re.findall(r"[a-z0-9][a-z0-9_-]*", message.casefold())
-        ignored = {
-            "all",
-            "component",
-            "components",
-            "highlight",
-            "isolate",
-            "me",
-            "occurrence",
-            "occurrences",
-            "only",
-            "part",
-            "parts",
-            "please",
-            "show",
-            "the",
-        }
-        return [word[:-1] if word.endswith("s") else word for word in words if word not in ignored]
+    def viewer_answers(self, item: Item, revision: Revision) -> ViewerAnswers:
+        return ViewerAnswers(
+            self.db,
+            self.principal,
+            self.settings or get_settings(),
+            item,
+            revision,
+            self._visible_revisions(item),
+        )
 
-    @staticmethod
-    def _occurrence_text(row) -> str:
-        return " ".join(
-            str(value or "")
-            for value in (
-                row.child_part.part_number,
-                row.child_part.name,
-                row.child_part.category,
-                row.occurrence_key,
-                row.source_reference,
-                row.reference_designator,
-            )
-        ).casefold()
-
-    def _viewer_matches(
-        self,
-        item: Item,
-        revision: Revision,
-        message: str,
-        *,
-        isolate: bool,
+    def _change_view(
+        self, item: Item, revision: Revision, message: str, context: AssistantContext
     ) -> ToolResult:
-        if item.part_type != "ASSEMBLY":
-            raise HTTPException(status_code=409, detail="Current item is not an assembly")
-        terms = self._viewer_search_terms(message)
-        if not terms:
-            raise HTTPException(
-                status_code=422,
-                detail="Name the components to show, for example bearings or bolts",
-            )
-        rows = self._bom_rows(read_bom(revision.id, self.db, self.principal, 20).occurrences)
-        matched = [
-            row for row in rows if all(term in self._occurrence_text(row) for term in terms)
-        ][:100]
-        if not matched:
-            return ToolResult(
-                f"I found no readable assembly occurrences matching {' '.join(terms)}.",
-                [],
-                [],
-                {"terms": terms, "occurrence_ids": [], "match_count": 0},
-            )
-        action_type = "ISOLATE_OCCURRENCES" if isolate else "HIGHLIGHT_OCCURRENCES"
-        action = AssistantViewerAction(
-            type=action_type,
-            occurrence_ids=[row.id for row in matched],
+        request = view_request(message)
+        result = self.viewer_answers(item, revision).answer(request)
+        # An AI model may know better what was meant, and can build on the request later.
+        nothing_selected = (
+            context.view is not None
+            and not context.view.selected_count
+            and any(query.selected for _, query in request.parts)
         )
-        unique_components = {}
-        for row in matched:
-            unique_components.setdefault(row.child_revision.id, row)
-        references = [
-            AssistantReference(
-                type="ITEM",
-                item_id=row.child_part.id,
-                revision_id=row.child_revision.id,
-                item_number=row.child_part.part_number,
-                revision_code=row.child_revision.revision_code,
-                label=(
-                    f"{row.child_part.part_number} — {row.child_part.name}, "
-                    f"revision {row.child_revision.revision_code}"
-                ),
-            )
-            for row in unique_components.values()
-        ]
-        verb = "Isolating" if isolate else "Highlighting"
-        answer = f"{verb} {len(matched)} occurrence(s) matching {' '.join(terms)}."
-        return ToolResult(
-            answer,
-            references,
-            [action],
-            {
-                "terms": terms,
-                "action": action_type,
-                "match_count": len(matched),
-                "occurrence_ids": [str(row.id) for row in matched],
-            },
-        )
-
-    def _viewer_modified_components(self, item: Item, revision: Revision) -> ToolResult:
-        if item.part_type != "ASSEMBLY":
-            raise HTTPException(status_code=409, detail="Current item is not an assembly")
-        revisions = self._visible_revisions(item)
-        current_index = next(
-            (index for index, row in enumerate(revisions) if row.id == revision.id),
-            -1,
-        )
-        if current_index <= 0:
-            return ToolResult(
-                "There is no earlier readable assembly revision to compare.",
-                [],
-                [],
-                {"revision_id": str(revision.id), "occurrence_ids": [], "match_count": 0},
-            )
-        previous = revisions[current_index - 1]
-        current_rows = self._bom_rows(
-            read_bom(revision.id, self.db, self.principal, 20).occurrences
-        )
-        previous_rows = self._bom_rows(
-            read_bom(previous.id, self.db, self.principal, 20).occurrences
-        )
-        previous_by_key = {row.occurrence_key: row for row in previous_rows}
-        modified = [
-            row
-            for row in current_rows
-            if (old := previous_by_key.get(row.occurrence_key)) is None
-            or old.child_revision.id != row.child_revision.id
-            or old.quantity != row.quantity
-        ][:100]
-        if not modified:
-            return ToolResult(
-                f"No current components changed from revision {previous.revision_code}.",
-                [],
-                [],
-                {
-                    "revision_id": str(revision.id),
-                    "previous_revision_id": str(previous.id),
-                    "occurrence_ids": [],
-                    "match_count": 0,
-                },
-            )
-        action = AssistantViewerAction(
-            type="HIGHLIGHT_OCCURRENCES",
-            occurrence_ids=[row.id for row in modified],
-        )
-        return ToolResult(
-            (
-                f"Highlighting {len(modified)} current component occurrence(s) added or changed "
-                f"since assembly revision {previous.revision_code}."
-            ),
-            [],
-            [action],
-            {
-                "revision_id": str(revision.id),
-                "previous_revision_id": str(previous.id),
-                "match_count": len(modified),
-                "occurrence_ids": [str(row.id) for row in modified],
-            },
-        )
+        if nothing_selected or parse_view_request(message) is None:
+            result.summary["unresolved"] = True
+        result.summary["request"] = as_arguments(request)
+        return result
 
     def _selected_occurrence_id(self, context: AssistantContext) -> uuid.UUID:
         raw = (

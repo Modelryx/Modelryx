@@ -111,6 +111,8 @@ class Revision(Base):
         index=True,
         server_default=text("'WORKING'::character varying"),
     )
+    # Numbers the notes on the 3D model; see models/model_notes.py.
+    last_note_number: Mapped[int] = mapped_column(default=0, server_default=text("0"))
     metadata_status: Mapped[str] = mapped_column(
         String(32),
         default="UNAVAILABLE",

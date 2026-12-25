@@ -3,6 +3,7 @@ confirm. Model arguments never carry a principal or SQL."""
 
 import hashlib
 import json
+import re
 import uuid
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -11,7 +12,7 @@ from typing import Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -23,8 +24,14 @@ from modelryx.actions.models import (
 )
 from modelryx.api.assemblies import WhereUsedScope, find_where_used, read_bom
 from modelryx.api.items import readable_item_revision
+from modelryx.api.previews import preview_artifact
+from modelryx.assistant.cad_views import views_of
 from modelryx.assistant.change_impact import analyze_change_impact, render_change_impact
-from modelryx.assistant.drawing_questions import drawing_report, render_drawing_report
+from modelryx.assistant.drawing_questions import (
+    current_metadata,
+    drawing_report,
+    render_drawing_report,
+)
 from modelryx.assistant.feature_search import SUPPORTED_FEATURES, UNSUPPORTED_FEATURES
 from modelryx.assistant.insights import render_insights, revision_insights
 from modelryx.assistant.knowledge import (
@@ -38,19 +45,33 @@ from modelryx.assistant.models import (
     AssistantProposal,
     AssistantReference,
     AssistantSource,
+    AssistantViewerAction,
 )
 from modelryx.assistant.service import AssistantToolGateway, ToolResult
 from modelryx.assistant.shape_similarity import find_similar_shapes, render_shape_search
+from modelryx.assistant.view_tool import DESCRIPTION as VIEW_DESCRIPTION
+from modelryx.assistant.view_tool import TOOL_NAME as VIEW_TOOL
+from modelryx.assistant.view_tool import SetViewArguments
 from modelryx.core.auth import Principal
 from modelryx.core.config import Settings
 from modelryx.core.roles import AUTHOR
 from modelryx.engineering_search.models import SearchRequest
 from modelryx.engineering_search.service import execute_search
 from modelryx.knowledge.models import KnowledgeSourceType
-from modelryx.models import Item, Revision
+from modelryx.metadata.array_quality import has_unverified_array_geometry
+from modelryx.models import Item, MetadataExtraction, Revision
 from modelryx.services.ai import build_revision_documents, retrieve
 from modelryx.services.ai_tool_protocol import ToolDefinition
 from modelryx.services.artifact_content import latest_content_snapshot_id
+from modelryx.services.classification import ClassificationError, ClassTree
+from modelryx.services.model_annotations import AnnotationKind
+from modelryx.services.standard_library import (
+    AttributeFilter,
+    LibraryQuery,
+    formatted_value,
+    resolve_class,
+    search_library,
+)
 
 
 class RevisionArguments(BaseModel):
@@ -84,6 +105,15 @@ class ShapeSearchArguments(RevisionArguments):
 class DrawingArguments(RevisionArguments):
     focus: Literal["summary", "dimensions", "tolerances", "notes", "title_block"] = "summary"
     values_mm: list[float] = Field(default_factory=list, max_length=5)
+    kinds: list[AnnotationKind] = Field(
+        default_factory=list, max_length=10, description="Only these kinds on the 3D model"
+    )
+    view: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=255,
+        description="Only what is in this view of the CAD file, by a name from cad_views",
+    )
 
 
 class DocumentSearchArguments(BaseModel):
@@ -98,6 +128,28 @@ class KnowledgeSearchArguments(BaseModel):
     source_types: list[KnowledgeSourceType] = Field(default_factory=list, max_length=10)
     item_id: uuid.UUID | None = None
     limit: int = Field(default=5, ge=1, le=10)
+
+
+class StandardPartFilter(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    attribute: str = Field(min_length=1, max_length=120)
+    equals: str | float | bool | None = None
+    one_of: list[str] = Field(default_factory=list, max_length=20)
+    min: float | None = None
+    max: float | None = None
+    contains: str | None = Field(default=None, max_length=200)
+
+
+class StandardPartsArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    class_name: str | None = Field(default=None, max_length=120)
+    filters: list[StandardPartFilter] = Field(default_factory=list, max_length=10)
+    standard_statuses: list[Literal["PREFERRED", "APPROVED", "RESTRICTED", "OBSOLETE"]] = Field(
+        default_factory=list, max_length=4
+    )
+    include_non_standard: bool = False
+    text: str | None = Field(default=None, max_length=200)
+    limit: int = Field(default=10, ge=1, le=20)
 
 
 @dataclass(frozen=True)
@@ -146,7 +198,7 @@ class EvidenceResult:
     data: dict
     summary: str
     references: list[AssistantReference] = field(default_factory=list)
-    actions: list[AssistantAction] = field(default_factory=list)
+    actions: list[AssistantAction | AssistantViewerAction] = field(default_factory=list)
     # A revision alone does not identify mutable working content.
     versions: list[tuple[uuid.UUID, uuid.UUID, uuid.UUID | None]] = field(default_factory=list)
     where_used_check: WhereUsedCheck | None = None
@@ -155,6 +207,71 @@ class EvidenceResult:
     knowledge_versions: list[tuple[uuid.UUID, str]] = field(default_factory=list)
     # L4: proposals the tool prepared; shown with Confirm and Cancel, never applied here.
     proposals: list[AssistantProposal] = field(default_factory=list)
+
+
+# "FLC-2003", "OSP-1001": the shape of a part number typed in a question.
+_PART_NUMBER = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b")
+
+
+def _recorded_size(db: Session, revision: Revision) -> tuple[float | None, list[float] | None]:
+    """Mass and bounding box of the revision's current extraction; None when not recorded.
+
+    Zero values are the columns' defaults for "not measured", and unverified array geometry is
+    left out, as in search results.
+    """
+    extraction = (
+        db.get(MetadataExtraction, revision.current_metadata_extraction_id)
+        if revision.current_metadata_extraction_id
+        else None
+    )
+    if extraction is None or has_unverified_array_geometry(extraction.metadata_json or {}):
+        return None, None
+    mass = extraction.mass_kg if extraction.mass_kg and extraction.mass_kg > 0 else None
+    sides = [extraction.bbox_x_mm, extraction.bbox_y_mm, extraction.bbox_z_mm]
+    dimensions = sides if all(side and side > 0 for side in sides) else None
+    return mass, dimensions
+
+
+# Recorded metadata already returned in their own fields, or too large for a search row.
+_NOT_UPLOADED_PROPERTIES = {
+    "material",
+    "mass_kg",
+    "bounding_box_mm",
+    "hole_count",
+    "quality",
+    "extraction",
+    "drawings",
+}
+MAX_ROW_PROPERTIES = 8
+
+
+def _uploaded_properties(revision: Revision) -> dict[str, str]:
+    properties = {}
+    for key, value in (revision.metadata_json or {}).items():
+        if key in _NOT_UPLOADED_PROPERTIES or not isinstance(value, str | int | float):
+            continue
+        if isinstance(value, bool) or len(str(value)) > 120:
+            continue
+        properties[str(key)[:64]] = str(value)
+        if len(properties) == MAX_ROW_PROPERTIES:
+            break
+    return properties
+
+
+def _add_lifecycle(db: Session, data: dict) -> None:
+    """Give a result about one revision that revision's lifecycle state.
+
+    Answers state it next to the facts they cite ("revision A, working: 6 fillets [T2]"), so
+    the evidence they cite must carry it too.
+    """
+    if "lifecycle_state" in data or not isinstance(data.get("revision_id"), str):
+        return
+    try:
+        revision = db.get(Revision, uuid.UUID(data["revision_id"]))
+    except ValueError:
+        return
+    if revision is not None:
+        data["lifecycle_state"] = revision.lifecycle_state
 
 
 @dataclass(frozen=True)
@@ -243,7 +360,8 @@ class EngineeringToolRegistry:
             "get_item_properties": RegisteredTool(
                 ToolDefinition(
                     "get_item_properties",
-                    "Get the recorded material of an exact readable revision and, when features "
+                    "Get the recorded material, mass (kg) and bounding box dimensions (mm) of "
+                    "an exact readable revision and, when features "
                     "are listed, the extracted CAD feature counts (for example holes, fillets, "
                     "chamfers). Reports unknown when extraction is missing or incomplete; unknown "
                     "never means zero.",
@@ -280,12 +398,14 @@ class EngineeringToolRegistry:
             "get_drawing_annotations": RegisteredTool(
                 ToolDefinition(
                     "get_drawing_annotations",
-                    "Read the structured drawing data recorded for an exact readable revision: "
-                    "dimensions (value, unit, tolerance, sheet, view), tolerances and GD&T "
-                    "frames, notes and title-block text. focus selects summary, dimensions, "
-                    "tolerances, notes or title_block; values_mm finds dimensions equal to "
-                    "given lengths. Reports why no drawing data exists. PMI inside 3D models "
-                    "is not extracted.",
+                    "Read the dimensions, tolerances, GD&T frames and notes recorded for an exact "
+                    "readable revision: those of its drawings (with sheet, view and title-block "
+                    "text) and those on its 3D model (PMI, in model_annotations, with values as "
+                    "in the CAD file). focus selects summary, dimensions, tolerances, notes or "
+                    "title_block; kinds selects some kinds on the 3D model, such as position; "
+                    "values_mm finds dimensions equal to given lengths. cad_views lists the views "
+                    "of the CAD file, and view selects what is in one of them. Reports why nothing "
+                    "is recorded. An assembly does not include what is on its parts.",
                     DrawingArguments.model_json_schema(),
                 ),
                 DrawingArguments,
@@ -330,6 +450,22 @@ class EngineeringToolRegistry:
                 ),
                 RevisionArguments,
                 self.analyze_change_impact,
+            ),
+            "find_standard_parts": RegisteredTool(
+                ToolDefinition(
+                    "find_standard_parts",
+                    "Search the standard component library: classified parts by class (code "
+                    "or name, subclasses included), class attribute values and standard status "
+                    "(PREFERRED, APPROVED, RESTRICTED, OBSOLETE). filters take an attribute key "
+                    "or label with equals, one_of, min/max (numbers, in the attribute's unit) "
+                    "or contains (text). Preferred parts come first. Without class_name, or "
+                    "when it matches no class, returns the class tree to choose from. Use it "
+                    "for 'is there a standard ...', reuse and 'which screw should I use' "
+                    "questions; recommend PREFERRED or APPROVED parts, never OBSOLETE ones.",
+                    StandardPartsArguments.model_json_schema(),
+                ),
+                StandardPartsArguments,
+                self.find_standard_parts,
             ),
         }
         if settings is not None:
@@ -444,6 +580,59 @@ class EngineeringToolRegistry:
                 lambda arguments: self._propose("edit_cad_parameter", arguments),
             )
 
+    def enable_viewer(self, context: AssistantContext) -> dict | None:
+        """Offer ``set_3d_view`` for a page with a 3D view, and say what the view is set to.
+
+        Not offered to the MCP server, which has no view. The names of the selected parts are the
+        only thing here that the page did not send.
+        """
+        view = context.view
+        if self.settings is None or view is None or context.item is None:
+            return None
+        item, revision = self._gateway.resolve_item_revision(context)
+        try:
+            preview_artifact(self.db, revision.id, "METADATA")
+        except HTTPException:
+            return None
+        gateway = AssistantToolGateway(self.db, self.principal, self.settings)
+
+        def set_view(arguments: SetViewArguments) -> EvidenceResult:
+            answers = gateway.viewer_answers(item, revision)
+            try:
+                result = answers.answer(arguments.request())
+            except HTTPException as error:
+                # What does not fit a single part can be asked in another way.
+                raise HTTPException(422, error.detail) from None
+            return EvidenceResult(
+                data={
+                    "item_number": item.part_number,
+                    "revision_id": str(revision.id),
+                    "revision_code": revision.revision_code,
+                    "view_changes": bool(result.actions),
+                    "parts": answers.details,
+                },
+                summary=result.answer,
+                references=result.references,
+                actions=result.actions,
+                versions=[(item.id, revision.id, answers.parts.snapshot_id)],
+            )
+
+        self.tools[VIEW_TOOL] = RegisteredTool(
+            ToolDefinition(VIEW_TOOL, VIEW_DESCRIPTION, SetViewArguments.model_json_schema()),
+            SetViewArguments,
+            set_view,
+        )
+        described = view.model_dump(mode="json", exclude={"selected"})
+        if view.cad_view is None:
+            del described["cad_view"]
+        if view.selected:
+            parts = gateway.viewer_answers(item, revision).parts
+            described["selected_parts"] = parts.names_of(view.selected)
+        metadata, _ = current_metadata(self.db, revision)
+        if views := views_of(metadata):
+            described["cad_views"] = [entry["name"] for entry in views[:50]]
+        return described
+
     @property
     def definitions(self) -> list[ToolDefinition]:
         return [tool.definition for tool in self.tools.values()]
@@ -550,7 +739,9 @@ class EngineeringToolRegistry:
 
     def execute(self, name: str, arguments: BaseModel, remaining: float) -> EvidenceResult:
         with self._statement_timeout(remaining):
-            return self.tools[name].handler(arguments)
+            result = self.tools[name].handler(arguments)
+            _add_lifecycle(self.db, result.data)
+            return result
 
     def verify(self, results: list[EvidenceResult], *, remaining: float = 10) -> None:
         # Expire the identity map to avoid using stale ACL/state from earlier calls.
@@ -697,7 +888,15 @@ class EngineeringToolRegistry:
         )
         item = self.db.get(Item, arguments.item_id)
         values = " ".join(f"{value:g} mm" for value in arguments.values_mm)
-        report = drawing_report(self.db, item, revision, values, focus=arguments.focus)
+        report = drawing_report(
+            self.db,
+            item,
+            revision,
+            values,
+            focus=arguments.focus,
+            kinds=tuple(arguments.kinds),
+            view=arguments.view,
+        )
         reference = self._reference(item, revision)
         return EvidenceResult(
             data=report.data(),
@@ -760,6 +959,113 @@ class EngineeringToolRegistry:
         return EvidenceResult(
             data=search.data(),
             summary=render_shape_search(search),
+            references=references,
+            actions=[
+                AssistantAction(
+                    type="OPEN_REVISION", item_id=ref.item_id, revision_id=ref.revision_id
+                )
+                for ref in references
+            ],
+            versions=[
+                (ref.item_id, ref.revision_id, latest_content_snapshot_id(self.db, ref.revision_id))
+                for ref in references
+            ],
+        )
+
+    def find_standard_parts(self, arguments: StandardPartsArguments) -> EvidenceResult:
+        tree = ClassTree.load(self.db)
+        part_class, candidates = (
+            resolve_class(tree, arguments.class_name) if arguments.class_name else (None, [])
+        )
+        if arguments.class_name and part_class is None:
+            choices = candidates or sorted(tree.classes.values(), key=lambda row: row.code)
+            listed = [
+                {"code": row.code, "path": " › ".join(entry.name for entry in tree.path(row.id))}
+                for row in choices[:50]
+            ]
+            reason = (
+                f'"{arguments.class_name}" matches several classes'
+                if candidates
+                else f'No class is named "{arguments.class_name}"'
+            )
+            return EvidenceResult(
+                data={"found": False, "reason": reason, "classes": listed},
+                summary=f"{reason}. Classes: "
+                + ("; ".join(entry["path"] for entry in listed) or "none defined")
+                + ".",
+            )
+        query = LibraryQuery(
+            class_id=part_class.id if part_class else None,
+            filters=[
+                AttributeFilter(
+                    key=rule.attribute,
+                    equals=rule.equals,
+                    one_of=rule.one_of,
+                    min=rule.min,
+                    max=rule.max,
+                    contains=rule.contains,
+                )
+                for rule in arguments.filters
+            ],
+            standard_statuses=arguments.standard_statuses or None,
+            standard_only=not arguments.include_non_standard,
+            text=arguments.text,
+            limit=arguments.limit,
+        )
+        try:
+            result = search_library(self.db, self.principal, query)
+        except ClassificationError as error:
+            return EvidenceResult(
+                data={"found": False, "reason": str(error)}, summary=f"{error}."
+            )
+        rows = []
+        lines = []
+        references = []
+        for hit in result.hits:
+            attributes = tree.effective_attributes(hit.classification.class_id)
+            values = {
+                attribute.label: formatted_value(attribute, hit.classification.attribute_values)
+                for attribute in attributes
+                if attribute.key in (hit.classification.attribute_values or {})
+            }
+            status = hit.classification.standard_status
+            path = " › ".join(entry.name for entry in tree.path(hit.classification.class_id))
+            rows.append(
+                {
+                    "item_id": str(hit.item.id),
+                    "item_number": hit.item.part_number,
+                    "name": hit.item.name,
+                    "revision_id": str(hit.revision.id) if hit.revision else None,
+                    "revision_code": hit.revision.revision_code if hit.revision else None,
+                    "class": path,
+                    "standard_status": status,
+                    "attributes": values,
+                }
+            )
+            described = ", ".join(f"{label} {value}" for label, value in values.items())
+            lines.append(
+                f"{hit.item.part_number} {hit.item.name} ({path}; "
+                f"{status.title() if status else 'not a standard part'})"
+                + (f": {described}" if described else "")
+            )
+            if hit.revision is not None:
+                references.append(self._reference(hit.item, hit.revision, "SEARCH_RESULT"))
+        scope = "; ".join(result.applied) or "all classified parts"
+        summary = (
+            f"{result.total} part(s) match ({scope})"
+            + (f", showing {len(rows)}" if result.total > len(rows) else "")
+            + (":\n- " + "\n- ".join(lines) if lines else ".")
+        )
+        if not tree.classes:
+            summary = "No part classes are defined yet, so there is no standard library."
+        return EvidenceResult(
+            data={
+                "found": bool(rows),
+                "total": result.total,
+                "applied": result.applied,
+                "parts": rows,
+            },
+            summary=summary,
             references=references,
             actions=[
                 AssistantAction(
@@ -903,6 +1209,10 @@ class EngineeringToolRegistry:
                     "item_number": item.part_number,
                     "name": item.name[:500],
                     "revision_code": revision.revision_code,
+                    "lifecycle_state": revision.lifecycle_state,
+                    # Uploaded fields such as finish and supplier, so a question about them
+                    # needs no extra read per item.
+                    "properties": _uploaded_properties(revision),
                     "material": row.material,
                     "mass_kg": row.mass_kg,
                     "dimensions_mm": row.dimensions_mm,
@@ -911,9 +1221,19 @@ class EngineeringToolRegistry:
         warnings = list(response.warnings)
         if response.coverage.excluded_unknown:
             warnings.append("Search omitted revisions with unknown values for a requested filter.")
+        hint = None
+        if not rows:
+            # Smaller models stop at a search that found nothing because of a filter the user
+            # never asked for, or a part number split into text terms.
+            hint = (
+                "Nothing matched. Before answering that nothing exists, check that every filter "
+                "comes from the question (no added lifecycle, type or text terms) and search a "
+                "part number as one exact text term, or use resolved_parts."
+            )
         return EvidenceResult(
             data={
                 "applied_request": response.interpretation.model_dump(mode="json"),
+                **({"hint": hint} if hint else {}),
                 "results": rows,
                 "total": response.total,
                 "returned": len(rows),
@@ -927,6 +1247,34 @@ class EngineeringToolRegistry:
             actions=actions,
             versions=versions,
         )
+
+    def resolve_part_numbers(self, text: str, limit: int = 5) -> list[dict]:
+        """Readable active items whose part number the text names exactly, with their current
+        revision: identities for the model, so it can read them without a search first."""
+        numbers = list(dict.fromkeys(_PART_NUMBER.findall(text)))[:limit]
+        if not numbers:
+            return []
+        resolved = []
+        for item in self.db.scalars(
+            select(Item).where(Item.part_number.in_(numbers), Item.status == "ACTIVE")
+        ):
+            if item.current_revision_id is None:
+                continue
+            try:
+                revision = readable_item_revision(
+                    self.db, item.id, item.current_revision_id, self.principal
+                )
+            except HTTPException:
+                continue
+            resolved.append(
+                {
+                    "item_number": item.part_number,
+                    "item_id": str(item.id),
+                    "revision_id": str(revision.id),
+                    "revision_code": revision.revision_code,
+                }
+            )
+        return sorted(resolved, key=lambda row: numbers.index(row["item_number"]))
 
     # Tools that reuse the deterministic assistant's read-only handlers. Each one resolves an
     # explicit, authorized item/revision first; model arguments never widen access.
@@ -1061,6 +1409,18 @@ class EngineeringToolRegistry:
             "material": material.summary["material"],
         }
         answer = material.answer
+        mass_kg, dimensions_mm = _recorded_size(self.db, revision)
+        # None means not recorded: a missing or zero mass is never reported as 0 kg.
+        data["mass_kg"] = mass_kg
+        data["dimensions_mm"] = dimensions_mm
+        answer += (
+            f" Recorded mass: {mass_kg:g} kg."
+            if mass_kg is not None
+            else " No mass is recorded for this revision."
+        )
+        if dimensions_mm is not None:
+            answer += " Bounding box: " + " x ".join(f"{value:g}" for value in dimensions_mm)
+            answer += " mm."
         if arguments.features:
             requested = list(dict.fromkeys(arguments.features))
             features = gateway._item_features(item, revision, requested)

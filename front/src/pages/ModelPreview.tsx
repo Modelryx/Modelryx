@@ -1,17 +1,44 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PanelResize, usePanelWidth } from '../components/PanelResize';
-import { ModelStructure } from './ModelStructure';
+import { missingShapeReason, ModelStructure } from './ModelStructure';
 import {
   ComponentPanel,
   PreviewDock,
   engineeringDetails,
   type AssemblyLinks,
 } from './PreviewPanels';
-import { ModelToolbar, modes, views } from './ModelToolbar';
-import { fetchPreviewBlob, type AssistantViewerCommand } from '../api';
+import { ViewCube } from './ViewCube';
+import { ClashPanel } from './ClashPanel';
+import { useClashAnswer } from './useClashAnswer';
+import { useClashes } from './useClashes';
+import { useClashMarks } from './useClashMarks';
+import { useResource } from '../components/ResourceState';
+import { ModelColorsPanel, useModelColors } from './ModelColors';
+import { kindOfName, type PartName } from '../clash/clashParts';
+import { ModelNotesPanel, ModelPins } from './ModelNotes';
+import { ModelPmiPanel, useModelPmi } from './ModelPmi';
+import { ModelViewsPanel } from './ModelViews';
+import { useModelNotes } from './useModelNotes';
+import type { ColorBy, PreviewPartData } from './partColors';
+import { useModelViews, type PreviewVersions } from './useModelViews';
+import { ModelViewTools, useViewTools } from './ModelViewTools';
+import { ModelToolbar, modes, projections, upAxes, views } from './ModelToolbar';
+import { readUpAxis, saveUpAxis } from '../viewer/upAxisPreference';
+import { fetchPreviewBlob } from '../api';
+import { useAssistantSteps } from './useAssistantSteps';
+import { useCadViews } from './useCadViews';
 import { Button } from '../components/Button';
+import { FullScreenButton } from '../components/FullScreenButton';
 import { Link } from 'react-router-dom';
-import type { ModelryxBom, ModelryxBomItem, ModelryxViewer, RenderMode } from '../viewer';
+import type {
+  ModelryxBom,
+  ModelryxBomItem,
+  ModelryxViewer,
+  ModelViewState,
+  Projection,
+  RenderMode,
+  UpAxis,
+} from '../viewer';
 
 type ViewerMenu = {
   kind: 'canvas' | 'tree';
@@ -20,36 +47,41 @@ type ViewerMenu = {
   ids: string[];
   trigger: HTMLElement | null;
 };
+type LoadProgress = { step: string; percent?: number; size?: string };
+const megabytes = (bytes: number) => `${(bytes / 1_048_576).toFixed(1)} MB`;
+
 export function ModelPreview({
   revisionId,
   revisionCode,
+  cadSystem,
   filename,
   modelName,
   modelUrl,
   snapshotId,
+  versions,
   onBomChange,
   onSelectionChange,
-  viewerCommand,
   assembly,
   itemNumber,
   revisionPath,
 }: {
   revisionId: string;
   revisionCode: string;
+  cadSystem?: string | null;
   filename: string;
   modelName: string;
   modelUrl: string;
   snapshotId?: string;
+  /** Needed to save and open 3D views. */
+  versions?: PreviewVersions;
   onBomChange?: (bom: ModelryxBom | undefined) => void;
   onSelectionChange?: (occurrenceIds: string[]) => void;
-  viewerCommand?: AssistantViewerCommand;
   assembly?: AssemblyLinks;
   itemNumber: string;
   revisionPath: string;
 }) {
   const canvasRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<ModelryxViewer | null>(null);
-  const appliedCommandRef = useRef('');
   const menuRef = useRef<HTMLDivElement>(null);
   const submenuRef = useRef<HTMLDivElement>(null);
   const propertiesDialogRef = useRef<HTMLDialogElement>(null);
@@ -71,6 +103,19 @@ export function ModelPreview({
     viewerRef.current?.setRenderMode(value);
     setMode(value);
   };
+  const [projection, setProjection] = useState<Projection>('perspective');
+  const changeProjection = (value: Projection) => {
+    viewerRef.current?.setProjection(value);
+    setProjection(value);
+  };
+  const [upAxis, setUpAxis] = useState<UpAxis>(() => readUpAxis(cadSystem));
+  const changeUpAxis = (value: UpAxis) => {
+    viewerRef.current?.setUpAxis(value);
+    setUpAxis(value);
+    saveUpAxis(cadSystem, value);
+  };
+  const tools = useViewTools(() => viewerRef.current);
+  const resetTools = useRef(tools.reset);
   const left = usePanelWidth('front-model-left', 242, 200, 380);
   const right = usePanelWidth('front-model-right', 252, 220, 420);
   const layout = useRef<HTMLDivElement>(null);
@@ -92,7 +137,83 @@ export function ModelPreview({
     return () => observer.disconnect();
   }, []);
   const [measurement, setMeasurement] = useState('');
+  const [measuring, setMeasuring] = useState(false);
   const [propertiesItem, setPropertiesItem] = useState<ModelryxBomItem>();
+  const [loading, setLoading] = useState(true);
+  const [progress, setProgress] = useState<LoadProgress>({ step: 'Loading' });
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const refreshVisibility = () => setVisibilityVersion((value) => value + 1);
+  const ready = !loading && !error;
+  const viewer = ready ? viewerRef.current : null;
+  const colors = useModelColors({ viewer, revisionId, snapshotId });
+  const resetColors = colors.reset;
+  const pmi = useModelPmi({ viewer, revisionId, snapshotId });
+  const resetPmi = pmi.reset;
+  const adopt = (state: ModelViewState) => {
+    setMode(state.display.mode);
+    setTransparency(state.display.transparency);
+    setProjection(state.camera.projection);
+    // Only for this picture; the user's own choice for this CAD system stays.
+    setUpAxis(state.camera.up);
+    tools.adopt(state);
+    colors.adopt(state.colorBy as ColorBy | undefined);
+    pmi.adopt(state.pmi, state.cadView);
+    setMeasurement('');
+    refreshVisibility();
+  };
+  const pictures = {
+    viewer,
+    revisionId,
+    versions,
+    compact,
+    missingCadView: pmi.missingView,
+    adopt,
+  };
+  const savedViews = useModelViews(pictures);
+  const notes = useModelNotes(pictures);
+  const cadViews = useCadViews({
+    viewer,
+    versions,
+    pmi,
+    compact: compact ? () => savedViews.setListOpen(false) : undefined,
+    adopt: (state) => {
+      setUpAxis(state.camera.up);
+      tools.adopt(state);
+      refreshVisibility();
+    },
+  });
+  const clashes = useClashes({ viewer, adopt });
+  const clashMarks = useClashMarks(revisionId, clashes.open);
+  // Unlike the links around the model, it also knows the parts of subassemblies.
+  const partData = useResource<PreviewPartData>(
+    clashes.open
+      ? `/revisions/${encodeURIComponent(revisionId)}/preview/part-data${snapshotId ? `?snapshot_id=${encodeURIComponent(snapshotId)}` : ''}`
+      : null
+  ).data;
+  const { listOpen, setListOpen } = savedViews;
+  const notesOpen = notes.listOpen || !!notes.open || !!notes.draft;
+  const closeNotes = () => {
+    notes.setListOpen(false);
+    if (notes.open) notes.close();
+  };
+  const placing = !!notes.draft && !notes.draft.target;
+  useAssistantSteps({
+    // An answer can ask for a view of the CAD file, so these have to be known.
+    viewer: pmi.settled ? viewer : null,
+    revisionId,
+    snapshotId,
+    shownVersion: versions?.shown,
+    busy: measuring || !!notes.draft,
+    adopt,
+    adoptCut: tools.adopt,
+    color: colors.adopt,
+    refresh: refreshVisibility,
+    clashes,
+    pmi,
+    cadViews,
+  });
+  const { stopWriting } = notes;
   useEffect(() => {
     const escape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape' || menu || propertiesItem) return;
@@ -100,6 +221,12 @@ export function ModelPreview({
         event.preventDefault();
         viewerRef.current?.cancelMeasurement();
         setMeasurement('');
+      } else if (placing) {
+        event.preventDefault();
+        stopWriting();
+      } else if (listOpen && !document.querySelector('dialog[open]')) {
+        event.preventDefault();
+        setListOpen(false);
       } else if (compact && drawer) {
         event.preventDefault();
         setDrawer(undefined);
@@ -107,11 +234,17 @@ export function ModelPreview({
     };
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);
-  }, [compact, drawer, measurement, menu, propertiesItem]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [attempt, setAttempt] = useState(0);
-  const refreshVisibility = () => setVisibilityVersion((value) => value + 1);
+  }, [
+    compact,
+    drawer,
+    listOpen,
+    measurement,
+    menu,
+    placing,
+    propertiesItem,
+    setListOpen,
+    stopWriting,
+  ]);
   useEffect(() => {
     const controller = new AbortController();
     let viewer: ModelryxViewer | undefined;
@@ -121,12 +254,19 @@ export function ModelPreview({
     selectedRef.current = [];
     setError('');
     setLoading(true);
+    setProgress({ step: 'Loading' });
     setTransparency(0);
     setMode('shaded');
+    setProjection('perspective');
+    resetTools.current();
+    resetColors();
+    resetPmi();
+    const initialUpAxis = readUpAxis(cadSystem);
+    setUpAxis(initialUpAxis);
     setMeasurement('');
+    setMeasuring(false);
     setMenu(null);
     setPropertiesItem(undefined);
-    appliedCommandRef.current = '';
     callbacks.current.onBomChange?.(undefined);
     callbacks.current.onSelectionChange?.([]);
     const context = (event: Event) => {
@@ -139,7 +279,7 @@ export function ModelPreview({
       try {
         const { ModelryxViewer } = await import('../viewer');
         if (controller.signal.aborted || !container) return;
-        viewer = new ModelryxViewer(container, { renderMode: 'shaded' });
+        viewer = new ModelryxViewer(container, { renderMode: 'shaded', upAxis: initialUpAxis });
         viewerRef.current = viewer;
         const app = container.closest('[data-theme]');
         if (app) {
@@ -151,15 +291,24 @@ export function ModelPreview({
           controller.signal.addEventListener('abort', () => observer.disconnect(), { once: true });
         }
         viewer.on('measurementChanged', (event) => {
+          setMeasuring(['started', 'point-picked', 'not-found'].includes(event.state));
           if (event.state === 'started' || event.state === 'point-picked') {
             const count =
               event.measurementType === 'angle' ? 3 : event.measurementType === 'point' ? 1 : 2;
             setMeasurement(
               event.measurementType === 'edge'
                 ? 'Select an edge'
-                : 'Pick point ' + ((event.pointCount ?? 0) + 1) + ' of ' + count
+                : event.measurementType === 'diameter'
+                  ? 'Select a hole, shaft or rounded edge'
+                  : 'Pick point ' + ((event.pointCount ?? 0) + 1) + ' of ' + count
             );
-          } else if (event.state === 'completed')
+          } else if (event.state === 'not-found')
+            setMeasurement(
+              event.measurementType === 'diameter'
+                ? 'No round edge found here. Try another place'
+                : 'No edge found here. Try another place'
+            );
+          else if (event.state === 'completed')
             setMeasurement(
               event.formattedValue || event.formattedDistance || 'Measurement complete.'
             );
@@ -182,11 +331,24 @@ export function ModelPreview({
         });
         let lastError: unknown;
         let loaded = false;
+        let packaged = false;
         for (const candidate of snapshotId
           ? [modelUrl]
           : [`/revisions/${encodeURIComponent(revisionId)}/preview`, modelUrl]) {
           try {
-            const blob = await fetchPreviewBlob(candidate, controller.signal);
+            let shown = '';
+            const blob = await fetchPreviewBlob(candidate, controller.signal, (loaded, total) => {
+              const percent = total && Math.floor((loaded / total) * 100);
+              const size = total
+                ? `${megabytes(loaded)} of ${megabytes(total)}`
+                : megabytes(loaded);
+              // Data arrives in many small pieces; redraw only when the text changes.
+              if (shown === `${percent} ${size}` || controller.signal.aborted) return;
+              shown = `${percent} ${size}`;
+              setProgress({ step: 'Downloading', percent, size });
+            });
+            if (controller.signal.aborted) return;
+            setProgress({ step: 'Preparing' });
             await viewer.load(
               new File(
                 [blob],
@@ -196,6 +358,7 @@ export function ModelPreview({
               { signal: controller.signal }
             );
             loaded = true;
+            packaged = candidate.endsWith('/preview');
             lastError = undefined;
             break;
           } catch (reason) {
@@ -204,8 +367,13 @@ export function ModelPreview({
           }
         }
         if (!loaded) throw lastError ?? new Error('Unable to load the model.');
-        // A standalone GLB cannot read its matching sidecar from a browser File.
-        if (!viewer.getBom()) {
+        if (viewer.canShowEdgesQuickly()) {
+          viewer.setRenderMode('shaded-edges');
+          setMode('shaded-edges');
+        }
+        // A standalone GLB, as for an older version, cannot read its matching structure from a
+        // browser File. Its own hierarchy has no names.
+        if (!packaged || !viewer.getBom()) {
           try {
             const metadata = await fetchPreviewBlob(
               `/revisions/${encodeURIComponent(revisionId)}/preview/metadata${snapshotId ? `?snapshot_id=${encodeURIComponent(snapshotId)}` : ''}`,
@@ -230,30 +398,17 @@ export function ModelPreview({
       viewer?.dispose();
       if (viewerRef.current === viewer) viewerRef.current = null;
     };
-  }, [revisionId, revisionCode, filename, modelUrl, snapshotId, attempt]);
-  useEffect(() => {
-    if (
-      !viewerCommand ||
-      loading ||
-      error ||
-      !viewerRef.current ||
-      !viewerCommand.occurrence_ids.length ||
-      appliedCommandRef.current === viewerCommand.id
-    )
-      return;
-    if (
-      viewerCommand.type === 'ISOLATE_OCCURRENCES' &&
-      viewerCommand.occurrence_ids.some(
-        (id) => viewerRef.current?.isOccurrenceVisible(id) !== undefined
-      )
-    ) {
-      viewerRef.current.isolateOccurrences(viewerCommand.occurrence_ids);
-      refreshVisibility();
-    }
-    viewerRef.current.selectOccurrences(viewerCommand.occurrence_ids);
-    viewerRef.current.fitSelection();
-    appliedCommandRef.current = viewerCommand.id;
-  }, [viewerCommand, loading, error]);
+  }, [
+    revisionId,
+    revisionCode,
+    cadSystem,
+    filename,
+    modelUrl,
+    snapshotId,
+    attempt,
+    resetColors,
+    resetPmi,
+  ]);
   useEffect(() => {
     const dialog = propertiesDialogRef.current;
     if (propertiesItem && !dialog?.open) dialog?.showModal();
@@ -350,6 +505,28 @@ export function ModelPreview({
       ),
     [assembly?.records]
   );
+  const itemOf = useMemo(() => {
+    const parts = new Map(partData?.parts.map((part) => [part.revision_id, part]));
+    return new Map(
+      partData?.links.map(({ preview_id, revision_id }) => [preview_id, parts.get(revision_id)])
+    );
+  }, [partData]);
+  const clashName = useCallback(
+    (component: string): PartName => {
+      const name = nodes.get(component)?.name || component;
+      const item = itemOf.get(component);
+      return item
+        ? {
+            kind: item.item_id,
+            item: item.item_id,
+            kindName: item.item_name,
+            name: `${item.item_name} · ${name}`,
+          }
+        : { kind: kindOfName(name), kindName: kindOfName(name), name };
+    },
+    [nodes, itemOf]
+  );
+  useClashAnswer(clashes, clashMarks, clashName);
   const openForItem = (item: ModelryxBomItem, x: number, y: number, trigger: HTMLElement) => {
     const ids = selectedRef.current.includes(item.occurrenceId)
       ? selectedRef.current
@@ -381,8 +558,6 @@ export function ModelPreview({
   };
   const record = propertiesItem && links.get(propertiesItem.occurrenceId);
   const selectedEngineeringDetails = record && engineeringDetails(record.node);
-  const ready = !loading && !error;
-  const viewer = ready ? viewerRef.current : null;
   return (
     <>
       <div className="viewer-workspace">
@@ -392,6 +567,40 @@ export function ModelPreview({
           refresh={refreshVisibility}
           mode={mode}
           changeMode={changeMode}
+          projection={projection}
+          changeProjection={changeProjection}
+          upAxis={upAxis}
+          changeUpAxis={changeUpAxis}
+          tools={tools}
+          colors={colors}
+          clashes={clashes}
+          pmi={pmi.available ? pmi : undefined}
+          writing={!!notes.draft}
+          savedViews={
+            savedViews.available
+              ? {
+                  open: listOpen,
+                  toggle: () => {
+                    setListOpen(!listOpen);
+                    // Both lists take the same place.
+                    if (!listOpen) notes.setListOpen(false);
+                  },
+                }
+              : undefined
+          }
+          notes={
+            notes.available
+              ? {
+                  open: notesOpen,
+                  count: notes.openCount,
+                  toggle: () => {
+                    if (notesOpen) return closeNotes();
+                    setListOpen(false);
+                    notes.setListOpen(true);
+                  },
+                }
+              : undefined
+          }
           structure={treeVisible}
           details={detailsVisible}
           toggleStructure={toggleTree}
@@ -433,9 +642,39 @@ export function ModelPreview({
                 }
               }}
             />
+            {viewer && <ModelPins notes={notes} />}
+            <div className="stage-panels">
+              <ModelViewTools viewer={viewer} tools={tools} />
+              <ModelColorsPanel
+                colors={colors}
+                viewer={viewer}
+                selected={selected}
+                refresh={refreshVisibility}
+              />
+              <ModelPmiPanel pmi={pmi} cadViews={cadViews} exploded={!!tools.explosion} />
+              <ClashPanel
+                clashes={clashes}
+                marks={clashMarks}
+                nameOf={clashName}
+                selected={selected}
+                notes={notes}
+              />
+              {viewer && <ModelViewsPanel views={savedViews} cadViews={cadViews} />}
+              {viewer && <ModelNotesPanel notes={notes} revisionPath={revisionPath} />}
+            </div>
+            <ViewCube viewer={viewer} upAxis={upAxis} />
             {loading && (
-              <div className="model-message" role="status">
-                Loading model…
+              <div className="model-message">
+                <span role="status">{progress.step} model…</span>
+                {progress.size && (
+                  <>
+                    <progress aria-label="Download progress" max={100} value={progress.percent} />
+                    <small>
+                      {progress.percent !== undefined && `${progress.percent}% · `}
+                      {progress.size}
+                    </small>
+                  </>
+                )}
               </div>
             )}
             {error && (
@@ -446,9 +685,15 @@ export function ModelPreview({
                 </Button>
               </div>
             )}
+            <FullScreenButton className="model-full-screen" />
             {ready && (
               <div className="model-status" role="status">
-                {measurement ? (
+                {placing ? (
+                  <>
+                    Click the place for the note
+                    <button onClick={stopWriting}>Cancel</button>
+                  </>
+                ) : measurement ? (
                   <>
                     {measurement}
                     <button onClick={() => viewer?.clearMeasurements()}>Clear</button>
@@ -511,6 +756,7 @@ export function ModelPreview({
           ref={menuRef}
           className="preview-context-menu"
           role="menu"
+          aria-describedby="preview-menu-note"
           aria-label={menu.kind === 'canvas' ? '3D display actions' : 'Model navigation actions'}
         >
           {menu.kind === 'canvas' ? (
@@ -542,6 +788,31 @@ export function ModelPreview({
                         onClick={() => perform(() => viewerRef.current?.setView(view))}
                       >
                         {name}
+                      </button>
+                    ))}
+                    <span className="preview-menu-label preview-menu-divider">Camera</span>
+                    {projections.map(([value, name]) => (
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={projection === value}
+                        key={value}
+                        onClick={() => perform(() => changeProjection(value))}
+                      >
+                        {name}
+                        {projection === value && <span aria-hidden="true">&nbsp;✓</span>}
+                      </button>
+                    ))}
+                    {upAxes(upAxis).map(([value, name]) => (
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={upAxis === value}
+                        key={value}
+                        onClick={() => perform(() => changeUpAxis(value))}
+                      >
+                        {name}
+                        {upAxis === value && <span aria-hidden="true">&nbsp;✓</span>}
                       </button>
                     ))}
                   </div>
@@ -612,6 +883,13 @@ export function ModelPreview({
                     <button
                       type="button"
                       role="menuitem"
+                      onClick={() => perform(() => viewerRef.current?.startDiameterMeasurement())}
+                    >
+                      Diameter or radius
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
                       onClick={() => perform(() => viewerRef.current?.startAngleMeasurement())}
                     >
                       Angle
@@ -663,6 +941,24 @@ export function ModelPreview({
               >
                 Show all
               </button>
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={!!tools.section}
+                onClick={() => perform(tools.toggleSection)}
+              >
+                Section view{tools.section && <span aria-hidden="true">&nbsp;✓</span>}
+              </button>
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={tools.explosion !== undefined}
+                disabled={!viewer?.canExplode()}
+                onClick={() => perform(tools.toggleExplosion)}
+              >
+                Exploded view
+                {tools.explosion !== undefined && <span aria-hidden="true">&nbsp;✓</span>}
+              </button>
             </>
           ) : (
             <>
@@ -710,6 +1006,13 @@ export function ModelPreview({
               >
                 Fit selection
               </button>
+              {!validSelection && !!menu.ids.length && (
+                <p id="preview-menu-note" className="preview-menu-note">
+                  {menu.ids.length === 1
+                    ? missingShapeReason(viewerRef.current?.getBomItem(menu.ids[0]))
+                    : 'The selection includes items without a 3D shape'}
+                </p>
+              )}
             </>
           )}
         </div>

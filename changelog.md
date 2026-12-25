@@ -9,6 +9,103 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- **BOM export** on the server, as an Excel or CSV file: the parts list with total quantities, the structure with all
+  levels, or the direct components. `GET /api/v1/items/{item}/revisions/{revision}/bom/export`; a button follows.
+  New dependency `XlsxWriter` (BSD 2-Clause). See [BOM and list export](docs/architecture/bom-export.md).
+- **PMI** in the 3D preview shows the dimensions, tolerances, datums and notes that a CAD system placed on the
+  model, with a list that finds them and the faces that each applies to. The STEP worker reads them from STEP
+  AP242 files, with their units and the signs of their limits. Models from Inventor bring them along
+  with an updated Inventor worker. Update the server together with the STEP worker,
+  now version 2.2.0; existing models need a new preview. Ask Modelryx answers "which tolerances are on this
+  part?" from the model as well as from its drawing, and "show the position tolerances" shows only these on the
+  model. See [dimensions and tolerances on the model](docs/architecture/model-pmi.md).
+- The 3D preview shows the **views from the CAD file**: a designer saves them with the dimensions and tolerances, each
+  with its own direction, cut and annotations. They are in **Views** and at the top of the PMI panel, and can be linked
+  to. A saved view, a view in an approval request and a note remember which one they were made from.
+  In an assembly, a view also hides the parts that it hides in the CAD system (STEP worker 2.3.0).
+  Views from Inventor have their half sections, with an updated Inventor worker.
+  Ask Modelryx opens one with "show view MBD_B" and answers "which tolerances are in view MBD_B?".
+  From STEP AP242 files, and from Inventor for design views with **Publish** on. Needs STEP worker 2.2.0 and a new
+  preview of existing models. See [views from the CAD file](docs/architecture/model-cad-views.md).
+- **Clashes** in the 3D preview finds parts of an assembly that take up the same space, lists them with the
+  thickness of the overlap, and shows each place, where a note can be started. Intended overlaps, such as a
+  screw in its thread, can be marked and are left out for everybody (migration `0016`). Ask Modelryx
+  answers "check for clashes" and "does the bolt overlap the cover?". The check runs in the browser for
+  every CAD system. It is a quick check of the 3D file and does not find press fits. New dependency
+  `manifold-3d` (Apache 2.0). See [clash check](docs/architecture/clash-check.md).
+- With an AI provider, the 3D view follows free wording: "cut a bit further to the left", "get rid of those
+  for a moment". The provider gets names of matching parts and what the view is set to, but no picture.
+  See [viewer control](docs/ai/viewer-control.md).
+- Ask Modelryx controls the 3D view: "cut through the bearing", "explode it", "color by release state",
+  "look from the top", "hide these", also several at once. It finds parts by what Modelryx knows about
+  them: "which parts are not released?", "show everything made of steel", "show what ECO-12AB affects".
+- Ask Modelryx finds parts of a 3D model by their name in the CAD file as well as by item number, name
+  and class, also inside subassemblies, in single parts and in assemblies without a BOM. "Isolate the
+  bolts and the pin" shows both. Every answer that changes the 3D view has **Undo**, and waits while
+  you write a note or measure. **Programs that read the assistant's answers** get one action
+  `SET_VIEW` with part IDs of the 3D preview instead of `HIGHLIGHT_OCCURRENCES` and
+  `ISOLATE_OCCURRENCES` with BOM line IDs. See [viewer control](docs/ai/viewer-control.md).
+- **Color** in the 3D preview paints the parts of a model by material, class, standard status or release
+  state, with a legend that selects and hides them. Saved views and notes keep the choice. See
+  [coloring by data](docs/architecture/model-colors.md).
+- Notes on the 3D model. Designers and reviewers pin a numbered note to a place on a part, with the
+  picture that shows the problem, and answer and close it. The people involved are told in the app.
+  The review inbox shows the open notes, and an approval must confirm them. **Programs that approve
+  through the API** get `409` when notes are open until they send `open_note_ids`. Migration `0015`.
+  See [notes](docs/architecture/model-notes.md).
+- 3D views in approval requests. Whoever requests an approval can choose saved 3D views, and
+  reviewers open them from the review inbox. The request keeps copies, so a view that is changed or
+  deleted later does not change what was submitted. Migration `0014`. See
+  [notes and approval requests](docs/architecture/model-notes.md).
+- Comparison colors. The 3D comparison of two revisions or versions shows which parts were added,
+  removed, changed or moved, marks the changed surface of a part, and lists the differences. Click
+  one to find it in the model. The two models can still be laid over each other.
+- Saved 3D views. **Views** in the 3D preview saves the camera, section, exploded view, hidden parts,
+  selection and measurements under a name, private or shared, and gives a link that opens exactly
+  that picture. A view keeps its content version and can be tried on the current one. Migration `0013` adds the `model_views` table. See
+  [saved 3D views](docs/architecture/model-views.md).
+- Large assemblies turn more smoothly in the 3D preview, because small parts are drawn together. A
+  test assembly with 2,000 parts needs 4 drawing steps instead of 4,002.
+- View cube in the 3D preview: click a face, edge or corner to look from that side. Opening a model
+  shows how much of it has been downloaded.
+- **Diameter or radius** in the 3D measuring tools. Measuring points also snap to corners, edges and
+  the centers of round edges, and the edge that will be measured is highlighted.
+- Section and exploded views in the 3D preview. **Section** cuts the model across X, Y or Z with
+  filled, hatched cut faces that can be selected and measured. **Explode** moves the components of
+  an assembly apart, level by level.
+- Drawing viewer. Drawing PDFs on a revision's preview now open in a PDF.js viewer that looks the
+  same in every browser: pan, zoom at the pointer, fit page or width, rotate, page navigation and
+  text search. The original can still be opened in the browser's PDF viewer to print, or
+  downloaded. Web servers must serve the new `assets/pdfjs-<version>/` files; IIS needs the added
+  types in `front/deploy/web.config`.
+- The 3D preview's structure tree marks items that have no shape in the preview with a dashed
+  cube, says why their view actions are unavailable (for example, hidden in the CAD file), and
+  can hide them with **Hide items without a 3D shape**.
+- Classification suggestions (part classification phase C3). The item's Classification section
+  has **Suggest class**, which proposes a class and attribute values from the item's name,
+  description, category and CAD metadata and from similarly named classified items, and says
+  where each value came from. With a chat provider the AI model refines the suggestion and
+  handles standard numbers and synonyms ("ISO 4762 M6x20"). **Standard parts > Classify items**
+  lists unclassified items with suggestions to accept one by one or all high-confidence ones.
+  Nothing is saved until a designer accepts. New `POST /api/v1/items/{id}/classification/suggest`
+  and `GET /api/v1/classification/suggestions`, setting
+  `MODELRYX_AI_CLASSIFICATION_SUGGESTIONS_ENABLED`, and an evaluation runner
+  (`python -m modelryx.classification_eval`). See
+  [part classification](docs/architecture/part-classification.md#classification-suggestions-c3).
+- Standard parts library (part classification phase C2). A **Standard parts** page lists
+  classified parts by class and attribute values (list values with counts, number ranges, text),
+  Preferred first and Obsolete last, backed by `POST /api/v1/classification/library/search`.
+  Engineering search's `classification` filter now also matches part classes and their
+  subclasses, and Ask Modelryx has a `find_standard_parts` tool. See
+  [part classification](docs/architecture/part-classification.md#standard-parts-library-c2).
+- Part classification (phase C1). Administrators build a class tree with typed attributes under
+  **Administration > Classification**; subclasses inherit their parents' attributes. Designers
+  classify an item and fill in its attribute values on the item's **Properties** tab, and
+  reviewers or administrators mark standard parts as Preferred, Approved, Restricted or
+  Obsolete. Preferred and Approved parts need every required attribute, and only reviewers or
+  administrators change a standard part's classification. `GET /api/v1/items` filters by
+  `class_id` (with subclasses) and `standard_statuses`. Migration `0012`; see
+  [part classification](docs/architecture/part-classification.md).
 - The web app in `front/` now has every feature of the retired `front-end/` app: Ask Modelryx action
   proposal cards (Confirm/Cancel), **More > Edit CAD dimensions** and the CAD result review page,
   revision insights on the Overview, the search glossary under **Administration > AI feedback**,
@@ -131,6 +228,16 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Changed
 
+- The 3D viewer draws parts more clearly. Curved faces are smooth, holes and joints have contact
+  shading, parts have a soft ground shadow, and lights follow the camera. Colors stay closer to the
+  CAD colors, and models open with edges shown when that is quick. Models stand upright: Z is up,
+  or Y for Inventor and SolidWorks, and **View** can switch it. **View** also has a parallel
+  (orthographic) camera. Moving the pointer over large models with edges shown is no longer slow.
+  Existing previews get all of this without being generated again.
+- Controlled CAD editing is now on by default: `MODELRYX_CAD_EDITING_ENABLED` (server) and
+  `MODELRYX_FREECAD_EDITING_ENABLED` (FreeCAD worker) default to true, as do the Inventor and AutoCAD
+  worker editing settings. Set any of them to false to switch editing off there. Re-register an
+  existing worker under External CAD Workers so Modelryx stores its editing capabilities.
 - The revision assistant no longer rejects questions it cannot route. Without AI tools it answers
   with up to four clickable phrasings close to the question (intent `GUIDANCE`, new `suggestions`
   response field), and questions that do not fit the open item (no revision open, viewer command on
@@ -152,6 +259,44 @@ summaries, not evidence of a shipped 1.0.0 release.
 - Clarified external versus embedded FreeCAD processing and CAD-session limits.
 
 ### Fixed
+
+- `GET /api/v1/revisions/{revision}/bom?view=parts_only` keeps an assembly whose components are not known as one line.
+  It left it out without a word. A BOM that uses a subassembly many times is read several times faster.
+- A Solid Edge drawing that is stored together with its models can be edited. The edit job sent only the
+  drawing, which the worker refuses, and the new version or revision would have lost the models.
+- A part whose dimension or material was changed from Modelryx keeps the dimensions and tolerances on its 3D
+  model (PMI), with their new values. Before, the new version had none. The Properties tab names the CAD
+  system that processed a file, instead of always FreeCAD.
+- The preview of a STEP file no longer shows construction surfaces and lines that the CAD system hides. They
+  were also counted in the size, the surface area and the volume of the part. Needs STEP worker 2.1.1; existing
+  models need a new preview.
+- Annotations of some STEP files were shown mirrored, because the file has the wrong side for their planes, and a datum
+  could get the picture of a tolerance next to it. Needs STEP worker 2.2.0; existing models need a new preview.
+- Attachments, processing jobs and checkouts follow project access. Anyone signed in who knew the ID
+  could list and download the attachments of a restricted item, and designers could change them.
+  Check-in no longer names restricted items as duplicates, adds revisions to items the uploader
+  cannot open, or hands out stored content to someone who only knows its checksum.
+- Approval requests follow project access. Reviewers outside an item's projects saw its requests in
+  the review inbox and could decide them, and anyone signed in could read the requests of a revision
+  by its ID. A restricted item now needs enough reviewers in its projects; otherwise the request is
+  refused with an explanation.
+- Older previews converted from STEP are shown and measured in their real size. They were 1,000
+  times too large, and content versions keep their preview, so the viewer now corrects them.
+- The 3D comparison colors parts that have their own CAD color, too.
+- Assemblies with many equal parts open faster in the 3D viewer, because their edge lines are
+  found only once.
+- The BOM of a large assembly loads faster. A test assembly with 2,000 lines needs 0.3 instead of 2.6 seconds on the server.
+- Components of FreeCAD and SolidWorks assemblies are linked to their BOM lines again in the 3D preview, so that a selected component shows its item, revision and quantity. A component without a CAD ID is linked by its name if no other has the same one, and the panel says so.
+- The structure tree of an older version's 3D preview shows part names instead of internal IDs.
+- Measuring recognizes small round edges far from the model's origin. It could follow only part of the circle.
+- Curves in FreeCAD previews are round. The worker gave FreeCAD its angle limit in degrees instead of radians, so a small hole could have as few as 5 sides. Edge lines now follow the surface. Rebuild the FreeCAD worker and generate a preview again to see this.
+- Edge lines on models converted from STEP follow the surface exactly. Small holes look round instead of angular, and previews of large parts are smaller. Rebuild the STEP worker and generate a preview again to see this.
+- Selecting a large assembly no longer freezes the 3D preview for several seconds.
+- Measurements on models converted directly from STEP were 1,000 times too large, because the STEP worker wrote millimeters where the 3D format uses meters. Rebuild the STEP worker, then generate existing STEP previews again; until then, an old and a new preview cannot be compared by size.
+- **Edge length** measures the whole CAD edge. On a round hole it returned one short straight piece instead of the circumference. Measured values are shown on the model again, and models without part IDs can be measured.
+- The full screen button is back at the bottom right of the 3D view.
+- Drawing questions no longer fail when a CAD worker records a tolerance as text, such as `H7`,
+  `0.05 mm` or an empty value. The text is shown as recorded.
 
 - AI search with a chat provider keeps the parser's critical constraints (AI-07). When the model's
   reading of a question misses or contradicts what the parser extracts with high confidence

@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from modelryx.core.audit import user_for_principal
 from modelryx.core.auth import Principal
+from modelryx.core.roles import ADMINISTER, group_subtree_ids, holds_permission_condition
 from modelryx.models import (
     GroupMember,
     Item,
@@ -35,6 +36,7 @@ from modelryx.models import (
     ProjectGroup,
     ProjectMember,
     Revision,
+    User,
     UserGroup,
 )
 
@@ -159,6 +161,33 @@ def item_scope_condition(
     return item_scope_condition_for_user(_user_id(db, principal), False, item_entity)
 
 
+def item_reader_condition(
+    db: Session, item: Item, user_id_column=User.id
+) -> ColumnElement[bool]:
+    """SQL: the user in ``user_id_column`` may access ``item``.
+
+    The reverse of :func:`can_access_item`, for choosing people instead of items.
+    """
+    projects = item_project_ids(db, item.id)
+    if not projects:
+        return true()
+    groups = group_subtree_ids(
+        db, db.scalars(select(ProjectGroup.group_id).where(ProjectGroup.project_id.in_(projects)))
+    )
+    return or_(
+        holds_permission_condition(ADMINISTER, user_id_column),
+        exists().where(
+            ProjectMember.user_id == user_id_column, ProjectMember.project_id.in_(projects)
+        ),
+        exists().where(
+            GroupMember.user_id == user_id_column,
+            GroupMember.group_id.in_(groups),
+            GroupMember.group_id == UserGroup.id,
+            UserGroup.is_active.is_(True),
+        ),
+    )
+
+
 def readable_item_ids(
     db: Session, principal: Principal, item_ids: Iterable[uuid.UUID]
 ) -> set[uuid.UUID]:
@@ -191,6 +220,19 @@ def can_read_revision(
     if is_readable_state(revision.state) or is_administrator(principal):
         return True
     return item.created_by == _user_id(db, principal)
+
+
+def can_follow_revision(db: Session, revision: Revision, principal: Principal) -> bool:
+    """:func:`can_read_revision`, and authors may see the files of their own revision before it
+    is ready, also on an item that someone else created."""
+    if can_read_revision(db, revision, principal):
+        return True
+    item = db.get(Item, revision.part_id)
+    return (
+        item is not None
+        and revision.created_by == _user_id(db, principal)
+        and can_access_item(db, item, principal)
+    )
 
 
 def readable_revision_condition(
@@ -344,9 +386,8 @@ def apply_reuse_access(
 def reuse_restriction(db: Session, item: Item, principal: Principal) -> dict:
     """What an uploader is shown about an exact duplicate's projects.
 
-    Exact duplicates are offered even when the uploader cannot read the item: they
-    already hold the identical file. They see the project keys so they can choose to
-    add their upload's project or, when allowed, make the item General.
+    Only items that the uploader can read are offered. They see the project keys so they
+    can choose to add their upload's project or, when allowed, make the item General.
     """
     projects = item_projects(db, item.id)
     return {

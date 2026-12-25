@@ -278,4 +278,19 @@ def test_change_impact_without_change_role_is_partial() -> None:
     assert impact.changes_checked is False
     assert impact.open_changes == []
     assert impact.coverage == "partial"
-    assert any("designer or reviewer role required" in warning for warning in impact.warnings)
+    assert any(
+        "designer, reviewer or administrator role required" in warning
+        for warning in impact.warnings
+    )
+
+
+def test_administrators_see_open_changes_in_change_impact() -> None:
+    _, _, component_id, component_revision_id, _ = _assembly_item()
+    with SessionLocal() as db:
+        item = db.get(Item, uuid.UUID(component_id))
+        revision = db.get(Revision, uuid.UUID(component_revision_id))
+        impact = analyze_change_impact(
+            db, Principal("impact-admin", "Admin", ("administrator",)), item, revision
+        )
+    assert impact.changes_checked is True
+    assert not any("role required" in warning for warning in impact.warnings)

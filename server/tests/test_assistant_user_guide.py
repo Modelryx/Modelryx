@@ -40,6 +40,7 @@ SECTIONS = {
     "Anywhere": "anywhere",
     "With a part or assembly open": "part",
     "With an assembly open": "assembly",
+    "In the 3D view of a part or assembly": "assembly",
     "With a component selected in the 3D viewer": "selection",
 }
 

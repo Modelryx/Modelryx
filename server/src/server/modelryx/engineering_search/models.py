@@ -98,6 +98,10 @@ class GeometryFilters(StrictModel):
         default=None, description="Length: the longest side of the bounding box, in mm."
     )
     max_dimension_mm: NumericPredicate | None = None
+    # The shortest side of the bounding box: "thinner than 5 mm" for plates and sheet parts.
+    thickness_mm: NumericPredicate | None = Field(
+        default=None, description="Thickness: the shortest side of the bounding box, in mm."
+    )
     volume_mm3: NumericPredicate | None = None
     surface_area_mm2: NumericPredicate | None = None
 

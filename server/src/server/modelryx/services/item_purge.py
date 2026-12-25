@@ -348,6 +348,7 @@ def purge_item_records(db: Session, item: Item) -> None:
         """DELETE FROM revision_comparisons WHERE item_id = :item_id
              OR from_revision_id IN (SELECT id FROM revisions WHERE part_id = :item_id)
              OR to_revision_id IN (SELECT id FROM revisions WHERE part_id = :item_id)""",
+        "DELETE FROM item_classifications WHERE item_id = :item_id",
         "DELETE FROM ai_documents WHERE item_id = :item_id",
         "DELETE FROM knowledge_sources WHERE item_id = :item_id",
         """DELETE FROM cad_executions WHERE plan_id IN (SELECT id FROM cad_operation_plans

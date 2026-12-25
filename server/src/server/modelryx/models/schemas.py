@@ -114,6 +114,9 @@ class ItemResponse(BaseModel):
     current_revision_code: str | None = None
     cad_system: str | None = None
     project_ids: list[uuid.UUID] | None = None
+    class_id: uuid.UUID | None = None
+    class_name: str | None = None
+    standard_status: str | None = None
     created_by: uuid.UUID
     created_at: datetime
     updated_at: datetime

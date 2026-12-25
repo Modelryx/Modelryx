@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 from modelryx.assistant.claim_verifier import VERIFIER_SYSTEM
-from modelryx.assistant.tool_loop import ASSEMBLY_IMPACT_SYSTEM, SYSTEM
+from modelryx.assistant.tool_loop import ASSEMBLY_IMPACT_SYSTEM, SYSTEM, VIEWER_SYSTEM
 from modelryx.duplicate_detection.reasoner import SYSTEM_PROMPT as DUPLICATE_SYSTEM
 from modelryx.engineering_search.interpreter import (
     SEARCH_INTERPRETER_SYSTEM,
@@ -21,6 +21,7 @@ PROMPTS = {
     "search interpreter": SEARCH_INTERPRETER_SYSTEM,
     "assistant tool loop": SYSTEM,
     "assembly impact": ASSEMBLY_IMPACT_SYSTEM,
+    "3D view": VIEWER_SYSTEM,
     "duplicate reasoner": DUPLICATE_SYSTEM,
     "required tool instruction": REQUIRE_TOOL_INSTRUCTION,
     "claim verifier": VERIFIER_SYSTEM,

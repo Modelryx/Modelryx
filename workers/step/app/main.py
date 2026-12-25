@@ -50,7 +50,7 @@ MODELRYX_SERVER_URL = os.getenv("MODELRYX_SERVER_URL", "").rstrip("/")
 HEARTBEAT_SECONDS = max(5, int(os.getenv("MODELRYX_HEARTBEAT_SECONDS", "10")))
 executor = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="step-worker")
 submission_slots = threading.BoundedSemaphore(WORKERS + QUEUE_CAPACITY)
-app = FastAPI(title="Modelryx STEP Worker", version="2.0.0")
+app = FastAPI(title="Modelryx STEP Worker", version="2.3.0")
 logger = logging.getLogger("step_worker")
 active_jobs = 0
 active_jobs_lock = threading.Lock()
@@ -312,6 +312,8 @@ def convert(job_id: str) -> None:
             stdout, stderr = run_converter_process(job_id, directory, input_path)
             output = directory / "model.glb"
             validate_glb(output)
+            if (directory / "pmi.glb").is_file():
+                validate_glb(directory / "pmi.glb")
             if input_path.suffix.casefold() in {".step", ".stp"}:
                 prepare_step_outputs(
                     directory, str(record.get("original_name") or input_name)
@@ -455,6 +457,7 @@ def heartbeat_payload() -> dict:
             "mesh_to_glb": MESH_SCRIPT.is_file(),
             "component_bundle_to_glb": COMPONENT_SCRIPT.is_file(),
             "component_bundle_input_units": ["millimeter"] if COMPONENT_SCRIPT.is_file() else [],
+            "pmi": SCRIPT.is_file(),
             "max_parallel_jobs": WORKERS,
             "queue_capacity": QUEUE_CAPACITY,
             "idempotent_submission": True,
@@ -496,10 +499,13 @@ async def heartbeat_loop() -> None:
 
 def response(record: dict) -> dict:
     job_id = record["id"]
+    # Only STEP files with dimensions or tolerances on the model have this output.
+    has_pmi = record.get("state") == "READY" and (job_dir(job_id) / "pmi.glb").is_file()
     return {
         **record,
         "worker_version": app.version,
         "links": {
+            **({"pmi": f"/api/v1/jobs/{job_id}/pmi"} if has_pmi else {}),
             "self": f"/api/v1/jobs/{job_id}",
             "glb": f"/api/v1/jobs/{job_id}/glb",
             "metadata": f"/api/v1/jobs/{job_id}/metadata",
@@ -634,6 +640,7 @@ def capabilities(x_modelryx_worker_key: str | None = Header(default=None)) -> di
                 "metadata": "/api/v1/jobs/{jobId}/metadata",
                 "preview": "/api/v1/jobs/{jobId}/preview",
                 "raw_metadata": "/api/v1/jobs/{jobId}/raw-metadata",
+                "pmi": "/api/v1/jobs/{jobId}/pmi",
             },
         }
     )
@@ -756,6 +763,16 @@ def get_glb(job_id: str, x_modelryx_worker_key: str | None = Header(default=None
     if record["state"] != "READY" or not path.is_file():
         raise HTTPException(404, "GLB is not available")
     return FileResponse(path, media_type="model/gltf-binary", filename="model.glb")
+
+
+@app.get("/api/v1/jobs/{job_id}/pmi")
+def get_pmi(job_id: str, x_modelryx_worker_key: str | None = Header(default=None)):
+    authorize(x_modelryx_worker_key)
+    record = read_job(job_id)
+    path = job_dir(job_id) / "pmi.glb"
+    if record["state"] != "READY" or not path.is_file():
+        raise HTTPException(404, "The model has no pictures of dimensions or tolerances")
+    return FileResponse(path, media_type="model/gltf-binary", filename="pmi.glb")
 
 
 @app.get("/api/v1/jobs/{job_id}/metadata")

@@ -3,6 +3,7 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   Archive,
+  Shapes,
   ClipboardCheck,
   Clock3,
   FilePlus2,
@@ -73,6 +74,7 @@ export function Navigation({ session }: { session: Session }) {
       <NavigationItem to="/" icon={House} label="Home" />
       <div className="sidebar-label">Product data</div>
       <NavigationItem to="/library" icon={Archive} label="Library" />
+      <NavigationItem to="/standard-parts" icon={Shapes} label="Standard parts" />
       <NavigationItem to="/engineering-search" icon={ScanSearch} label="Engineering search" />
       <NavigationItem to="/favorites" icon={Star} label="Favorites" />
       <NavigationItem to="/recent" icon={Clock3} label="Recent" />

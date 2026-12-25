@@ -3,6 +3,7 @@ import io
 import json
 import os
 import struct
+import tempfile
 import time
 import urllib.request
 import uuid
@@ -11,7 +12,9 @@ from pathlib import Path
 
 import numpy as np
 import trimesh
-from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCC.Core.gp import gp_Ax2, gp_Dir, gp_Pnt
 from OCC.Core.IFSelect import IFSelect_RetDone
 from OCC.Core.STEPControl import STEPControl_AsIs, STEPControl_Writer
 from OCC.Core.STEPCAFControl import STEPCAFControl_Writer
@@ -22,8 +25,8 @@ from OCC.Core.TopExp import TopExp_Explorer
 from OCC.Core.XCAFDoc import XCAFDoc_ColorSurf, XCAFDoc_DocumentTool
 
 
-root = Path("/tmp/modelryx-step-worker-smoke")
-root.mkdir(exist_ok=True)
+workspace = tempfile.TemporaryDirectory(prefix="modelryx-step-worker-smoke-")
+root = Path(workspace.name)
 step = root / "smoke-box.step"
 writer = STEPControl_Writer()
 writer.Transfer(BRepPrimAPI_MakeBox(10, 20, 30).Shape(), STEPControl_AsIs)
@@ -60,12 +63,15 @@ def submit_and_wait(filename: str, payload: bytes) -> dict:
 
 request = urllib.request.Request(f"{base_url}/capabilities", headers=headers)
 with urllib.request.urlopen(request, timeout=30) as response:
-    capabilities = json.load(response)["capabilities"]
+    advertised = json.load(response)
+capabilities = advertised["capabilities"]
+worker_version = advertised["worker_version"]
+assert isinstance(worker_version, str) and worker_version.strip(), advertised
 assert capabilities["component_bundle_to_glb"] is True, capabilities
 assert "millimeter" in capabilities.get("component_bundle_input_units", []), capabilities
 
 job = submit_and_wait("smoke-box.step", step.read_bytes())
-assert job["worker_version"] == "2.0.0", job
+assert job["worker_version"] == worker_version, job
 outputs = {}
 for name in ("glb", "metadata", "preview", "raw-metadata"):
     request = urllib.request.Request(
@@ -79,13 +85,49 @@ metadata = json.loads(outputs["metadata"])
 preview = json.loads(outputs["preview"])
 raw_metadata = json.loads(outputs["raw-metadata"])
 assert metadata["schema"] == "modelryx.part-metadata"
+assert metadata["source"]["worker_version"] == worker_version, metadata["source"]
 assert metadata["identity"]["name"] == "smoke-box"
 assert preview["items"][0]["source"]["filename"] == "smoke-box.step"
 assert raw_metadata == metadata
+
+
+def assert_box_in_meters(data: bytes) -> None:
+    loaded = trimesh.load(io.BytesIO(data), file_type="glb", force="scene")
+    np.testing.assert_allclose(loaded.bounds, [[0, 0, 0], [0.01, 0.02, 0.03]], atol=1e-7)
+
+
+assert_box_in_meters(outputs["glb"])
 print(
     "STEP worker smoke passed: "
     f"{len(outputs['glb'])} GLB bytes and all metadata outputs"
 )
+
+# A 1.5 mm hole must look round, and its edge must lie on the surface mesh.
+drilled_step = root / "smoke-drilled.step"
+drill = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(50, 50, -1), gp_Dir(0, 0, 1)), 0.75, 12).Shape()
+drilled_writer = STEPControl_Writer()
+drilled_writer.Transfer(
+    BRepAlgoAPI_Cut(BRepPrimAPI_MakeBox(100, 100, 10).Shape(), drill).Shape(), STEPControl_AsIs
+)
+assert drilled_writer.Write(str(drilled_step)) == IFSelect_RetDone
+drilled_job = submit_and_wait("smoke-drilled.step", drilled_step.read_bytes())
+request = urllib.request.Request(f"{base_url}/api/v1/jobs/{drilled_job['id']}/glb", headers=headers)
+with urllib.request.urlopen(request) as response:
+    drilled_glb = response.read()
+drilled = json.loads(drilled_glb[20:20 + struct.unpack_from("<I", drilled_glb, 12)[0]])
+segments = np.array(next(
+    node["extras"]["modelryx"]["edgeSegments"] for node in drilled["nodes"]
+    if "modelryx" in node.get("extras", {})
+)).reshape(-1, 2, 3)
+in_hole = np.abs(np.hypot(segments[..., 0] - 50, segments[..., 1] - 50) - 0.75) < 1e-4
+rim = segments[in_hole.all(axis=1) & (np.abs(segments[..., 2] - 10) < 1e-6).all(axis=1)]
+assert len(rim) >= 30, len(rim)
+assert len(segments) < 200, len(segments)
+surface = trimesh.load(io.BytesIO(drilled_glb), file_type="glb", force="scene")
+corners = np.concatenate([mesh.vertices for mesh in surface.geometry.values()])
+distances = np.linalg.norm(segments.reshape(-1, 1, 3) - corners[None], axis=2).min(axis=1)
+assert distances.max() < 1e-4, distances.max()
+print(f"STEP edge smoke passed: a small hole has {len(rim)} edge pieces, all on the surface mesh")
 
 # One blue solid with a red face proves face styles survive the real STEP-to-GLB path.
 colored_step = root / "smoke-colored.step"
@@ -106,6 +148,7 @@ colored_job = submit_and_wait("smoke-colored.step", colored_step.read_bytes())
 request = urllib.request.Request(f"{base_url}/api/v1/jobs/{colored_job['id']}/glb", headers=headers)
 with urllib.request.urlopen(request) as response:
     colored_glb = response.read()
+assert_box_in_meters(colored_glb)
 json_length, json_type = struct.unpack_from("<II", colored_glb, 12)
 assert json_type == 0x4E4F534A
 document = json.loads(colored_glb[20:20 + json_length])

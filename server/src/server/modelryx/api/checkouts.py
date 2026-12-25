@@ -235,8 +235,9 @@ def release_checkout(part_id: uuid.UUID, request: Request, db: Db, principal: Ac
     response_model=ItemCheckoutResponse,
 )
 def read_revision_checkout(
-    part_id: uuid.UUID, revision_id: uuid.UUID, db: Db, _: Actor
+    part_id: uuid.UUID, revision_id: uuid.UUID, db: Db, principal: Actor
 ) -> Checkout:
+    get_part_or_404(db, part_id, principal)
     revision = db.get(Revision, revision_id)
     if revision is None or revision.part_id != part_id:
         raise HTTPException(status_code=404, detail="Item revision not found")
@@ -264,10 +265,13 @@ def release_revision_checkout(
     if revision is None or revision.part_id != part_id:
         raise HTTPException(status_code=404, detail="Item revision not found")
     checkout = active_checkout(db, part_id, revision_id)
+    user = user_for_principal(db, principal)
+    # People can end their own checkout after losing access to the item.
+    if checkout is None or checkout.owner_id != user.id:
+        get_part_or_404(db, part_id, principal)
     if checkout is None:
         db.commit()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
-    user = user_for_principal(db, principal)
     if checkout.owner_id != user.id and not principal.can("system.administer"):
         raise HTTPException(status_code=403, detail="Only the owner can release this checkout")
     db.delete(checkout)

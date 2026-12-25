@@ -5,12 +5,13 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import func, select, text
+from sqlalchemy import exists, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from modelryx.api.items import readable_item_revision
+from modelryx.api.items import get_item_or_404, readable_item_revision
 from modelryx.api.parts import require_engineer
+from modelryx.core.access import can_access_item, can_follow_revision, item_scope_condition
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
@@ -69,6 +70,93 @@ def require_attachment_editor(
         raise HTTPException(
             status_code=409, detail="Attachments cannot be changed on an archived Item"
         )
+
+
+def accessible_attachment(
+    db: Session,
+    attachment_id: uuid.UUID | None,
+    principal: Principal,
+    detail: str = "Attachment not found",
+) -> Attachment:
+    """An attachment of an item inside the caller's scope; others are not disclosed."""
+    attachment = db.get(Attachment, attachment_id)
+    item = db.get(Item, attachment.item_id) if attachment is not None else None
+    if item is None or not can_access_item(db, item, principal):
+        raise HTTPException(status_code=404, detail=detail)
+    return attachment
+
+
+def can_read_version(
+    db: Session, version: Artifact, file: ArtifactFile, principal: Principal
+) -> bool:
+    """Whether the caller may see a version of an attachment whose item they can access.
+
+    A version for the whole item is open to them. One that was added to revisions needs access
+    to one of these, so that files of someone else's draft stay private.
+    """
+    if file.revision_id is None or version.created_by == user_for_principal(db, principal).id:
+        return True
+    revisions = db.scalars(
+        select(Revision).where(
+            or_(
+                Revision.id == file.revision_id,
+                Revision.id.in_(
+                    select(RevisionArtifactRelation.revision_id).where(
+                        RevisionArtifactRelation.artifact_id == version.id
+                    )
+                ),
+            )
+        )
+    )
+    return any(can_follow_revision(db, revision, principal) for revision in revisions)
+
+
+def own_checkout_or_access(
+    db: Session,
+    item_id: uuid.UUID,
+    attachment_id: uuid.UUID | None,
+    principal: Principal,
+    user_id: uuid.UUID,
+    detail: str,
+) -> AttachmentCheckout | None:
+    """The checkout to release. People can end their own after losing access to the item."""
+    checkout = active_attachment_checkout(db, item_id, attachment_id)
+    if checkout is None or checkout.owner_id != user_id:
+        item = db.get(Item, item_id)
+        if item is None or not can_access_item(db, item, principal):
+            raise HTTPException(status_code=404, detail=detail)
+    return checkout
+
+
+def find_reusable_blob(
+    db: Session, sha256: str, byte_size: int, principal: Principal
+) -> ContentBlob | None:
+    """Stored content that the caller can already read somewhere.
+
+    Knowing the checksum of a file is not enough to be given the file.
+    """
+    in_scope = item_scope_condition(db, principal)
+    of_attachment = (
+        select(ArtifactFile.id)
+        .join(Artifact, Artifact.id == ArtifactFile.artifact_id)
+        .join(Attachment, Attachment.id == Artifact.attachment_id)
+        .join(Item, Item.id == Attachment.item_id)
+        .where(ArtifactFile.content_blob_id == ContentBlob.id, in_scope)
+    )
+    of_revision = (
+        select(ArtifactFile.id)
+        .join(Revision, Revision.id == ArtifactFile.revision_id)
+        .join(Item, Item.id == Revision.part_id)
+        .where(ArtifactFile.content_blob_id == ContentBlob.id, in_scope)
+    )
+    return db.scalar(
+        select(ContentBlob).where(
+            ContentBlob.sha256 == sha256,
+            ContentBlob.byte_size == byte_size,
+            ContentBlob.state == "VERIFIED",
+            or_(exists(of_attachment), exists(of_revision)),
+        )
+    )
 
 
 def latest_attachment_version(db: Session, attachment_id: uuid.UUID) -> Artifact | None:
@@ -251,6 +339,7 @@ def attachment_response(
     revision_id: uuid.UUID | None = None,
     artifact_ids: set[uuid.UUID] | None = None,
     user_id: uuid.UUID | None = None,
+    principal: Principal | None = None,
 ) -> AttachmentResponse:
     statement = (
         select(Artifact, ArtifactFile)
@@ -268,8 +357,11 @@ def attachment_response(
             RevisionArtifactRelation.revision_id == revision_id,
             RevisionArtifactRelation.relation_type == "ATTACHMENT",
         )
-    rows = db.execute(statement).all()
-    versions = [version_response(version, artifact) for version, artifact in rows]
+    versions = [
+        version_response(version, artifact)
+        for version, artifact in db.execute(statement).all()
+        if principal is None or can_read_version(db, version, artifact, principal)
+    ]
     checkout = active_attachment_checkout(db, attachment.item_id, attachment.id)
     checkout_status = (
         "AVAILABLE"
@@ -341,6 +433,7 @@ def add_version(
     db: Session,
     attachment: Attachment,
     payload: AttachmentVersionPlan,
+    principal: Principal,
     user_id: uuid.UUID,
     upload_expiry_seconds: int,
     storage: StorageProvider,
@@ -352,7 +445,11 @@ def add_version(
         raise HTTPException(status_code=409, detail="Archived Additional Files cannot be changed")
     item = db.get(Item, attachment.item_id)
     revision = db.get(Revision, payload.revision_id) if payload.revision_id else None
-    if payload.scope == "REVISION" and (revision is None or revision.part_id != attachment.item_id):
+    if payload.scope == "REVISION" and (
+        revision is None
+        or revision.part_id != attachment.item_id
+        or not can_follow_revision(db, revision, principal)
+    ):
         raise HTTPException(status_code=404, detail="Target Item Revision not found")
     if payload.client_version_id is not None:
         existing = db.scalar(
@@ -406,12 +503,8 @@ def add_version(
         raise HTTPException(status_code=422, detail="filename must be a plain file name")
     reusable_blob = None
     if payload.duplicate_action == "REUSE_EXISTING":
-        reusable_blob = db.scalar(
-            select(ContentBlob).where(
-                ContentBlob.sha256 == payload.sha256.lower(),
-                ContentBlob.byte_size == payload.byte_size,
-                ContentBlob.state == "VERIFIED",
-            )
+        reusable_blob = find_reusable_blob(
+            db, payload.sha256.lower(), payload.byte_size, principal
         )
         if reusable_blob is None or not storage.exists(reusable_blob.storage_key):
             raise HTTPException(
@@ -541,13 +634,16 @@ def additional_file_stage_response(stage: AdditionalFileStage) -> AdditionalFile
 
 
 def owned_additional_file_stage(
-    db: Session, stage_id: uuid.UUID, principal: Principal
+    db: Session, stage_id: uuid.UUID, principal: Principal, *, cancelling: bool = False
 ) -> tuple[AdditionalFileStage, object]:
     stage = db.get(AdditionalFileStage, stage_id)
     if stage is None:
         raise HTTPException(status_code=404, detail="Additional File staging session not found")
     user = user_for_principal(db, principal)
-    if stage.created_by != user.id and not principal.can("system.administer"):
+    item = db.get(Item, stage.item_id)
+    if (stage.created_by != user.id and not principal.can("system.administer")) or not (
+        cancelling or can_access_item(db, item, principal)
+    ):
         raise HTTPException(status_code=404, detail="Additional File staging session not found")
     return stage, user
 
@@ -767,8 +863,10 @@ def stage_attachment_removal(
     principal: Actor,
     settings: Config,
 ) -> AdditionalFileStageResponse:
-    attachment = db.get(Attachment, attachment_id)
-    if attachment is None or attachment.lifecycle_state != "ACTIVE":
+    attachment = accessible_attachment(
+        db, attachment_id, principal, "Active attachment not found"
+    )
+    if attachment.lifecycle_state != "ACTIVE":
         raise HTTPException(status_code=404, detail="Active attachment not found")
     item = db.get(Item, attachment.item_id)
     user = user_for_principal(db, principal)
@@ -854,9 +952,7 @@ def acquire_new_attachment_checkout(
     principal: Actor,
     settings: Config,
 ) -> AttachmentCheckout:
-    item = db.get(Item, item_id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="Item not found")
+    item = get_item_or_404(db, item_id, principal)
     user = user_for_principal(db, principal)
     checkout = ensure_attachment_checkout(db, item, None, principal, user.id, settings)
     record_audit(
@@ -874,9 +970,7 @@ def acquire_new_attachment_checkout(
 
 @router.get("/items/{item_id}/attachment-edit")
 def item_attachment_edit_status(item_id: uuid.UUID, db: Db, principal: Actor) -> dict:
-    item = db.get(Item, item_id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="Item not found")
+    get_item_or_404(db, item_id, principal)
     user = user_for_principal(db, principal)
     checkout = active_attachment_checkout(db, item_id, None)
     owned = checkout is not None and checkout.owner_id == user.id
@@ -899,9 +993,7 @@ def begin_item_attachment_edit(
     principal: Actor,
     settings: Config,
 ) -> AttachmentCheckout:
-    item = db.get(Item, item_id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="Item not found")
+    item = get_item_or_404(db, item_id, principal)
     user = user_for_principal(db, principal)
     checkout = active_attachment_checkout(db, item_id, None)
     if checkout is not None and checkout.owner_id == user.id and checkout.revision_id is not None:
@@ -951,9 +1043,11 @@ def finish_item_attachment_edit(
     principal: Actor,
     cancel: Annotated[bool, Query()] = False,
 ) -> Response:
-    if db.get(Item, item_id) is None:
-        raise HTTPException(status_code=404, detail="Item not found")
     user = user_for_principal(db, principal)
+    if cancel:
+        own_checkout_or_access(db, item_id, None, principal, user.id, "Item not found")
+    else:
+        get_item_or_404(db, item_id, principal)
     task = complete_attachment_edit_task(db, item_id, None, user.id, cancelled=cancel)
     record_audit(
         db,
@@ -996,9 +1090,7 @@ def begin_revision_attachment_edit(
     principal: Actor,
     settings: Config,
 ) -> AttachmentCheckout:
-    item = db.get(Item, item_id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="Item not found")
+    item = get_item_or_404(db, item_id, principal)
     revision = readable_item_revision(db, item_id, revision_id, principal)
     if revision.lifecycle_state != "WORKING":
         raise HTTPException(status_code=409, detail="Released revisions are immutable")
@@ -1092,9 +1184,7 @@ def acquire_attachment_checkout(
     principal: Actor,
     settings: Config,
 ) -> AttachmentCheckout:
-    attachment = db.get(Attachment, attachment_id)
-    if attachment is None:
-        raise HTTPException(status_code=404, detail="Attachment not found")
+    attachment = accessible_attachment(db, attachment_id, principal)
     item = db.get(Item, attachment.item_id)
     user = user_for_principal(db, principal)
     checkout = ensure_attachment_checkout(db, item, attachment, principal, user.id, settings)
@@ -1119,11 +1209,8 @@ def acquire_attachment_checkout(
 def release_new_attachment_checkout(
     item_id: uuid.UUID, request: Request, db: Db, principal: Actor
 ) -> Response:
-    item = db.get(Item, item_id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="Item not found")
     user = user_for_principal(db, principal)
-    checkout = active_attachment_checkout(db, item_id, None)
+    checkout = own_checkout_or_access(db, item_id, None, principal, user.id, "Item not found")
     if checkout is not None:
         if checkout.owner_id != user.id and not principal.can("system.administer"):
             raise HTTPException(status_code=403, detail="Only the owner can release this checkout")
@@ -1151,7 +1238,9 @@ def release_attachment_checkout(
     if attachment is None:
         raise HTTPException(status_code=404, detail="Attachment not found")
     user = user_for_principal(db, principal)
-    checkout = active_attachment_checkout(db, attachment.item_id, attachment.id)
+    checkout = own_checkout_or_access(
+        db, attachment.item_id, attachment.id, principal, user.id, "Attachment not found"
+    )
     if checkout is not None:
         if checkout.owner_id != user.id and not principal.can("system.administer"):
             raise HTTPException(status_code=403, detail="Only the owner can release this checkout")
@@ -1179,9 +1268,7 @@ def preflight_additional_file(
     principal: Actor,
 ) -> AdditionalFilePreflightResponse:
     """Classify exact duplicate content before an Additional File upload."""
-    item = db.get(Item, item_id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="Item not found")
+    item = get_item_or_404(db, item_id, principal)
     user = user_for_principal(db, principal)
     require_attachment_editor(db, item, principal, user.id)
 
@@ -1196,10 +1283,12 @@ def preflight_additional_file(
             select(Attachment, Artifact, ArtifactFile)
             .join(Artifact, Artifact.attachment_id == Attachment.id)
             .join(ArtifactFile, ArtifactFile.artifact_id == Artifact.id)
+            .join(Item, Item.id == Attachment.item_id)
             .where(
                 Artifact.state == "READY",
                 ArtifactFile.state == "VERIFIED",
                 ArtifactFile.sha256 == payload.sha256,
+                item_scope_condition(db, principal),
             )
             .order_by(Artifact.generation.desc(), Artifact.id)
         )
@@ -1271,9 +1360,7 @@ def create_additional_file_stage(
 ) -> AdditionalFileStageResponse:
     if payload.byte_size > settings.max_upload_bytes:
         raise HTTPException(status_code=413, detail="Additional File exceeds the upload limit")
-    item = db.get(Item, item_id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="Item not found")
+    item = get_item_or_404(db, item_id, principal)
     user = user_for_principal(db, principal)
     require_attachment_editor(db, item, principal, user.id)
     revision = None
@@ -1374,13 +1461,7 @@ def create_additional_file_stage(
         )
     blob = None
     if payload.duplicate_action == "REUSE_EXISTING":
-        blob = db.scalar(
-            select(ContentBlob).where(
-                ContentBlob.sha256 == payload.sha256,
-                ContentBlob.byte_size == payload.byte_size,
-                ContentBlob.state == "VERIFIED",
-            )
-        )
+        blob = find_reusable_blob(db, payload.sha256, payload.byte_size, principal)
         if blob is None or not get_storage(settings).exists(blob.storage_key):
             raise HTTPException(status_code=409, detail="No verified reusable content matches")
     stage_id = uuid.uuid4()
@@ -1433,8 +1514,7 @@ def list_additional_file_stages(
     scope: Annotated[str, Query(pattern="^(ITEM|REVISION)$")] = "ITEM",
     revision_id: Annotated[uuid.UUID | None, Query()] = None,
 ) -> list[AdditionalFileStageResponse]:
-    if db.get(Item, item_id) is None:
-        raise HTTPException(status_code=404, detail="Item not found")
+    get_item_or_404(db, item_id, principal)
     user = user_for_principal(db, principal)
     statement = select(AdditionalFileStage).where(
         AdditionalFileStage.item_id == item_id,
@@ -1898,7 +1978,7 @@ def cancel_additional_file_stage(
     principal: Actor,
     settings: Config,
 ) -> None:
-    stage, user = owned_additional_file_stage(db, stage_id, principal)
+    stage, user = owned_additional_file_stage(db, stage_id, principal, cancelling=True)
     if stage.status == "COMPLETED":
         raise HTTPException(status_code=409, detail="Committed staging cannot be cancelled")
     upload_partial_path(settings, stage.storage_key).unlink(missing_ok=True)
@@ -1935,9 +2015,7 @@ def create_attachment(
 ) -> AttachmentResponse:
     if payload.byte_size > settings.max_upload_bytes:
         raise HTTPException(status_code=413, detail="Attachment exceeds the upload size limit")
-    item = db.get(Item, item_id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="Item not found")
+    item = get_item_or_404(db, item_id, principal)
     user = user_for_principal(db, principal)
     require_attachment_editor(db, item, principal, user.id)
     if payload.client_version_id is not None:
@@ -1950,7 +2028,7 @@ def create_attachment(
                 raise HTTPException(
                     status_code=409, detail="Idempotency key belongs to another Item"
                 )
-            return attachment_response(db, existing_attachment)
+            return attachment_response(db, existing_attachment, principal=principal)
     attachment = Attachment(
         item_id=item_id,
         name=payload.name,
@@ -1961,7 +2039,13 @@ def create_attachment(
     db.add(attachment)
     db.flush()
     version = add_version(
-        db, attachment, payload, user.id, settings.upload_expiry_seconds, get_storage(settings)
+        db,
+        attachment,
+        payload,
+        principal,
+        user.id,
+        settings.upload_expiry_seconds,
+        get_storage(settings),
     )
     if version.state == "READY" and payload.duplicate_action == "REUSE_EXISTING":
         file = db.scalar(select(ArtifactFile).where(ArtifactFile.artifact_id == version.id))
@@ -1986,7 +2070,7 @@ def create_attachment(
     )
     db.commit()
     db.refresh(attachment)
-    return attachment_response(db, attachment)
+    return attachment_response(db, attachment, principal=principal)
 
 
 @router.post(
@@ -2004,9 +2088,7 @@ def create_attachment_version(
 ) -> AttachmentResponse:
     if payload.byte_size > settings.max_upload_bytes:
         raise HTTPException(status_code=413, detail="Attachment exceeds the upload size limit")
-    attachment = db.get(Attachment, attachment_id)
-    if attachment is None:
-        raise HTTPException(status_code=404, detail="Attachment not found")
+    attachment = accessible_attachment(db, attachment_id, principal)
     AttachmentCreate(
         **payload.model_dump(),
         name=attachment.name,
@@ -2026,9 +2108,15 @@ def create_attachment_version(
                     status_code=409,
                     detail="Idempotency key belongs to another attachment",
                 )
-            return attachment_response(db, attachment)
+            return attachment_response(db, attachment, principal=principal)
     version = add_version(
-        db, attachment, payload, user.id, settings.upload_expiry_seconds, get_storage(settings)
+        db,
+        attachment,
+        payload,
+        principal,
+        user.id,
+        settings.upload_expiry_seconds,
+        get_storage(settings),
     )
     if version.state == "READY" and payload.duplicate_action == "REUSE_EXISTING":
         file = db.scalar(select(ArtifactFile).where(ArtifactFile.artifact_id == version.id))
@@ -2052,7 +2140,7 @@ def create_attachment_version(
         details={"attachment_id": str(attachment.id), "version": version.generation},
     )
     db.commit()
-    return attachment_response(db, attachment)
+    return attachment_response(db, attachment, principal=principal)
 
 
 @router.get("/items/{item_id}/attachments", response_model=list[AttachmentResponse])
@@ -2062,8 +2150,7 @@ def list_attachments(
     principal: Actor,
     include_archived: Annotated[bool, Query()] = False,
 ) -> list[AttachmentResponse]:
-    if db.get(Item, item_id) is None:
-        raise HTTPException(status_code=404, detail="Item not found")
+    get_item_or_404(db, item_id, principal)
     user = user_for_principal(db, principal)
     statement = (
         select(Attachment, Artifact.id)
@@ -2106,7 +2193,11 @@ def list_revision_attachments(
 ) -> list[AttachmentResponse]:
     user = user_for_principal(db, principal)
     revision = db.get(Revision, revision_id)
-    if revision is None or revision.part_id != item_id:
+    if (
+        revision is None
+        or revision.part_id != item_id
+        or not can_follow_revision(db, revision, principal)
+    ):
         raise HTTPException(status_code=404, detail="Item revision not found")
     latest_snapshot = db.scalar(
         select(RevisionContentSnapshot)
@@ -2151,11 +2242,9 @@ def list_revision_attachments(
 
 @router.get("/attachments/{attachment_id}", response_model=AttachmentResponse)
 def read_attachment(attachment_id: uuid.UUID, db: Db, principal: Actor) -> AttachmentResponse:
-    attachment = db.get(Attachment, attachment_id)
-    if attachment is None:
-        raise HTTPException(status_code=404, detail="Attachment not found")
+    attachment = accessible_attachment(db, attachment_id, principal)
     user = user_for_principal(db, principal)
-    return attachment_response(db, attachment, user_id=user.id)
+    return attachment_response(db, attachment, user_id=user.id, principal=principal)
 
 
 @router.get(
@@ -2165,10 +2254,10 @@ def read_attachment(attachment_id: uuid.UUID, db: Db, principal: Actor) -> Attac
 def list_additional_file_versions(
     attachment_id: uuid.UUID, db: Db, principal: Actor
 ) -> list[AttachmentVersionResponse]:
-    attachment = db.get(Attachment, attachment_id)
-    if attachment is None:
-        raise HTTPException(status_code=404, detail="Additional File not found")
-    return attachment_response(db, attachment).versions
+    attachment = accessible_attachment(
+        db, attachment_id, principal, "Additional File not found"
+    )
+    return attachment_response(db, attachment, principal=principal).versions
 
 
 @router.post("/attachments/{attachment_id}/archive", response_model=AttachmentResponse)
@@ -2178,9 +2267,9 @@ def archive_attachment(
     db: Db,
     principal: Actor,
 ) -> AttachmentResponse:
-    attachment = db.get(Attachment, attachment_id)
-    if attachment is None:
-        raise HTTPException(status_code=404, detail="Additional File not found")
+    attachment = accessible_attachment(
+        db, attachment_id, principal, "Additional File not found"
+    )
     user = user_for_principal(db, principal)
     item = db.get(Item, attachment.item_id)
     require_attachment_editor(db, item, principal, user.id)
@@ -2197,7 +2286,7 @@ def archive_attachment(
     db.delete(checkout)
     db.commit()
     db.refresh(attachment)
-    return attachment_response(db, attachment)
+    return attachment_response(db, attachment, principal=principal)
 
 
 @router.post("/attachments/{attachment_id}/restore", response_model=AttachmentResponse)
@@ -2207,9 +2296,9 @@ def restore_attachment(
     db: Db,
     principal: Actor,
 ) -> AttachmentResponse:
-    attachment = db.get(Attachment, attachment_id)
-    if attachment is None:
-        raise HTTPException(status_code=404, detail="Additional File not found")
+    attachment = accessible_attachment(
+        db, attachment_id, principal, "Additional File not found"
+    )
     user = user_for_principal(db, principal)
     item = db.get(Item, attachment.item_id)
     require_attachment_editor(db, item, principal, user.id)
@@ -2224,7 +2313,7 @@ def restore_attachment(
     )
     db.commit()
     db.refresh(attachment)
-    return attachment_response(db, attachment)
+    return attachment_response(db, attachment, principal=principal)
 
 
 @router.patch("/attachments/{attachment_id}", response_model=AttachmentResponse)
@@ -2235,9 +2324,7 @@ def update_attachment(
     db: Db,
     principal: Actor,
 ) -> AttachmentResponse:
-    attachment = db.get(Attachment, attachment_id)
-    if attachment is None:
-        raise HTTPException(status_code=404, detail="Attachment not found")
+    attachment = accessible_attachment(db, attachment_id, principal)
     user = user_for_principal(db, principal)
     item = db.get(Item, attachment.item_id)
     require_attachment_editor(db, item, principal, user.id)
@@ -2256,7 +2343,7 @@ def update_attachment(
     )
     db.commit()
     db.refresh(attachment)
-    return attachment_response(db, attachment)
+    return attachment_response(db, attachment, principal=principal)
 
 
 def _expire_if_past_deadline(db: Session, version: Artifact) -> None:
@@ -2272,6 +2359,9 @@ def _attachment_upload_target(
     version = db.get(Artifact, version_id)
     if version is None:
         raise HTTPException(status_code=404, detail="Attachment version not found")
+    accessible_attachment(
+        db, version.attachment_id, principal, "Attachment version not found"
+    )
     if version.state != "UPLOADING":
         raise HTTPException(status_code=409, detail="Attachment version is not accepting uploads")
     _expire_if_past_deadline(db, version)
@@ -2368,6 +2458,9 @@ def inspect_attachment_upload(
     version = db.get(Artifact, version_id)
     if version is None or version.state != "UPLOADING":
         raise HTTPException(status_code=404, detail="Uploading attachment version not found")
+    accessible_attachment(
+        db, version.attachment_id, principal, "Uploading attachment version not found"
+    )
     user = user_for_principal(db, principal)
     if version.created_by != user.id and not principal.can("system.administer"):
         raise HTTPException(status_code=404, detail="Uploading attachment version not found")
@@ -2391,6 +2484,9 @@ def _attachment_resume_target(
     version = db.get(Artifact, version_id)
     if version is None or version.state != "UPLOADING":
         raise HTTPException(status_code=404, detail="Uploading attachment version not found")
+    accessible_attachment(
+        db, version.attachment_id, principal, "Uploading attachment version not found"
+    )
     user = user_for_principal(db, principal)
     if version.created_by != user.id and not principal.can("system.administer"):
         raise HTTPException(status_code=404, detail="Uploading attachment version not found")
@@ -2492,7 +2588,12 @@ def download_attachment(
     version = db.get(Artifact, version_id)
     if version is None or version.state != "READY":
         raise HTTPException(status_code=404, detail="Ready attachment version not found")
+    accessible_attachment(
+        db, version.attachment_id, principal, "Ready attachment version not found"
+    )
     artifact = db.scalar(select(ArtifactFile).where(ArtifactFile.artifact_id == version.id))
+    if artifact is None or not can_read_version(db, version, artifact, principal):
+        raise HTTPException(status_code=404, detail="Ready attachment version not found")
     storage = get_storage(settings)
     content_key = attachment_content_key(db, artifact)
     if not storage.exists(content_key):
@@ -2520,12 +2621,14 @@ def preview_attachment(
     version = db.get(Artifact, version_id)
     if version is None or version.state != "READY":
         raise HTTPException(status_code=404, detail="Ready attachment version not found")
-    attachment = db.get(Attachment, version.attachment_id)
+    accessible_attachment(
+        db, version.attachment_id, principal, "Ready attachment version not found"
+    )
     artifact = db.scalar(select(ArtifactFile).where(ArtifactFile.artifact_id == version.id))
-    if attachment is None or artifact is None or artifact.state != "VERIFIED":
+    if artifact is None or artifact.state != "VERIFIED":
         raise HTTPException(status_code=404, detail="Verified attachment content not found")
-    if artifact.revision_id is not None:
-        readable_item_revision(db, attachment.item_id, artifact.revision_id, principal)
+    if not can_read_version(db, version, artifact, principal):
+        raise HTTPException(status_code=404, detail="Ready attachment version not found")
     storage = get_storage(settings)
     content_key = attachment_content_key(db, artifact)
     try:

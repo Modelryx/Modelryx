@@ -223,12 +223,13 @@ EDIT_OPERATIONS = (
 
 
 def editing_capabilities(adapter) -> dict:
-    """Advertise controlled edits only when this worker opts in (MODELRYX_FREECAD_EDITING_ENABLED).
+    """Advertise controlled edits unless this worker opts out (MODELRYX_FREECAD_EDITING_ENABLED).
 
-    Off by default: a registered worker's capabilities must not change under its registration.
+    On by default; false, 0, no or off switches it off. A worker registered under
+    Administration > External CAD Workers must be re-registered after the value changes.
     """
-    if os.environ.get("MODELRYX_FREECAD_EDITING_ENABLED", "").strip().casefold() not in {
-        "1", "true", "yes"
+    if os.environ.get("MODELRYX_FREECAD_EDITING_ENABLED", "").strip().casefold() in {
+        "0", "false", "no", "off"
     }:
         return {}
     if adapter.compatibility()[0] != "COMPATIBLE" or not hasattr(adapter, "execute_plan"):

@@ -28,7 +28,7 @@ docker compose up -d --build api general-worker step-worker
 In Docker Desktop, register `http://host.docker.internal:8090` under **External CAD Workers**.
 Starting a worker alone does not register it. Without a matching enabled registration, FreeCAD
 requires its configured external URL. External failures are surfaced without a local fallback.
-Controlled CAD editing of FreeCAD parts is off by default; see
+Controlled CAD editing of FreeCAD and Inventor parts and AutoCAD drawings is on by default; see
 [Controlled CAD editing](workers/cad-editing.md).
 
 ## Verification

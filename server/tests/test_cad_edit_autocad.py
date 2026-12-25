@@ -227,6 +227,8 @@ def test_drawing_reports_may_have_no_solids():
     [
         ("Sheet.dwg", ["part", "drawing"], "drawing"),
         ("Sheet.DWG", ["part", "drawing"], "drawing"),
+        ("Sheet.DFT", ["part", "drawing"], "drawing"),
+        ("Bracket.psm", ["part", "drawing"], "part"),
         ("Bracket.ipt", ["part"], "part"),
         ("Bracket.FCStd", ["part", "drawing"], "part"),
         ("Sheet.dwg", ["drawing"], "drawing"),

@@ -58,5 +58,9 @@
   "PostgreSQL-COPYRIGHT.txt": {
     "url": "https://raw.githubusercontent.com/postgres/postgres/REL_17_0/COPYRIGHT",
     "sha256": "9bf20ee493926a7e17a74bc7f05089fbc014269667b1540bc35a6b194a40c9de"
+  },
+  "XlsxWriter-LICENSE.txt": {
+    "url": "https://raw.githubusercontent.com/jmcnamara/XlsxWriter/RELEASE_3.3.7/LICENSE.txt",
+    "sha256": "79cd3a88b65ecd9996f4bbfb7f3adf0a75df366aa1d3bbb7fe150b9e43d5b4c7"
   }
 }

@@ -15,9 +15,14 @@ import { ListSearch, shortDate, ViewOptions } from '../components/ListTools';
 import { api, type UserNotification } from '../workflow-api';
 
 function notificationTarget(row: UserNotification) {
-  const { item_id, revision_id } = row.details;
+  const { item_id, revision_id, note_id } = row.details;
   if (typeof item_id !== 'string' || !item_id) return null;
   const item = '/items/' + encodeURIComponent(item_id);
+  if (typeof revision_id === 'string' && typeof note_id === 'string')
+    return {
+      label: 'Open note',
+      path: `${item}/revisions/${encodeURIComponent(revision_id)}?section=preview&note=${encodeURIComponent(note_id)}`,
+    };
   return typeof revision_id === 'string' && revision_id
     ? { label: 'Open revision', path: item + '/revisions/' + encodeURIComponent(revision_id) }
     : { label: 'Open item', path: item };

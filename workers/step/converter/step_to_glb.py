@@ -8,20 +8,31 @@ using pythonocc-core (OpenCASCADE Python bindings).
 import json
 import logging
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
+from annotation_glb import write_annotation_glb
 from glb_utils import export_double_sided_glb
+from step_annotations import read_annotations
 from step_cli import build_parser, run_validation
 from step_metadata import extract_part_metadata
+from step_visibility import write_visible
 
 try:
     from OCC.Core.STEPControl import STEPControl_Reader
     from OCC.Core.IFSelect import IFSelect_RetDone
     from OCC.Core.BRepMesh import BRepMesh_IncrementalMesh
-    from OCC.Core.TopExp import TopExp_Explorer
+    from OCC.Core.TopExp import TopExp_Explorer, topexp
+    from OCC.Core.TopoDS import topods
+    from OCC.Core.TopTools import (
+        TopTools_IndexedDataMapOfShapeListOfShape,
+        TopTools_IndexedMapOfShape,
+    )
     from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_EDGE
+    from OCC.Core.Bnd import Bnd_Box
     from OCC.Core.BRep import BRep_Tool
+    from OCC.Core.BRepBndLib import brepbndlib
     from OCC.Core.TopLoc import TopLoc_Location
     from OCC.Core.gp import gp_Pnt
     from OCC.Core.BRepAdaptor import BRepAdaptor_Curve
@@ -49,6 +60,58 @@ def warn_once(key: str, message: str, *args: object) -> None:
     logger.warning(message, *args)
 
 
+# Common glTF readers call their own base frame "world". A node of that name below the unit scale
+# would replace it.
+BASE_FRAME = "modelryx-step"
+
+
+# As many as a saved view of Modelryx can name.
+MAX_HIDDEN_PARTS = 2000
+
+
+def add_hidden_parts(annotations, children):
+    """Names the parts that views hide by their IDs in the preview.
+
+    `children` has the occurrences below each one, as pairs of a name and an ID.
+    """
+    for view in annotations.views:
+        found, lost = [], 0
+        for path in annotations.hidden_parts.get(view["stable_id"], []):
+            occurrence, names = "step-root", []
+            for candidates in path:
+                below = children.get(occurrence, [])
+                matching = next(
+                    (hits for name in candidates if (hits := [i for n, i in below if n == name])), []
+                )
+                if len(matching) != 1:
+                    # Without a name of its own, another part could be hidden instead.
+                    occurrence = None
+                    break
+                occurrence = matching[0]
+                names.append(next(name for name, i in below if i == occurrence)[:255])
+            if occurrence is None:
+                lost += 1
+            else:
+                found.append({"id": occurrence, "path": names})
+        if len(found) > MAX_HIDDEN_PARTS:
+            found, lost = [], len(found) + lost
+        if found:
+            view["hidden_parts"] = found
+        if lost:
+            annotations.warnings.append(
+                f'PMI: {lost} × part that the view "{view["name"]}" hides could not be found.'
+            )
+
+
+def save_step_glb(value, output_path):
+    """Open CASCADE reads every STEP unit as millimeters; glTF world coordinates are meters."""
+    if isinstance(value, trimesh.Trimesh):
+        scene = trimesh.Scene(base_frame=BASE_FRAME)
+        scene.add_geometry(value, node_name="mesh")
+        value = scene
+    export_double_sided_glb(value, output_path, source_units="millimeter")
+
+
 class StepToGlbConverter:
     """Convert STEP files to GLB format using OpenCASCADE."""
     
@@ -70,6 +133,24 @@ class StepToGlbConverter:
         self.angular_deflection = 0.5 if tessellation_quality > 0.7 else 0.3 if tessellation_quality > 0.4 else 0.1
         # Edge discretization: number of points per unit length
         self.edge_discretization = 1.0 / self.tessellation_quality
+        # The last file, and its copy without what it hides, if it needs one.
+        self.visible_copy = (None, None, None)
+
+    def visible_file(self, step_file_path):
+        """The file to read, without the construction surfaces and lines that the CAD system hides."""
+        source, readable, _ = self.visible_copy
+        if source != str(step_file_path):
+            readable, folder = str(step_file_path), None
+            try:
+                folder = tempfile.TemporaryDirectory(prefix="modelryx-visible-")
+                copy = Path(folder.name) / Path(step_file_path).name
+                if write_visible(step_file_path, copy):
+                    readable = str(copy)
+            except Exception:
+                # Too much in the picture is better than no picture.
+                logger.exception("Could not leave out what the STEP file hides")
+            self.visible_copy = (str(step_file_path), readable, folder)
+        return readable
 
     def discretize_edge(self, edge):
         """Sample one B-Rep edge by geometric deflection, not parameter span."""
@@ -137,20 +218,18 @@ class StepToGlbConverter:
             raise FileNotFoundError(f"STEP file not found: {step_file_path}")
         
         logger.info("Reading STEP file: %s", step_file_path)
-        
-        # Create STEP reader
-        step_reader = STEPControl_Reader()
-        status = step_reader.ReadFile(str(step_path))
-        
-        if status != IFSelect_RetDone:
-            raise ValueError(f"Error reading STEP file: {step_file_path}")
-        
-        # Transfer roots
-        step_reader.TransferRoots()
-        shape = step_reader.OneShape()
-        
+        # The reader knows which face of the file became which face of the shape.
+        self.step_reader, self.step_shape = self.read_shape(self.visible_file(step_path))
         logger.info("Successfully read STEP file")
-        return shape
+        return self.step_shape
+
+    @staticmethod
+    def read_shape(path):
+        step_reader = STEPControl_Reader()
+        if step_reader.ReadFile(str(path)) != IFSelect_RetDone:
+            raise ValueError(f"Error reading STEP file: {path}")
+        step_reader.TransferRoots()
+        return step_reader, step_reader.OneShape()
 
     def extract_metadata(self, shape, source_name):
         """Build CAD-neutral engineering properties from exact STEP geometry."""
@@ -312,140 +391,100 @@ class StepToGlbConverter:
         logger.info("Tessellated solids=%s meshes=%s", solid_count, len(solids_meshes))
         return solids_meshes
 
+    def surface_edge_points(self, edge, faces):
+        """Points of an edge on the surface mesh of a face next to it, or None without a mesh.
+
+        They lie on the true curve, and lines drawn through them sit exactly on the surface.
+        """
+        for face in faces:
+            location = TopLoc_Location()
+            surface = BRep_Tool.Triangulation(face, location)
+            if surface is None:
+                continue
+            polygon = BRep_Tool.PolygonOnTriangulation(edge, surface, location)
+            if polygon is None:
+                continue
+            transform = location.Transformation()
+            points = []
+            for index in range(1, polygon.NbNodes() + 1):
+                point = surface.Node(polygon.Node(index)).Transformed(transform)
+                points.append([point.X(), point.Y(), point.Z()])
+            if np.isfinite(points).all():
+                return points
+        return None
+
     def extract_edges(self, shape):
         """
-        Extract edges from a shape as line segments.
-        
+        Extract edges from a tessellated shape as line segments, each edge once.
+
         Args:
-            shape: The TopoDS_Shape to extract edges from.
-            
+            shape: The TopoDS_Shape to extract edges from. Tessellate it first; edges without a
+                surface mesh are sampled on their curve.
+
         Returns:
             tuple: (edge_vertices, edge_indices) arrays for line geometry.
                   edge_indices contains pairs of vertex indices forming line segments.
         """
-        if not self.export_edges:
-            return np.array([], dtype=np.float64).reshape(0, 3), np.array([], dtype=np.int32).reshape(0, 2)
-        
-        logger.info("Extracting edges")
-        
         edge_vertices = []
         edge_indices = []
-        vertex_offset = 0
-        edge_count = 0
-        
-        # Explore all edges in the shape
-        edge_explorer = TopExp_Explorer(shape, TopAbs_EDGE)
-        
-        while edge_explorer.More():
-            edge = edge_explorer.Current()
-            edge_count += 1
-            
+        edges = TopTools_IndexedMapOfShape()
+        if self.export_edges:
+            topexp.MapShapes(shape, TopAbs_EDGE, edges)
+        faces_of = TopTools_IndexedDataMapOfShapeListOfShape()
+        topexp.MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, faces_of)
+
+        for number in range(1, edges.Size() + 1):
             try:
-                segment_vertices = self.discretize_edge(edge)
-                if len(segment_vertices) < 2:
-                    edge_explorer.Next()
+                edge = topods.Edge(edges.FindKey(number))
+                if BRep_Tool.Degenerated(edge):
                     continue
-                
-                # Add vertices and create line segments
-                start_idx = vertex_offset
-                edge_vertices.extend(segment_vertices)
-                
-                # Create line segments connecting consecutive points
-                for i in range(len(segment_vertices) - 1):
-                    edge_indices.append([start_idx + i, start_idx + i + 1])
-                
-                vertex_offset = len(edge_vertices)
-                
-            except Exception as e:
+                faces = faces_of.FindFromKey(edge) if faces_of.Contains(edge) else []
+                points = self.surface_edge_points(edge, [topods.Face(face) for face in faces])
+                if points is None:
+                    points = self.discretize_edge(edge)
+            except Exception as exc:
                 warn_once(
                     "edge-extraction",
                     "Could not process at least one edge during extraction: %s",
-                    e,
+                    exc,
                 )
                 continue
-            
-            edge_explorer.Next()
-        
+            if len(points) < 2:
+                continue
+            start = len(edge_vertices)
+            edge_vertices.extend(points)
+            edge_indices.extend([start + i, start + i + 1] for i in range(len(points) - 1))
+
         logger.info(
             "Edge extraction complete edges=%s vertices=%s segments=%s",
-            edge_count,
+            edges.Size(),
             len(edge_vertices),
             len(edge_indices),
         )
-        
-        if len(edge_vertices) == 0:
-            return np.array([], dtype=np.float64).reshape(0, 3), np.array([], dtype=np.int32).reshape(0, 2)
-        
-        return np.array(edge_vertices, dtype=np.float64), np.array(edge_indices, dtype=np.int32)
+        return (
+            np.array(edge_vertices, dtype=np.float64).reshape(-1, 3),
+            np.array(edge_indices, dtype=np.int32).reshape(-1, 2),
+        )
 
     def extract_edges_per_solid(self, shape):
         """
         Extract edges from each solid separately.
-        
+
         Returns:
             list: List of (edge_vertices, edge_indices) tuples, one per solid.
         """
         from OCC.Core.TopAbs import TopAbs_SOLID
-        
+
         if not self.export_edges:
             return []
-        
+
         solids_edges = []
         solid_explorer = TopExp_Explorer(shape, TopAbs_SOLID)
-        solid_count = 0
-        
         while solid_explorer.More():
-            solid = solid_explorer.Current()
-            solid_count += 1
-            
-            edge_vertices = []
-            edge_indices = []
-            vertex_offset = 0
-            
-            # Explore edges in this solid
-            edge_exp = TopExp_Explorer(solid, TopAbs_EDGE)
-            
-            while edge_exp.More():
-                edge = edge_exp.Current()
-                
-                try:
-                    segment_vertices = self.discretize_edge(edge)
-                    if len(segment_vertices) < 2:
-                        edge_exp.Next()
-                        continue
-                    
-                    start_idx = vertex_offset
-                    edge_vertices.extend(segment_vertices)
-                    
-                    for i in range(len(segment_vertices) - 1):
-                        edge_indices.append([start_idx + i, start_idx + i + 1])
-                    
-                    vertex_offset = len(edge_vertices)
-                    
-                except Exception as exc:
-                    warn_once(
-                        "edge-discretization",
-                        "Failed to discretize at least one STEP edge; skipping edge segment(s): %s",
-                        exc,
-                    )
-                    continue
-                
-                edge_exp.Next()
-            
-            if len(edge_vertices) > 0 and len(edge_indices) > 0:
-                solids_edges.append((
-                    np.array(edge_vertices, dtype=np.float64),
-                    np.array(edge_indices, dtype=np.int32)
-                ))
-            else:
-                solids_edges.append((
-                    np.array([], dtype=np.float64).reshape(0, 3),
-                    np.array([], dtype=np.int32).reshape(0, 2)
-                ))
-            
+            solids_edges.append(self.extract_edges(solid_explorer.Current()))
             solid_explorer.Next()
-        
-        logger.info("Extracted edges for solids=%s", solid_count)
+
+        logger.info("Extracted edges for solids=%s", len(solids_edges))
         return solids_edges
 
     @staticmethod
@@ -453,7 +492,8 @@ class StepToGlbConverter:
         """Flatten indexed native B-Rep edges into XYZ segment pairs for glTF extras."""
         if len(edge_vertices) == 0 or len(edge_indices) == 0:
             return []
-        return np.asarray(edge_vertices, dtype=np.float64)[
+        # A millionth of a millimeter is enough, and keeps the text in the GLB short.
+        return np.asarray(edge_vertices, dtype=np.float64).round(6)[
             np.asarray(edge_indices, dtype=np.int64).reshape(-1)
         ].reshape(-1).tolist()
 
@@ -462,7 +502,7 @@ class StepToGlbConverter:
         Build a GLB from a list of (vertices, faces) solids, applying colors
         from a sidecar `.colors.json` if present.
         """
-        scene = trimesh.Scene()
+        scene = trimesh.Scene(base_frame=BASE_FRAME)
 
         side_objects = []
         if sidecar_path is not None and Path(sidecar_path).exists():
@@ -561,7 +601,7 @@ class StepToGlbConverter:
             scene.add_geometry(mesh, node_name=safe_name, metadata={"modelryx": metadata})
 
         # Export scene to GLB
-        export_double_sided_glb(scene, output_path)
+        save_step_glb(scene, output_path)
 
         total_vertices = sum(len(g.vertices) for g in scene.geometry.values())
         total_faces = sum(len(g.faces) for g in scene.geometry.values())
@@ -610,7 +650,7 @@ class StepToGlbConverter:
         mesh.fix_normals()
         
         # Export as GLB
-        export_double_sided_glb(mesh, output_path)
+        save_step_glb(mesh, output_path)
         
         logger.info(
             "Saved GLB output=%s vertices=%s faces=%s",
@@ -635,7 +675,8 @@ class StepToGlbConverter:
         document = TDocStd_Document("Modelryx STEP colors")
         reader = STEPCAFControl_Reader()
         reader.SetColorMode(True)
-        if reader.ReadFile(str(step_file_path)) != IFSelect_RetDone or not reader.Transfer(document):
+        path = self.visible_file(step_file_path)
+        if reader.ReadFile(path) != IFSelect_RetDone or not reader.Transfer(document):
             raise ValueError("Unable to read STEP surface colors")
         return document
 
@@ -675,9 +716,9 @@ class StepToGlbConverter:
             return False
         metadata = self.preview_metadata(root, {"partId": "step-model"})
         mesh.metadata["extras"] = {"modelryx": metadata}
-        scene = trimesh.Scene()
+        scene = trimesh.Scene(base_frame=BASE_FRAME)
         scene.add_geometry(mesh, node_name="mesh", metadata={"modelryx": metadata})
-        export_double_sided_glb(scene, output_path)
+        save_step_glb(scene, output_path)
         return True
 
     def styled_mesh(self, root, color_tool, *, allow_unstyled=False):
@@ -745,7 +786,7 @@ class StepToGlbConverter:
         """Export XCAF component placements and stable occurrence paths into the GLB scene."""
         from OCC.Core.TDF import TDF_Label, TDF_LabelSequence
 
-        scene = trimesh.Scene()
+        scene = trimesh.Scene(base_frame=BASE_FRAME)
 
         def components_of(label):
             components = TDF_LabelSequence()
@@ -756,7 +797,11 @@ class StepToGlbConverter:
                 if shape_tool.GetReferredShape(component, definition):
                     yield index, component, definition
 
+        self.children = {}
+
         def add_occurrence(label, occurrence_id, parent_id, matrix, instance_name=""):
+            if parent_id is not None:
+                self.children.setdefault(parent_id, []).append((instance_name, occurrence_id))
             components = list(components_of(label)) if shape_tool.IsAssembly(label) else []
             # XCAF can wrap a single STEP product's solids and shells in an
             # assembly label. Those generated references belong to one occurrence.
@@ -798,12 +843,89 @@ class StepToGlbConverter:
         add_occurrence(root_label, "step-root", None, np.eye(4))
         if not scene.geometry:
             return False
-        export_double_sided_glb(scene, output_path)
+        save_step_glb(scene, output_path)
         return True
     
+    def annotated_faces(self, faces_of_annotations, step_file_path):
+        """The triangles of the faces that annotations apply to, by annotation."""
+        wanted = {number for numbers in faces_of_annotations.values() for number in numbers}
+        if not wanted:
+            return {}
+        step_reader, shape = self.step_reader, self.step_shape
+        if self.visible_file(step_file_path) != str(step_file_path):
+            # Some apply to a surface that the CAD system only shows together with them.
+            step_reader, shape = self.read_shape(step_file_path)
+        session = step_reader.WS()
+        transfer, model = session.TransferReader(), session.Model()
+        # As a whole, so that the faces fit together as in the model.
+        self.tessellate_shape(shape)
+        faces = TopTools_IndexedMapOfShape()
+        topexp.MapShapes(shape, TopAbs_FACE, faces)
+        meshes = {}
+        for index in range(1, faces.Extent() + 1):
+            face = faces.FindKey(index)
+            entity = transfer.EntityFromShapeResult(face, 1)
+            number = int(model.StringLabel(entity).ToCString().lstrip("#")) if entity else None
+            if number in wanted:
+                meshes[number] = self.tessellate_shape(face)
+        result, together = {}, {}
+        for annotation, numbers in faces_of_annotations.items():
+            numbers = tuple(sorted(number for number in numbers if number in meshes))
+            if not numbers:
+                continue
+            if numbers not in together:
+                offsets = np.cumsum([0, *(len(meshes[number][0]) for number in numbers)])
+                together[numbers] = (
+                    np.concatenate([meshes[number][0] for number in numbers]),
+                    np.concatenate([
+                        meshes[number][1] + offset
+                        for number, offset in zip(numbers, offsets[:-1], strict=True)
+                    ]),
+                )
+            result[annotation] = together[numbers]
+        return result
+
+    def add_annotations(self, step_file_path, output_glb_path):
+        """Adds dimensions, tolerances and notes on the model (PMI) to the outputs."""
+        annotations = read_annotations(step_file_path)
+        add_hidden_parts(annotations, getattr(self, "children", {}))
+        if not annotations.entries and not annotations.warnings:
+            return
+        output = Path(output_glb_path)
+        bounds = Bnd_Box()
+        brepbndlib.Add(self.step_shape, bounds)
+        if not bounds.IsVoid():
+            corners = bounds.Get()
+            annotations.keep_near(np.array(corners[:3]), np.array(corners[3:]))
+        write_annotation_glb(
+            annotations.pictures.values(),
+            self.annotated_faces(annotations.faces, step_file_path),
+            output.with_name("pmi.glb"),
+        )
+        metadata_path = output.with_name("part-metadata.json")
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if annotations.entries:
+            metadata["pmi"] = annotations.entries
+        if annotations.views:
+            metadata["pmi_views"] = annotations.views
+        metadata["quality"]["warnings"] += annotations.warnings
+        metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+        logger.info("Read annotations count=%s pictures=%s", len(annotations.entries), len(annotations.pictures))
+
     def convert(self, step_file_path, output_glb_path=None):
+        """Convert a STEP file to GLB format, with its annotations next to it."""
+        output = self.convert_model(step_file_path, output_glb_path)
+        try:
+            self.add_annotations(step_file_path, output)
+        except Exception:
+            # A model without its annotations is better than none.
+            logger.exception("Reading annotations failed; continuing without them")
+            Path(output).with_name("pmi.glb").unlink(missing_ok=True)
+        return output
+
+    def convert_model(self, step_file_path, output_glb_path=None):
         """
-        Convert a STEP file to GLB format.
+        Convert the shape of a STEP file to GLB format.
         
         Args:
             step_file_path (str): Path to the input STEP file.
@@ -857,7 +979,7 @@ class StepToGlbConverter:
             edge_verts, edge_indices = self.extract_edges(shape)
             if len(edge_verts) > 0:
                 # Create a scene with mesh and edges
-                scene = trimesh.Scene()
+                scene = trimesh.Scene(base_frame=BASE_FRAME)
                 mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=True)
                 metadata = {
                     "partId": "step-model",
@@ -867,7 +989,7 @@ class StepToGlbConverter:
                 scene.add_geometry(
                     mesh, node_name='mesh', metadata={"modelryx": metadata}
                 )
-                export_double_sided_glb(scene, output_glb_path)
+                save_step_glb(scene, output_glb_path)
                 logger.info("Saved GLB with native edge metadata: %s", output_glb_path)
                 return str(output_glb_path)
         

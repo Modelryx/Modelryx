@@ -1,0 +1,744 @@
+{
+ "version": 1,
+ "description": "Classification suggestion evaluation (C3): a starter class tree and items with the class and attribute values a designer would choose. Classes are referenced by code; expected class null means no class fits. Cases marked hard need knowledge beyond the words in the name (standard numbers, synonyms); rules are expected to miss them and the model to help.",
+ "classes": [
+  {
+   "code": "FAST",
+   "name": "Fastener",
+   "attributes": [
+    {
+     "key": "material",
+     "label": "Material",
+     "type": "ENUM",
+     "allowed_values": [
+      "Steel",
+      "Stainless steel",
+      "Brass",
+      "Aluminium"
+     ]
+    }
+   ]
+  },
+  {
+   "code": "FAST.SCREW",
+   "name": "Screw",
+   "parent": "FAST",
+   "attributes": [
+    {
+     "key": "thread",
+     "label": "Thread",
+     "type": "ENUM",
+     "allowed_values": [
+      "M3",
+      "M4",
+      "M5",
+      "M6",
+      "M8",
+      "M10",
+      "M12"
+     ]
+    },
+    {
+     "key": "length",
+     "label": "Length",
+     "type": "NUMBER",
+     "unit": "mm"
+    }
+   ]
+  },
+  {
+   "code": "FAST.SCREW.SHCS",
+   "name": "Socket head cap screw",
+   "parent": "FAST.SCREW",
+   "attributes": []
+  },
+  {
+   "code": "FAST.SCREW.HEX",
+   "name": "Hex head screw",
+   "parent": "FAST.SCREW",
+   "attributes": []
+  },
+  {
+   "code": "FAST.NUT",
+   "name": "Nut",
+   "parent": "FAST",
+   "attributes": [
+    {
+     "key": "nut_thread",
+     "label": "Thread",
+     "type": "ENUM",
+     "allowed_values": [
+      "M3",
+      "M4",
+      "M5",
+      "M6",
+      "M8",
+      "M10",
+      "M12"
+     ]
+    }
+   ]
+  },
+  {
+   "code": "FAST.WASHER",
+   "name": "Washer",
+   "parent": "FAST",
+   "attributes": [
+    {
+     "key": "inner_diameter",
+     "label": "Inner diameter",
+     "type": "NUMBER",
+     "unit": "mm"
+    }
+   ]
+  },
+  {
+   "code": "FAST.PIN",
+   "name": "Dowel pin",
+   "parent": "FAST",
+   "attributes": [
+    {
+     "key": "diameter",
+     "label": "Diameter",
+     "type": "NUMBER",
+     "unit": "mm"
+    },
+    {
+     "key": "pin_length",
+     "label": "Length",
+     "type": "NUMBER",
+     "unit": "mm"
+    }
+   ]
+  },
+  {
+   "code": "BEAR",
+   "name": "Bearing",
+   "attributes": [
+    {
+     "key": "bore",
+     "label": "Bore",
+     "type": "NUMBER",
+     "unit": "mm"
+    },
+    {
+     "key": "outer_diameter",
+     "label": "Outer diameter",
+     "type": "NUMBER",
+     "unit": "mm"
+    }
+   ]
+  },
+  {
+   "code": "BEAR.BALL",
+   "name": "Ball bearing",
+   "parent": "BEAR",
+   "attributes": []
+  },
+  {
+   "code": "SHEET",
+   "name": "Sheet metal part",
+   "attributes": [
+    {
+     "key": "thickness",
+     "label": "Thickness",
+     "type": "NUMBER",
+     "unit": "mm"
+    },
+    {
+     "key": "sheet_material",
+     "label": "Material",
+     "type": "TEXT"
+    }
+   ]
+  },
+  {
+   "code": "SHEET.BRACKET",
+   "name": "Bracket",
+   "parent": "SHEET",
+   "attributes": []
+  },
+  {
+   "code": "MACH",
+   "name": "Machined part",
+   "attributes": [
+    {
+     "key": "machined_material",
+     "label": "Material",
+     "type": "TEXT"
+    },
+    {
+     "key": "mass",
+     "label": "Mass",
+     "type": "NUMBER",
+     "unit": "g"
+    }
+   ]
+  },
+  {
+   "code": "MACH.SHAFT",
+   "name": "Shaft",
+   "parent": "MACH",
+   "attributes": [
+    {
+     "key": "shaft_diameter",
+     "label": "Diameter",
+     "type": "NUMBER",
+     "unit": "mm"
+    },
+    {
+     "key": "shaft_length",
+     "label": "Length",
+     "type": "NUMBER",
+     "unit": "mm"
+    }
+   ]
+  },
+  {
+   "code": "MACH.PLATE",
+   "name": "Plate",
+   "parent": "MACH",
+   "attributes": [
+    {
+     "key": "plate_thickness",
+     "label": "Thickness",
+     "type": "NUMBER",
+     "unit": "mm"
+    }
+   ]
+  },
+  {
+   "code": "ELEC",
+   "name": "Electrical component",
+   "attributes": []
+  },
+  {
+   "code": "ELEC.CONN",
+   "name": "Connector",
+   "parent": "ELEC",
+   "attributes": [
+    {
+     "key": "pins",
+     "label": "Pins",
+     "type": "INTEGER"
+    }
+   ]
+  }
+ ],
+ "cases": [
+  {
+   "id": "shcs-m6x20",
+   "item": {
+    "part_number": "FS-1001",
+    "name": "Socket head cap screw M6x20"
+   },
+   "metadata": {
+    "material": "Stainless steel A2"
+   },
+   "expected": {
+    "class": "FAST.SCREW.SHCS",
+    "values": {
+     "thread": "M6",
+     "length": 20,
+     "material": "Stainless steel"
+    }
+   }
+  },
+  {
+   "id": "shcs-plural",
+   "item": {
+    "part_number": "FS-1002",
+    "name": "Socket head cap screws M4 x 12"
+   },
+   "metadata": {
+    "material": "Steel"
+   },
+   "expected": {
+    "class": "FAST.SCREW.SHCS",
+    "values": {
+     "thread": "M4",
+     "length": 12,
+     "material": "Steel"
+    }
+   }
+  },
+  {
+   "id": "hex-screw",
+   "item": {
+    "part_number": "FS-1003",
+    "name": "Hex head screw M10x40",
+    "description": "ISO 4017, zinc plated"
+   },
+   "expected": {
+    "class": "FAST.SCREW.HEX",
+    "values": {
+     "thread": "M10",
+     "length": 40
+    }
+   }
+  },
+  {
+   "id": "screw-generic",
+   "item": {
+    "part_number": "FS-1004",
+    "name": "Screw M3x8 for cover"
+   },
+   "expected": {
+    "class": "FAST.SCREW",
+    "values": {
+     "thread": "M3",
+     "length": 8
+    }
+   }
+  },
+  {
+   "id": "screw-pitch",
+   "item": {
+    "part_number": "FS-1005",
+    "name": "Hex head screw M8x1.25x30"
+   },
+   "metadata": {
+    "material": "Steel 8.8"
+   },
+   "expected": {
+    "class": "FAST.SCREW.HEX",
+    "values": {
+     "thread": "M8",
+     "length": 30,
+     "material": "Steel"
+    }
+   }
+  },
+  {
+   "id": "screw-category",
+   "item": {
+    "part_number": "FS-1006",
+    "name": "M5x16 DIN 912",
+    "category": "Socket head cap screw"
+   },
+   "expected": {
+    "class": "FAST.SCREW.SHCS",
+    "values": {
+     "thread": "M5",
+     "length": 16
+    }
+   }
+  },
+  {
+   "id": "nut-m8",
+   "item": {
+    "part_number": "FS-2001",
+    "name": "Hex nut M8"
+   },
+   "metadata": {
+    "material": "Brass"
+   },
+   "expected": {
+    "class": "FAST.NUT",
+    "values": {
+     "nut_thread": "M8",
+     "material": "Brass"
+    }
+   }
+  },
+  {
+   "id": "nut-lock",
+   "item": {
+    "part_number": "FS-2002",
+    "name": "Nyloc nut M12",
+    "description": "Self-locking nut"
+   },
+   "expected": {
+    "class": "FAST.NUT",
+    "values": {
+     "nut_thread": "M12"
+    }
+   }
+  },
+  {
+   "id": "washer",
+   "item": {
+    "part_number": "FS-3001",
+    "name": "Flat washer, inner diameter 6.4"
+   },
+   "expected": {
+    "class": "FAST.WASHER",
+    "values": {
+     "inner_diameter": 6.4
+    }
+   }
+  },
+  {
+   "id": "washers-plural",
+   "item": {
+    "part_number": "FS-3002",
+    "name": "Spring washers M5"
+   },
+   "expected": {
+    "class": "FAST.WASHER",
+    "values": {}
+   }
+  },
+  {
+   "id": "dowel",
+   "item": {
+    "part_number": "FS-4001",
+    "name": "Dowel pin diameter 6 length 24"
+   },
+   "expected": {
+    "class": "FAST.PIN",
+    "values": {
+     "diameter": 6,
+     "pin_length": 24
+    }
+   }
+  },
+  {
+   "id": "ball-bearing",
+   "item": {
+    "part_number": "BR-0001",
+    "name": "Ball bearing 6204",
+    "description": "Deep groove, bore 20, outer diameter 47"
+   },
+   "expected": {
+    "class": "BEAR.BALL",
+    "values": {
+     "bore": 20,
+     "outer_diameter": 47
+    }
+   }
+  },
+  {
+   "id": "bearing-generic",
+   "item": {
+    "part_number": "BR-0002",
+    "name": "Needle bearing HK1010"
+   },
+   "expected": {
+    "class": "BEAR",
+    "values": {}
+   }
+  },
+  {
+   "id": "bearings-plural",
+   "item": {
+    "part_number": "BR-0003",
+    "name": "Ball bearings for spindle",
+    "description": "bore 25"
+   },
+   "expected": {
+    "class": "BEAR.BALL",
+    "values": {
+     "bore": 25
+    }
+   }
+  },
+  {
+   "id": "bracket",
+   "item": {
+    "part_number": "SM-0001",
+    "name": "Motor mounting bracket",
+    "description": "Laser cut, thickness 3"
+   },
+   "metadata": {
+    "material": "S235 steel"
+   },
+   "expected": {
+    "class": "SHEET.BRACKET",
+    "values": {
+     "thickness": 3,
+     "sheet_material": "S235 steel"
+    }
+   }
+  },
+  {
+   "id": "sheet-cover",
+   "item": {
+    "part_number": "SM-0002",
+    "name": "Sheet metal cover",
+    "description": "Bent, thickness 1.5"
+   },
+   "expected": {
+    "class": "SHEET",
+    "values": {
+     "thickness": 1.5
+    }
+   }
+  },
+  {
+   "id": "bracket-neighbour",
+   "item": {
+    "part_number": "SM-0003",
+    "name": "Sensor holder angle"
+   },
+   "neighbours": [
+    [
+     "SM-0101",
+     "Sensor holder angle left",
+     "SHEET.BRACKET"
+    ]
+   ],
+   "expected": {
+    "class": "SHEET.BRACKET",
+    "values": {}
+   }
+  },
+  {
+   "id": "shaft",
+   "item": {
+    "part_number": "MC-0001",
+    "name": "Drive shaft",
+    "description": "Ground, diameter 20, length 240"
+   },
+   "metadata": {
+    "material": "42CrMo4",
+    "mass_kg": 0.59
+   },
+   "expected": {
+    "class": "MACH.SHAFT",
+    "values": {
+     "shaft_diameter": 20,
+     "shaft_length": 240,
+     "machined_material": "42CrMo4",
+     "mass": 590
+    }
+   }
+  },
+  {
+   "id": "shafts-plural",
+   "item": {
+    "part_number": "MC-0002",
+    "name": "Shafts for conveyor rollers"
+   },
+   "expected": {
+    "class": "MACH.SHAFT",
+    "values": {}
+   }
+  },
+  {
+   "id": "plate",
+   "item": {
+    "part_number": "MC-0003",
+    "name": "Base plate",
+    "description": "Milled, thickness 15"
+   },
+   "metadata": {
+    "material": "AlMg3",
+    "mass_kg": 1.2
+   },
+   "expected": {
+    "class": "MACH.PLATE",
+    "values": {
+     "plate_thickness": 15,
+     "machined_material": "AlMg3",
+     "mass": 1200
+    }
+   }
+  },
+  {
+   "id": "machined-generic",
+   "item": {
+    "part_number": "MC-0004",
+    "name": "Machined part, adapter"
+   },
+   "metadata": {
+    "material": "POM"
+   },
+   "expected": {
+    "class": "MACH",
+    "values": {
+     "machined_material": "POM"
+    }
+   }
+  },
+  {
+   "id": "plate-neighbour",
+   "item": {
+    "part_number": "MC-0005",
+    "name": "Clamp jaw insert"
+   },
+   "neighbours": [
+    [
+     "MC-0105",
+     "Clamp jaw insert soft",
+     "MACH.PLATE"
+    ],
+    [
+     "SM-0104",
+     "Clamp cover",
+     "SHEET"
+    ]
+   ],
+   "expected": {
+    "class": "MACH.PLATE",
+    "values": {}
+   }
+  },
+  {
+   "id": "connector",
+   "item": {
+    "part_number": "EL-0001",
+    "name": "Connector 8 pins",
+    "description": "Pins 8, panel mount"
+   },
+   "expected": {
+    "class": "ELEC.CONN",
+    "values": {
+     "pins": 8
+    }
+   }
+  },
+  {
+   "id": "connector-code",
+   "item": {
+    "part_number": "EL-0002",
+    "name": "M12 circular connector, 4 pin"
+   },
+   "expected": {
+    "class": "ELEC.CONN",
+    "values": {}
+   }
+  },
+  {
+   "id": "electrical",
+   "item": {
+    "part_number": "EL-0003",
+    "name": "Electrical component: relay 24 V"
+   },
+   "expected": {
+    "class": "ELEC",
+    "values": {}
+   }
+  },
+  {
+   "id": "no-class-hose",
+   "item": {
+    "part_number": "HY-0001",
+    "name": "Hydraulic hose 1/2 inch"
+   },
+   "expected": {
+    "class": null,
+    "values": {}
+   }
+  },
+  {
+   "id": "no-class-label",
+   "item": {
+    "part_number": "LB-0001",
+    "name": "Warning label, yellow"
+   },
+   "expected": {
+    "class": null,
+    "values": {}
+   }
+  },
+  {
+   "id": "no-class-assembly",
+   "item": {
+    "part_number": "AS-0001",
+    "name": "Conveyor assembly",
+    "description": "Top level"
+   },
+   "expected": {
+    "class": null,
+    "values": {}
+   }
+  },
+  {
+   "id": "no-class-gasket",
+   "item": {
+    "part_number": "GS-0001",
+    "name": "Gasket 40 x 2"
+   },
+   "expected": {
+    "class": null,
+    "values": {}
+   }
+  },
+  {
+   "id": "no-class-spring",
+   "item": {
+    "part_number": "SP-0001",
+    "name": "Compression spring 0.8 x 6 x 20"
+   },
+   "expected": {
+    "class": null,
+    "values": {}
+   }
+  },
+  {
+   "id": "hard-iso-number",
+   "hard": true,
+   "note": "Only the standard number says it is a socket head cap screw.",
+   "item": {
+    "part_number": "FS-9001",
+    "name": "ISO 4762 M6x20"
+   },
+   "expected": {
+    "class": "FAST.SCREW.SHCS",
+    "values": {
+     "thread": "M6",
+     "length": 20
+    }
+   }
+  },
+  {
+   "id": "hard-cap-screw",
+   "hard": true,
+   "note": "\"Cap screw\" is the usual short name.",
+   "item": {
+    "part_number": "FS-9002",
+    "name": "Cap screw M8x25"
+   },
+   "expected": {
+    "class": "FAST.SCREW.SHCS",
+    "values": {
+     "thread": "M8",
+     "length": 25
+    }
+   }
+  },
+  {
+   "id": "hard-bolt",
+   "hard": true,
+   "note": "A bolt is filed under screws here.",
+   "item": {
+    "part_number": "FS-9003",
+    "name": "Hex bolt M12x50"
+   },
+   "expected": {
+    "class": "FAST.SCREW.HEX",
+    "values": {
+     "thread": "M12",
+     "length": 50
+    }
+   }
+  },
+  {
+   "id": "hard-bearing-number",
+   "hard": true,
+   "note": "6205-2RS is a ball bearing designation.",
+   "item": {
+    "part_number": "BR-9001",
+    "name": "6205-2RS"
+   },
+   "expected": {
+    "class": "BEAR.BALL",
+    "values": {}
+   }
+  },
+  {
+   "id": "hard-pillow-block",
+   "hard": true,
+   "note": "A pillow block is a bearing unit.",
+   "item": {
+    "part_number": "BR-9002",
+    "name": "Pillow block unit UCP205"
+   },
+   "expected": {
+    "class": "BEAR",
+    "values": {}
+   }
+  }
+ ]
+}

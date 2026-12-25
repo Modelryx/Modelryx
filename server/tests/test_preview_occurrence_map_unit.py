@@ -9,8 +9,14 @@ def test_preview_map_keeps_duplicate_source_ids_ambiguous(monkeypatch, tmp_path)
     revision_id, item_id = uuid.uuid4(), uuid.uuid4()
     first, second = uuid.uuid4(), uuid.uuid4()
     nodes = [
-        SimpleNamespace(id=first, occurrence_key="a", source_reference="same-source", children=[]),
-        SimpleNamespace(id=second, occurrence_key="b", source_reference="same-source", children=[]),
+        SimpleNamespace(
+            id=line_id,
+            occurrence_key=key,
+            source_reference="same-source",
+            reference_designator=key,
+            children=[],
+        )
+        for line_id, key in ((first, "a"), (second, "b"))
     ]
     metadata_path = tmp_path / "model-preview.json"
     metadata_path.write_text(json.dumps({"items": [

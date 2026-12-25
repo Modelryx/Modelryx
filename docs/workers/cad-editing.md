@@ -1,26 +1,31 @@
-# Controlled CAD editing (FreeCAD, Inventor, AutoCAD)
+# Controlled CAD editing (FreeCAD, Inventor, AutoCAD, Solid Edge)
 
-Designers can change a dimension or the material of a FreeCAD or Inventor part, or a title block
-value or parameter of an AutoCAD drawing, from Modelryx,
+Designers can change a dimension or the material of a FreeCAD, Inventor or Solid Edge part, or a
+title block value or parameter of an AutoCAD drawing, from Modelryx,
 either on the revision page or by asking Ask Modelryx. The CAD worker applies the change to a
 working copy and checks that the part still rebuilds; the change reaches the item only after the
 designer reviews the result and saves it as a new version or revision.
 
-Editing is off by default. Solid Edge, SolidWorks and NX workers convert files only.
+Editing is on by default, for Solid Edge only of `.par` parts. SolidWorks and NX workers convert
+files only.
 
-## Switch it on
+## Settings
 
-| Where | Setting | Value |
+| Where | Setting | Default |
 | --- | --- | --- |
 | FreeCAD worker | `MODELRYX_FREECAD_EDITING_ENABLED` | `true` |
 | Inventor worker (`.env`) | `Worker__Editing__Enabled` | `true` |
 | AutoCAD worker (`.env`) | `ContractWorker__Editing__Enabled` | `true` |
+| Solid Edge worker (`.env`) | `Worker__Editing__Enabled` and `Worker__Editing__Parts` | `true` |
+| Solid Edge worker (`.env`) | `Worker__Editing__SheetMetal` and `Worker__Editing__Drawings` | `false` |
 | Modelryx server and general worker | `MODELRYX_CAD_EDITING_ENABLED` | `true` |
 
-With the worker setting on, `GET /api/v1/capabilities` on the worker adds an `editing`
-block (edit contract version 1). If the worker is registered under **Administration > External
-CAD Workers**, open the registration and re-register it so Modelryx stores the new
-capabilities. A worker found through `MODELRYX_CAD_WORKER_URL` is read on each request.
+Set a value to `false` to switch editing off there. A worker with editing on adds an `editing`
+block (edit contract version 1) to `GET /api/v1/capabilities`. Modelryx stores the capabilities of
+a worker registered under **Administration > External CAD Workers** when it is registered, so after
+upgrading a worker from a release where editing was off, or after changing its setting, open the
+registration and re-register it. A worker found through `MODELRYX_CAD_WORKER_URL` is read on each
+request.
 
 With the server setting off, every editing route answers 404 and edit jobs are refused.
 
@@ -55,6 +60,11 @@ For AutoCAD drawings (DWG only, not DXF):
 
 AutoCAD drawings have no material edit. A title block tag shows only when it has a value in the
 drawing; give the attribute a placeholder value in AutoCAD to make it editable.
+
+For Solid Edge, see the README of its worker for the values that can be changed. A drawing (`.dft`)
+needs the models it shows: upload them together as one folder, with the drawing as the main file.
+Modelryx then sends the models to the worker with each edit, and the new version or revision keeps
+them. A drawing that was uploaded without its models cannot be edited.
 
 Named sketch constraints show their name. Unnamed ones show their type and index, so naming
 important constraints in FreeCAD makes them easier to pick. Assemblies, and drawings other than
@@ -109,7 +119,8 @@ Editing reuses the conversion job of the external worker contract:
 - A worker that returns a Modelryx preview package (`modelryx-preview`, FreeCAD) is asked for it
   plus the edit outputs. A worker on the native contract (Inventor) is asked for
   `native-snapshot`, `part-metadata`, `model-preview`, `edited-source` and `edit-report`, with
-  `glb` preferred; without a GLB the review shows metadata only.
+  `glb` preferred; without a GLB the review shows metadata only. If the worker offers `pmi`, it is preferred too, so
+  that the new version keeps the [dimensions and tolerances](../architecture/model-pmi.md) on the model.
 - `parameter.set_value` (Inventor) uses `target_id` `parameters`, the parameter name as
   `parameter`, and `unit` `mm` or `deg`. Workers list parameters in `native.parameters` with
   `edit_value`, `edit_unit` and `editable`.

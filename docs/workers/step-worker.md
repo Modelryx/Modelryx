@@ -35,6 +35,7 @@ The primary input is a STEP/STP document. Outputs include:
 - normalized metadata;
 - raw converter metadata;
 - structure-preview data;
+- `pmi.glb`, the pictures of [dimensions and tolerances](../architecture/model-pmi.md), if the file has some;
 - conversion diagnostics and warnings.
 
 ## HTTP contract
@@ -45,7 +46,7 @@ The primary input is a STEP/STP document. Outputs include:
 - `POST /api/v1/jobs` — authenticated, idempotent submission.
 - `GET /api/v1/jobs/{id}` — durable job status.
 - `POST /api/v1/jobs/{id}/cancel` — cancellation.
-- Output endpoints expose GLB, metadata, preview, and raw metadata when ready.
+- Output endpoints expose GLB, metadata, preview, raw metadata, and pictures of annotations when ready.
 - `GET /metrics` exposes authenticated Prometheus metrics.
 
 Jobs normally progress from `QUEUED` to `PROCESSING` to `READY`; terminal alternatives are

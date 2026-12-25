@@ -26,6 +26,9 @@ export type Item = {
   workspace_revision_id?: string | null;
   workspace_revision_code?: string | null;
   checkout_scope?: string | null;
+  class_id?: string | null;
+  class_name?: string | null;
+  standard_status?: string | null;
 };
 export type Revision = {
   id: string;
@@ -142,9 +145,41 @@ export type AssistantComparisonAction = {
   to_revision_id: string;
   comparison_id: string;
 };
+/** Parts of the 3D preview, or what the user has selected in it. */
+export type AssistantViewerParts = { ids: string[]; selected: boolean };
+/** A new cut, or with `move` or `flip` a change of the one that is there. */
+export type AssistantViewerSection = {
+  /** Without one, across the axis that faces the user the most. */
+  axis: 'x' | 'y' | 'z' | null;
+  /** Without parts, a place or a move, through the middle of the model. */
+  through: AssistantViewerParts | null;
+  /** Share of the size of the model on the axis. */
+  position: number | null;
+  /** As the user sees it on the screen. */
+  move: { toward: 'left' | 'right' | 'up' | 'down' | 'nearer' | 'farther'; by: number } | null;
+  /** Removes the other side of the cut. */
+  flip: boolean;
+};
+/** Changes the picture of the open 3D model; nothing is stored. What is null stays as it is. */
 export type AssistantViewerAction = {
-  type: 'HIGHLIGHT_OCCURRENCES' | 'ISOLATE_OCCURRENCES';
-  occurrence_ids: string[];
+  type: 'SET_VIEW';
+  /** The content that the part IDs belong to. */
+  snapshot_id: string | null;
+  show_all: boolean;
+  /** One after the other. Selecting no parts clears the selection. */
+  parts: (AssistantViewerParts & { do: 'select' | 'isolate' | 'hide' | 'show' })[];
+  section: AssistantViewerSection | 'off' | null;
+  /** 0 is assembled, 1 the furthest apart. */
+  explosion: number | null;
+  color_by: 'material' | 'class' | 'standard' | 'release' | 'cad' | null;
+  look_from: 'iso' | 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | null;
+  fit: boolean;
+  /** A view of the CAD file to open first, by its name. With `pmi`, only these annotations of it. */
+  cad_view?: string | null;
+  /** Dimensions, tolerances and notes to show on the model. Without IDs, all. */
+  pmi?: { ids: string[] } | 'off' | null;
+  /** Starts the clash check: the first parts against the second ones or all others, or all parts. */
+  clashes?: { first: AssistantViewerParts | null; second: AssistantViewerParts | null } | null;
 };
 export type AssistantViewerCommand = AssistantViewerAction & { id: string };
 export type AssistantAction =
@@ -226,6 +261,21 @@ export type AssistantRequestContext = {
   item?: { item_id: string; revision_id?: string | null };
   assembly?: { item_id: string; revision_id?: string | null; selected_occurrence_id?: string };
   selection?: { object_ids: string[] };
+  view?: AssistantViewContext;
+};
+/** What the 3D view is set to. Only a page that has one sends it; `open` says it is on the screen. */
+export type AssistantViewContext = {
+  open: boolean;
+  /** The first few, by their IDs in the 3D file. */
+  selected?: string[];
+  selected_count?: number;
+  section?: { axis: 'x' | 'y' | 'z'; position: number; flipped: boolean } | null;
+  explosion?: number;
+  color_by?: 'material' | 'class' | 'standard' | 'release' | null;
+  /** Dimensions and tolerances are shown on the model. */
+  pmi?: boolean;
+  /** Those of this view of the CAD file, by its name. */
+  cad_view?: string;
 };
 export type AssistantConversationSummary = {
   id: string;
@@ -306,7 +356,31 @@ export async function downloadManagedFile(path: string, filename: string): Promi
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }
 
-export async function fetchPreviewBlob(path: string, signal: AbortSignal): Promise<Blob> {
+/** `total` is missing when the server does not say how large the file is. */
+export type DownloadProgress = (loaded: number, total?: number) => void;
+
+async function readWithProgress(response: Response, onProgress: DownloadProgress): Promise<Blob> {
+  const reader = response.body?.getReader();
+  if (!reader) return response.blob();
+  // The length counts compressed bytes, which the browser has already unpacked here.
+  const total = response.headers.get('content-encoding')
+    ? undefined
+    : Number(response.headers.get('content-length')) || undefined;
+  const chunks: BlobPart[] = [];
+  let loaded = 0;
+  for (let part = await reader.read(); !part.done; part = await reader.read()) {
+    chunks.push(part.value as BlobPart);
+    loaded += part.value.byteLength;
+    onProgress(loaded, total && loaded <= total ? total : undefined);
+  }
+  return new Blob(chunks, { type: response.headers.get('content-type') ?? '' });
+}
+
+export async function fetchPreviewBlob(
+  path: string,
+  signal: AbortSignal,
+  onProgress?: DownloadProgress
+): Promise<Blob> {
   const base = new URL(getServerUrl());
   const apiPath = path.startsWith('/api/v1/') ? path : `/api/v1${path}`;
   const url = new URL(apiPath, base);
@@ -321,5 +395,5 @@ export async function fetchPreviewBlob(path: string, signal: AbortSignal): Promi
       typeof body.detail === 'string' ? body.detail : `Preview request failed (${response.status})`
     );
   }
-  return response.blob();
+  return onProgress ? readWithProgress(response, onProgress) : response.blob();
 }

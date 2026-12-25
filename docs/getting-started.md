@@ -217,7 +217,7 @@ On another host use a reachable private/TLS URL. See [FreeCAD](../workers/freeca
 
 Extraction, metadata, geometry and previews run on the external server. Without a registration
 or configured external URL, FreeCAD processing is unavailable. Controlled CAD editing of
-FreeCAD parts is off by default ([Controlled CAD editing](workers/cad-editing.md)). Open CAD File requires the separately installed
+FreeCAD and Inventor parts and AutoCAD drawings is on by default ([Controlled CAD editing](workers/cad-editing.md)). Open CAD File requires the separately installed
 local preprocessor; it only resolves references, rebases copies and packages source documents.
 
 

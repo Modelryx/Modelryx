@@ -5,12 +5,20 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import ColumnElement, func, select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
 from modelryx.api.organization import eligible_reviewer_ids
 from modelryx.api.parts import require_engineer
+from modelryx.core.access import (
+    can_access_item,
+    item_project_ids,
+    item_reader_condition,
+    item_scope_condition,
+    readable_revision_condition,
+    require_readable_revision,
+)
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
@@ -19,6 +27,8 @@ from modelryx.core.roles import holds_permission_condition
 from modelryx.models import (
     ApprovalReviewerDelegation,
     Item,
+    ModelNote,
+    ModelView,
     Revision,
     RevisionApprovalDecision,
     RevisionApprovalRequest,
@@ -45,6 +55,10 @@ Db = Annotated[Session, Depends(get_db)]
 Actor = Annotated[Principal, Depends(current_principal)]
 Config = Annotated[Settings, Depends(get_settings)]
 
+MAX_REQUEST_VIEWS = 10
+# A long note is only summed up in the inbox.
+NOTE_EXCERPT = 200
+
 
 class ApprovalRequestCreate(BaseModel):
     expected_snapshot_id: uuid.UUID | None = None
@@ -52,12 +66,22 @@ class ApprovalRequestCreate(BaseModel):
     reviewer_group_id: uuid.UUID | None = None
     emergency: bool = False
     incident_reference: str | None = Field(default=None, max_length=200)
+    # Saved 3D views to show to the reviewers. The request keeps copies of them.
+    view_ids: list[uuid.UUID] = Field(default_factory=list, max_length=MAX_REQUEST_VIEWS)
 
 
 class ApprovalDecision(BaseModel):
     decision: Literal["APPROVED", "REJECTED"]
     comment: str = Field(min_length=1, max_length=2000)
     warnings_acknowledged: bool = False
+    # The open notes on the 3D model that the reviewer has seen. Only an approval needs them.
+    open_note_ids: list[uuid.UUID] = Field(default_factory=list, max_length=1_000)
+
+
+class ApprovalView(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str | None
 
 
 class ApprovalResponse(BaseModel):
@@ -81,10 +105,19 @@ class ApprovalResponse(BaseModel):
     decided_at: datetime | None
     can_withdraw: bool = False
     can_decide: bool = False
+    views: list[ApprovalView] = []
+
+
+class OpenNote(BaseModel):
+    id: uuid.UUID
+    number: int
+    part_name: str
+    text: str
 
 
 class ReviewInboxEntry(BaseModel):
     approval: ApprovalResponse
+    open_notes: list[OpenNote]
     item_id: uuid.UUID
     item_number: str
     item_name: str
@@ -112,6 +145,7 @@ def approval_response(
     approval_count: int = 0,
     can_withdraw: bool = False,
     can_decide: bool = False,
+    views: list[ApprovalView] | None = None,
 ) -> ApprovalResponse:
     return ApprovalResponse(
         id=value.id,
@@ -138,13 +172,142 @@ def approval_response(
         decided_at=value.decided_at,
         can_withdraw=can_withdraw,
         can_decide=can_decide and (effective_status or value.status) == "PENDING",
+        views=views or [],
     )
 
 
+def views_by_request(
+    db: Session, principal: Principal, approval_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, list[ApprovalView]]:
+    """The 3D views of several requests, as far as the caller may read the revisions."""
+    found: dict[uuid.UUID, list[ApprovalView]] = {}
+    if not approval_ids:
+        return found
+    rows = db.scalars(
+        select(ModelView)
+        .join(Revision, Revision.id == ModelView.revision_id)
+        .join(Item, Item.id == Revision.part_id)
+        .where(
+            ModelView.approval_request_id.in_(approval_ids),
+            readable_revision_condition(db, principal),
+        )
+        .order_by(func.lower(ModelView.name), ModelView.id)
+    )
+    for row in rows:
+        found.setdefault(row.approval_request_id, []).append(
+            ApprovalView(id=row.id, name=row.name, description=row.description)
+        )
+    return found
+
+
+def open_notes_by_revision(
+    db: Session, principal: Principal, revision_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, list[OpenNote]]:
+    """Open notes on the 3D models, as far as the caller may read the revisions."""
+    found: dict[uuid.UUID, list[OpenNote]] = {}
+    if not revision_ids:
+        return found
+    rows = db.execute(
+        select(
+            ModelNote.revision_id,
+            ModelNote.id,
+            ModelNote.number,
+            ModelNote.part_name,
+            func.left(ModelNote.body, NOTE_EXCERPT + 1),
+        )
+        .join(Revision, Revision.id == ModelNote.revision_id)
+        .join(Item, Item.id == Revision.part_id)
+        .where(
+            ModelNote.revision_id.in_(revision_ids),
+            ModelNote.closed_at.is_(None),
+            readable_revision_condition(db, principal),
+        )
+        .order_by(ModelNote.number)
+    )
+    for revision_id, note_id, number, part_name, text in rows:
+        found.setdefault(revision_id, []).append(
+            OpenNote(
+                id=note_id,
+                number=number,
+                part_name=part_name,
+                text=text if len(text) <= NOTE_EXCERPT else f"{text[:NOTE_EXCERPT].rstrip()}…",
+            )
+        )
+    return found
+
+
+def confirmed_open_notes(
+    db: Session, revision_id: uuid.UUID, confirmed: list[uuid.UUID]
+) -> list[int]:
+    """Numbers of the open notes, all of which an approval must name.
+
+    The caller holds the lock on the revision, so no note is added in between.
+    """
+    notes = db.execute(
+        select(ModelNote.id, ModelNote.number)
+        .where(ModelNote.revision_id == revision_id, ModelNote.closed_at.is_(None))
+        .order_by(ModelNote.number)
+    ).all()
+    known = set(confirmed)
+    unseen = [number for note_id, number in notes if note_id not in known]
+    if unseen:
+        listed = ", ".join(str(number) for number in unseen[:10])
+        more = f" and {len(unseen) - 10} more" if len(unseen) > 10 else ""
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"There are open notes on the 3D model: {listed}{more}. "
+                "Confirm them to approve, or close them first"
+            ),
+        )
+    return [number for _, number in notes]
+
+
+def views_to_submit(
+    db: Session,
+    principal: Principal,
+    actor: User,
+    snapshot: RevisionContentSnapshot,
+    view_ids: list[uuid.UUID],
+) -> list[ModelView]:
+    """The chosen views, all of them made on the version that is submitted."""
+    wanted = set(view_ids)
+    if not wanted:
+        return []
+    require_readable_revision(db, snapshot.revision_id, principal)
+    views = list(
+        db.scalars(
+            select(ModelView).where(
+                ModelView.id.in_(wanted),
+                ModelView.snapshot_id == snapshot.id,
+                or_(
+                    ModelView.scope == "SHARED",
+                    (ModelView.scope == "PERSONAL") & (ModelView.owner_id == actor.id),
+                ),
+            )
+        )
+    )
+    if len(views) != len(wanted):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "A chosen 3D view is no longer available for this version. "
+                "Choose the views again"
+            ),
+        )
+    return views
+
+
 def revision_for_item(
-    db: Session, item_id: uuid.UUID, revision_id: uuid.UUID, *, lock: bool = False
+    db: Session,
+    item_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    principal: Principal,
+    *,
+    lock: bool = False,
 ) -> Revision:
-    if db.get(Item, item_id) is None:
+    item = db.get(Item, item_id)
+    if item is None or not can_access_item(db, item, principal):
         raise HTTPException(status_code=404, detail="Item not found")
     revision = db.get(Revision, revision_id, with_for_update=lock)
     if revision is None or revision.part_id != item_id:
@@ -198,6 +361,7 @@ class ReviewSubmission:
     snapshot: RevisionContentSnapshot
     evidence: dict
     pending: RevisionApprovalRequest | None
+    views: list[ModelView]
 
 
 def check_review_submission(
@@ -227,7 +391,7 @@ def check_review_submission(
         raise HTTPException(status_code=422, detail="Emergency review requires a justification")
     if payload.emergency and payload.reviewer_group_id is not None:
         raise HTTPException(status_code=422, detail="Emergency review cannot use a reviewer group")
-    revision = revision_for_item(db, item_id, revision_id, lock=lock)
+    revision = revision_for_item(db, item_id, revision_id, principal, lock=lock)
     actor = user_for_principal(db, principal)
     if not payload.emergency and revision.created_by != actor.id:
         raise HTTPException(
@@ -257,7 +421,8 @@ def check_review_submission(
         and review_evidence_matches(pending, review_evidence)
     ):
         raise HTTPException(status_code=409, detail="Revision already has a pending review")
-    return ReviewSubmission(actor, item, revision, snapshot, review_evidence, pending)
+    views = views_to_submit(db, principal, actor, snapshot, payload.view_ids)
+    return ReviewSubmission(actor, item, revision, snapshot, review_evidence, pending, views)
 
 
 def create_approval_request(
@@ -303,8 +468,18 @@ def create_approval_request(
         raise HTTPException(
             status_code=422, detail="Reviewer group is not active or does not exist"
         )
+    # People outside the item's projects never see the request, so they cannot be counted on.
+    can_see_item = item_reader_condition(db, item)
     eligible_user_ids = (
-        eligible_reviewer_ids(db, reviewer_group) if reviewer_group is not None else None
+        list(
+            db.scalars(
+                select(User.id).where(
+                    User.id.in_(eligible_reviewer_ids(db, reviewer_group)), can_see_item
+                )
+            )
+        )
+        if reviewer_group is not None
+        else None
     )
     if payload.emergency:
         eligible_user_ids = list(
@@ -333,6 +508,7 @@ def create_approval_request(
                     ApprovalReviewerDelegation.ends_at > submitted_at,
                     User.is_active.is_(True),
                     holds_permission_condition("revision.review"),
+                    can_see_item,
                 )
             )
         )
@@ -356,9 +532,30 @@ def create_approval_request(
             detail=(
                 "Emergency review requires another administrator with review permission"
                 if payload.emergency
-                else "Reviewer group does not contain enough independent eligible reviewers"
+                else "Reviewer group does not contain enough independent eligible reviewers "
+                "who can open this item"
             ),
         )
+    if eligible_other_users is None and item_project_ids(db, item.id):
+        available = db.scalar(
+            select(func.count())
+            .select_from(User)
+            .where(
+                User.is_active.is_(True),
+                holds_permission_condition("revision.review"),
+                User.id != actor.id,
+                can_see_item,
+            )
+        )
+        if (available or 0) < required_approvals:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"This item is restricted to its projects, and they have {available or 0} "
+                    f"other reviewers; {required_approvals} needed. Ask an administrator to add "
+                    "a reviewer to a project"
+                ),
+            )
     approval = RevisionApprovalRequest(
         revision_id=revision.id,
         snapshot_id=snapshot.id,
@@ -399,6 +596,22 @@ def create_approval_request(
     )
     db.add(approval)
     db.flush()
+    # Owners can change or delete their views at any time; reviewers must see what was submitted.
+    db.add_all(
+        ModelView(
+            revision_id=view.revision_id,
+            snapshot_id=view.snapshot_id,
+            preview_sha256=view.preview_sha256,
+            owner_id=view.owner_id,
+            scope="REVIEW",
+            approval_request_id=approval.id,
+            name=view.name,
+            description=view.description,
+            state_json=view.state_json,
+        )
+        for view in checked.views
+    )
+    db.flush()
     record_audit(
         db,
         actor_id=actor.id,
@@ -414,6 +627,7 @@ def create_approval_request(
             **(audit_details or {}),
             "revision_id": str(revision.id),
             "snapshot_id": str(snapshot.id),
+            **({"views": sorted(view.name for view in checked.views)} if checked.views else {}),
             "notified_reviewers": notify_reviewers(
                 db,
                 approval=approval,
@@ -451,7 +665,8 @@ def submit_approval_request(
         ) from exc
     db.commit()
     db.refresh(approval)
-    return approval_response(approval)
+    views = views_by_request(db, principal, [approval.id])
+    return approval_response(approval, views=views.get(approval.id))
 
 
 @router.get(
@@ -464,14 +679,15 @@ def list_approval_requests(
     db: Db,
     principal: Actor,
 ) -> list[ApprovalResponse]:
-    revision = revision_for_item(db, item_id, revision_id)
+    revision = revision_for_item(db, item_id, revision_id, principal)
     snapshot = latest_snapshot(db, revision_id)
     actor = user_for_principal(db, principal)
     values = db.execute(
         select(RevisionApprovalRequest, reviewer_has_decided(actor.id), _approval_count())
         .where(RevisionApprovalRequest.revision_id == revision_id)
         .order_by(RevisionApprovalRequest.requested_at.desc())
-    )
+    ).all()
+    views = views_by_request(db, principal, [value.id for value, _, _ in values])
     responses = []
     for value, decided, count in values:
         status = effective_review_status(db, revision, value, snapshot)
@@ -486,6 +702,7 @@ def list_approval_requests(
                     and not decided
                     and actor_is_eligible(value, actor.id, principal.roles)
                 ),
+                views=views.get(value.id),
             )
         )
     return responses
@@ -520,9 +737,15 @@ def review_inbox(db: Db, principal: Actor) -> list[ReviewInboxEntry]:
             RevisionContentSnapshot,
             RevisionContentSnapshot.id == RevisionApprovalRequest.snapshot_id,
         )
-        .where(RevisionApprovalRequest.status == "PENDING", ~reviewer_has_decided(actor.id))
+        .where(
+            RevisionApprovalRequest.status == "PENDING",
+            ~reviewer_has_decided(actor.id),
+            item_scope_condition(db, principal),
+        )
         .order_by(RevisionApprovalRequest.requested_at.asc())
-    )
+    ).all()
+    views = views_by_request(db, principal, [row[0].id for row in rows])
+    notes = open_notes_by_revision(db, principal, {row[1].id for row in rows})
     return [
         ReviewInboxEntry(
             approval=approval_response(
@@ -535,6 +758,7 @@ def review_inbox(db: Db, principal: Actor) -> list[ReviewInboxEntry]:
                 ),
                 approval_count=count,
                 can_decide=True,
+                views=views.get(approval.id),
             ),
             item_id=item.id,
             item_number=item.part_number,
@@ -542,10 +766,18 @@ def review_inbox(db: Db, principal: Actor) -> list[ReviewInboxEntry]:
             revision_code=revision.revision_code,
             revision_state=revision.state,
             snapshot_sequence=snapshot.sequence,
+            open_notes=notes.get(revision.id, []),
         )
         for approval, revision, item, snapshot, has_newer, count in rows
         if actor_is_eligible(approval, actor.id, principal.roles)
     ]
+
+
+def require_request_access(db: Session, revision: Revision | None, principal: Principal) -> None:
+    """Answer as if the request did not exist to people outside the item's projects."""
+    item = db.get(Item, revision.part_id) if revision is not None else None
+    if item is None or not can_access_item(db, item, principal):
+        raise HTTPException(status_code=404, detail="Approval request not found")
 
 
 @router.post("/approval-requests/{approval_id}/decision", response_model=ApprovalResponse)
@@ -566,6 +798,7 @@ def decide_approval_request(
     revision = db.get(Revision, revision_id, with_for_update=True)
     if revision is None:
         raise HTTPException(status_code=409, detail="Approval target no longer exists")
+    require_request_access(db, revision, principal)
     approval = db.scalar(
         select(RevisionApprovalRequest)
         .where(RevisionApprovalRequest.id == approval_id)
@@ -613,6 +846,11 @@ def decide_approval_request(
             status_code=409,
             detail="Approval must explicitly acknowledge revision processing warnings",
         )
+    open_notes = (
+        confirmed_open_notes(db, revision.id, payload.open_note_ids)
+        if payload.decision == "APPROVED"
+        else []
+    )
     decision = RevisionApprovalDecision(
         approval_request_id=approval.id,
         decision=payload.decision,
@@ -668,11 +906,15 @@ def decide_approval_request(
             "approval_count": int(approved_count),
             "required_approvals": approval.required_approvals,
             "requester_notified": requester_notified,
+            **({"open_notes": open_notes} if open_notes else {}),
         },
     )
     db.commit()
     db.refresh(approval)
-    return approval_response(approval, approval_count=int(approved_count))
+    views = views_by_request(db, principal, [approval.id])
+    return approval_response(
+        approval, approval_count=int(approved_count), views=views.get(approval.id)
+    )
 
 
 @router.post("/approval-requests/{approval_id}/withdraw", response_model=ApprovalResponse)
@@ -690,9 +932,12 @@ def withdraw_approval_request(
     )
     if approval is None:
         raise HTTPException(status_code=404, detail="Approval request not found")
+    actor = user_for_principal(db, principal)
+    # People can take back their own request, even after they left the project.
+    if approval.requested_by != actor.id:
+        require_request_access(db, db.get(Revision, approval.revision_id), principal)
     if approval.status != "PENDING":
         raise HTTPException(status_code=409, detail="Only a pending request can be withdrawn")
-    actor = user_for_principal(db, principal)
     if approval.requested_by != actor.id:
         raise HTTPException(status_code=403, detail="Only the requester can withdraw this request")
     approval.status = "WITHDRAWN"
@@ -711,4 +956,5 @@ def withdraw_approval_request(
     )
     db.commit()
     db.refresh(approval)
-    return approval_response(approval)
+    views = views_by_request(db, principal, [approval.id])
+    return approval_response(approval, views=views.get(approval.id))

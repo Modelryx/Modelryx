@@ -4,11 +4,11 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import select, true
 from sqlalchemy.orm import Session
 
 from modelryx.api.admin import require_admin
-from modelryx.core.access import can_read_revision
+from modelryx.core.access import can_read_revision, item_scope_condition
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
@@ -114,12 +114,18 @@ def _source_for_actor(
     return revision, user.id
 
 
-def _response(db: Session, check: DuplicateCheck) -> DuplicateCheckResponse:
+def _response(
+    db: Session, check: DuplicateCheck, principal: Principal | None = None
+) -> DuplicateCheckResponse:
+    """With ``principal``, leave out candidates that only the person who ran the check may see."""
     rows = db.execute(
         select(DuplicateCandidate, Revision, Item)
         .join(Revision, Revision.id == DuplicateCandidate.candidate_revision_id)
         .join(Item, Item.id == Revision.part_id)
-        .where(DuplicateCandidate.duplicate_check_id == check.id)
+        .where(
+            DuplicateCandidate.duplicate_check_id == check.id,
+            item_scope_condition(db, principal) if principal is not None else true(),
+        )
     ).all()
     candidates = [
         DuplicateCandidateResponse(
@@ -243,7 +249,7 @@ def get_latest_duplicate_check(
     )
     if check is None:
         raise HTTPException(status_code=404, detail="Duplicate check not found")
-    return _response(db, check)
+    return _response(db, check, principal)
 
 
 @router.post(

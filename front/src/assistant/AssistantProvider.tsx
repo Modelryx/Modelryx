@@ -18,6 +18,7 @@ import {
   type AssistantViewerCommand,
 } from '../api';
 import { askAssistant } from './stream';
+import { ViewerSteps, ViewerStepsContext } from './viewerSteps';
 
 /** What the current page tells Ask Modelryx about itself. Identifiers only. */
 export type AssistantPage = {
@@ -28,7 +29,7 @@ export type AssistantPage = {
   starters: string[];
   /** Shown above the conversation, for example when a historical version is open. */
   notice?: string;
-  /** Receives highlight/isolate answers; only pages with a 3D viewer pass one. */
+  /** Receives answers that change the 3D view; only pages with a 3D viewer pass one. */
   onViewerAction?: (command: AssistantViewerCommand) => void;
 };
 
@@ -150,6 +151,7 @@ function isDocked(): boolean {
 
 export function AssistantProvider({ children }: { children: ReactNode }) {
   const location = useLocation();
+  const [viewerSteps] = useState(() => new ViewerSteps());
   const [published, setPublished] = useState<PublishedPage | null>(null);
   const [open, setOpenState] = useState(() => readOpen());
   const setOpen = useCallback((next: boolean) => {
@@ -224,6 +226,9 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
               context: {
                 workspace: { page: pageName(pathRef.current) },
                 ...(page?.context ?? {}),
+                ...(page?.onViewerAction
+                  ? { view: viewerSteps.view(page.context.item?.revision_id) }
+                  : {}),
               },
             },
             {
@@ -247,17 +252,24 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
           { id: response.message_id, question: trimmed, response },
         ]);
         const viewerAction = response.actions.find(
-          (action): action is AssistantViewerAction =>
-            action.type === 'HIGHLIGHT_OCCURRENCES' || action.type === 'ISOLATE_OCCURRENCES'
+          (action): action is AssistantViewerAction => action.type === 'SET_VIEW'
         );
-        if (viewerAction && page?.onViewerAction) {
+        if (viewerAction && !page?.onViewerAction)
+          viewerSteps.refuse(
+            { ...viewerAction, id: response.message_id },
+            page?.notice
+              ? 'An older version is open, so the 3D view was not changed.'
+              : 'Open a revision to see this in its 3D view.'
+          );
+        else if (viewerAction && page?.onViewerAction) {
           page.onViewerAction({ ...viewerAction, id: response.message_id });
-          // A docked pane sits beside the viewer; one that covers the page gets out of the way.
-          if (!isDocked()) setOpen(false);
+          // A docked pane sits beside the viewer; one that covers the page gets out of the way,
+          // unless the user has to press a button first.
+          if (!isDocked() && !viewerSteps.held()) setOpen(false);
         }
       }, 'Unable to ask Modelryx');
     },
-    [run, setOpen]
+    [run, setOpen, viewerSteps]
   );
 
   const stop = useCallback(() => answering.current?.abort(), []);
@@ -335,7 +347,11 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       deleteConversation,
     ]
   );
-  return <AssistantContext.Provider value={value}>{children}</AssistantContext.Provider>;
+  return (
+    <AssistantContext.Provider value={value}>
+      <ViewerStepsContext.Provider value={viewerSteps}>{children}</ViewerStepsContext.Provider>
+    </AssistantContext.Provider>
+  );
 }
 
 export function useAssistant(): AssistantState {

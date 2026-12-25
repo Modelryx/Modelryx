@@ -23,6 +23,16 @@ const CheckinWorkflow = lazy(() =>
     default: module.CheckinWorkflow,
   }))
 );
+const ClassificationReview = lazy(() =>
+  import('./pages/classification/ClassificationReview').then((module) => ({
+    default: module.ClassificationReview,
+  }))
+);
+const StandardComponents = lazy(() =>
+  import('./pages/classification/StandardComponents').then((module) => ({
+    default: module.StandardComponents,
+  }))
+);
 const AdvancedSearch = lazy(() =>
   import('./pages/AdvancedSearch').then((module) => ({ default: module.AdvancedSearch }))
 );
@@ -211,6 +221,26 @@ export function AppShell({
                       isAdmin={isAdmin}
                       canCreate={canEdit}
                     />
+                  }
+                />
+                <Route
+                  path="/standard-parts"
+                  element={
+                    <LazyPage label="Loading standard components…">
+                      <StandardComponents canClassify={canEdit} />
+                    </LazyPage>
+                  }
+                />
+                <Route
+                  path="/standard-parts/review"
+                  element={
+                    canEdit ? (
+                      <LazyPage label="Loading unclassified items…">
+                        <ClassificationReview />
+                      </LazyPage>
+                    ) : (
+                      <Navigate to="/standard-parts" replace />
+                    )
                   }
                 />
                 <Route

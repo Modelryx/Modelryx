@@ -1,8 +1,11 @@
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from modelryx.services.model_view_state import PartId
+from modelryx.services.viewer_parts import MAX_ID, MAX_PARTS
 
 
 class StrictModel(BaseModel):
@@ -41,6 +44,29 @@ class SearchContext(StrictModel):
     session_id: uuid.UUID
 
 
+class ViewSectionContext(StrictModel):
+    axis: Literal["x", "y", "z"]
+    position: float = Field(ge=0, le=1)
+    flipped: bool = False
+
+
+class ViewContext(StrictModel):
+    """What the 3D view of the open item is set to. Its presence says that the page has one."""
+
+    # The model is on the screen, not on another tab.
+    open: bool = False
+    # The first few, by their IDs in the 3D file.
+    selected: list[PartId] = Field(default_factory=list, max_length=20)
+    selected_count: int = Field(default=0, ge=0, le=1_000_000)
+    section: ViewSectionContext | None = None
+    explosion: float = Field(default=0, ge=0, le=1)
+    color_by: Literal["material", "class", "standard", "release"] | None = None
+    # Dimensions and tolerances are shown on the model.
+    pmi: bool = False
+    # Those of this view of the CAD file, by its name.
+    cad_view: Annotated[str, Field(min_length=1, max_length=255)] | None = None
+
+
 class AssistantContext(StrictModel):
     workspace: WorkspaceContext | None = None
     item: ItemContext | None = None
@@ -50,6 +76,7 @@ class AssistantContext(StrictModel):
     validation: ValidationContext | None = None
     search: SearchContext | None = None
     where_used_scope: Literal["current", "released"] | None = None
+    view: ViewContext | None = None
 
 
 class AssistantMessageRequest(StrictModel):
@@ -116,9 +143,77 @@ class AssistantComparisonAction(StrictModel):
     comparison_id: uuid.UUID
 
 
+class AssistantViewerParts(StrictModel):
+    # IDs in the structure of the 3D preview, not lines of the parts list.
+    ids: list[Annotated[str, Field(min_length=1, max_length=MAX_ID)]] = Field(
+        default_factory=list, max_length=MAX_PARTS
+    )
+    # What the user has selected in the view, instead of IDs.
+    selected: bool = False
+
+
+class AssistantViewerPartsStep(AssistantViewerParts):
+    # Selecting no parts clears the selection.
+    do: Literal["select", "isolate", "hide", "show"]
+
+
+class AssistantViewerMove(StrictModel):
+    toward: Literal["left", "right", "up", "down", "nearer", "farther"]
+    by: float = Field(gt=0, le=1)
+
+
+class AssistantViewerSection(StrictModel):
+    # Without an axis, the one that faces the user the most.
+    axis: Literal["x", "y", "z"] | None = None
+    # Without parts, a place or a move, through the middle of the model.
+    through: AssistantViewerParts | None = None
+    # Share of the size of the model on the axis.
+    position: float | None = Field(default=None, ge=0, le=1)
+    # Moves the cut that is there, as the user sees it.
+    move: AssistantViewerMove | None = None
+    # Removes the other side of the cut.
+    flip: bool = False
+
+
+class AssistantViewerClashes(StrictModel):
+    """Which parts to compare. Without the second ones, with all others; without any, all."""
+
+    first: AssistantViewerParts | None = None
+    second: AssistantViewerParts | None = None
+
+
+class AssistantViewerPmi(StrictModel):
+    """Which dimensions, tolerances and notes to show on the model. Without IDs, all."""
+
+    ids: list[Annotated[str, Field(min_length=1, max_length=MAX_ID)]] = Field(
+        default_factory=list, max_length=MAX_PARTS
+    )
+
+
 class AssistantViewerAction(StrictModel):
-    type: Literal["HIGHLIGHT_OCCURRENCES", "ISOLATE_OCCURRENCES"]
-    occurrence_ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
+    """Changes the picture of the open 3D model. See docs/ai/viewer-control.md.
+
+    What is null stays as it is.
+    """
+
+    type: Literal["SET_VIEW"] = "SET_VIEW"
+    # The content that the IDs belong to.
+    snapshot_id: uuid.UUID | None
+    show_all: bool = False
+    # One after the other.
+    parts: list[AssistantViewerPartsStep] = Field(default_factory=list, max_length=10)
+    section: AssistantViewerSection | Literal["off"] | None = None
+    # 0 is assembled, 1 the furthest apart.
+    explosion: float | None = Field(default=None, ge=0, le=1)
+    color_by: Literal["material", "class", "standard", "release", "cad"] | None = None
+    look_from: Literal["iso", "front", "back", "left", "right", "top", "bottom"] | None = None
+    fit: bool = False
+    # A view of the CAD file, by its name, before everything else. It shows its own annotations,
+    # or only those of ``pmi``.
+    cad_view: str | None = None
+    pmi: AssistantViewerPmi | Literal["off"] | None = None
+    # Start the clash check of the page, after everything else.
+    clashes: AssistantViewerClashes | None = None
 
 
 class AssemblyImpactRevision(BaseModel):
@@ -180,6 +275,7 @@ class AssistantMessageResponse(StrictModel):
         "VIEWER_HIGHLIGHT",
         "VIEWER_ISOLATE",
         "VIEWER_MODIFIED_COMPONENTS",
+        "VIEWER_CHANGE",
         "SELECTED_WHERE_USED",
         "CHANGE_IMPACT",
         "SIMILAR_SHAPE_SEARCH",

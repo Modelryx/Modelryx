@@ -18,19 +18,29 @@ from modelryx.models import (
     CADSession,
     ProcessingJob,
 )
-from modelryx.services.cad_remote import EDIT_OUTPUTS, convert_remote
+from modelryx.services.cad_dependencies import linked_drawing_files
+from modelryx.services.cad_remote import (
+    EDIT_OUTPUTS,
+    NATIVE_PREFERRED_OUTPUTS,
+    convert_remote,
+)
 from modelryx.services.storage import StorageProvider, get_storage, key_name
 
 
-def run_remote_edit(worker, plan, source, package, settings, job, check_cancelled) -> None:
-    """Edit and convert on the worker that owns the session (edit contract version 1)."""
-    # AutoCAD DWG files are drawings to the worker (title blocks, parameters); the rest are parts.
+def run_remote_edit(
+    worker, plan, source, package, settings, job, check_cancelled, *, upload_dir=None
+) -> None:
+    """Edit and convert on the worker that owns the session (edit contract version 1).
+
+    Everything in ``upload_dir`` (the folder of ``source`` by default) goes to the worker.
+    """
+    # Workers can handle both native drawings and parts.
     edit_kinds = (worker["capabilities"].get("editing") or {}).get("documentKinds") or ["part"]
-    is_drawing = source.suffix.casefold() == ".dwg" or "part" not in edit_kinds
+    is_drawing = source.suffix.casefold() in {".dwg", ".dft"} or "part" not in edit_kinds
     document_kind = "drawing" if "drawing" in edit_kinds and is_drawing else "part"
     convert_remote(
         source,
-        source.parent,
+        upload_dir or source.parent,
         package,
         settings,
         job,
@@ -64,6 +74,14 @@ def _native_preview(result_dir: Path) -> tuple[Path | None, Path, dict]:
     if not is_valid_glb2(glb_path):
         raise RuntimeError("The CAD worker returned an invalid GLB for the edited part")
     return glb_path, preview_path, {}
+
+
+def _annotation_pictures(result_dir: Path) -> Path | None:
+    """Dimensions and tolerances on the edited model. It is complete without their pictures."""
+    from modelryx.services.processing import is_valid_glb2
+
+    pictures = result_dir / NATIVE_PREFERRED_OUTPUTS["pmi"][0]
+    return pictures if pictures.is_file() and is_valid_glb2(pictures) else None
 
 
 def _workspace(session: CADSession) -> str:
@@ -218,6 +236,7 @@ def _execute(
         raise RuntimeError("Authoritative CAD source artifact is unavailable")
     from modelryx.services.processing import (
         check_processing_cancelled,
+        materialize_cad_workspace,
         read_converter_package,
         read_worker_metadata_sidecars,
         sha256_file,
@@ -266,12 +285,26 @@ def _execute(
     from modelryx.cad.registry import editing_worker
 
     worker = editing_worker(db, settings, session.worker_id)
-    # Upload only the native source: everything in the upload folder goes to the worker.
+    # Everything in the upload folder goes to the worker: the native source, and the models that a
+    # Solid Edge drawing links to.
     upload_dir = workspace / "upload"
     upload_dir.mkdir(exist_ok=True)
-    # Under its own file name: AutoCAD and Inventor name the document (and its metadata) after it.
-    upload = upload_dir / _upload_name(artifact.original_filename, source)
-    shutil.copyfile(source, upload)
+    linked = linked_drawing_files(db, artifact)
+    if linked:
+        if sum(file.byte_size for file in [artifact, *linked]) > settings.cad_session_max_bytes:
+            raise RuntimeError("The drawing and its linked files exceed the CAD session size limit")
+        for file in linked:
+            if (
+                not storage.exists(file.storage_key)
+                or storage.sha256(file.storage_key).casefold() != file.sha256.casefold()
+            ):
+                raise RuntimeError(f"Linked file failed verification: {file.original_filename}")
+        upload = materialize_cad_workspace(storage, artifact, linked, upload_dir)
+    else:
+        # Under its own file name: AutoCAD and Inventor name the document (and its metadata)
+        # after it.
+        upload = upload_dir / _upload_name(artifact.original_filename, source)
+        shutil.copyfile(source, upload)
     run_remote_edit(
         worker,
         json.loads(plan_path.read_text(encoding="utf-8")),
@@ -280,6 +313,7 @@ def _execute(
         settings,
         job,
         lambda: check_processing_cancelled(db, job),
+        **({"upload_dir": upload_dir} if linked else {}),
     )
     check_processing_cancelled(db, job)
     edited = package.parent / EDIT_OUTPUTS["edited-source"][0]
@@ -298,6 +332,7 @@ def _execute(
         # Native-contract workers (Inventor, AutoCAD) return the preview as separate outputs,
         # and the GLB only when they could convert the geometry.
         glb_path, preview_path, diagnostics = _native_preview(result_dir)
+    pmi_path = _annotation_pictures(result_dir) if glb_path else None
     _, part_metadata = read_worker_metadata_sidecars(package)
     report = json.loads(report_path.read_text(encoding="utf-8"))
     validate_native_report(report, sha256_file(output))
@@ -335,6 +370,9 @@ def _execute(
             **(
                 {"glb": str(glb_path.relative_to(workspace)).replace("\\", "/")} if glb_path else {}
             ),
+            **(
+                {"pmi": str(pmi_path.relative_to(workspace)).replace("\\", "/")} if pmi_path else {}
+            ),
             "preview": str(preview_path.relative_to(workspace)).replace("\\", "/"),
             "raw_metadata": str(
                 package.with_suffix(".cad-raw-metadata.json").relative_to(workspace)
@@ -346,6 +384,7 @@ def _execute(
         "artifact_sha256": {
             "native": sha256_file(output),
             **({"glb": sha256_file(glb_path)} if glb_path else {}),
+            **({"pmi": sha256_file(pmi_path)} if pmi_path else {}),
             "preview": sha256_file(preview_path),
             "raw_metadata": sha256_file(package.with_suffix(".cad-raw-metadata.json")),
             "part_metadata": sha256_file(package.with_suffix(".part-metadata.json")),

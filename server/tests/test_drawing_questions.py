@@ -3,10 +3,15 @@
 import uuid
 from datetime import UTC, datetime
 
+import pytest
 from auth_helpers import AUTH
 from fastapi.testclient import TestClient
 from modelryx.api.main import app
-from modelryx.assistant.drawing_questions import question_focus, requested_values_mm
+from modelryx.assistant.drawing_questions import (
+    _tolerance_text,
+    question_focus,
+    requested_values_mm,
+)
 from modelryx.assistant.models import AssistantContext
 from modelryx.assistant.service import UnsupportedQuestion, classify_intent
 from modelryx.assistant.suggestions import CATALOG
@@ -57,7 +62,14 @@ def _owner(db) -> User:
 
 
 def _revision(
-    *, drawings=DRAWINGS, extraction_meta=COMPLETE, status="READY", stale=False, extract=True
+    *,
+    drawings=DRAWINGS,
+    pmi=(),
+    views=(),
+    extraction_meta=COMPLETE,
+    status="READY",
+    stale=False,
+    extract=True,
 ) -> tuple[str, str]:
     with SessionLocal() as db:
         owner = _owner(db)
@@ -97,7 +109,12 @@ def _revision(
                 source_system="Inventor",
                 status=status,
                 extracted_at=datetime.now(UTC),
-                metadata_json={"extraction": extraction_meta, "drawings": drawings},
+                metadata_json={
+                    "extraction": extraction_meta,
+                    "drawings": drawings,
+                    "pmi": list(pmi),
+                    "pmi_views": list(views),
+                },
                 derived_json={},
                 kind="PART",
             )
@@ -171,7 +188,7 @@ def test_assistant_lists_tolerances_and_notes() -> None:
     assert "2 verified tolerance(s)" in answer
     assert "dimension 8 mm ±0.1" in answer and '"Flatness 0.05"' in answer
     assert "120 mm" not in answer
-    assert "PMI inside 3D models" in answer
+    assert "3D model" not in answer
     assert body["references"][0]["revision_id"] == ids[1]
 
     notes = _ask(ids, "Show the drawing notes")["answer"]
@@ -184,6 +201,40 @@ def test_assistant_checks_a_requested_dimension() -> None:
     assert "Dimensions matching 8 mm" in found and "view Front" in found
     missing = _ask(ids, "Is there a 9 mm dimension?")["answer"]
     assert "No recorded dimension equals 9 mm" in missing
+
+
+@pytest.mark.parametrize(
+    ("tolerance", "expected"),
+    [
+        ({"upper": 0.1, "lower": -0.1}, "±0.1"),
+        ({"upper": 0.1, "lower": 0}, "+0.1/0"),
+        ({"upper": -0.01, "lower": -0.03}, "-0.01/-0.03"),
+        ({"upper": 0.1, "lower": None}, "±0.1"),
+        ({"upper": "+0.05", "lower": "-0.02"}, "+0.05/-0.02"),
+        ({"upper": "0.05 mm", "lower": "-0.02 mm"}, "0.05 mm/-0.02 mm"),
+        ({"upper": "H7", "lower": ""}, "H7"),
+        ({"upper": "+0.05", "lower": ""}, "+0.05"),
+        ({"upper": None, "lower": "-0.02"}, "-0.02"),
+        ({"upper": "nan", "lower": "-0.02"}, "nan/-0.02"),
+        ({"upper": "", "lower": " "}, None),
+        ({"enabled": False, "upper": "0.05", "lower": "0.05"}, None),
+        ({"enabled": True}, None),
+        ("H7/g6", "H7/g6"),
+    ],
+)
+def test_text_tolerances_are_described_without_failing(tolerance, expected) -> None:
+    assert _tolerance_text({"tolerance": tolerance}) == expected
+
+
+def test_assistant_answers_when_a_tolerance_is_text() -> None:
+    dimension = {"type": "DIMENSION", "page": 1, "unit": "mm"}
+    entities = [
+        {**dimension, "stable_id": "fit", "value": 20, "tolerance": {"upper": "H7", "lower": ""}},
+        {**dimension, "stable_id": "blank", "value": 30, "tolerance": {"upper": "", "lower": ""}},
+    ]
+    ids = _revision(drawings=[{**DRAWINGS[0], "entities": entities}])
+    answer = _ask(ids, "What tolerances are on the drawing?")["answer"]
+    assert "dimension 20 mm H7" in answer and "30 mm" not in answer
 
 
 def test_tolerance_count_is_unknown_when_coverage_is_partial() -> None:
@@ -203,7 +254,7 @@ def test_missing_drawing_data_explains_why() -> None:
     for reason, ids in cases.items():
         answer = _ask(ids, "What tolerances are on the drawing?")["answer"]
         assert reason in answer, answer
-        assert "a PDF alone" in answer
+        assert "not read from a PDF alone" in answer
 
 
 def test_drawing_tool_returns_structured_evidence() -> None:
@@ -221,7 +272,7 @@ def test_drawing_tool_returns_structured_evidence() -> None:
     assert [entity["stable_id"] for entity in result.data["entities"]] == ["dim-2"]
     assert result.data["entity_counts"] == {"DIMENSION": 2, "GDT": 1, "ANNOTATION": 1}
     assert result.data["verified_tolerance_count"] == 2
-    assert result.data["pmi_in_3d_models"] == "not extracted"
+    assert result.data["model_annotations"] is None
     assert result.references[0].revision_id == uuid.UUID(ids[1])
     assert len(result.versions) == 1
     assert [section["kind"] for section in notes.data["sections"]] == ["TITLE_BLOCK"]

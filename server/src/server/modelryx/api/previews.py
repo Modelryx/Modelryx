@@ -8,9 +8,10 @@ import threading
 import uuid
 import zipfile
 from collections import OrderedDict
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, Response
@@ -19,7 +20,11 @@ from sqlalchemy.orm import Session
 
 from modelryx.api.assemblies import read_item_bom
 from modelryx.api.items import readable_item_revision, revision_worker_capabilities
-from modelryx.core.access import require_readable_revision
+from modelryx.core.access import (
+    can_access_item,
+    item_scope_condition,
+    require_readable_revision,
+)
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
@@ -40,6 +45,8 @@ from modelryx.services.artifact_content import (
     latest_content_snapshot_id,
 )
 from modelryx.services.glb_thumbnail import THUMBNAIL_NAME, render_glb_thumbnail
+from modelryx.services.preview_links import link_preview
+from modelryx.services.processing import PMI_FILENAME
 from modelryx.services.storage import StorageProvider, get_storage, work_root
 
 router = APIRouter(prefix="/api/v1", tags=["processing"])
@@ -57,7 +64,16 @@ def _can_control_processing(db: Session, revision: Revision, principal: Principa
     return item is not None and item.created_by == user.id
 
 
+def _can_see_processing(db: Session, revision: Revision | None, principal: Principal) -> bool:
+    """Jobs name the item and its files. Whoever can open the item may watch them, also while the
+    revision is not ready."""
+    item = db.get(Part, revision.part_id) if revision is not None else None
+    return item is not None and can_access_item(db, item, principal)
+
+
 def _require_processing_control(db: Session, revision: Revision, principal: Principal) -> None:
+    if not _can_see_processing(db, revision, principal):
+        raise HTTPException(status_code=404, detail="Processing job not found")
     if not _can_control_processing(db, revision, principal):
         raise HTTPException(
             status_code=403,
@@ -176,7 +192,7 @@ def list_processing_jobs(
 ) -> list[ProcessingJobResponse]:
     """List processing work for the global Stages page, scoped to the current owner."""
     user = user_for_principal(db, principal)
-    conditions = []
+    conditions = [item_scope_condition(db, principal, Part)]
     if not principal.can("system.administer"):
         conditions.append(Part.created_by == user.id)
     elif owner_id is not None:
@@ -209,8 +225,8 @@ def read_processing_job(job_id: uuid.UUID, db: Db, principal: Actor) -> Processi
     if job is None:
         raise HTTPException(status_code=404, detail="Processing job not found")
     revision = db.get(Revision, job.revision_id)
-    if revision is None:
-        raise HTTPException(status_code=404, detail="Revision not found")
+    if not _can_see_processing(db, revision, principal):
+        raise HTTPException(status_code=404, detail="Processing job not found")
     return _job_response_with_files(
         db, job, can_control=_can_control_processing(db, revision, principal)
     )
@@ -224,7 +240,7 @@ def revision_processing_jobs(
     revision_id: uuid.UUID, db: Db, principal: Actor
 ) -> list[ProcessingJobResponse]:
     revision = db.get(Revision, revision_id)
-    if revision is None:
+    if not _can_see_processing(db, revision, principal):
         raise HTTPException(status_code=404, detail="Revision not found")
     can_control = _can_control_processing(db, revision, principal)
     jobs = list(
@@ -250,7 +266,7 @@ def reprocess_revision_preview(
     model_state: Annotated[str | None, Body(embed=True, max_length=128)] = None,
 ) -> ProcessingJob:
     revision = db.get(Revision, revision_id, with_for_update=True)
-    if revision is None:
+    if not _can_see_processing(db, revision, principal):
         raise HTTPException(status_code=404, detail="Revision not found")
     if not principal.can("item.author"):
         raise HTTPException(
@@ -615,6 +631,66 @@ def revision_preview_model(
     )
 
 
+def _output_file(files: list[ArtifactFile], kind: str, filename: str) -> ArtifactFile | None:
+    return next(
+        (item for item in files if item.kind == kind and item.original_filename == filename), None
+    )
+
+
+@router.get("/revisions/{revision_id}/preview/pmi")
+def revision_preview_annotations(
+    revision_id: uuid.UUID,
+    db: Db,
+    principal: Actor,
+    settings: Config,
+    snapshot_id: uuid.UUID | None = None,
+) -> dict:
+    """Dimensions, tolerances and notes that a CAD system placed on the 3D model, and its views."""
+    require_readable_revision(db, revision_id, principal)
+    files = preview_files(db, revision_id, snapshot_id)
+    # A version that was made by editing a dimension in Modelryx has it under the other kind.
+    metadata = _output_file(files, "METADATA", "part-metadata.json") or _output_file(
+        files, "OTHER", "part-metadata.json"
+    )
+    annotations, views = [], []
+    if metadata is not None:
+        try:
+            data = get_storage(settings).read_bytes(metadata.storage_key)
+            # Most models have none, and the metadata of an assembly can be large.
+            if b'"pmi"' in data:
+                document = json.loads(data)
+                annotations = document.get("pmi") or []
+                views = document.get("pmi_views") or []
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise HTTPException(
+                status_code=409, detail="The dimensions and tolerances are unavailable"
+            ) from error
+    return {
+        "annotations": annotations,
+        "views": views if annotations else [],
+        "pictures": bool(annotations) and _output_file(files, "OTHER", PMI_FILENAME) is not None,
+    }
+
+
+@router.get("/revisions/{revision_id}/preview/pmi/model", response_class=FileResponse)
+def revision_preview_annotation_pictures(
+    revision_id: uuid.UUID,
+    db: Db,
+    principal: Actor,
+    settings: Config,
+    snapshot_id: uuid.UUID | None = None,
+) -> Response:
+    require_readable_revision(db, revision_id, principal)
+    pictures = _output_file(preview_files(db, revision_id, snapshot_id), "OTHER", PMI_FILENAME)
+    if pictures is None:
+        raise HTTPException(
+            status_code=404, detail="This model has no pictures of dimensions or tolerances"
+        )
+    return get_storage(settings).file_response(
+        pictures.storage_key, media_type="model/gltf-binary", filename=PMI_FILENAME
+    )
+
+
 _DISPLAY_THUMBNAILS: OrderedDict[tuple[str, str], bytes] = OrderedDict()
 _DISPLAY_THUMBNAIL_LIMIT = 64
 _DISPLAY_THUMBNAIL_LOCK = threading.Lock()
@@ -719,6 +795,23 @@ def revision_preview_metadata(
     )
 
 
+def preview_items(
+    db: Session,
+    revision_id: uuid.UUID,
+    settings: Settings,
+    snapshot_id: uuid.UUID | None = None,
+) -> Any:
+    """The structure of a 3D preview, as its worker wrote it: normally a list of items."""
+    metadata = preview_artifact(db, revision_id, "METADATA", snapshot_id)
+    try:
+        document = json.loads(get_storage(settings).read_bytes(metadata.storage_key))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise HTTPException(
+            status_code=409, detail="Preview navigation data is unavailable"
+        ) from error
+    return document.get("items") if isinstance(document, dict) else None
+
+
 @router.get("/items/{item_id}/revisions/{revision_id}/preview/occurrence-map")
 def preview_occurrence_map(
     item_id: uuid.UUID,
@@ -728,59 +821,12 @@ def preview_occurrence_map(
     settings: Config,
     snapshot_id: uuid.UUID | None = None,
 ) -> dict:
-    """Map managed BOM occurrences to preview IDs only when exact identifiers agree uniquely."""
+    """Map managed BOM occurrences to preview IDs, by their CAD ID or a unique name."""
     # Root occurrences belong to the selected snapshot. Child content snapshots
     # are not recorded in this BOM, so nested matches would imply false provenance.
     bom = read_item_bom(item_id, revision_id, db, principal, 1, snapshot_id)
-    metadata = preview_artifact(db, revision_id, "METADATA", snapshot_id)
-    try:
-        document = json.loads(get_storage(settings).read_bytes(metadata.storage_key))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise HTTPException(
-            status_code=409, detail="Preview navigation data is unavailable"
-        ) from error
-    raw_items = document.get("items", []) if isinstance(document, dict) else []
-    preview_values: dict[str, set[str]] = {}
-    preview_id_counts: dict[str, int] = {}
-    for item in raw_items if isinstance(raw_items, list) else []:
-        if not isinstance(item, dict) or not isinstance(item.get("occurrenceId"), str):
-            continue
-        preview_id = item["occurrenceId"]
-        preview_id_counts[preview_id] = preview_id_counts.get(preview_id, 0) + 1
-        for key in (preview_id, item.get("sourceObjectId")):
-            if isinstance(key, str) and key:
-                preview_values.setdefault(key, set()).add(preview_id)
-    managed = []
-
-    def visit(nodes: list) -> None:
-        for node in nodes:
-            managed.append(node)
-            visit(node.children)
-
-    visit(bom.occurrences)
-    candidates: dict[str, set[str]] = {}
-    for node in managed:
-        keys = {str(node.id), node.occurrence_key, node.source_reference}
-        candidates[str(node.id)] = set().union(
-            *(preview_values.get(key, set()) for key in keys if key)
-        )
-    reverse: dict[str, int] = {}
-    for options in candidates.values():
-        if len(options) == 1:
-            preview_id = next(iter(options))
-            reverse[preview_id] = reverse.get(preview_id, 0) + 1
-    matches = {}
-    ambiguous = []
-    unmapped = []
-    for managed_id, options in candidates.items():
-        preview_id = next(iter(options)) if len(options) == 1 else None
-        if preview_id and reverse[preview_id] == 1 and preview_id_counts[preview_id] == 1:
-            matches[managed_id] = preview_id
-        elif options:
-            ambiguous.append(managed_id)
-        else:
-            unmapped.append(managed_id)
-    return {"matches": matches, "ambiguous": ambiguous, "unmapped": unmapped}
+    items = preview_items(db, revision_id, settings, snapshot_id)
+    return asdict(link_preview(bom.occurrences, items))
 
 
 @router.get("/revisions/{revision_id}/preview/drawing", response_class=FileResponse)

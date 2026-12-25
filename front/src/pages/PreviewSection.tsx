@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Box, FileImage, Maximize2, Minimize2 } from 'lucide-react';
-import { api, fetchPreviewBlob, type AssistantViewerCommand, type Item } from '../api';
+import { Box, FileImage } from 'lucide-react';
+import { FullScreenButton, FullScreenContext } from '../components/FullScreenButton';
+import { api, fetchPreviewBlob, type Item } from '../api';
+import { useStepWaiting, useViewerSteps } from '../assistant/viewerSteps';
 import { Button } from '../components/Button';
 import { ResourceState, useResource } from '../components/ResourceState';
+import { DrawingViewer } from '../drawing/DrawingViewer';
 import { ModelPreview } from './ModelPreview';
+import type { PreviewVersions } from './useModelViews';
 import { revisionLink, type Bom } from './RevisionViews';
 import './Preview.css';
 
@@ -21,6 +25,7 @@ type Representation = {
   retry_url?: string | null;
 };
 function RepresentationViewer({ representation }: { representation: Representation }) {
+  const [file, setFile] = useState<Blob>();
   const [url, setUrl] = useState<string>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -37,6 +42,7 @@ function RepresentationViewer({ representation }: { representation: Representati
         const blob = await fetchPreviewBlob(representation.preview_url, controller.signal);
         if (controller.signal.aborted) return;
         objectUrl = URL.createObjectURL(blob);
+        setFile(blob);
         setUrl(objectUrl);
       } catch (reason) {
         if (!controller.signal.aborted)
@@ -62,12 +68,8 @@ function RepresentationViewer({ representation }: { representation: Representati
           </Button>
         </div>
       )}
-      {url && representation.media_type === 'application/pdf' ? (
-        <iframe
-          className="document-preview"
-          title={`Preview ${representation.filename}`}
-          src={url}
-        />
+      {url && file && representation.media_type === 'application/pdf' ? (
+        <DrawingViewer file={file} url={url} filename={representation.filename} />
       ) : url && representation.media_type === 'image/png' ? (
         <img
           onError={() => {
@@ -88,18 +90,20 @@ function AssemblyModelPreview({
   item,
   revisionId,
   revisionCode,
+  cadSystem,
   representation,
   snapshotId,
+  versions,
   onManagedSelection,
-  viewerCommand,
 }: {
   item: Item;
   revisionId: string;
   revisionCode: string;
+  cadSystem?: string | null;
   representation: Representation;
   snapshotId?: string;
+  versions?: PreviewVersions;
   onManagedSelection?: (id?: string) => void;
-  viewerCommand?: AssistantViewerCommand;
 }) {
   const suffix = snapshotId ? `?snapshot_id=${encodeURIComponent(snapshotId)}` : '';
   const [selectedPreviewIds, setSelectedPreviewIds] = useState<string[]>([]);
@@ -108,6 +112,7 @@ function AssemblyModelPreview({
   );
   const mapping = useResource<{
     matches: Record<string, string>;
+    by_name?: string[];
     ambiguous: string[];
     unmapped: string[];
   }>(
@@ -123,22 +128,14 @@ function AssemblyModelPreview({
     onManagedSelection?.(selectedManagedId);
   }, [onManagedSelection, selectedManagedId]);
   useEffect(() => () => onManagedSelection?.(undefined), [onManagedSelection]);
-  const mappedIds =
-    viewerCommand?.occurrence_ids
-      .map((id) => mapping.data?.matches[id])
-      .filter((id): id is string => !!id) ?? [];
-  const mappedCommand =
-    viewerCommand && mapping.data && mappedIds.length
-      ? { ...viewerCommand, occurrence_ids: mappedIds }
-      : undefined;
-  const unmappedCommandCount =
-    viewerCommand && mapping.data ? viewerCommand.occurrence_ids.length - mappedIds.length : 0;
   const records = useMemo(() => {
     const ambiguous = new Set(mapping.data?.ambiguous);
+    const byName = new Set(mapping.data?.by_name);
     return (structure.data?.occurrences ?? []).map((node) => ({
       node,
       previewId: mapping.data?.matches[node.id],
       ambiguous: ambiguous.has(node.id),
+      byName: byName.has(node.id),
     }));
   }, [structure.data, mapping.data]);
   return (
@@ -159,23 +156,18 @@ function AssemblyModelPreview({
           </button>
         </p>
       )}
-      {unmappedCommandCount > 0 && (
-        <p className="section-description" role="status">
-          {unmappedCommandCount} suggested occurrence{unmappedCommandCount === 1 ? '' : 's'} cannot
-          be linked to this preview.
-        </p>
-      )}
       <ModelPreview
         revisionId={revisionId}
         revisionCode={revisionCode}
+        cadSystem={cadSystem}
         filename={representation.filename}
         modelName={item.name}
         revisionPath={revisionLink(item.id, revisionId)}
         itemNumber={item.item_number}
         modelUrl={representation.preview_url!}
         snapshotId={snapshotId}
+        versions={versions}
         onSelectionChange={setSelectedPreviewIds}
-        viewerCommand={mappedCommand}
         assembly={{
           records,
           pending: mapping.loading || structure.loading,
@@ -190,18 +182,20 @@ export function PreviewSection({
   version,
   revisionId,
   revisionCode,
+  cadSystem,
   item,
   snapshotId,
+  versions,
   onManagedSelection,
-  viewerCommand,
 }: {
   version?: number;
   revisionId: string;
   revisionCode: string;
+  cadSystem?: string | null;
   item: Item;
   snapshotId?: string;
+  versions?: PreviewVersions;
   onManagedSelection?: (id?: string) => void;
-  viewerCommand?: AssistantViewerCommand;
 }) {
   const state = useResource<Representation[]>(
     `/revisions/${encodeURIComponent(revisionId)}/preview/representations${snapshotId ? `?snapshot_id=${encodeURIComponent(snapshotId)}` : ''}`
@@ -215,6 +209,17 @@ export function PreviewSection({
   useEffect(() => {
     if (current?.kind !== '3D') onManagedSelection?.(undefined);
   }, [current?.kind, onManagedSelection]);
+  // An answer of Ask Modelryx wants to show something in the 3D model of the current version.
+  const steps = useViewerSteps();
+  const wanted = useStepWaiting(revisionId) && !snapshotId;
+  const loaded = !!state.data && !state.loading;
+  const modelId = ready.find((entry) => entry.kind === '3D')?.id;
+  const is3D = current?.kind === '3D';
+  useEffect(() => {
+    if (!wanted || !loaded || is3D) return;
+    if (modelId) setSelected(modelId);
+    else steps.fail(revisionId, 'There is no 3D model to show it in.');
+  }, [wanted, loaded, is3D, modelId, steps, revisionId]);
   return (
     <section className="preview-section" aria-label="Preview">
       <ResourceState state={state} />
@@ -269,22 +274,25 @@ export function PreviewSection({
                     item={item}
                     revisionId={revisionId}
                     revisionCode={revisionCode}
+                    cadSystem={cadSystem}
                     representation={current}
                     snapshotId={snapshotId}
+                    versions={versions}
                     onManagedSelection={onManagedSelection}
-                    viewerCommand={viewerCommand}
                   />
                 ) : (
                   <ModelPreview
                     key={current.id}
                     revisionId={revisionId}
                     revisionCode={revisionCode}
+                    cadSystem={cadSystem}
                     filename={current.filename}
                     modelName={item.name}
                     revisionPath={revisionLink(item.id, revisionId)}
                     itemNumber={item.item_number}
                     modelUrl={current.preview_url}
                     snapshotId={snapshotId}
+                    versions={versions}
                   />
                 )
               ) : (
@@ -376,45 +384,38 @@ function PreviewFrame({
     setFocus(true);
   };
   return (
-    <div className="preview-frame" ref={frame} data-focus={focus}>
-      <header className="preview-title">
-        {current.kind === '3D' ? <Box size={17} /> : <FileImage size={17} />}
-        <strong>{item.item_number}</strong>
-        <span>Rev {revisionCode}</span>
-        {version != null && (
-          <span className="preview-version" data-historical={historical}>
-            {historical ? 'Historical ' : ''}v{version}
-          </span>
-        )}
-        <select
-          aria-label="Representation"
-          title={current.filename}
-          value={current.id}
-          onChange={(event) => select(event.target.value)}
-        >
-          {ready.map((entry) => (
-            <option key={entry.id} value={entry.id}>
-              {entry.kind} · {entry.display_name || entry.filename}
-            </option>
-          ))}
-        </select>
-        <button
-          className="preview-expand"
-          type="button"
-          title={expanded ? 'Exit full screen' : 'Full screen'}
-          aria-label={expanded ? 'Exit full screen' : 'Full screen'}
-          aria-pressed={expanded}
-          onClick={() => void toggle()}
-        >
-          {expanded ? <Minimize2 /> : <Maximize2 />}
-        </button>
-      </header>
-      {current.warnings?.map((warning, index) => (
-        <p className="mapping-notice" key={index}>
-          {warning}
-        </p>
-      ))}
-      {children}
-    </div>
+    <FullScreenContext.Provider value={{ expanded, toggle: () => void toggle() }}>
+      <div className="preview-frame" ref={frame} data-focus={focus}>
+        <header className="preview-title">
+          {current.kind === '3D' ? <Box size={17} /> : <FileImage size={17} />}
+          <strong>{item.item_number}</strong>
+          <span>Rev {revisionCode}</span>
+          {version != null && (
+            <span className="preview-version" data-historical={historical}>
+              {historical ? 'Historical ' : ''}v{version}
+            </span>
+          )}
+          <select
+            aria-label="Representation"
+            title={current.filename}
+            value={current.id}
+            onChange={(event) => select(event.target.value)}
+          >
+            {ready.map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {entry.kind} · {entry.display_name || entry.filename}
+              </option>
+            ))}
+          </select>
+          <FullScreenButton className="preview-expand" />
+        </header>
+        {current.warnings?.map((warning, index) => (
+          <p className="mapping-notice" key={index}>
+            {warning}
+          </p>
+        ))}
+        {children}
+      </div>
+    </FullScreenContext.Provider>
   );
 }

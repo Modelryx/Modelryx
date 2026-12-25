@@ -224,9 +224,9 @@ class Settings(BaseSettings):
     maintenance_cleanup_seconds: float = 300.0
     maintenance_cleanup_failure_threshold: int = 3
     processing_stale_seconds: int = 3600
-    # Controlled CAD editing (FreeCAD through its standalone worker). Off by default; the worker
-    # must also advertise editing (MODELRYX_FREECAD_EDITING_ENABLED on the worker).
-    cad_editing_enabled: bool = False
+    # Controlled CAD editing (FreeCAD, Inventor and AutoCAD workers). On by default; it is offered
+    # only for files a registered worker advertises editing for. False switches every route off.
+    cad_editing_enabled: bool = True
     cad_session_expiry_seconds: int = 2 * 60 * 60
     cad_session_max_bytes: int = 2 * 1024 * 1024 * 1024
     ai_gateway_base_url: str | None = None
@@ -306,6 +306,10 @@ class Settings(BaseSettings):
     # is applied until the user confirms the proposal. Set false to keep the assistant
     # strictly read-only.
     ai_assistant_actions_enabled: bool = True
+    # C3: with a chat provider, classification suggestions for one item let the model pick
+    # among the rule-based candidate classes and fill attribute values. The review queue
+    # always uses the rules only. Set false to keep suggestions rule-based everywhere.
+    ai_classification_suggestions_enabled: bool = True
     require_release_approval: bool = False
     approval_required_count: int = 1
     approval_assembly_required_count: int = 1

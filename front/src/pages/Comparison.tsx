@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAssistantPage } from '../assistant/AssistantProvider';
+import { ComparisonViewer } from './ComparisonViewer';
 import { ResourceState, useResource } from '../components/ResourceState';
 import {
   api,
-  authorizedFetch,
-  serverApiUrl,
   type ComparisonChange,
   type ComparisonDomain,
   type ComparisonExplanation,
@@ -29,7 +28,6 @@ type ImpactCandidate = {
 };
 type WhereUsed = { revision_id: string; items: ImpactCandidate[]; warnings: string[] };
 type ImpactLookup = { title: string; results?: WhereUsed; error?: string };
-type ComparisonMode = 'from' | 'to' | 'overlay';
 
 const requestedDomains = [
   'METADATA',
@@ -124,23 +122,6 @@ function visibleChanges(domain: ComparisonDomain): VisibleChange[] {
       display_path: friendlyPath(change.property_path),
     }));
   return domain.changes.flatMap(objectDifferences);
-}
-
-export function bomOccurrenceIds(changes: ComparisonChange[]): string[] {
-  const keys = [
-    'from_occurrence_key',
-    'to_occurrence_key',
-    'from_native_occurrence_key',
-    'to_native_occurrence_key',
-    'occurrence_key',
-  ];
-  return [
-    ...new Set(
-      changes
-        .flatMap((change) => keys.map((key) => change.metadata[key]))
-        .filter((value): value is string => typeof value === 'string' && value.length > 0)
-    ),
-  ];
 }
 
 export function ComparisonPage({ embedded = false }: { embedded?: boolean } = {}) {
@@ -1217,110 +1198,5 @@ function ReviewChecklist({ changes }: { changes: ComparisonChange[] }) {
         <p className="muted">No rule-based review suggestions were triggered.</p>
       )}
     </div>
-  );
-}
-
-export function ComparisonViewer({
-  fromId,
-  toId,
-  bomChanges,
-  fromSnapshotId,
-  toSnapshotId,
-}: {
-  fromId: string;
-  toId: string;
-  bomChanges: ComparisonChange[];
-  fromSnapshotId?: string;
-  toSnapshotId?: string;
-}) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const viewerRef = useRef<import('../viewer').ModelryxViewer | undefined>(undefined);
-  const [mode, setMode] = useState<ComparisonMode>('overlay');
-  const [message, setMessage] = useState('Loading 3D comparison…');
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-    const controller = new AbortController();
-    const load = async () => {
-      try {
-        const { ModelryxViewer } = await import('../viewer');
-        const viewer = new ModelryxViewer(container);
-        viewerRef.current = viewer;
-        const fetchPreview = async (revisionId: string, snapshotId?: string) => {
-          for (const suffix of snapshotId
-            ? [`preview/model?snapshot_id=${encodeURIComponent(snapshotId)}`]
-            : ['preview', 'preview/model']) {
-            const response = await authorizedFetch(
-              serverApiUrl(`/revisions/${revisionId}/${suffix}`),
-              {
-                signal: controller.signal,
-              }
-            );
-            if (response.ok) {
-              const blob = await response.blob();
-              return suffix === 'preview'
-                ? new File([blob], `revision-${revisionId}.pfg`, { type: blob.type })
-                : blob;
-            }
-          }
-          throw new Error('A 3D preview is unavailable for one or both selected versions');
-        };
-        const [from, to] = await Promise.all([
-          fetchPreview(fromId, fromSnapshotId),
-          fetchPreview(toId, toSnapshotId),
-        ]);
-        await viewer.loadComparison(from, to, { signal: controller.signal });
-        setMessage('');
-      } catch (reason) {
-        if (!controller.signal.aborted)
-          setMessage(reason instanceof Error ? reason.message : 'Unable to load 3D comparison');
-      }
-    };
-    void load();
-    return () => {
-      controller.abort();
-      viewerRef.current?.dispose();
-      viewerRef.current = undefined;
-    };
-  }, [fromId, toId, fromSnapshotId, toSnapshotId]);
-  const changeMode = (next: ComparisonMode) => {
-    setMode(next);
-    viewerRef.current?.setComparisonMode(next);
-  };
-  const affected = bomOccurrenceIds(bomChanges);
-  return (
-    <section className="comparison-viewer-panel">
-      <div className="comparison-viewer-toolbar">
-        <div>
-          <p className="eyebrow">Loaded on demand</p>
-          <h2>3D comparison</h2>
-        </div>
-        <div role="group" aria-label="3D comparison mode">
-          {(['from', 'overlay', 'to'] as ComparisonMode[]).map((value) => (
-            <button
-              className={mode === value ? 'active' : ''}
-              key={value}
-              onClick={() => changeMode(value)}
-            >
-              {value === 'from' ? 'Before' : value === 'to' ? 'After' : 'Overlay'}
-            </button>
-          ))}
-        </div>
-        {affected.length > 0 && (
-          <button onClick={() => viewerRef.current?.selectOccurrences(affected)}>
-            Highlight changed BOM occurrences
-          </button>
-        )}
-      </div>
-      <div className="comparison-viewer">
-        <div ref={containerRef} className="comparison-viewer-canvas" />
-        {message && <div className="comparison-viewer-message">{message}</div>}
-      </div>
-      <p className="comparison-legend">
-        <span className="removed-swatch" />
-        Before {fromSnapshotId ? 'version' : 'revision'} <span className="added-swatch" />
-        After {toSnapshotId ? 'version' : 'revision'}
-      </p>
-    </section>
   );
 }

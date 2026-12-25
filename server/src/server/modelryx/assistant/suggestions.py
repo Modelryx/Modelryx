@@ -67,6 +67,22 @@ CATALOG: tuple[Phrasing, ...] = (
         "shape shaped geometry form look looks similar same like outline proportion",
     ),
     _phrasing(
+        "Which tolerances are on this part?",
+        "part",
+        "tolerance tolerances gdt datum datums pmi flatness position dimension dimensions "
+        "annotation model",
+    ),
+    _phrasing(
+        "Show the position tolerances",
+        "item",
+        "position tolerance tolerances gdt pmi show 3d model annotation annotations flatness",
+    ),
+    _phrasing(
+        "Which views does the CAD file have?",
+        "item",
+        "views view cad file mbd pmi annotation annotations tolerances show open",
+    ),
+    _phrasing(
         "What tolerances are on the drawing?",
         "item",
         "drawing tolerance tolerances gdt datum pmi flatness dimension dimensions annotation",
@@ -103,6 +119,20 @@ CATALOG: tuple[Phrasing, ...] = (
         "highlight show modified changed component view",
     ),
     _phrasing("Isolate all bearings", "assembly", "isolate hide only view show bearing"),
+    _phrasing(
+        "Which parts are not released?",
+        "assembly",
+        "part released unreleased obsolete approved state status which",
+    ),
+    _phrasing("Color by release state", "assembly", "color colour paint state status view"),
+    _phrasing(
+        "Check for clashes",
+        "assembly",
+        "clash collision interference overlap touch intersect check collide fit",
+    ),
+    _phrasing(
+        "Cut through the middle", "item", "cut section slice open inside view explode exploded"
+    ),
     _phrasing("What is this selected component?", "selection", "selected selection this component"),
     _phrasing(
         "Where else is this selected component used?",

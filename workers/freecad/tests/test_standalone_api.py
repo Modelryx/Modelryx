@@ -385,8 +385,16 @@ def test_failed_edit_reports_freecads_reason(tmp_path):
     assert "result" not in status
 
 
-def test_editing_is_not_advertised_unless_enabled(tmp_path, monkeypatch):
+def test_editing_is_advertised_by_default(tmp_path, monkeypatch):
     monkeypatch.delenv("MODELRYX_FREECAD_EDITING_ENABLED", raising=False)
+    app = create_app(adapter=Editor(), root=tmp_path, worker_key="test-key")
+    with TestClient(app) as client:
+        assert "editing" in client.get("/api/v1/capabilities", headers=KEY).json()
+
+
+@pytest.mark.parametrize("value", ["false", "0", "no", "off", " False "])
+def test_editing_is_not_advertised_when_switched_off(tmp_path, monkeypatch, value):
+    monkeypatch.setenv("MODELRYX_FREECAD_EDITING_ENABLED", value)
     app = create_app(adapter=Editor(), root=tmp_path, worker_key="test-key")
     with TestClient(app) as client:
         assert "editing" not in client.get("/api/v1/capabilities", headers=KEY).json()

@@ -14,6 +14,8 @@
     "physical": {"$ref": "#/$defs/physical"},
     "features": {"$ref": "#/$defs/features"},
     "drawings": {"type": "array", "items": {"$ref": "#/$defs/normalizedDrawing"}},
+    "pmi": {"type": "array", "maxItems": 5000, "items": {"$ref": "#/$defs/modelAnnotation"}},
+    "pmi_views": {"type": "array", "maxItems": 200, "items": {"$ref": "#/$defs/annotationView"}},
     "assembly": {"$ref": "#/$defs/assembly"},
     "parameters": {"type": "array", "items": {"$ref": "#/$defs/parameter"}},
     "manufacturing": {"$ref": "#/$defs/manufacturing"},
@@ -23,6 +25,91 @@
     "native": {"type": "object"}
   },
   "$defs": {
+    "modelAnnotation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stable_id", "type"],
+      "properties": {
+        "stable_id": {"type": "string", "minLength": 1, "maxLength": 255},
+        "type": {"enum": ["DIMENSION", "GDT", "DATUM", "NOTE", "OTHER"]},
+        "subtype": {"type": "string", "maxLength": 255},
+        "name": {"type": "string", "maxLength": 255},
+        "text": {"type": "string", "maxLength": 4000},
+        "value": {"type": "number"},
+        "unit": {"type": "string", "minLength": 1, "maxLength": 20},
+        "decimals": {"type": "integer", "minimum": 0, "maximum": 10},
+        "lower": {"type": "number"},
+        "upper": {"type": "number"},
+        "minimum": {"type": "number"},
+        "maximum": {"type": "number"},
+        "fit": {"type": "string", "maxLength": 20},
+        "basic": {"type": "boolean"},
+        "reference": {"type": "boolean"},
+        "zone": {"enum": ["diameter", "spherical"]},
+        "modifiers": {"type": "array", "items": {"type": "string", "maxLength": 255}},
+        "datums": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label"],
+            "properties": {
+              "label": {"type": "string", "minLength": 1, "maxLength": 255},
+              "modifiers": {"type": "array", "items": {"type": "string", "maxLength": 255}}
+            }
+          }
+        },
+        "projected": {"type": "number"},
+        "unequal": {"type": "number"},
+        "per": {"type": "number"},
+        "count": {"type": "integer", "minimum": 2},
+        "picture": {"type": "string", "minLength": 1, "maxLength": 255},
+        "hidden": {"type": "boolean"}
+      }
+    },
+    "annotationView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stable_id", "name", "direction", "up", "annotations"],
+      "properties": {
+        "stable_id": {"type": "string", "minLength": 1, "maxLength": 255},
+        "name": {"type": "string", "minLength": 1, "maxLength": 255},
+        "direction": {
+          "type": "array", "minItems": 3, "maxItems": 3,
+          "items": {"type": "number", "minimum": -1, "maximum": 1}
+        },
+        "up": {"enum": ["x", "-x", "y", "-y", "z", "-z"]},
+        "section": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["axis", "position_mm", "removed"],
+          "properties": {
+            "axis": {"enum": ["x", "y", "z"]},
+            "position_mm": {"type": "number"},
+            "removed": {"enum": ["above", "below"]}
+          }
+        },
+        "hidden_parts": {
+          "type": "array", "minItems": 1, "maxItems": 2000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "path"],
+            "properties": {
+              "id": {"type": "string", "minLength": 1, "maxLength": 2000},
+              "path": {
+                "type": "array", "minItems": 1, "maxItems": 100,
+                "items": {"type": "string", "minLength": 1, "maxLength": 255}
+              }
+            }
+          }
+        },
+        "annotations": {
+          "type": "array", "minItems": 1, "maxItems": 5000,
+          "items": {"type": "string", "minLength": 1, "maxLength": 255}
+        }
+      }
+    },
     "nonNegativeNumber": {"type": "number", "minimum": 0},
     "nonNegativeInteger": {"type": "integer", "minimum": 0},
     "point": {

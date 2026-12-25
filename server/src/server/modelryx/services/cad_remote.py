@@ -34,7 +34,11 @@ NATIVE_OUTPUTS = {
     "part-metadata": OUTPUTS["part-metadata"],
     "model-preview": ("model-preview.json", "application/json"),
 }
-NATIVE_PREFERRED_OUTPUTS = {"glb": ("model.glb", "model/gltf-binary")}
+NATIVE_PREFERRED_OUTPUTS = {
+    "glb": ("model.glb", "model/gltf-binary"),
+    # Pictures of the dimensions and tolerances on the model. Their values are in the metadata.
+    "pmi": ("pmi.glb", "model/gltf-binary"),
+}
 
 
 def uses_preview_package(capabilities: dict) -> bool:
@@ -221,7 +225,8 @@ def validate_result(request, result, state, settings, expected_adapter_version=N
         for role, (_, media_type) in OUTPUTS.items()
     }
     limits["model-preview"] = (NATIVE_OUTPUTS["model-preview"][1], settings.max_preview_bom_bytes)
-    limits["glb"] = (NATIVE_PREFERRED_OUTPUTS["glb"][1], settings.max_preview_glb_bytes)
+    for role, (_, media_type) in NATIVE_PREFERRED_OUTPUTS.items():
+        limits[role] = (media_type, settings.max_preview_glb_bytes)
     limits["edited-source"] = (EDIT_OUTPUTS["edited-source"][1], settings.cad_session_max_bytes)
     limits["edit-report"] = (EDIT_OUTPUTS["edit-report"][1], EDIT_REPORT_MAX_BYTES)
     try:

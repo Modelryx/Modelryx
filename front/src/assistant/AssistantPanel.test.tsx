@@ -5,7 +5,7 @@ import type { AssistantViewerCommand } from '../api';
 import { AiAssistant } from '../pages/AiAssistant';
 import { AssistantLauncher, AssistantPanel } from './AssistantPanel';
 import { AssistantProvider, useAssistantPage, type AssistantPage } from './AssistantProvider';
-import { revisionAssistantPage } from './pages';
+import { itemAssistantPage, revisionAssistantPage } from './pages';
 
 const answer = (overrides: Record<string, unknown> = {}) => ({
   conversation_id: 'c1',
@@ -159,6 +159,8 @@ describe('Ask Modelryx panel', () => {
     expect(first.context).toEqual({
       workspace: { page: 'item-revision' },
       item: { item_id: 'i1', revision_id: 'r1' },
+      // The page has a 3D view, on another tab.
+      view: { open: false },
     });
     expect(second.message).toBe('Show revision history');
     expect(second.conversation_id).toBe('c1');
@@ -251,7 +253,13 @@ describe('Ask Modelryx panel', () => {
         body: answer({
           message_id: 'm1',
           intent: 'VIEWER_HIGHLIGHT',
-          actions: [{ type: 'HIGHLIGHT_OCCURRENCES', occurrence_ids: ['o1'] }],
+          actions: [
+            {
+              type: 'SET_VIEW',
+              snapshot_id: 's1',
+              parts: [{ ids: ['p1'], selected: false, do: 'select' }],
+            },
+          ],
         }),
       },
     ]);
@@ -259,12 +267,39 @@ describe('Ask Modelryx panel', () => {
     ask('Highlight all bearings');
     await waitFor(() =>
       expect(onViewerAction).toHaveBeenCalledWith({
-        type: 'HIGHLIGHT_OCCURRENCES',
-        occurrence_ids: ['o1'],
+        type: 'SET_VIEW',
+        snapshot_id: 's1',
+        parts: [{ ids: ['p1'], selected: false, do: 'select' }],
         id: 'm1',
       })
     );
     expect(screen.queryByRole('complementary', { name: 'Ask Modelryx' })).not.toBeInTheDocument();
+  });
+
+  it('says why an answer cannot change a 3D view that is not open', async () => {
+    const action = {
+      type: 'SET_VIEW',
+      snapshot_id: 's1',
+      show_all: false,
+      parts: [],
+      section: null,
+      explosion: null,
+      color_by: null,
+      look_from: 'top',
+      fit: false,
+    };
+    routeFetch([
+      {
+        method: 'POST',
+        path: /assistant\/messages$/,
+        status: 201,
+        body: answer({ intent: 'VIEWER_CHANGE', actions: [action] }),
+      },
+    ]);
+    renderPanel(itemAssistantPage({ itemId: 'i1', itemNumber: 'P-100', isAssembly: false }));
+    ask('Look from the top');
+    expect(await screen.findByText('Open a revision to see this in its 3D view.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
   });
 
   it('shows assembly usage grouped by searched revision', async () => {

@@ -20,6 +20,7 @@ through **pythonocc-core**. These projects are independently maintained.
 | [SciPy](https://github.com/scipy/scipy) | STEP worker | BSD-3-Clause; binary distributions may have additional notices | [License](licenses/third-party/SciPy-LICENSE.txt) |
 | [trimesh](https://github.com/mikedh/trimesh) | CAD workers | MIT | [License](licenses/third-party/trimesh-LICENSE.txt) |
 | [Pillow](https://github.com/python-pillow/Pillow) | Server and FreeCAD workers | MIT-CMU; bundled codecs have separate terms | [License](licenses/third-party/Pillow-LICENSE.txt) |
+| [XlsxWriter](https://github.com/jmcnamara/XlsxWriter) | Server, Excel files | BSD-2-Clause | [License](licenses/third-party/XlsxWriter-LICENSE.txt) |
 | [PostgreSQL](https://www.postgresql.org/) | Database service | PostgreSQL License | [Copyright and license](licenses/third-party/PostgreSQL-COPYRIGHT.txt) |
 | [pgvector](https://github.com/pgvector/pgvector) | Database extension | PostgreSQL License | [License](licenses/third-party/pgvector-LICENSE.txt) |
 | [Miniforge](https://github.com/conda-forge/miniforge) | CAD worker base images | Installer code: BSD-3-Clause; installed packages have independent terms | [License](licenses/third-party/Miniforge-LICENSE.txt) |
@@ -47,6 +48,8 @@ runtime list. Regenerate this list and its notices when the lockfile changes.
 | `fflate` | 0.8.3 | [MIT notice](front/licenses/third-party/npm-fflate-LICENSE.txt) |
 | `js-tokens` | 4.0.0 | [MIT notice](front/licenses/third-party/npm-js-tokens-LICENSE.txt) |
 | `loose-envify` | 1.4.0 | [MIT notice](front/licenses/third-party/npm-loose-envify-LICENSE.txt) |
+| `manifold-3d` | 4.0.0 | [Apache-2.0 notice](front/licenses/third-party/npm-manifold-3d-LICENSE.txt) |
+| `pdfjs-dist` | 6.5.438 | [Apache-2.0 notice](front/licenses/third-party/npm-pdfjs-dist-LICENSE.txt) |
 | `react` | 18.3.1 | [MIT notice](front/licenses/third-party/npm-react-LICENSE.txt) |
 | `react-dom` | 18.3.1 | [MIT notice](front/licenses/third-party/npm-react-dom-LICENSE.txt) |
 | `react-router` | 7.18.5 | [MIT notice](front/licenses/third-party/npm-react-router-LICENSE.txt) |
@@ -75,6 +78,15 @@ locked npm runtime notices, and the Draco reference notices. Its license links
 are available on the login screen and application header. This improves notice
 delivery; it does not certify that all native or bundled components have been
 inventoried.
+
+## Bundled PDF.js assets
+
+The frontend build copies character maps, fonts, WebAssembly image decoders and a color profile
+from `pdfjs-dist`. They have separate terms, saved from the same npm archive as
+`front/licenses/third-party/npm-pdfjs-dist-*-LICENSE.txt`: Adobe character maps, Foxit and
+Liberation fonts, the JBIG2, OpenJPEG and QCMS decoders with their PDF.js wrappers, and the ICC
+profile. The package's optional Node.js dependency `@napi-rs/canvas` is not part of the browser
+bundle.
 
 ## Scope and provenance
 
