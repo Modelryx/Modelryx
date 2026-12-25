@@ -277,7 +277,12 @@ def test_the_tools_of_an_ai_model(model) -> None:
     assert described["cad_view"] == "MBD_A"
     assert described["cad_views"] == ["MBD_A", "Bore & seat", "Datums from below"]
     assert read["cad_view"] == "MBD_A" and read["model_annotations"]["matching"] == 4
-    assert read["cad_views"][1] == {"name": "Bore & seat", "annotations": 1, "cut": True, "hidden_parts": 0}
+    assert read["cad_views"][1] == {
+        "name": "Bore & seat",
+        "annotations": 1,
+        "cut": True,
+        "hidden_parts": 0,
+    }
     assert (shown.actions[0].cad_view, shown.actions[0].pmi.ids) == ("MBD_A", ["a"])
     assert shown.data["parts"][0] == {"cad_view": "MBD_A", "annotations": 4}
     assert missing.actions == [] and "MBD_A" in missing.data["parts"][0]["problem"]

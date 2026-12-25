@@ -963,6 +963,8 @@ class _Reader:
             path = self.attempt("hidden part of a view", self.hidden_path, item)
             if path and path not in hidden:
                 hidden.append(path)
+        # With a subassembly, Inventor also names everything inside it.
+        hidden = [p for p in hidden if not any(p != q and p[: len(q)] == q for q in hidden)]
         # The third axis of a camera points into the scene, and the first to its left.
         place = self.placement(camera[1][1])
         scale = self.length_scale(values[2])
@@ -1058,7 +1060,7 @@ class _Reader:
 
     def add_views(self, drawn: dict[int, Picture], with_picture: dict[int, int]) -> None:
         with_entry = {self.callout_of.get(entry["stable_id"]) for entry in self.result.entries}
-        seen: list[tuple[list[str], np.ndarray, str, list]] = []
+        seen: list[tuple[str, list[str], np.ndarray, str, list]] = []
         names: dict[str, int] = defaultdict(int)
         # Without the default view, if there are others.
         views = [view for view in self.views if view.name != DEFAULT_VIEW] or self.views
@@ -1082,12 +1084,15 @@ class _Reader:
             is_behind = bool(sides) and max(sides) < 0.05 and min(sides) < -0.05
             reader = -view.reader if is_behind else view.reader
             up = _axis(view.up)
+            # A copy, such as "MBD_A(Work)". Under another name, the views can differ in something
+            # that the file does not say, such as the cut of a view of Inventor.
             if any(
-                a == annotations and u == up and h == view.hidden and d @ reader > 0.999
-                for a, d, u, h in seen
+                view.name.startswith(n) and a == annotations and u == up and h == view.hidden
+                and d @ reader > 0.999
+                for n, a, d, u, h in seen
             ):
                 continue
-            seen.append((annotations, reader, up, view.hidden))
+            seen.append((view.name, annotations, reader, up, view.hidden))
             names[view.name] += 1
             count = names[view.name]
             entry = {

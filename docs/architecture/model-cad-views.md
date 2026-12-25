@@ -1,6 +1,6 @@
 # Views from the CAD file
 
-**Status:** steps 1 to 5, and the hidden parts of step 6, of the [order of work](#order-of-work) are done: the views are read, stored and shown in the 3D
+**Status:** all steps of the [order of work](#order-of-work) are done: the views are read, stored and shown in the 3D
 preview, saved views remember them, and Ask Modelryx opens them and says what is in them.
 
 A designer who puts [dimensions and tolerances](model-pmi.md) on a 3D model also saves views for them: one shows
@@ -48,7 +48,7 @@ A part and an assembly were given views in Inventor 2027.1, and exported in the 
 | --- | --- |
 | Do its views get into the file? | Yes, with name, direction and their own annotations, if **Publish** is on for the view in Inventor. A view that is not published stays out. The worker only has to pass on the list of views |
 | Is the direction right? | Yes, for a view from a corner, from below and from the side |
-| Does the cut get into the file? | **No.** The view is there, but without its cut. The worker could read it from Inventor itself |
+| Does the cut get into the file? | **No.** The view is there, but without its cut. The Inventor worker reads it from Inventor itself |
 | Are parts that a view hides in the file? | Yes, for an assembly, tied to that one view. The normal preview still shows all parts, as it should |
 | Is there something extra? | As soon as one view is published, the view "[Primary]" is written too. It has all annotations, and its direction depends on how the file was opened |
 
@@ -106,7 +106,7 @@ example of a view with a cut:
   its neighbors is left out, with a warning, because the wrong part could be hidden. Hidden bodies of a part stay
   visible.
 - If a camera is behind all its annotations, the view is turned round.
-- Views without annotations and copies of another view are left out, and so is "[Primary]" of Inventor if there are
+- Views without annotations and copies of another view, such as "MBD_A(Work)", are left out, and so is "[Primary]" of Inventor if there are
   others. Two views with the same name get a number.
 - At most 200 views. A view that cannot be read does not cost the others.
 - In an assembly only its own annotations count, and so only views that show some of them.
@@ -123,7 +123,10 @@ directions for what is up, and `cadView` with the name of a view, which needs `p
 annotations, because these get new IDs with every version. No new table or migration is needed.
 
 **Inventor worker.** It takes the list over from the STEP worker, like the annotations. The hidden parts get their IDs in
-the preview of Inventor.
+the preview of Inventor. The cuts are not in the file, so the worker asks Inventor for them
+(`GetSectionViewInfo`), and adds them by the names of the views. Inventor keeps the side that the normal of the plane
+points to. A half section across an axis is shown; quarter and three quarter sections and other planes are not, and the
+metadata has a warning.
 
 **Viewer and page.** The viewer can turn the model with any axis up, in both directions (`viewer/upAxis.ts`).
 `showAnnotationView` sets the direction and the cut; the size follows when the pictures of the annotations are loaded.
@@ -140,9 +143,8 @@ Files without views are not affected. Existing models need a new preview to get 
 3. **Preview: the group in Views, the choice in the PMI panel, and links. Done.**
 4. **Saved views and approval requests** that remember a view of the CAD file. **Done**, also for notes.
 5. **Ask Modelryx**: "show view MBD_B", "which tolerances are in view MBD_B?". **Done.**
-6. **Parts that a view of an assembly hides. Done** for files that are written like those of Inventor. The marking was
-   checked with a file from Inventor 2027, for a part directly in the assembly; parts in subassemblies only with a
-   changed file. **Still open**: the cut of an Inventor view, which the Inventor worker has to read itself.
+6. **Parts that a view of an assembly hides. Done** for files that are written like those of Inventor. **The cut of an
+   Inventor view. Done.** Both were checked with files from Inventor 2027, also for a part in a subassembly.
 
 ## Not included
 

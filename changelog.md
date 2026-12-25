@@ -20,6 +20,7 @@ summaries, not evidence of a shipped 1.0.0 release.
   with its own direction, cut and annotations. They are in **Views** and at the top of the PMI panel, and can be linked
   to. A saved view, a view in an approval request and a note remember which one they were made from.
   In an assembly, a view also hides the parts that it hides in the CAD system (STEP worker 2.3.0).
+  Views from Inventor have their half sections, with an updated Inventor worker.
   Ask Modelryx opens one with "show view MBD_B" and answers "which tolerances are in view MBD_B?".
   From STEP AP242 files, and from Inventor for design views with **Publish** on. Needs STEP worker 2.2.0 and a new
   preview of existing models. See [views from the CAD file](docs/architecture/model-cad-views.md).

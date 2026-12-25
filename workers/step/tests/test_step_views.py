@@ -116,12 +116,19 @@ def test_a_hidden_part_in_a_subassembly(tmp_path: Path, assembly: str) -> None:
     )
     annotations = read(tmp_path, with_line(text, lines))
     assert hidden_parts(annotations) == {"One part": [[["Frame:1"], ["inv_mm:2"]]]}
+    # If the subassembly is hidden as well, its parts need no mention.
+    whole = (
+        "#90011=CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM('',(#1094),#1065,#651,(#215,#90001));\n"
+        "#90012=INVISIBILITY((#90011));\n"
+    )
+    more = re.sub(r"(DRAUGHTING_MODEL\('One part',\()", r"\1#90011,", text)
+    annotations = read(tmp_path, with_line(more, lines + whole))
+    assert hidden_parts(annotations) == {"One part": [[["Frame:1"]]]}
     # Without the way to it, no part is hidden instead of a wrong one.
     annotations = read(tmp_path, with_line(text, lines.replace("$,$,#90004", "$,$,#90005")))
     assert hidden_parts(annotations) == {}
     assert annotations.warnings == ["PMI: 1 × hidden part of a view could not be read."]
-    # What is left of the view is the same as the other one.
-    assert [view["name"] for view in annotations.views] == ["Both parts"]
+    assert [view["name"] for view in annotations.views] == ["Both parts", "One part"]
 
 
 @pytest.mark.parametrize(
@@ -155,14 +162,15 @@ def test_copies_and_equal_names(tmp_path: Path, inventor: str) -> None:
     model = re.search(r"DRAUGHTING_MODEL\('Cut',(\([^)]*\)),(#\d+)\)", inventor)
     holes = re.search(r"DRAUGHTING_MODEL\('Holes',(\([^)]*\)),(#\d+)\)", inventor)
     lines = (
-        # The same picture under another name.
+        # A copy, and the same picture under a name of its own.
         f"#90001=DRAUGHTING_MODEL('Cut(Work)',{model[1]},{model[2]});\n"
+        f"#90004=DRAUGHTING_MODEL('Side',{model[1]},{model[2]});\n"
         # Another picture under the same name, and one without annotations.
         f"#90002=DRAUGHTING_MODEL('Cut',{holes[1].replace('#23', '#24')},{holes[2]});\n"
         f"#90003=DRAUGHTING_MODEL('Front',(#23),{holes[2]});\n"
     )
     names = [view["name"] for view in read(tmp_path, with_line(inventor, lines)).views]
-    assert names == ["Holes", "Datums from below", "Cut", "Cut (2)"]
+    assert names == ["Holes", "Datums from below", "Cut", "Side", "Cut (2)"]
 
 
 def test_the_default_view_is_better_than_none(tmp_path: Path, inventor: str) -> None:
