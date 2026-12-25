@@ -465,9 +465,16 @@ def test_ai_search_material_absence_paraphrase_returns_known_match() -> None:
 
 
 def test_ai_search_hole_absence_excludes_present_and_unknown_feature_coverage() -> None:
-    absent = _phase22_item("Phase22 Confirmed Hole Free", "", {}, hole_count=0)
-    present = _phase22_item("Phase22 Has Holes", "", {}, hole_count=2)
-    unknown = _phase22_item("Phase22 Unknown Hole Coverage", "", {}, hole_count=None)
+    # Results come in the order of their numbers, so items of other tests cannot push these
+    # off the first page.
+    absent, present, unknown = (
+        _phase22_item(name, "", {}, hole_count=holes, part_number=f"0000-{uuid.uuid4().hex}")
+        for name, holes in (
+            ("Phase22 Confirmed Hole Free", 0),
+            ("Phase22 Has Holes", 2),
+            ("Phase22 Unknown Hole Coverage", None),
+        )
+    )
 
     response = client.post(
         "/api/v1/ai/search",
