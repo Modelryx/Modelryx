@@ -9,13 +9,14 @@ import type {
   Updater,
   VisibilityState,
 } from '@tanstack/react-table';
-import { Box, Boxes, Plus, Search, SlidersHorizontal } from 'lucide-react';
+import { Box, Boxes, Download, Plus, Search, SlidersHorizontal } from 'lucide-react';
 import { api, type SearchResponse, type SearchRow } from '../api';
 import { useCadSystemCatalog } from '../cad-systems';
 import { Button } from '../components/Button';
 import { BLANK_FILTER_VALUE, DataTable } from '../components/DataTable';
 import { LoadState as State, useLoad } from '../components/LoadState';
 import { PageHeader } from '../components/PageHeader';
+import { LibraryExportDialog } from './LibraryExportDialog';
 import { LibraryInspector, itemTarget } from './LibraryInspector';
 
 const searchColumns: ColumnDef<SearchRow>[] = [
@@ -170,6 +171,7 @@ export function Library({
   const [viewError, setViewError] = useState('');
   const cadCatalog = useCadSystemCatalog();
   const viewManager = useDismissableDetails();
+  const [exporting, setExporting] = useState(false);
   const columns = useMemo(
     () =>
       searchColumns.map<ColumnDef<SearchRow>>((column) =>
@@ -484,6 +486,15 @@ export function Library({
         }
         actions={
           <>
+            <Button
+              variant="secondary"
+              className="button-link"
+              disabled={state.loading || !!state.error || !state.data?.total}
+              onClick={() => setExporting(true)}
+            >
+              <Download size={15} />
+              Export
+            </Button>
             <Link className="button button--secondary button-link" to="/engineering-search">
               <Search size={15} />
               Engineering search
@@ -497,6 +508,13 @@ export function Library({
           </>
         }
       />
+      {exporting && state.data && (
+        <LibraryExportDialog
+          search={payload}
+          total={state.data.total}
+          onClose={() => setExporting(false)}
+        />
+      )}
       <div className="library-toolbar">
         <button
           className="button button--secondary"

@@ -70,6 +70,9 @@ from modelryx.services.standard_library import class_subtree_for_text
 from modelryx.services.vectors import cosine_distance as vector_distance
 from modelryx.services.vectors import same_size
 
+# More than a page of a list, which has 100 at most.
+_ROWS_AT_ONCE = 200
+
 
 def _numeric_conditions(column, predicate: NumericPredicate):
     conditions = []
@@ -929,6 +932,9 @@ def execute_search(
         .limit(request.limit)
         .offset(request.offset)
     )
+    if request.limit > _ROWS_AT_ONCE:
+        # An export reads thousands. All their metadata at once would take too much memory.
+        statement = statement.execution_options(yield_per=_ROWS_AT_ONCE)
 
     results: list[EngineeringSearchItem] = []
     for (
@@ -942,7 +948,7 @@ def execute_search(
         matched_depth,
         final,
         matched_filename,
-    ) in db.execute(statement).all():
+    ) in db.execute(statement):
         uncertain_geometry = bool(
             extraction and has_unverified_array_geometry(extraction.metadata_json)
         )

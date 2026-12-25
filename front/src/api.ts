@@ -335,18 +335,32 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
 /** Sign in and start a browser session; the access token is kept in memory only. */
 export const login = signIn;
 
-export async function downloadManagedFile(path: string, filename: string): Promise<void> {
+/** With a `body`, the file is asked for with a POST request. */
+export async function downloadManagedFile(
+  path: string,
+  filename: string,
+  body?: unknown
+): Promise<void> {
   const base = new URL(getServerUrl());
   const url = new URL(path, base);
   if (url.origin !== base.origin || !url.pathname.startsWith('/api/v1/')) {
     throw new Error('The server returned an unsupported download address.');
   }
-  const response = await authorizedFetch(url);
+  const response = await authorizedFetch(
+    url,
+    body === undefined
+      ? {}
+      : {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }
+  );
   if (!response.ok) {
     if (response.status === 401) requireSignIn();
-    const body = await response.json().catch(() => ({}));
+    const result = await response.json().catch(() => ({}));
     throw new Error(
-      typeof body.detail === 'string' ? body.detail : `Download failed (${response.status})`
+      typeof result.detail === 'string' ? result.detail : `Download failed (${response.status})`
     );
   }
   const objectUrl = URL.createObjectURL(await response.blob());

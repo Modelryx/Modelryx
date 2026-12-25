@@ -1,14 +1,9 @@
 import { useState } from 'react';
 import { downloadManagedFile } from '../api';
-import { ActionDialog } from '../components/ActionDialog';
-import { Button } from '../components/Button';
-import { useRequest } from '../components/useRequest';
+import { Choices, ExportDialog, type Choice, type ExportFormat } from '../components/ExportDialog';
 import type { Bom } from './RevisionViews';
-import './BomExportDialog.css';
 
 type Contents = 'parts' | 'structure' | 'direct';
-type Format = 'xlsx' | 'csv';
-type Choice<T> = { value: T; label: string; hint: string };
 
 const CONTENTS: (Choice<Contents> & { file: string })[] = [
   {
@@ -25,15 +20,6 @@ const CONTENTS: (Choice<Contents> & { file: string })[] = [
     file: 'components',
   },
 ];
-const FORMATS: Choice<Format>[] = [
-  { value: 'xlsx', label: 'Excel', hint: 'Keeps item numbers such as 00123 as they are' },
-  {
-    value: 'csv',
-    label: 'CSV',
-    hint: 'For other programs. If your PC uses a decimal comma, choose Excel to open the file there',
-  },
-];
-
 /** Which BOM the file will have. */
 function bomText(bom: Bom, older: boolean) {
   const { revision_code: code, lifecycle_state: state } = bom.assembly_revision;
@@ -45,44 +31,10 @@ function bomText(bom: Bom, older: boolean) {
 }
 
 /** The same name that the server gives the file. */
-function fileName(bom: Bom, contents: Contents, format: Format) {
+function fileName(bom: Bom, contents: Contents, format: ExportFormat) {
   const part = CONTENTS.find((choice) => choice.value === contents)!.file;
   const stem = `${bom.assembly_item.item_number}_${bom.assembly_revision.revision_code}_${part}`;
   return `${stem.replace(/[^\p{L}\p{N}_.-]+/gu, '-')}.${format}`;
-}
-
-function Choices<T extends string>({
-  legend,
-  name,
-  choices,
-  value,
-  onChange,
-}: {
-  legend: string;
-  name: string;
-  choices: Choice<T>[];
-  value: T;
-  onChange: (value: T) => void;
-}) {
-  return (
-    <fieldset className="export-choices">
-      <legend>{legend}</legend>
-      {choices.map((choice) => (
-        <label key={choice.value}>
-          <input
-            type="radio"
-            name={name}
-            checked={value === choice.value}
-            onChange={() => onChange(choice.value)}
-          />
-          <span>
-            {choice.label}
-            <small>{choice.hint}</small>
-          </span>
-        </label>
-      ))}
-    </fieldset>
-  );
 }
 
 export function BomExportDialog({
@@ -101,9 +53,7 @@ export function BomExportDialog({
   // A released version stays complete, also when a newer version followed it.
   const older = !!snapshotId && !bom.release_root_id;
   const [contents, setContents] = useState<Contents>(older ? 'direct' : 'parts');
-  const [format, setFormat] = useState<Format>('xlsx');
-  const { busy, error, run } = useRequest();
-  const download = () => {
+  const download = (format: ExportFormat) => {
     const query = new URLSearchParams({ contents, format });
     if (snapshotId) query.set('snapshot_id', snapshotId);
     return downloadManagedFile(
@@ -112,42 +62,18 @@ export function BomExportDialog({
     );
   };
   return (
-    <ActionDialog title="Export bill of materials" onClose={onClose}>
-      <form
-        onSubmit={async (event) => {
-          event.preventDefault();
-          if (await run(download)) onClose();
-        }}
-      >
-        <Choices
-          legend="Contents"
-          name="bom-export-contents"
-          choices={older ? CONTENTS.filter((choice) => choice.value === 'direct') : CONTENTS}
-          value={contents}
-          onChange={setContents}
-        />
-        <Choices
-          legend="Format"
-          name="bom-export-format"
-          choices={FORMATS}
-          value={format}
-          onChange={setFormat}
-        />
-        <p className="section-description">{bomText(bom, older)}</p>
-        {error && (
-          <p role="alert" className="error">
-            {error}
-          </p>
-        )}
-        <div className="dialog-actions">
-          <Button variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={busy}>
-            {busy ? 'Exporting…' : 'Export'}
-          </Button>
-        </div>
-      </form>
-    </ActionDialog>
+    <ExportDialog
+      title="Export bill of materials"
+      description={bomText(bom, older)}
+      download={download}
+      onClose={onClose}
+    >
+      <Choices
+        legend="Contents"
+        choices={older ? CONTENTS.filter((choice) => choice.value === 'direct') : CONTENTS}
+        value={contents}
+        onChange={setContents}
+      />
+    </ExportDialog>
   );
 }

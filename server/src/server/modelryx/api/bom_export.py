@@ -1,6 +1,5 @@
 """The BOM of an assembly as an Excel or CSV file. See docs/architecture/bom-export.md."""
 
-import re
 import uuid
 from collections import Counter
 from collections.abc import Iterable, Iterator
@@ -19,6 +18,7 @@ from modelryx.api.assemblies import (
     manufacturing_occurrences,
     read_bom,
 )
+from modelryx.api.table_download import FILE_RESPONSES, table_response
 from modelryx.core.access import can_read_revision
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
@@ -28,15 +28,7 @@ from modelryx.models.schemas import BomOccurrenceResponse
 from modelryx.services.artifact_content import latest_content_snapshot_id
 from modelryx.services.part_data import classes_by_item, physical_by_revision, release_states
 from modelryx.services.release_evidence import released_evidence
-from modelryx.services.storage import content_disposition
-from modelryx.services.table_export import (
-    MEDIA_TYPES,
-    Cell,
-    Column,
-    ExportFormat,
-    Table,
-    write_table,
-)
+from modelryx.services.table_export import Cell, Column, ExportFormat, Table, words
 
 router = APIRouter(prefix="/api/v1", tags=["bom-export"])
 Db = Annotated[Session, Depends(get_db)]
@@ -119,10 +111,6 @@ def _limited(lines: Iterable[Line]) -> list[Line]:
     return result
 
 
-def _words(value: str) -> str:
-    return value.replace("_", " ").capitalize()
-
-
 def _rows(
     db: Session, lines: list[Line], contents: Contents
 ) -> tuple[list[list[Cell]], int]:
@@ -142,16 +130,16 @@ def _rows(
         if mass is None:
             without_mass.add(revision.id)
         path, standard = classes.get(part.id, ([], None))
-        state = _words(states[revision.id])
+        state = words(states[revision.id])
         identity = [part.part_number, part.name, revision.revision_code, state]
         details = [
-            _words(part.part_type),
-            _words(bom_structure(line.occurrence)),
+            words(part.part_type),
+            words(bom_structure(line.occurrence)),
             (material or "").strip() or None,
             mass,
             None if mass is None else round(mass * line.total, 6),
             path[-1].name if path else None,
-            _words(standard) if standard else None,
+            words(standard) if standard else None,
             part.description,
         ]
         if contents == "parts":
@@ -173,7 +161,7 @@ def _columns(contents: Contents) -> list[Column]:
 @router.get(
     "/items/{item_id}/revisions/{revision_id}/bom/export",
     response_class=Response,
-    responses={200: {"content": {kind.split(";")[0]: {} for kind in MEDIA_TYPES.values()}}},
+    responses=FILE_RESPONSES,
 )
 def export_bom(
     item_id: uuid.UUID,
@@ -226,7 +214,7 @@ def export_bom(
     shown = db.get(RevisionContentSnapshot, snapshot_id or latest) if latest else None
     title, file_part = _NAMES[contents]
     if revision.lifecycle_state != "WORKING":
-        state = _words(revision.lifecycle_state) + (
+        state = words(revision.lifecycle_state) + (
             ", with the BOM that was frozen with the release" if frozen else ""
         )
     else:
@@ -250,7 +238,9 @@ def export_bom(
             ("Exported at (UTC)", datetime.now(UTC).strftime("%Y-%m-%d %H:%M")),
         ],
     )
-    data = write_table(table, format)
+    response = table_response(
+        table, format, f"{item.part_number}_{revision.revision_code}_{file_part}"
+    )
     record_audit(
         db,
         actor_id=user.id,
@@ -266,13 +256,4 @@ def export_bom(
         },
     )
     db.commit()
-    stem = re.sub(r"[^\w.-]+", "-", f"{item.part_number}_{revision.revision_code}_{file_part}")
-    return Response(
-        data,
-        media_type=MEDIA_TYPES[format],
-        headers={
-            "Content-Disposition": content_disposition(f"{stem}.{format}"),
-            "Cache-Control": "private, no-store",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
+    return response

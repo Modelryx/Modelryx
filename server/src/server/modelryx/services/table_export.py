@@ -8,12 +8,13 @@ import io
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Literal
 
 import xlsxwriter
 
 ExportFormat = Literal["xlsx", "csv"]
-Cell = str | int | float | None
+Cell = str | int | float | datetime | None
 MEDIA_TYPES: dict[str, str] = {
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "csv": "text/csv; charset=utf-8",
@@ -43,6 +44,11 @@ class Table:
     about: list[tuple[str, Cell]] = field(default_factory=list)
 
 
+def words(code: str) -> str:
+    """``IN_APPROVAL`` as a person reads it."""
+    return code.replace("_", " ").capitalize()
+
+
 def write_table(table: Table, format_: ExportFormat) -> bytes:
     return _xlsx(table) if format_ == "xlsx" else _csv(table)
 
@@ -55,6 +61,8 @@ def _csv_cell(value: Cell) -> str:
         return "0" if text in {"-0", ""} else text
     if isinstance(value, int):
         return str(value)
+    if isinstance(value, datetime):
+        return value.astimezone(UTC).strftime("%Y-%m-%d %H:%M")
     text = _CONTROL.sub("", value)
     return f"'{text}" if text.startswith(_FORMULA_START) else text
 
@@ -74,6 +82,7 @@ def _xlsx(table: Table) -> bytes:
     with xlsxwriter.Workbook(stream, options) as book:
         head = book.add_format({"bold": True, "bottom": 1, "text_wrap": True, "valign": "top"})
         bold = book.add_format({"bold": True, "valign": "top"})
+        moment = book.add_format({"num_format": "yyyy-mm-dd hh:mm", "align": "left"})
         wrapped = book.add_format({"text_wrap": True, "valign": "top", "align": "left"})
 
         def write(sheet, row: int, column: int, value: Cell, style=None) -> None:
@@ -82,6 +91,11 @@ def _xlsx(table: Table) -> bytes:
             if isinstance(value, str):
                 # Always as text, so that an item number such as 00123 or 1E5 stays what it is.
                 sheet.write_string(row, column, _CONTROL.sub("", value)[:MAX_CELL_TEXT], style)
+            elif isinstance(value, datetime):
+                # Excel has no time zones. The title of the column says that it is UTC.
+                sheet.write_datetime(
+                    row, column, value.astimezone(UTC).replace(tzinfo=None), moment
+                )
             else:
                 sheet.write_number(row, column, value, style)
 

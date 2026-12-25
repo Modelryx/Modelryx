@@ -12,6 +12,8 @@ summaries, not evidence of a shipped 1.0.0 release.
 - **BOM export**: **Export** on the Structure page of an assembly saves an Excel or CSV file with the parts list and its
   total quantities, the structure with all levels, or the direct components.
   On the server, `GET /api/v1/items/{item}/revisions/{revision}/bom/export`.
+- **Library export**: **Export** on the Library page saves all items that match the search and filters, up to 10,000,
+  in the order of the list, as an Excel or CSV file. On the server, `POST /api/v1/search/export`.
   New dependency `XlsxWriter` (BSD 2-Clause). See [BOM and list export](docs/architecture/bom-export.md).
 - **PMI** in the 3D preview shows the dimensions, tolerances, datums and notes that a CAD system placed on the
   model, with a list that finds them and the faces that each applies to. The STEP worker reads them from STEP

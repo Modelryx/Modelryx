@@ -19,9 +19,3 @@
   display: block;
   color: var(--muted);
 }
-.bom-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 16px;
-}
