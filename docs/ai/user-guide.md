@@ -88,6 +88,7 @@ you press **Show in 3D**.
 | "Look from the top" | Turns the model, also "isometric view" or "fit all" |
 | "Check for clashes" | Finds parts that take up the same space, also "does the bolt overlap the cover?" |
 | "Show the position tolerances" | Lists them and shows only these on the model, also "show the dimensions", "show the datums" or "show the PMI" for all. "Hide the PMI" switches them off |
+| "Which views does the CAD file have?" | Lists the [views from the CAD file](../architecture/model-cad-views.md). "Show view MBD_B" opens one, with its direction, cut, dimensions and tolerances, and "which tolerances are in view MBD_B?" or "in this view?" says what is in one |
 
 Say several things at once: "isolate the bolts and look from the top". That is one step with one
 **Undo**. "Hide these" and "cut through this part" are about the parts you have selected. "Show what

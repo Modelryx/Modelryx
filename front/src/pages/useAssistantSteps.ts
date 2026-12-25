@@ -4,6 +4,7 @@ import { useViewerSteps } from '../assistant/viewerSteps';
 import type { ModelryxViewer, ModelViewState } from '../viewer';
 import type { ModelPmi } from './ModelPmi';
 import type { ColorBy } from './partColors';
+import type { CadViews } from './useCadViews';
 import type { Clashes } from './useClashes';
 
 /** Of so many selected parts, an AI model gets to know the names. */
@@ -20,6 +21,8 @@ type Controls = {
   clashes: Pick<Clashes, 'available' | 'ask' | 'back' | 'forgetPlace' | 'closeList'>;
   /** Dimensions and tolerances on the model. */
   pmi: Pick<ModelPmi, 'open' | 'ask' | 'adopt' | 'asked' | 'restoreAsked'>;
+  /** The views that the CAD file has for its dimensions and tolerances. */
+  cadViews: Pick<CadViews, 'look'>;
   /** Redraws the structure after parts were hidden or shown. */
   refresh: () => void;
 };
@@ -47,6 +50,12 @@ function change(viewer: ModelryxViewer, command: AssistantViewerCommand, control
     return ids.length ? ids : undefined;
   };
 
+  const cadView = command.cad_view;
+  if (cadView) {
+    // It sets the whole picture, and everything else builds on that.
+    if (controls.cadViews.look(cadView)) done = true;
+    else problems.add(`This model has no view “${cadView}”.`);
+  }
   if (command.show_all) {
     viewer.showAll();
     done = true;
@@ -143,6 +152,8 @@ function change(viewer: ModelryxViewer, command: AssistantViewerCommand, control
       controls.pmi.adopt(undefined);
       done = true;
     } else if (!done) problems.add('No dimensions or tolerances are shown.');
+  } else if (command.pmi && cadView) {
+    if (done && command.pmi.ids.length) controls.pmi.ask(command.pmi.ids, 'fit', cadView);
   } else if (command.pmi) {
     // Parts, a cut or the size of the window decide about the picture, if they were asked for.
     const camera =
@@ -210,6 +221,7 @@ export function useAssistantSteps({
           explosion: state?.explosion ?? 0,
           color_by: (state?.colorBy as ColorBy | undefined) ?? null,
           pmi: !!state?.pmi,
+          ...(state?.cadView && { cad_view: state.cadView }),
         };
       },
       show: (command: AssistantViewerCommand) => {

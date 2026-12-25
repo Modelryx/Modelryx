@@ -38,8 +38,9 @@ from modelryx.services.artifact_content import (
 )
 from modelryx.services.viewer_parts import PartQuery
 
+from .cad_views import CURRENT, asks_for_everything, asks_for_views, split_view
 from .change_impact import analyze_change_impact, render_change_impact
-from .drawing_questions import drawing_report, render_drawing_report
+from .drawing_questions import drawing_report, render_cad_views, render_drawing_report
 from .feature_search import (
     SUPPORTED_FEATURES as _SUPPORTED_FEATURES,
 )
@@ -188,6 +189,17 @@ def _view_request(message: str, context: AssistantContext | None) -> ViewRequest
     return request
 
 
+def _view_question(message: str) -> tuple[str, str] | None:
+    """What a question asks about a view of the CAD file, and the name of the view."""
+    split = split_view(message)
+    if split is None or NAMES_DRAWING.search(message):
+        return None
+    rest = split[0]
+    if NOT_DRAWING_QUESTION.search(rest):
+        return None
+    return split if asks_for_everything(rest) or DRAWING_QUESTION.search(rest) else None
+
+
 def _only_modified(request: ViewRequest) -> bool:
     return (
         len(request.parts) == 1
@@ -210,6 +222,12 @@ def classify_intent(message: str, context: AssistantContext | None = None) -> As
         return "DRAWING_QUESTION"
     if view is not None and view.certain and not view.plain:
         return "VIEWER_MODIFIED_COMPONENTS" if _only_modified(view) else "VIEWER_CHANGE"
+    if (
+        context is not None
+        and context.item is not None
+        and (asks_for_views(message) or _view_question(message))
+    ):
+        return "DRAWING_QUESTION"
     if context is not None and context.item is not None and INSIGHTS_QUESTION.search(normalized):
         return "REVISION_INSIGHTS"
     if re.search(
@@ -856,29 +874,50 @@ class AssistantToolGateway:
     def _drawing_question(
         self, item: Item, revision: Revision, message: str, context: AssistantContext
     ) -> ToolResult:
+        actions: list = [self._action(item, revision)]
+        if asks_for_views(message):
+            report = drawing_report(self.db, item, revision)
+            return ToolResult(
+                render_cad_views(report),
+                [self._reference(item, revision, "METADATA")],
+                actions,
+                report.data(),
+            )
         request = parse_view_request(message)
         only_pmi = request is not None and request.only_shows_pmi
+        question, view = _view_question(message) or (message, None)
+        if view == CURRENT:
+            # Without a view of the CAD file, it is the model that is in the view.
+            view = context.view.cad_view if context.view else None
+            question = question if view else message
         report = drawing_report(
-            self.db, item, revision, message, kinds=request.pmi.kinds if only_pmi else None
+            self.db,
+            item,
+            revision,
+            question,
+            kinds=request.pmi.kinds if only_pmi else None,
+            view=request.cad_view if only_pmi and request.cad_view else view,
         )
-        actions: list = [self._action(item, revision)]
         if (
             report.matched_annotations
             and context.view is not None
             and (only_pmi or SHOW_REQUEST.match(message))
             and self._has_preview(revision)
         ):
+            pmi = pmi_to_show(report.matched_annotations, report.annotations)
             actions.append(
                 AssistantViewerAction(
                     snapshot_id=latest_content_snapshot_id(self.db, revision.id),
-                    pmi=pmi_to_show(report.matched_annotations, report.annotations),
+                    cad_view=report.view and report.view["name"],
+                    # A view shows all of its own by itself.
+                    pmi=pmi if pmi.ids or not report.view else None,
                 )
             )
         return ToolResult(
             render_drawing_report(report, shown=len(actions) > 1),
             [self._reference(item, revision, "METADATA")],
             actions,
-            report.data(),
+            {**report.data(), **({"unresolved": True} if report.missing_view else {})},
         )
 
     def _has_preview(self, revision: Revision) -> bool:

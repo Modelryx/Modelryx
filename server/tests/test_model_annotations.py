@@ -213,8 +213,8 @@ def test_questions_about_annotations_are_recognized() -> None:
 
 
 class Model:
-    def __init__(self, *, pmi=PMI, drawings=(), preview=True, part_type="PART"):
-        self.ids = _revision(drawings=list(drawings), pmi=pmi)
+    def __init__(self, *, pmi=PMI, views=(), drawings=(), preview=True, part_type="PART"):
+        self.ids = _revision(drawings=list(drawings), pmi=pmi, views=list(views))
         with SessionLocal() as db:
             revision = db.get(Revision, uuid.UUID(self.ids[1]))
             db.get(Item, revision.part_id).part_type = part_type
@@ -225,14 +225,15 @@ class Model:
                 _preview(db, revision, self.snapshot, items)
             db.commit()
 
-    def ask(self, message, *, view=True):
+    def ask(self, message, *, view=True, cad_view=None):
+        opened = {"open": True, **({"cad_view": cad_view} if cad_view else {})}
         pointer = dict(zip(("item_id", "revision_id"), self.ids, strict=True))
         response = client.post(
             "/api/v1/ai/assistant/messages",
             headers=AUTH,
             json={
                 "message": message,
-                "context": {"item": pointer, **({"view": {"open": True}} if view else {})},
+                "context": {"item": pointer, **({"view": opened} if view else {})},
             },
         )
         assert response.status_code == 201, response.text

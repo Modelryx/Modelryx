@@ -78,6 +78,11 @@ CATALOG: tuple[Phrasing, ...] = (
         "position tolerance tolerances gdt pmi show 3d model annotation annotations flatness",
     ),
     _phrasing(
+        "Which views does the CAD file have?",
+        "item",
+        "views view cad file mbd pmi annotation annotations tolerances show open",
+    ),
+    _phrasing(
         "What tolerances are on the drawing?",
         "item",
         "drawing tolerance tolerances gdt datum pmi flatness dimension dimensions annotation",

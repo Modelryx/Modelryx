@@ -198,7 +198,8 @@ export function ModelPreview({
   };
   const placing = !!notes.draft && !notes.draft.target;
   useAssistantSteps({
-    viewer,
+    // An answer can ask for a view of the CAD file, so these have to be known.
+    viewer: pmi.settled ? viewer : null,
     revisionId,
     snapshotId,
     shownVersion: versions?.shown,
@@ -209,6 +210,7 @@ export function ModelPreview({
     refresh: refreshVisibility,
     clashes,
     pmi,
+    cadViews,
   });
   const { stopWriting } = notes;
   useEffect(() => {

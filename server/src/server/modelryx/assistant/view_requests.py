@@ -8,6 +8,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import Literal
 
+from modelryx.assistant.cad_views import CURRENT, split_view, view_to_open
 from modelryx.services.model_annotations import AnnotationQuery, parse_annotations
 from modelryx.services.viewer_parts import PartQuery, named_parts
 
@@ -51,6 +52,9 @@ class ViewRequest:
     clashes: ClashCheck | None = None
     # Dimensions, tolerances, datums and notes on the model.
     pmi: AnnotationQuery | Literal["off"] | None = None
+    # A view of the CAD file, by its name or a part of it. With ``pmi``, only these of its
+    # annotations.
+    cad_view: str | None = None
     # "Show the notes" can mean something else than parts of the model.
     certain: bool = True
 
@@ -68,7 +72,9 @@ class ViewRequest:
     @property
     def only_shows_pmi(self) -> bool:
         """The answer is then the one to a question about dimensions and tolerances."""
-        return isinstance(self.pmi, AnnotationQuery) and self == ViewRequest(pmi=self.pmi)
+        return isinstance(self.pmi, AnnotationQuery) and self == ViewRequest(
+            pmi=self.pmi, cad_view=self.cad_view
+        )
 
     @property
     def view_only(self) -> bool:
@@ -238,6 +244,9 @@ def parse_view_request(message: str) -> ViewRequest | None:
     if clashes := _clashes(_clean(text)):
         return ViewRequest(clashes=clashes)
     pieces = _BETWEEN.split(text)
+    if text.endswith(" view") and not any(_command(_clean(piece)) for piece in pieces[2::2]):
+        # "Show the bore & seat view": the name has the "and".
+        pieces = [text]
     # Each request with the text of its parts, which "and ..." can continue.
     found: list[tuple[str, dict]] = []
     for index in range(0, len(pieces), 2):
@@ -300,6 +309,11 @@ def _command(piece: str) -> tuple[str, dict] | None:
         return "pmi", {"text": match["pmi"] or match["pmi2"]}
     if (match := _PMI_OFF.match(piece)) and parse_annotations(match["pmi"] or match["pmi2"]):
         return "pmi", {"text": match["pmi"] or match["pmi2"], "off": True}
+    if (split := split_view(piece)) and split[1] != CURRENT:
+        # The name can go on after an "and", as the names of parts can.
+        match = _PMI.match(split[0])
+        if match and parse_annotations(match["pmi"] or match["pmi2"]):
+            return "pmi in view", {"text": piece}
     if _RESET.match(piece):
         return "reset", {}
     if _SHOW_ALL.match(piece):
@@ -324,6 +338,8 @@ def _command(piece: str) -> tuple[str, dict] | None:
         return "set", {"explosion": _amount(match["how"], match["percent"])}
     if match := _SECTION.match(piece):
         return _section(match["rest"])
+    if view_to_open(piece):
+        return "view", {"text": piece}
     for pattern, do in _PARTS_VERBS:
         if match := pattern.match(piece):
             text = match["parts"] or match.groupdict().get("parts2")
@@ -374,6 +390,18 @@ def _add(request: ViewRequest, kind: str, values: dict) -> ViewRequest | None:
             look_from="iso",
             fit=True,
             pmi="off",
+        )
+    if kind == "view":
+        name = view_to_open(values["text"])
+        return replace(request, certain=True, cad_view=name) if name else None
+    if kind == "pmi in view":
+        rest, name = split_view(values["text"]) or ("", None)
+        match = _PMI.match(rest)
+        annotations = match and parse_annotations(match["pmi"] or match["pmi2"])
+        return (
+            replace(request, certain=True, cad_view=name, pmi=annotations)
+            if name and annotations
+            else None
         )
     if kind == "pmi":
         annotations = parse_annotations(values["text"])

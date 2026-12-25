@@ -1,7 +1,7 @@
 # Views from the CAD file
 
-**Status:** steps 1 to 4 of the [order of work](#order-of-work) are done: the views are read, stored and shown in the 3D
-preview, and saved views remember them.
+**Status:** steps 1 to 5 of the [order of work](#order-of-work) are done: the views are read, stored and shown in the 3D
+preview, saved views remember them, and Ask Modelryx opens them and says what is in them.
 
 A designer who puts [dimensions and tolerances](model-pmi.md) on a 3D model also saves views for them: one shows
 the holes from the front, another the datums from below, a third a cut through the bore. Each view shows only its
@@ -72,6 +72,8 @@ label was a nameless "other symbol". Now it takes the one that stands for nothin
   of the CAD file it came from, and so which annotations are shown. The same is true of the views in approval requests
   and of the picture of a note. On a version that has no view of that name, the usual annotations are shown, and a
   message says so.
+- Ask Modelryx understands "show view MBD_B", "which tolerances are in view MBD_B?" and "which views does the CAD file
+  have?". See [viewer control](../ai/viewer-control.md#views-from-the-cad-file).
 - In the exploded view, annotations are hidden, as today.
 
 The address of the page has the name of the open view (`cadView`), so it is found on another version too. If that
@@ -130,7 +132,7 @@ Files without views are not affected. Existing models need a new preview to get 
    Also the right picture for a datum, and the right side of the annotations in FTC-09.
 3. **Preview: the group in Views, the choice in the PMI panel, and links. Done.**
 4. **Saved views and approval requests** that remember a view of the CAD file. **Done**, also for notes.
-5. **Ask Modelryx**: "show view MBD_B", "which tolerances are in view MBD_B?".
+5. **Ask Modelryx**: "show view MBD_B", "which tolerances are in view MBD_B?". **Done.**
 6. **Later, if wanted**: the cut of an Inventor view, which the Inventor worker has to read itself, and parts that a view
    of an assembly hides.
 

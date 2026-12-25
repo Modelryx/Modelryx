@@ -63,6 +63,8 @@ class ViewContext(StrictModel):
     color_by: Literal["material", "class", "standard", "release"] | None = None
     # Dimensions and tolerances are shown on the model.
     pmi: bool = False
+    # Those of this view of the CAD file, by its name.
+    cad_view: Annotated[str, Field(min_length=1, max_length=255)] | None = None
 
 
 class AssistantContext(StrictModel):
@@ -206,6 +208,9 @@ class AssistantViewerAction(StrictModel):
     color_by: Literal["material", "class", "standard", "release", "cad"] | None = None
     look_from: Literal["iso", "front", "back", "left", "right", "top", "bottom"] | None = None
     fit: bool = False
+    # A view of the CAD file, by its name, before everything else. It shows its own annotations,
+    # or only those of ``pmi``.
+    cad_view: str | None = None
     pmi: AssistantViewerPmi | Literal["off"] | None = None
     # Start the clash check of the page, after everything else.
     clashes: AssistantViewerClashes | None = None

@@ -57,6 +57,8 @@ const clashes = {
 };
 const pmi = { open: false, ask: vi.fn(() => true), adopt: vi.fn(), restoreAsked: vi.fn() };
 
+const cadViews = { look: vi.fn((name: string) => name === 'MBD_A') };
+
 const nothing = {
   type: 'SET_VIEW',
   snapshot_id: 'v2',
@@ -102,6 +104,7 @@ function Model(props: Partial<Parameters<typeof useAssistantSteps>[0]>) {
     color,
     clashes,
     pmi: { ...pmi, asked: undefined },
+    cadViews,
     refresh,
     ...props,
   });
@@ -414,6 +417,26 @@ describe('answers that change the 3D view', () => {
     await press('one', 'Undo');
     expect(adopt).toHaveBeenLastCalledWith(state);
     expect(pmi.restoreAsked).toHaveBeenLastCalledWith(asked);
+  });
+
+  it('opens a view of the CAD file, before everything else', () => {
+    const state = { version: 1, selected: [], explosion: 0, pmi: 'shown', cadView: 'MBD_A' };
+    const opened = { ...viewer, getViewState: () => state } as unknown as ModelryxViewer;
+    show(<Model viewer={opened} />);
+    expect(steps.view('rev').cad_view).toBe('MBD_A');
+    add('one', [], { cad_view: 'MBD_A' });
+    expect(cadViews.look).toHaveBeenLastCalledWith('MBD_A');
+    // The view shows its own annotations by itself.
+    expect(pmi.ask).not.toHaveBeenCalled();
+    expect(answer('one').querySelector('span')).toHaveTextContent(/^Shown in the 3D view\.$/);
+    add('two', [], { cad_view: 'MBD_A', pmi: { ids: ['place'] }, color_by: 'material' });
+    expect(pmi.ask).toHaveBeenLastCalledWith(['place'], 'fit', 'MBD_A');
+    expect(cadViews.look.mock.invocationCallOrder[1]).toBeLessThan(
+      color.mock.invocationCallOrder[0]
+    );
+    add('three', [], { cad_view: 'Gone', pmi: { ids: ['place'] } });
+    expect(answer('three')).toHaveTextContent('has no view “Gone”. Nothing was changed.');
+    expect(pmi.ask).toHaveBeenCalledOnce();
   });
 
   it('says why dimensions and tolerances cannot be seen', () => {

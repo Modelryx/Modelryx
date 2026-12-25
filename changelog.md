@@ -19,6 +19,7 @@ summaries, not evidence of a shipped 1.0.0 release.
 - The 3D preview shows the **views from the CAD file**: a designer saves them with the dimensions and tolerances, each
   with its own direction, cut and annotations. They are in **Views** and at the top of the PMI panel, and can be linked
   to. A saved view, a view in an approval request and a note remember which one they were made from.
+  Ask Modelryx opens one with "show view MBD_B" and answers "which tolerances are in view MBD_B?".
   From STEP AP242 files, and from Inventor for design views with **Publish** on. Needs STEP worker 2.2.0 and a new
   preview of existing models. See [views from the CAD file](docs/architecture/model-cad-views.md).
 - **Clashes** in the 3D preview finds parts of an assembly that take up the same space, lists them with the

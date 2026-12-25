@@ -80,6 +80,21 @@ export function useCadViews({
 
   return {
     list: views,
+    /**
+     * Shows a view without opening it in the page address, for an answer of Ask Modelryx, which can
+     * be undone. Answers with false if there is none of this name.
+     */
+    look: (wantedName: string) => {
+      const view = views.find((entry) => entry.name === wantedName);
+      if (!view || !viewer) return false;
+      const follow = () => {
+        const state = viewer.getViewState();
+        if (state) adopt(state);
+      };
+      pmi.showView(view, follow);
+      follow();
+      return true;
+    },
     open: open?.view,
     changed: !!open && (turned || pmi.view !== open.view.name),
     /** The address names a view that this version does not have. */

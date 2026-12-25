@@ -33,6 +33,7 @@ For decision 2, saving views and notes can follow later on the same base.
 | "Show what ECO-12 affects", "highlight modified components" | The parts of the open assembly whose items are in the change, or that differ from the previous revision |
 | "Check for clashes", "does the bolt overlap the cover?" | The [clash check](../architecture/clash-check.md) of all parts, of some with all others, or of two kinds. The page does it, and shows the result below the answer |
 | "Show the position tolerances", "show the PMI", "hide the PMI" | The [dimensions and tolerances](../architecture/model-pmi.md) on the model: only these, all, or none. The answer lists them too |
+| "Show view MBD_B", "show the position tolerances in view MBD_B" | A [view from the CAD file](../architecture/model-cad-views.md): its direction, its cut and its dimensions and tolerances, or only these of them |
 | "Isolate the bolts and look from the top" | Both, in one step with one **Undo** |
 
 These phrases work without an AI provider, like the other fixed questions. Every piece of a sentence must
@@ -87,6 +88,15 @@ geometric tolerances, all or by their kind, such as flatness or runout; datums; 
 does not mean them, because Modelryx has [notes](../architecture/model-notes.md) of its own. A question changes
 nothing in the view: "which tolerances are on this part?" only lists them.
 
+### Views from the CAD file
+
+A sentence has to say "view", because the names are free text: "show view MBD_B", "open the MBD_B view". Capital
+letters, spaces, "_" and "-" do not matter, and a part of a name is enough if only one view has it. If there is no
+such view, the answer names those that exist. "Top view" and the like are still the standard views; "CAD view top" is
+one with this name. "Which tolerances are in view MBD_B?" and "what is in view MBD_B?" list what is in it and leave the
+picture alone, "in this view" means the open one, and "which views does the CAD file have?" lists them all
+(`assistant/cad_views.py`).
+
 ## The rules
 
 - **One step, one undo.** The view before the answer is kept. **Undo** below the answer returns to it,
@@ -127,6 +137,7 @@ There is one action:
   "color_by": "release",
   "look_from": "top",
   "fit": true,
+  "cad_view": "MBD_B",
   "pmi": {"ids": ["pmi-110"]},
   "clashes": {"first": {"ids": ["root/12"], "selected": false}, "second": null}
 }
@@ -136,7 +147,8 @@ What is `null` stays as it is. `do` is `select`, `isolate`, `hide` or `show`; se
 With `selected`, the page takes what is selected in the view. `section` can be `"off"`, `explosion` 0
 puts the model together, and `color_by` can be `"cad"`. `section` also takes a `position`, a `move` or `flip`,
 which only an AI model asks for. `pmi` shows these dimensions and tolerances on the model, without IDs all of
-them, and `"off"` hides them. `clashes` starts the clash check: `first` against `second`, without
+them, and `"off"` hides them. `cad_view` opens a view of the CAD file before everything else, with all of its
+annotations, or with `pmi` only these. `clashes` starts the clash check: `first` against `second`, without
 `second` against all others, and without both for all parts. Answers in the history keep their text and
 change nothing.
 
@@ -160,13 +172,15 @@ finds them as for the fixed phrases. A cut can also be moved `left`, `right`, `u
 `farther`, as the user sees it; the viewer translates that to the axis of the cut, because the model does
 not know from where the user looks. With `check_clashes` the model starts the clash check, but it does not
 get the result; it can only say that the result is below the answer. With `show_pmi` it names kinds of
-dimensions and tolerances, and gets their number and up to 20 of their texts. Several calls for one answer become one step with one **Undo**. The
+dimensions and tolerances, and gets their number and up to 20 of their texts. With `show_cad_view` it opens a view of
+the CAD file by its name. Several calls for one answer become one step with one **Undo**. The
 tool is not part of the [MCP server](mcp-server.md), which has no viewer.
 
 What the provider gets, besides the question and earlier requests:
 
 - what the view is set to: the cut, how far it is exploded, what it is colored by, whether dimensions and
   tolerances are shown, and the number of selected parts with the names of up to 20 of them;
+- the names of the views in the CAD file, up to 50, and which one is open;
 - for each request, how many parts match and up to 20 of their names, never the names of others.
 
 It gets no picture and no IDs from the 3D file. To look for another name, the model can read the parts list

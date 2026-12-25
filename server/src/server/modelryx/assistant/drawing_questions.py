@@ -21,6 +21,7 @@ from typing import Literal
 
 from sqlalchemy.orm import Session
 
+from modelryx.assistant.cad_views import annotations_in, find_view, no_such_view, views_of
 from modelryx.metadata.derived import _drawing_tolerance_count
 from modelryx.models import Item, MetadataExtraction, Revision
 from modelryx.services.artifact_content import latest_content_snapshot_id
@@ -200,6 +201,11 @@ class DrawingReport:
     # The question is only about one of the two, and that one has something.
     only: Literal["drawing", "model"] | None = None
     names_drawing: bool = False
+    # The views of the CAD file, the one that was asked about, or a name that none of them has.
+    # With a view, ``annotations`` are only its own.
+    views: list[dict] = field(default_factory=list)
+    view: dict | None = None
+    missing_view: str | None = None
 
     def data(self) -> dict:
         return {
@@ -216,6 +222,16 @@ class DrawingReport:
             "entities": [entity.data() for entity in self.matched[:MAX_ENTITIES]],
             "sections": self.sections,
             "truncated": self.truncated or len(self.matched) > MAX_ENTITIES,
+            "cad_views": [
+                {
+                    "name": view["name"],
+                    "annotations": len(view.get("annotations") or []),
+                    "cut": bool(view.get("section")),
+                }
+                for view in self.views[:MAX_ENTITIES]
+            ],
+            "cad_view": self.view and self.view["name"],
+            "missing_cad_view": self.missing_view,
             "model_annotations": {
                 "counts": kind_counts(self.annotations),
                 "matching": len(self.matched_annotations),
@@ -292,8 +308,9 @@ def drawing_report(
     message: str = "",
     focus: Focus | None = None,
     kinds: tuple[str, ...] | None = None,
+    view: str | None = None,
 ) -> DrawingReport:
-    """Callers must already have authorized ``revision``."""
+    """Callers must already have authorized ``revision``. ``view`` is one of the CAD file."""
     report = DrawingReport(
         item=item,
         revision=revision,
@@ -312,8 +329,20 @@ def drawing_report(
             "on a 3D model (PMI)"
         )
         return report
+    report.views = views_of(metadata) if report.annotations else []
+    if view is not None:
+        report.view = find_view(report.views, view)
+        if report.view:
+            report.annotations = annotations_in(report.view, report.annotations)
+            report.only = "model"
+        elif report.views or not drawings:
+            report.missing_view = view
+            return report
+        # Otherwise it can be a view of the drawing, which the answer names with each entry.
     report.names_drawing = bool(_NAMES_DRAWING.search(message))
-    if drawings and report.names_drawing:
+    if report.view:
+        pass
+    elif drawings and report.names_drawing:
         report.only = "drawing"
     elif report.annotations and _NAMES_MODEL.search(message):
         report.only = "model"
@@ -417,7 +446,14 @@ def _bullets(lines: list[str], limit: int = MAX_ENTITIES, more: str = "") -> lis
 def _render_annotations(report: DrawingReport, *, shown: bool) -> list[str]:
     """What the 3D model says. If it is shown there, a few lines are enough."""
     head = f"{report.item.part_number} revision {report.revision.revision_code}"
-    lines = [f"The 3D model of {head} has {count_text(report.annotations)}."]
+    if report.view:
+        name = report.view["name"]
+        cut = ", with a cut" if report.view.get("section") else ""
+        shows = count_text(report.annotations) or "nothing that is recorded"
+        lines = [f'View "{name}" in the CAD file of {head} shows {shows}{cut}.']
+    else:
+        lines = [f"The 3D model of {head} has {count_text(report.annotations)}."]
+    where = "in this view" if report.view else "on the 3D model"
     found = report.matched_annotations
     values = " or ".join(f"{value:g} mm" for value in report.values_mm)
     focus = {
@@ -431,9 +467,12 @@ def _render_annotations(report: DrawingReport, *, shown: bool) -> list[str]:
     if found:
         there = AnnotationQuery(tuple(kind for kind in report.query.kinds if kind not in missing))
         what = there.describe() if there.kinds else focus.replace(" or ", " and ")
-        title = f"{what[0].upper()}{what[1:]} on the 3D model"
+        title = f"{what[0].upper()}{what[1:]} {where}"
         lines.append(f"{title}, {values}:" if values else f"{title}:")
         limit = 10 if shown else MAX_ENTITIES
+        if report.view:
+            # The view shows them, also if the CAD system hides them elsewhere.
+            found = [{**entry, "hidden": False} for entry in found]
         found = sorted(found, key=lambda entry: entry.get("hidden") is True)
         lines.extend(
             _bullets(annotation_lines(found), limit, " in the list next to it" if shown else "")
@@ -442,7 +481,8 @@ def _render_annotations(report: DrawingReport, *, shown: bool) -> list[str]:
             lines.append(f"It has no {AnnotationQuery(tuple(missing)).describe(0)}.")
     elif values:
         what = report.query.describe(1) if report.query.kinds else "dimension"
-        lines.append(f"No {what} on it equals {values} (within {VALUE_TOLERANCE_MM} mm).")
+        place = "in" if report.view else "on"
+        lines.append(f"No {what} {place} it equals {values} (within {VALUE_TOLERANCE_MM} mm).")
     else:
         lines.append(f"It has no {report.query.describe(0) if report.query.kinds else focus}.")
     ending = "Values are as written in the CAD file."
@@ -464,6 +504,8 @@ def render_drawing_report(report: DrawingReport, *, shown: bool = False) -> str:
             "have them. They are not read from a PDF alone. A model that was uploaded before "
             "Modelryx could read them needs a new preview."
         )
+    if report.missing_view is not None:
+        return no_such_view(report.missing_view, report.views)
     lines = []
     if report.drawings and report.only != "model":
         lines += _render_drawings(report, head)
@@ -472,6 +514,33 @@ def render_drawing_report(report: DrawingReport, *, shown: bool = False) -> str:
     if report.annotations and report.only != "drawing":
         lines += _render_annotations(report, shown=shown)
     return "\n".join(lines)
+
+
+def render_cad_views(report: DrawingReport) -> str:
+    """The views of the CAD file, by name."""
+    head = f"{report.item.part_number} revision {report.revision.revision_code}"
+    count = len(report.views)
+    if not count:
+        return (
+            f"The CAD file of {head} has no views with dimensions and tolerances that Modelryx "
+            "knows. They are read from STEP files (AP242), and from Inventor for design views with "
+            "Publish on. An older preview has to be generated again."
+        )
+    lines = [
+        f'"{view["name"]}": {len(view.get("annotations") or []):,} '
+        f"annotation{'' if len(view.get('annotations') or []) == 1 else 's'}"
+        + (", with a cut" if view.get("section") else "")
+        for view in report.views
+    ]
+    return "\n".join(
+        [
+            f"The CAD file of {head} has {count:,} view{'' if count == 1 else 's'} with dimensions "
+            "and tolerances:",
+            *_bullets(lines),
+            f'Ask for example "show view {report.views[0]["name"]}". Views that people saved in '
+            "Modelryx are in the list Views of the 3D preview.",
+        ]
+    )
 
 
 def _asks_for_drawing(report: DrawingReport) -> bool:

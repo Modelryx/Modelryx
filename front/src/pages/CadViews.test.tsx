@@ -79,6 +79,7 @@ const viewer = {
   },
 };
 const adopt = vi.fn();
+let page: { pmi: ReturnType<typeof useModelPmi>; cadViews: ReturnType<typeof useCadViews> };
 let pictures: boolean;
 
 function Page({ shown = 'v2', compact = false }: { shown?: string; compact?: boolean }) {
@@ -98,6 +99,7 @@ function Page({ shown = 'v2', compact = false }: { shown?: string; compact?: boo
     pmi,
     compact: compact ? () => views.setListOpen(false) : undefined,
   });
+  page = { pmi, cadViews };
   return (
     <>
       <button onClick={() => views.setListOpen(true)}>Views</button>
@@ -331,6 +333,25 @@ describe('views from the CAD file', () => {
     await press(user, 'Show all');
     expect(viewer.fitAll).toHaveBeenCalledOnce();
     expect(screen.queryByRole('group', { name: 'Open view of the CAD file' })).toBeNull();
+  });
+
+  it('are shown for an answer, without the page address, also only in part', async () => {
+    const user = start();
+    await waitFor(() => expect(page.pmi.settled).toBe(true));
+    act(() => void expect(page.cadViews.look('Gone')).toBe(false));
+    act(() => void expect(page.cadViews.look('Holes')).toBe(true));
+    await waitFor(() => expect(drawn()).toEqual(['shown', ['picture-a', 'picture-b'], 'Holes']));
+    expect(address()).toEqual({});
+    expect(adopt).toHaveBeenCalled();
+    expect(screen.getByRole('combobox', { name: 'View' })).toHaveValue('Holes');
+    // One of them, which the CAD system hides outside of this view.
+    act(() => void page.pmi.ask(['b'], 'fit', 'Holes'));
+    await waitFor(() => expect(drawn()).toEqual(['shown', ['picture-b'], 'Holes']));
+    expect(rows()).toEqual(['20 mm']);
+    expect(screen.getByText(/1 of 3, as asked\./)).toBeInTheDocument();
+    // The whole view can be chosen again.
+    await user.selectOptions(screen.getByRole('combobox', { name: 'View' }), 'Holes');
+    expect(rows()).toEqual(['10 mm', '20 mm']);
   });
 
   it('works without pictures, and closes the list where there is little room', async () => {

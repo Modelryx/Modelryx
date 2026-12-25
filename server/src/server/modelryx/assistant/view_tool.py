@@ -16,8 +16,8 @@ TOOL_NAME = "set_3d_view"
 
 DESCRIPTION = (
     "Change the picture of the 3D model that the user has open: show, hide, isolate or select "
-    "parts, cut, explode, color or turn it, or show its dimensions and tolerances (PMI). Nothing "
-    "is stored and the user can undo it. "
+    "parts, cut, explode, color or turn it, show its dimensions and tolerances (PMI), or open a "
+    "view of the CAD file. Nothing is stored and the user can undo it. "
     "Describe parts by words of their names, item numbers or classes, or by what is known about "
     "them; the server finds them and returns how many it found and some names. What you leave "
     "out stays as it is. Put everything the user asks for into one call. Also use it when the "
@@ -186,6 +186,13 @@ class SetViewArguments(BaseModel):
         "only of these kinds; an empty list for all",
     )
     hide_pmi: bool = False
+    show_cad_view: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=255,
+        description="Open a view that the CAD file has, by a name from cad_views in the workspace "
+        "view: its direction, its cut and its own annotations; with show_pmi only these of them",
+    )
 
     @model_validator(mode="after")
     def changes_something(self) -> "SetViewArguments":
@@ -229,6 +236,7 @@ class SetViewArguments(BaseModel):
             else None
             if self.show_pmi is None
             else AnnotationQuery(tuple(dict.fromkeys(self.show_pmi))),
+            cad_view=self.show_cad_view,
         )
 
 
@@ -261,6 +269,7 @@ def as_arguments(request: ViewRequest) -> dict | None:
             ),
             show_pmi=list(request.pmi.kinds) if isinstance(request.pmi, AnnotationQuery) else None,
             hide_pmi=request.pmi == "off",
+            show_cad_view=request.cad_view,
         ).model_dump(mode="json", exclude_defaults=True)
     except ValueError:
         # More than the tool can take at once.

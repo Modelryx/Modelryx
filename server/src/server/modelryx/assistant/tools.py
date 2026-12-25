@@ -25,8 +25,13 @@ from modelryx.actions.models import (
 from modelryx.api.assemblies import WhereUsedScope, find_where_used, read_bom
 from modelryx.api.items import readable_item_revision
 from modelryx.api.previews import preview_artifact
+from modelryx.assistant.cad_views import views_of
 from modelryx.assistant.change_impact import analyze_change_impact, render_change_impact
-from modelryx.assistant.drawing_questions import drawing_report, render_drawing_report
+from modelryx.assistant.drawing_questions import (
+    current_metadata,
+    drawing_report,
+    render_drawing_report,
+)
 from modelryx.assistant.feature_search import SUPPORTED_FEATURES, UNSUPPORTED_FEATURES
 from modelryx.assistant.insights import render_insights, revision_insights
 from modelryx.assistant.knowledge import (
@@ -102,6 +107,12 @@ class DrawingArguments(RevisionArguments):
     values_mm: list[float] = Field(default_factory=list, max_length=5)
     kinds: list[AnnotationKind] = Field(
         default_factory=list, max_length=10, description="Only these kinds on the 3D model"
+    )
+    view: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=255,
+        description="Only what is in this view of the CAD file, by a name from cad_views",
     )
 
 
@@ -392,8 +403,9 @@ class EngineeringToolRegistry:
                     "text) and those on its 3D model (PMI, in model_annotations, with values as "
                     "in the CAD file). focus selects summary, dimensions, tolerances, notes or "
                     "title_block; kinds selects some kinds on the 3D model, such as position; "
-                    "values_mm finds dimensions equal to given lengths. Reports why nothing is "
-                    "recorded. An assembly does not include what is on its parts.",
+                    "values_mm finds dimensions equal to given lengths. cad_views lists the views "
+                    "of the CAD file, and view selects what is in one of them. Reports why nothing "
+                    "is recorded. An assembly does not include what is on its parts.",
                     DrawingArguments.model_json_schema(),
                 ),
                 DrawingArguments,
@@ -611,9 +623,14 @@ class EngineeringToolRegistry:
             set_view,
         )
         described = view.model_dump(mode="json", exclude={"selected"})
+        if view.cad_view is None:
+            del described["cad_view"]
         if view.selected:
             parts = gateway.viewer_answers(item, revision).parts
             described["selected_parts"] = parts.names_of(view.selected)
+        metadata, _ = current_metadata(self.db, revision)
+        if views := views_of(metadata):
+            described["cad_views"] = [entry["name"] for entry in views[:50]]
         return described
 
     @property
@@ -872,7 +889,13 @@ class EngineeringToolRegistry:
         item = self.db.get(Item, arguments.item_id)
         values = " ".join(f"{value:g} mm" for value in arguments.values_mm)
         report = drawing_report(
-            self.db, item, revision, values, focus=arguments.focus, kinds=tuple(arguments.kinds)
+            self.db,
+            item,
+            revision,
+            values,
+            focus=arguments.focus,
+            kinds=tuple(arguments.kinds),
+            view=arguments.view,
         )
         reference = self._reference(item, revision)
         return EvidenceResult(

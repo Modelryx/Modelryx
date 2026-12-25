@@ -11,7 +11,7 @@ const MOST_ROWS = 300;
 
 /**
  * The annotations that an answer of Ask Modelryx is about, or the name of a view of the CAD file,
- * which shows its own. Without either, all.
+ * which shows its own. With both, only these of the view. Without either, all.
  */
 type Asked = { ids?: ReadonlySet<string>; view?: string };
 const NONE: never[] = [];
@@ -36,7 +36,7 @@ export function useModelPmi({
   const [attempt, setAttempt] = useState(0);
   const path = `/revisions/${encodeURIComponent(revisionId)}/preview/pmi`;
   const query = snapshotId ? `?snapshot_id=${encodeURIComponent(snapshotId)}` : '';
-  const { data } = useResource<{
+  const { data, error: missing } = useResource<{
     annotations: PmiAnnotation[];
     views?: PmiView[];
     pictures: boolean;
@@ -46,7 +46,7 @@ export function useModelPmi({
   /** A saved view can name one that another version does not have. */
   const view = asked?.view === undefined ? undefined : views.find((v) => v.name === asked.view);
   const annotations = useMemo(() => {
-    const ids = view ? new Set(view.annotations) : asked?.ids;
+    const ids = asked?.ids ?? (view && new Set(view.annotations));
     return ids ? all.filter(({ stable_id }) => ids.has(stable_id)) : all;
   }, [all, asked, view]);
   const open = !!mode && all.length > 0;
@@ -126,9 +126,13 @@ export function useModelPmi({
     available: all.length > 0,
     /** Whether it is known by now what this version has. */
     known: !!data,
+    /** The same, or it cannot be known. */
+    settled: !!data || !!missing,
     views,
-    /** Name of the view of the CAD file whose annotations are shown. */
-    view: view?.name,
+    /** Name of the view of the CAD file, if all of its annotations are shown. */
+    view: asked?.ids ? undefined : view?.name,
+    /** These belong to such a view, which also shows those that are hidden elsewhere. */
+    inView: !!view,
     /** Name of one that was saved with a picture, but is not in this version. */
     missingView: data && !view ? asked?.view : undefined,
     /** Those in the list: all, or those that were asked for. */
@@ -155,13 +159,14 @@ export function useModelPmi({
     },
     /**
      * Shows these, or all. `look` also turns the model to a single one, `fit` only makes room.
+     * With the name of a view of the CAD file, they are some of that view.
      * Answers with false if none of them is on the model, as far as that is known already.
      */
-    ask: (ids: string[], camera?: 'look' | 'fit') => {
+    ask: (ids: string[], camera?: 'look' | 'fit', cadView?: string) => {
       if (data && !(ids.length ? all.some(({ stable_id }) => ids.includes(stable_id)) : all.length))
         return false;
       const one = ids.length === 1 ? ids[0] : undefined;
-      setAsked({ ids: ids.length ? new Set(ids) : undefined });
+      setAsked({ ids: ids.length ? new Set(ids) : undefined, view: cadView });
       setMode((current) => current ?? 'shown');
       setSelected(one);
       fitLater(camera === 'look' && one ? one : !!camera);
@@ -246,7 +251,7 @@ function Row({ entry, pmi }: { entry: PmiAnnotation; pmi: ModelPmi }) {
             <i key={i}>{datum}</i>
           ))}
         </span>
-        {entry.hidden && !pmi.view && (
+        {entry.hidden && !pmi.inView && (
           <small title="The CAD system hides it at first">hidden</small>
         )}
       </button>
@@ -329,7 +334,7 @@ export function ModelPmiPanel({
         </p>
       )}
       {hidden > 0 &&
-        !pmi.view &&
+        !pmi.inView &&
         (hidden < pmi.annotations.length || pmi.annotations.length === pmi.total) && (
           <label>
             <input

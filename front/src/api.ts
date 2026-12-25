@@ -174,6 +174,8 @@ export type AssistantViewerAction = {
   color_by: 'material' | 'class' | 'standard' | 'release' | 'cad' | null;
   look_from: 'iso' | 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | null;
   fit: boolean;
+  /** A view of the CAD file to open first, by its name. With `pmi`, only these annotations of it. */
+  cad_view?: string | null;
   /** Dimensions, tolerances and notes to show on the model. Without IDs, all. */
   pmi?: { ids: string[] } | 'off' | null;
   /** Starts the clash check: the first parts against the second ones or all others, or all parts. */
@@ -272,6 +274,8 @@ export type AssistantViewContext = {
   color_by?: 'material' | 'class' | 'standard' | 'release' | null;
   /** Dimensions and tolerances are shown on the model. */
   pmi?: boolean;
+  /** Those of this view of the CAD file, by its name. */
+  cad_view?: string;
 };
 export type AssistantConversationSummary = {
   id: string;

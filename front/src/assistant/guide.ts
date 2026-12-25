@@ -69,6 +69,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
       'Look from the top',
       'Check for clashes',
       'Show the position tolerances',
+      'Which views does the CAD file have?',
     ],
   },
   {

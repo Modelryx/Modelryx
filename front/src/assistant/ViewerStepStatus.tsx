@@ -2,7 +2,7 @@ import { useViewerStep, useViewerSteps, type ViewerStep } from './viewerSteps';
 
 /** Everything that is asked is about parts or dimensions that come into the picture. */
 const onlyShows = ({ command }: ViewerStep) =>
-  (command.parts.length > 0 || !!command.pmi) &&
+  (command.parts.length > 0 || !!command.pmi || !!command.cad_view) &&
   command.pmi !== 'off' &&
   command.parts.every((step) => step.do !== 'hide') &&
   !command.section &&
@@ -14,6 +14,7 @@ const onlyShows = ({ command }: ViewerStep) =>
 const onlyChecks = ({ command }: ViewerStep) =>
   !!command.clashes &&
   !command.pmi &&
+  !command.cad_view &&
   !command.show_all &&
   !command.parts.length &&
   !command.section &&
