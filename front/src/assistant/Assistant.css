@@ -137,6 +137,9 @@
   line-height: 1.5;
   white-space: pre-wrap;
 }
+.assistant-export {
+  margin-top: 10px;
+}
 .assistant-reference {
   display: flex;
   justify-content: space-between;

@@ -22,6 +22,7 @@ export function revisionStarters({
     ...(isAssembly
       ? [
           'What components are in this assembly?',
+          'Export the parts list',
           'How many holes are in this assembly?',
           // Viewer commands act on the current content only.
           ...(historical

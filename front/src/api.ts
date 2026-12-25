@@ -182,8 +182,21 @@ export type AssistantViewerAction = {
   clashes?: { first: AssistantViewerParts | null; second: AssistantViewerParts | null } | null;
 };
 export type AssistantViewerCommand = AssistantViewerAction & { id: string };
+/** A BOM as a file. The server makes it when the user clicks the button. */
+export type AssistantExportAction = {
+  type: 'EXPORT_BOM';
+  item_id: string;
+  revision_id: string;
+  item_number: string;
+  revision_code: string;
+  contents: 'parts' | 'structure' | 'direct';
+  format: 'xlsx' | 'csv';
+};
 export type AssistantAction =
-  AssistantNavigationAction | AssistantComparisonAction | AssistantViewerAction;
+  | AssistantNavigationAction
+  | AssistantComparisonAction
+  | AssistantViewerAction
+  | AssistantExportAction;
 /** A change Ask Modelryx prepared (L4). Nothing changes until the user confirms it. */
 export type AssistantProposal = {
   id: string;

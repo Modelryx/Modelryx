@@ -258,6 +258,7 @@ def answer_assistant_message(
         and tools_enabled
         and settings.ai_assistant_actions_enabled
         and principal.can(AUTHOR)
+        and intent != "EXPORT_REQUEST"
         and is_action_request(payload.message)
     ):
         # L4: "Set the category of PRB-100 to Brackets", "Open a change request for ...":

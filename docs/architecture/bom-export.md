@@ -1,7 +1,7 @@
 # BOM and list export
 
-**Status:** steps 1 to 3 of the [order of work](#order-of-work) are done: a BOM can be exported on the Structure page, and
-the list of the Library on the Library page. Ask Modelryx does not offer it yet.
+**Status:** done. A BOM can be exported on the Structure page and with Ask Modelryx, and the list of the Library on
+the Library page.
 
 Purchasing, production and suppliers work with spreadsheets. Today a BOM can only be read on the screen, so people
 copy it by hand. This document proposes an **Export** button for a BOM and for the Library, with Excel and CSV files.
@@ -150,6 +150,7 @@ No migration is needed, and no CAD worker changes.
 2. **Export on the Structure page.** **Done.**
 3. **Library export**, on the server and on the page. **Done.**
 4. **Ask Modelryx**: "export the parts list" shows the button for it. The file is still made by the user's click.
+   **Done.** See [Exporting a BOM](../ai/assistant.md#exporting-a-bom).
 
 Steps 1 and 2 already let purchasing work with the data.
 

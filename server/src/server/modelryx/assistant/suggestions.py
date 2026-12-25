@@ -58,6 +58,11 @@ CATALOG: tuple[Phrasing, ...] = (
         "assembly",
         "bom component child part list contain structure inside",
     ),
+    _phrasing(
+        "Export the parts list",
+        "assembly",
+        "export excel csv spreadsheet xlsx download save file bom list purchasing order",
+    ),
     _phrasing("How many holes are in this assembly?", "assembly", "hole count many feature"),
     _phrasing("Does this part have holes?", "part", "hole feature have count many"),
     _phrasing("Does this part have threads?", "part", "thread tapped feature have"),

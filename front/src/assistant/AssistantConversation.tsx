@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { Download } from 'lucide-react';
 import type {
   AssemblyImpactRevision,
   AssistantAction,
   AssistantAssemblyImpact,
+  AssistantExportAction,
   AssistantMessageResponse,
   AssistantReference,
   AssistantSource,
 } from '../api';
 import { Button } from '../components/Button';
+import { useRequest } from '../components/useRequest';
+import { CONTENTS, downloadBom } from '../pages/bomExport';
 import { ActionProposalCard } from './ActionProposalCard';
 import { AssistantFeedbackForm } from '../components/SearchFeedbackForm';
 import {
@@ -150,6 +154,40 @@ function KnowledgeSources({ sources }: { sources: AssistantSource[] }) {
   );
 }
 
+/** Saves the file that the user asked for. */
+function ExportButton({ action }: { action: AssistantExportAction }) {
+  const { busy, error, run } = useRequest();
+  const contents = CONTENTS.find((choice) => choice.value === action.contents)!.label.toLowerCase();
+  return (
+    <div className="assistant-export">
+      <Button
+        variant="secondary"
+        className="button-link"
+        disabled={busy}
+        onClick={() =>
+          void run(() =>
+            downloadBom({
+              path: revisionPath(action.item_id, action.revision_id),
+              itemNumber: action.item_number,
+              revisionCode: action.revision_code,
+              contents: action.contents,
+              format: action.format,
+            })
+          )
+        }
+      >
+        <Download size={15} />
+        {busy ? 'Exporting…' : `Export ${contents} (${action.format === 'csv' ? 'CSV' : 'Excel'})`}
+      </Button>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function Answer({
   exchange,
   busy,
@@ -168,6 +206,11 @@ function Answer({
       {response.follow_up && <p className="assistant-follow-up">{response.follow_up}</p>}
       <p>{response.answer}</p>
       <ViewerStepStatus id={response.message_id} />
+      {response.actions
+        .filter((action): action is AssistantExportAction => action.type === 'EXPORT_BOM')
+        .map((action) => (
+          <ExportButton key={`${action.revision_id}-${action.contents}`} action={action} />
+        ))}
       {showImpact && impact && <AssemblyImpactResults impact={impact} />}
       {!showImpact &&
         response.references.map((reference, index) => {

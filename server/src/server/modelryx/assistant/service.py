@@ -41,6 +41,7 @@ from modelryx.services.viewer_parts import PartQuery
 from .cad_views import CURRENT, asks_for_everything, asks_for_views, split_view
 from .change_impact import analyze_change_impact, render_change_impact
 from .drawing_questions import drawing_report, render_cad_views, render_drawing_report
+from .export_requests import answer_export_request, parse_export_request
 from .feature_search import (
     SUPPORTED_FEATURES as _SUPPORTED_FEATURES,
 )
@@ -62,6 +63,7 @@ from .models import (
     AssistantAssemblyImpact,
     AssistantComparisonAction,
     AssistantContext,
+    AssistantExportAction,
     AssistantReference,
     AssistantSource,
     AssistantViewerAction,
@@ -91,6 +93,7 @@ AssistantIntent = Literal[
     "SIMILAR_SHAPE_SEARCH",
     "REVISION_INSIGHTS",
     "DRAWING_QUESTION",
+    "EXPORT_REQUEST",
 ]
 
 WHERE_USED_QUESTION = re.compile(
@@ -153,7 +156,9 @@ COMPOUND_WHERE_USED = re.compile(
 class ToolResult:
     answer: str
     references: list[AssistantReference]
-    actions: list[AssistantAction | AssistantComparisonAction | AssistantViewerAction]
+    actions: list[
+        AssistantAction | AssistantComparisonAction | AssistantViewerAction | AssistantExportAction
+    ]
     summary: dict
     suggestions: list[str] = field(default_factory=list)
     assembly_impact: AssistantAssemblyImpact | None = None
@@ -209,6 +214,8 @@ def _only_modified(request: ViewRequest) -> bool:
 
 
 def classify_intent(message: str, context: AssistantContext | None = None) -> AssistantIntent:
+    if parse_export_request(message) is not None:
+        return "EXPORT_REQUEST"
     normalized = re.sub(r"\s+", " ", message.casefold()).strip()
     has_selection = bool(
         context
@@ -330,6 +337,9 @@ class AssistantToolGateway:
         self, intent: AssistantIntent, context: AssistantContext, message: str = ""
     ) -> tuple[str, ToolResult, float]:
         started = time.perf_counter()
+        if intent == "EXPORT_REQUEST":
+            result = self._export(context, message)
+            return "offer_bom_export", result, round((time.perf_counter() - started) * 1000, 3)
         features = requested_features(message)
         feature_intent = intent in {"ITEM_METADATA", "ENGINEERING_SEARCH", "BOM_QUERY"}
         if features and feature_intent and context.item is None:
@@ -762,6 +772,22 @@ class AssistantToolGateway:
                 "recommended_action": recommendation,
                 "fix_plan": fix_plan.data() if fix_plan else None,
                 "metadata_issues": issue_plans,
+            },
+        )
+
+    def _export(self, context: AssistantContext, message: str) -> ToolResult:
+        answer, subject, button = answer_export_request(self.db, self.principal, context, message)
+        if subject is None:
+            return ToolResult(answer, [], [], {"offered": False})
+        return ToolResult(
+            answer,
+            [self._reference(*subject, "ITEM")],
+            [self._action(*subject), *([button] if button else [])],
+            {
+                "offered": button is not None,
+                "item_id": str(subject[0].id),
+                "revision_id": str(subject[1].id),
+                **({"contents": button.contents, "format": button.format} if button else {}),
             },
         )
 
