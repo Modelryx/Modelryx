@@ -31,6 +31,7 @@ import {
   fileSha256,
   isDrawing,
   isProcessingSupport,
+  isStepFilename,
   logicalPathDepth,
   reuseNeedsAccessChoice,
   setOccurrenceCheckoutStatus,
@@ -1257,6 +1258,34 @@ export function useCheckinWorkflowController({
     setEditMessage,
   });
 
+  // STEP is a self-contained neutral file: it has no references for the Local CAD
+  // Agent to resolve, so the browser picks it directly and the built-in STEP
+  // worker processes it after check-in.
+  const openStepFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.target;
+    const chosen = Array.from(input.files ?? []);
+    try {
+      if (chosen.length === 0) return;
+      if (chosen.length > 1) {
+        setFiles([]);
+        setFileSelectionError('Select one STEP file at a time.');
+        return;
+      }
+      if (!isStepFilename(chosen[0].name)) {
+        setFiles([]);
+        setFileSelectionError('Select a STEP file (.step or .stp).');
+        return;
+      }
+      setDependencyReport(null);
+      await handleFileSelect(chosen);
+    } catch (reason) {
+      setFiles([]);
+      setFileSelectionError(reason instanceof Error ? reason.message : 'STEP selection failed.');
+    } finally {
+      input.value = '';
+    }
+  };
+
   const openCadFileWithLocalAgent = async () => {
     const agentBase = 'http://127.0.0.1:47832';
     setCadSelectionBusy(true);
@@ -2323,6 +2352,7 @@ export function useCheckinWorkflowController({
     resumeDisplayName,
     resumeWithFiles,
     openCadFileWithLocalAgent,
+    openStepFile,
     runValidation,
     proposeValidation,
     decideProposal,
