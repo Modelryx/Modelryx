@@ -53,6 +53,7 @@ from modelryx.services.external_workers import (
     PREFIX,
     registered_workers,
     runtime_cad_version,
+    runtime_geometry_conversion,
     validate_capabilities,
 )
 from modelryx.services.item_purge import (
@@ -220,6 +221,7 @@ class CadWorkerConnectionStatus(BaseModel):
     detail: str | None = None
     capabilities: dict = Field(default_factory=dict)
     cad_version: str | None = None
+    geometry_conversion: dict | None = None
     max_concurrent_jobs: int | None = None
     probe_ms: int | None = None
     processing_readiness: ProcessingReadiness = "NOT_APPLICABLE"
@@ -338,6 +340,7 @@ async def _probe_cad_worker(
             checked_at=checked_at,
             capabilities=capabilities,
             cad_version=runtime_cad_version(capabilities),
+            geometry_conversion=runtime_geometry_conversion(capabilities),
             max_concurrent_jobs=advertised_slot_limit(capabilities),
         )
     except (httpx.HTTPError, ValueError, TypeError) as exc:
@@ -493,6 +496,7 @@ async def external_worker_status(db: Db, principal: Actor, settings: Config) -> 
                 advertised = validate_capabilities(raw)
                 result["maxConcurrentJobs"] = advertised_slot_limit(raw)
                 result["cadVersion"] = runtime_cad_version(raw)
+                result["geometryConversion"] = runtime_geometry_conversion(raw)
                 result["capabilities"] = advertised
                 if advertised != worker["capabilities"]:
                     result["availability"] = "CHANGED"

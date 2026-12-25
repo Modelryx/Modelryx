@@ -120,6 +120,12 @@ export type CadWorkerSettings = {
   worker_url: string | null;
 };
 
+/** Whether a worker reaches the STEP server that makes its 3D previews. Older workers do not report it. */
+export type GeometryConversion = {
+  status: 'AVAILABLE' | 'UNAVAILABLE';
+  detail: string | null;
+};
+
 export type CadWorkerConnectionStatus = {
   cad_system: string;
   cad_system_label?: string | null;
@@ -131,6 +137,7 @@ export type CadWorkerConnectionStatus = {
   detail: string | null;
   capabilities: Record<string, unknown>;
   cad_version?: string | null;
+  geometry_conversion?: GeometryConversion | null;
   max_concurrent_jobs?: number | null;
   probe_ms?: number | null;
   processing_readiness: 'READY' | 'NOT_READY' | 'UNKNOWN' | 'NOT_APPLICABLE';

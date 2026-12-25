@@ -207,7 +207,10 @@ async def worker_preflight(
             message="External CAD worker is online and compatible.",
             application_version=runtime_cad_version(capabilities),
             adapter_version=capabilities.get("workerVersion"),
-            capabilities=capabilities,
+            # Every user can ask for this. The address of the STEP server is for administrators.
+            capabilities={
+                key: value for key, value in capabilities.items() if key != "geometryConversion"
+            },
         )
     if candidates:
         return WorkerPreflightResponse(

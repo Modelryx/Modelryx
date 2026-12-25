@@ -85,6 +85,7 @@ def test_external_worker_availability_tracks_registration_and_readiness(monkeypa
                 **CAPABILITIES,
                 "maxConcurrentJobs": 3,
                 "cadVersion": status.get("cadVersion", "Example CAD 2027"),
+                "geometryConversion": {"status": "AVAILABLE", "detail": None},
             }
             if status["changed"]:
                 capabilities["outputRoles"] = [*CAPABILITIES["outputRoles"], "glb"]
@@ -112,6 +113,7 @@ def test_external_worker_availability_tracks_registration_and_readiness(monkeypa
         assert current()["maxConcurrentJobs"] == 3
         assert current()["probeMs"] >= 0
         assert current()["cadVersion"] == "Example CAD 2027"
+        assert current()["geometryConversion"] == {"status": "AVAILABLE", "detail": None}
         # Updating the CAD software must not ask the administrator to re-register the worker.
         status["cadVersion"] = "Example CAD 2028"
         upgraded = current()

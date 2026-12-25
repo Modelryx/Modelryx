@@ -167,6 +167,17 @@ components:
           description: >-
             Installed native CAD product and version, for example "Autodesk Inventor 2027", or null
             until the worker has checked its CAD runtime. Display only; not part of the registration.
+        geometryConversion:
+          type: [object, "null"]
+          required: [status]
+          description: >-
+            For a worker that has its 3D previews made by the STEP worker: whether that answered and
+            accepted this worker's key at the last check. Null before the first check. Display only
+            for administrators; not part of the registration, and independent of GET /ready.
+          properties:
+            status: {enum: [AVAILABLE, UNAVAILABLE]}
+            detail: {type: [string, "null"], maxLength: 500, description: The reason when unavailable; without credentials}
+            checkedAt: {type: string, format: date-time}
         sourceExtensions: {type: array, items: {type: string, pattern: "^\\."}}
         outputRoles: {type: array, items: {$ref: "#/components/schemas/Role"}}
         dependencyAnalysis: {type: boolean, description: Implements the optional authenticated POST /analyze endpoint; independent of local preprocessor installation}

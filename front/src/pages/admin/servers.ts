@@ -1,4 +1,10 @@
-import type { CadWorkerConnectionStatus, WorkerStatus, CadWorkload, EndpointLoad } from './types';
+import type {
+  CadWorkerConnectionStatus,
+  GeometryConversion,
+  WorkerStatus,
+  CadWorkload,
+  EndpointLoad,
+} from './types';
 
 export type ExternalWorker = {
   id: string;
@@ -26,6 +32,7 @@ export type ExternalWorkerStatus = {
   maxConcurrentJobs?: number | null;
   /** Native CAD runtime the worker reported on its last check, such as "Autodesk Inventor 2027". */
   cadVersion?: string | null;
+  geometryConversion?: GeometryConversion | null;
   probeMs?: number;
   detail: string | null;
   capabilities?: ExternalWorker['capabilities'];
@@ -41,6 +48,7 @@ export type ServerRow = {
   version?: string | null;
   /** The CAD software (or geometry kernel) version, separate from the worker's own version. */
   cadVersion?: string | null;
+  conversion?: GeometryConversion | null;
   checked?: string | null;
   detail?: string | null;
   registration?: ExternalWorker;
@@ -82,6 +90,7 @@ export function serverRows(
       availability: enabled ? (probe?.availability ?? 'UNKNOWN') : 'DISABLED',
       version: probe?.capabilities?.workerVersion ?? capabilities.workerVersion,
       cadVersion: probe?.cadVersion,
+      conversion: probe?.geometryConversion,
       checked: enabled ? probe?.checkedAt : null,
       detail: probe?.detail,
       registration,
@@ -94,6 +103,7 @@ export function serverRows(
     if (matching) {
       matching.fallback = fallback;
       matching.cadVersion ??= fallback.cad_version;
+      matching.conversion ??= fallback.geometry_conversion;
     } else {
       // The default FreeCAD endpoint reports only "worker" when its probe fails.
       const system =
@@ -111,6 +121,7 @@ export function serverRows(
           fallback.availability === 'NOT_CONFIGURED' ? 'UNKNOWN' : fallback.availability,
         version: String(fallback.capabilities.workerVersion ?? '—'),
         cadVersion: fallback.cad_version,
+        conversion: fallback.geometry_conversion,
         checked: fallback.checked_at,
         detail: fallback.detail,
         fallback,
@@ -171,6 +182,7 @@ export function needsAttention(row: ServerRow) {
   return (
     !!row.duplicate ||
     ['OFFLINE', 'CHANGED', 'UNKNOWN'].includes(row.availability) ||
+    (row.availability === 'ONLINE' && row.conversion?.status === 'UNAVAILABLE') ||
     row.heartbeat?.status === 'DEGRADED' ||
     row.heartbeat?.compatibility_state === 'INCOMPATIBLE' ||
     row.fallback?.processing_readiness === 'NOT_READY' ||

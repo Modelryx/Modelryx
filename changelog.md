@@ -9,6 +9,9 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- **CAD servers** in Administrator shows when a CAD worker cannot reach the STEP server, or when that refuses its
+  key, so that 3D previews are missing although the worker is online. Needs an updated AutoCAD or Inventor worker;
+  registrations stay valid.
 - The **overview image** of a revision without a 3D model, such as a 2D AutoCAD drawing, is the first page of its
   first drawing. The item inspector in the Library shows it too. Existing revisions need no new preview.
   When processing left no image, the overview gives the reason, such as a STEP server that could not be reached.

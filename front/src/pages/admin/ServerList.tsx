@@ -122,6 +122,13 @@ function Details({ row, manage, canEdit, canEditDefault }: DetailProps) {
         </p>
       )}
       {row.detail && <p className="server-note">{row.detail}</p>}
+      {row.conversion?.status === 'UNAVAILABLE' && (
+        <p className="server-note">
+          3D previews are unavailable
+          {row.conversion.detail ? ` because ${row.conversion.detail}` : '.'} Metadata and drawings
+          still work.
+        </p>
+      )}
       <dl className="server-facts">
         <div>
           <dt>Endpoint</dt>
@@ -139,6 +146,12 @@ function Details({ row, manage, canEdit, canEditDefault }: DetailProps) {
           <dt>CAD version</dt>
           <dd>{row.cadVersion || (row.availability === 'ONLINE' ? 'Not reported' : '—')}</dd>
         </div>
+        {row.conversion && (
+          <div>
+            <dt>3D previews</dt>
+            <dd>{readable(row.conversion.status)}</dd>
+          </div>
+        )}
         {probeMs != null && (
           <div>
             <dt>Check duration</dt>
@@ -497,6 +510,7 @@ export function ServerList({
                           !['CHANGED', 'OFFLINE', 'UNKNOWN'].includes(row.availability) && (
                             <TriangleAlert aria-label="Needs attention" size={14} />
                           )}
+                        {row.conversion?.status === 'UNAVAILABLE' && <small>No 3D previews</small>}
                         {row.heartbeat?.status && <small>{readable(row.heartbeat.status)}</small>}
                       </td>
                       <td data-col="slots">

@@ -127,7 +127,12 @@ def test_generic_admin_probe_and_preflight_accept_any_cad_system(monkeypatch, sy
 def test_probe_and_preflight_report_the_workers_cad_version(monkeypatch):
     registered = caps("Inventor")
     worker = {"id": "inventor", "enabled": True, "url": "http://worker", "capabilities": registered}
-    advertised = {**registered, "cadVersion": "  Autodesk Inventor   2027  "}
+    conversion = {"status": "UNAVAILABLE", "detail": "no answer at http://step:8080", "extra": 1}
+    advertised = {
+        **registered,
+        "cadVersion": "  Autodesk Inventor   2027  ",
+        "geometryConversion": conversion,
+    }
 
     class Client:
         async def __aenter__(self):
@@ -143,7 +148,13 @@ def test_probe_and_preflight_report_the_workers_cad_version(monkeypatch):
     monkeypatch.setattr(external_workers, "discover_workers", lambda *_: [worker])
     result = asyncio.run(admin._probe_cad_worker("worker", "http://worker", "test-key"))
     assert result.cad_version == "Autodesk Inventor 2027"
-    assert "cadVersion" not in external_workers.validate_capabilities(advertised)
+    assert result.geometry_conversion == {
+        "status": "UNAVAILABLE",
+        "detail": "no answer at http://step:8080",
+    }
+    assert external_workers.validate_capabilities(
+        advertised
+    ) == external_workers.validate_capabilities(registered)
     preflight = asyncio.run(
         worker_health.worker_preflight(
             "Inventor",
@@ -154,6 +165,31 @@ def test_probe_and_preflight_report_the_workers_cad_version(monkeypatch):
         )
     )
     assert preflight.available and preflight.application_version == "Autodesk Inventor 2027"
+    assert "geometryConversion" not in preflight.capabilities
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ({"status": "AVAILABLE", "detail": None}, {"status": "AVAILABLE", "detail": None}),
+        (
+            {"status": "UNAVAILABLE", "detail": " a \n b "},
+            {"status": "UNAVAILABLE", "detail": "a b"},
+        ),
+        (
+            {"status": "UNAVAILABLE", "detail": "x" * 900},
+            {"status": "UNAVAILABLE", "detail": "x" * 500},
+        ),
+        ({"status": "UNAVAILABLE", "detail": 5}, {"status": "UNAVAILABLE", "detail": None}),
+        ({"status": "OTHER"}, None),
+        ({"status": ["AVAILABLE"]}, None),
+        ("AVAILABLE", None),
+        (None, None),
+    ],
+)
+def test_runtime_geometry_conversion_is_bounded(value, expected):
+    assert external_workers.runtime_geometry_conversion({"geometryConversion": value}) == expected
+    assert external_workers.runtime_geometry_conversion(None) is None
 
 
 @pytest.mark.parametrize(

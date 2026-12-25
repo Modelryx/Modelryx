@@ -64,6 +64,23 @@ def runtime_cad_version(value: object) -> str | None:
     return version[:100] if version and version.isprintable() else None
 
 
+def runtime_geometry_conversion(value: object) -> dict | None:
+    """Whether a worker can reach the STEP server that makes its 3D previews, when it reports this.
+
+    Like ``cadVersion`` it describes the moment, so it is shown to administrators and never part of
+    the registered capabilities.
+    """
+    state = value.get("geometryConversion") if isinstance(value, dict) else None
+    if not isinstance(state, dict) or state.get("status") not in ("AVAILABLE", "UNAVAILABLE"):
+        return None
+    detail = state.get("detail")
+    detail = " ".join(detail.split()) if isinstance(detail, str) else ""
+    return {
+        "status": state["status"],
+        "detail": detail[:500] if detail and detail.isprintable() else None,
+    }
+
+
 def validate_capabilities(value: object) -> dict:
     """Accept only a bounded, supported subset of the versioned worker contract."""
     system = _capability_system(value)

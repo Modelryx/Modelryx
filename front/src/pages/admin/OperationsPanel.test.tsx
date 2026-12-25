@@ -280,6 +280,34 @@ it('shows the CAD version each server reports, separate from the worker version'
   expect(within(facts()).queryByText(/Python 3/)).toBeNull();
 });
 
+it('shows an online server that cannot reach the STEP server', async () => {
+  const conversion = (status: string, detail: string | null = null) => ({ status, detail });
+  const { user } = setup(false, {
+    '/admin/external-workers/status': probes.map((probe, i) => ({
+      ...probe,
+      geometryConversion:
+        i === 0 ? conversion('UNAVAILABLE', 'the STEP server at http://step:8080 is gone.') : null,
+    })),
+  });
+  const table = within(await screen.findByRole('table', { name: 'CAD servers' }));
+  const row = (await table.findByRole('button', { name: /inventor-a/ })).closest('tr')!;
+  expect(row).toHaveTextContent('No 3D previews');
+  expect(within(row).getByLabelText('Needs attention')).toBeVisible();
+  await user.click(table.getByRole('button', { name: /inventor-a/ }));
+  expect(
+    screen.getByText(/3D previews are unavailable because the STEP server at http:\/\/step:8080/)
+  ).toBeVisible();
+});
+
+it('needs no attention when 3D previews work or are not reported', () => {
+  const [available, unreported] = [
+    { geometryConversion: { status: 'AVAILABLE' as const, detail: null } },
+    {},
+  ].map((extra) => serverRows(workers, [{ ...probes[0], ...extra }], [])[0]);
+  expect(needsAttention(available)).toBe(false);
+  expect(needsAttention(unreported)).toBe(false);
+});
+
 it('says an online server has not reported its CAD version yet', () => {
   const rows = serverRows(workers, probes, []);
   expect(rows[0].cadVersion).toBeUndefined();
