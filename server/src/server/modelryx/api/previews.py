@@ -44,7 +44,7 @@ from modelryx.services.artifact_content import (
     has_published_derived_content,
     latest_content_snapshot_id,
 )
-from modelryx.services.glb_thumbnail import THUMBNAIL_NAME, render_glb_thumbnail
+from modelryx.services.glb_thumbnail import THUMBNAIL_NAME, render_glb_thumbnail, up_axis
 from modelryx.services.preview_links import link_preview
 from modelryx.services.processing import PMI_FILENAME
 from modelryx.services.storage import StorageProvider, get_storage, work_root
@@ -691,27 +691,43 @@ def revision_preview_annotation_pictures(
     )
 
 
-_DISPLAY_THUMBNAILS: OrderedDict[tuple[str, str], bytes] = OrderedDict()
+_DISPLAY_THUMBNAILS: OrderedDict[tuple[str, str, str], bytes] = OrderedDict()
 _DISPLAY_THUMBNAIL_LIMIT = 64
 _DISPLAY_THUMBNAIL_LOCK = threading.Lock()
+# Drawing takes a second of computing time and some memory, so one after the other.
+_DISPLAY_THUMBNAIL_DRAWING = threading.Lock()
 
 
-def _display_thumbnail(
-    storage: StorageProvider, model_key: str, model_sha: str, metadata_key: str, metadata_sha: str
-) -> bytes:
-    # The content hashes keep this cache tied to immutable managed representations.
-    cache_key = (model_sha, metadata_sha)
+def _known_thumbnail(cache_key: tuple[str, str, str]) -> bytes | None:
     with _DISPLAY_THUMBNAIL_LOCK:
         if cache_key in _DISPLAY_THUMBNAILS:
             _DISPLAY_THUMBNAILS.move_to_end(cache_key)
-            return _DISPLAY_THUMBNAILS[cache_key]
+        return _DISPLAY_THUMBNAILS.get(cache_key)
+
+
+def _display_thumbnail(
+    storage: StorageProvider,
+    model_key: str,
+    model_sha: str,
+    metadata_key: str,
+    metadata_sha: str,
+    up: str,
+) -> bytes:
+    # The content hashes keep this cache tied to immutable managed representations.
+    cache_key = (model_sha, metadata_sha, up)
+    if known := _known_thumbnail(cache_key):
+        return known
     with (
+        _DISPLAY_THUMBNAIL_DRAWING,
         tempfile.TemporaryDirectory(prefix="modelryx-display-thumbnail-") as directory,
         storage.local_file(model_key) as model_path,
         storage.local_file(metadata_key) as metadata_path,
     ):
+        # Another request may have drawn it in the meantime.
+        if known := _known_thumbnail(cache_key):
+            return known
         output = Path(directory) / THUMBNAIL_NAME
-        render_glb_thumbnail(model_path, output, preview_path=metadata_path)
+        render_glb_thumbnail(model_path, output, preview_path=metadata_path, up=up)
         image = output.read_bytes()
     with _DISPLAY_THUMBNAIL_LOCK:
         _DISPLAY_THUMBNAILS[cache_key] = image
@@ -728,7 +744,7 @@ def revision_preview_thumbnail(
     settings: Config,
     snapshot_id: uuid.UUID | None = None,
 ) -> Response:
-    require_readable_revision(db, revision_id, principal)
+    revision = require_readable_revision(db, revision_id, principal)
     files = preview_files(db, revision_id, snapshot_id)
     thumbnail = next(
         (
@@ -756,7 +772,12 @@ def revision_preview_thumbnail(
             # Keep oversized models on the already-generated artifact path.
             if storage.size(model.storage_key) <= 64 * 1024 * 1024:
                 image = _display_thumbnail(
-                    storage, model.storage_key, model.sha256, metadata.storage_key, metadata.sha256
+                    storage,
+                    model.storage_key,
+                    model.sha256,
+                    metadata.storage_key,
+                    metadata.sha256,
+                    up_axis(revision.cad_system),
                 )
                 return Response(
                     content=image,

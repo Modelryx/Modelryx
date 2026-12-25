@@ -11,6 +11,12 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 - The **overview image** of a revision without a 3D model, such as a 2D AutoCAD drawing, is the first page of its
   first drawing. The item inspector in the Library shows it too. Existing revisions need no new preview.
+  When processing left no image, the overview gives the reason, such as a STEP server that could not be reached.
+- The **overview image** of a 3D model looks like the 3D preview: from the same side, with its colors, edges and a soft
+  shadow. Faces no longer shine through each other, and pockets and holes are shown. It also fits the dark theme.
+  On the overview page it is smaller, and leaves room for the details and key properties side by side.
+  Existing revisions need no new preview; only for files over 64 MB, the image changes with the next one.
+  The server now needs `numpy` (BSD 3-Clause). Rebuild the server and the general worker.
 - **BOM export**: **Export** on the Structure page of an assembly saves an Excel or CSV file with the parts list and its
   total quantities, the structure with all levels, or the direct components.
   On the server, `GET /api/v1/items/{item}/revisions/{revision}/bom/export`.

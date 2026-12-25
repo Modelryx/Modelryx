@@ -60,7 +60,7 @@ from modelryx.services.external_workers import (
     supports_model_state,
     validate_capabilities,
 )
-from modelryx.services.glb_thumbnail import THUMBNAIL_NAME, render_glb_thumbnail
+from modelryx.services.glb_thumbnail import THUMBNAIL_NAME, render_glb_thumbnail, up_axis
 from modelryx.services.storage import StorageProvider, get_storage
 from modelryx.services.worker_output_policy import allowed_worker_outputs, preferred_worker_outputs
 
@@ -74,12 +74,14 @@ cad_worker_adapter = MissingCADWorkerAdapter()
 
 
 def generate_revision_thumbnail(
-    glb_path: Path, directory: Path, preview_path: Path | None = None
+    glb_path: Path, directory: Path, preview_path: Path | None = None, *, cad_system: str
 ) -> Path | None:
     """A missing thumbnail must not invalidate an otherwise usable CAD preview."""
     destination = directory / THUMBNAIL_NAME
     try:
-        render_glb_thumbnail(glb_path, destination, preview_path=preview_path)
+        render_glb_thumbnail(
+            glb_path, destination, preview_path=preview_path, up=up_axis(cad_system)
+        )
     except Exception as exc:  # Thumbnail failure must not fail a verified CAD conversion.
         logger.warning("thumbnail_generation_failed glb=%s error=%s", glb_path, exc)
         return None
@@ -1645,7 +1647,9 @@ def process_step_job(db: Session, job: ProcessingJob, settings: Settings) -> Non
         if not isinstance(preview, dict) or not isinstance(raw_metadata, dict):
             raise RuntimeError("STEP worker produced invalid output metadata")
         update_stage(db, job, "RENDERING_PREVIEW", 78)
-        thumbnail = generate_revision_thumbnail(output_glb, Path(directory), preview_path)
+        thumbnail = generate_revision_thumbnail(
+            output_glb, Path(directory), preview_path, cad_system=revision.cad_system
+        )
         update_stage(db, job, "PUBLISHING", 85)
         outputs = [
             store_output(
@@ -2184,7 +2188,9 @@ def _dispatch_external_cad_job(
         thumbnail = None
         if glb_entry is not None:
             update_stage(db, job, "RENDERING_PREVIEW", 85)
-            thumbnail = generate_revision_thumbnail(glb_entry[0], workspace, preview_path)
+            thumbnail = generate_revision_thumbnail(
+                glb_entry[0], workspace, preview_path, cad_system=cad_system
+            )
         update_stage(db, job, "PUBLISHING", 90)
         generator = f"modelryx-{cad_system}-server"
         generator_version = str(result.get("adapterVersion") or "1.0")

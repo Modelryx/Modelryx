@@ -1959,7 +1959,8 @@ tbody tr:hover {
 }
 .revision-overview {
   display: grid;
-  grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr);
+  /* The image is for recognizing the part; the 3D preview is for looking at it closely. */
+  grid-template-columns: minmax(0, min(520px, 50%)) minmax(0, 1fr);
   align-items: start;
   gap: var(--space-4, 16px);
 }
@@ -1967,7 +1968,7 @@ tbody tr:hover {
   aspect-ratio: 16 / 10;
 }
 .revision-overview-model .revision-thumbnail-placeholder {
-  min-height: 360px;
+  min-height: 300px;
 }
 .overview-links {
   display: grid;
@@ -1999,6 +2000,7 @@ tbody tr:hover {
 }
 .revision-overview-side {
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   gap: var(--space-3, 12px);
   min-width: 0;
 }

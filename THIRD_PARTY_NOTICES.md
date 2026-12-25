@@ -16,7 +16,7 @@ through **pythonocc-core**. These projects are independently maintained.
 | [Open CASCADE Technology](https://github.com/Open-Cascade-SAS/OCCT) | FreeCAD and STEP geometry processing | LGPL-2.1 with the Open CASCADE exception | [LGPL](licenses/third-party/OCCT-LGPL-2.1.txt), [exception](licenses/third-party/OCCT-exception.txt) |
 | [pythonocc-core](https://github.com/tpaviot/pythonocc-core) | STEP worker | LGPL-3.0; preserve any applicable per-file later-version permissions | [LGPL-3.0](licenses/third-party/pythonocc-core-LICENSE.txt), [GPL-3.0](licenses/third-party/GPL-3.0.txt) |
 | [Psycopg 3](https://github.com/psycopg/psycopg) | Server database driver | LGPL-3.0; binary wheels also contain third-party libraries | [LGPL-3.0](licenses/third-party/Psycopg-LICENSE.txt), [GPL-3.0](licenses/third-party/GPL-3.0.txt) |
-| [NumPy](https://github.com/numpy/numpy) | CAD workers | BSD-3-Clause; binary distributions may have additional notices | [License](licenses/third-party/NumPy-LICENSE.txt) |
+| [NumPy](https://github.com/numpy/numpy) | Server and CAD workers | BSD-3-Clause; binary distributions may have additional notices | [License](licenses/third-party/NumPy-LICENSE.txt) |
 | [SciPy](https://github.com/scipy/scipy) | STEP worker | BSD-3-Clause; binary distributions may have additional notices | [License](licenses/third-party/SciPy-LICENSE.txt) |
 | [trimesh](https://github.com/mikedh/trimesh) | CAD workers | MIT | [License](licenses/third-party/trimesh-LICENSE.txt) |
 | [Pillow](https://github.com/python-pillow/Pillow) | Server and FreeCAD workers | MIT-CMU; bundled codecs have separate terms | [License](licenses/third-party/Pillow-LICENSE.txt) |

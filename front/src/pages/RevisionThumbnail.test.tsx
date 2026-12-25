@@ -94,6 +94,39 @@ describe('RevisionThumbnail', () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    [
+      'the 3D model was not made',
+      {
+        diagnostics_json: {
+          warnings: ['Other.', "Preferred output 'glb' was not produced because X."],
+        },
+      },
+      'The 3D model was not produced because X.',
+    ],
+    ['no reason was given', { diagnostics_json: null }, 'Processing completed without an image.'],
+    [
+      'processing failed',
+      { state: 'FAILED', error_detail: 'No license' },
+      'Processing failed: No license',
+    ],
+    ['processing runs', { state: 'RUNNING' }, 'An image appears after processing completes.'],
+  ])('gives the reason when %s', async (_case, job, text) => {
+    const base = { type: 'EXTERNAL_CAD_TO_MODELRYX', state: 'SUCCEEDED', snapshot_id: 's1' };
+    const other = { ...base, state: 'FAILED', error_detail: 'Other job' };
+    mocks.api.mockImplementation(async (path: string) =>
+      path.endsWith('/processing-jobs')
+        ? [
+            { ...other, type: 'ASSEMBLY_SOURCE_BUNDLE' },
+            { ...other, snapshot_id: 's2' },
+            { ...base, ...job },
+          ]
+        : []
+    );
+    show('s1');
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
   it('offers a retry when the drawing cannot be drawn', async () => {
     mocks.api.mockResolvedValue([drawing('first')]);
     mocks.renderFirstPage.mockRejectedValue(new Error('damaged'));
