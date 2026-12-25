@@ -216,6 +216,19 @@ class AssistantViewerAction(StrictModel):
     clashes: AssistantViewerClashes | None = None
 
 
+class AssistantExportAction(StrictModel):
+    """A button that saves a BOM as a file. See docs/architecture/bom-export.md."""
+
+    type: Literal["EXPORT_BOM"] = "EXPORT_BOM"
+    item_id: uuid.UUID
+    revision_id: uuid.UUID
+    # For the name of the file.
+    item_number: str
+    revision_code: str
+    contents: Literal["parts", "structure", "direct"]
+    format: Literal["xlsx", "csv"]
+
+
 class AssemblyImpactRevision(BaseModel):
     item_id: uuid.UUID
     revision_id: uuid.UUID
@@ -281,13 +294,14 @@ class AssistantMessageResponse(StrictModel):
         "SIMILAR_SHAPE_SEARCH",
         "DRAWING_QUESTION",
         "REVISION_INSIGHTS",
+        "EXPORT_REQUEST",
         "ASSEMBLY_IMPACT",
         "DOCUMENT_SEARCH",
     ]
     references: list[AssistantReference] = Field(default_factory=list)
-    actions: list[AssistantAction | AssistantComparisonAction | AssistantViewerAction] = Field(
-        default_factory=list
-    )
+    actions: list[
+        AssistantAction | AssistantComparisonAction | AssistantViewerAction | AssistantExportAction
+    ] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     # Supported phrasings offered when the question could not be answered as asked.
     suggestions: list[str] = Field(default_factory=list, max_length=8)

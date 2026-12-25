@@ -37,6 +37,7 @@ from modelryx.api.engineering_changes import router as engineering_changes_route
 from modelryx.api.engineering_search import router as engineering_search_router
 from modelryx.api.glossary import router as glossary_router
 from modelryx.api.index_generations import router as index_generations_router
+from modelryx.api.item_list_export import router as item_list_export_router
 from modelryx.api.item_number_templates import router as item_number_templates_router
 from modelryx.api.items import router as items_router
 from modelryx.api.knowledge import router as knowledge_router
@@ -127,6 +128,7 @@ app.include_router(checkouts_router)
 app.include_router(duplicate_checks_router)
 app.include_router(engineering_changes_router)
 app.include_router(engineering_search_router)
+app.include_router(item_list_export_router)
 app.include_router(previews_router)
 app.include_router(part_data_router)
 app.include_router(model_views_router)

@@ -1,6 +1,7 @@
 # BOM and list export
 
-**Status:** step 1 of the [order of work](#order-of-work) is done: the server exports a BOM. There is no button yet.
+**Status:** done. A BOM can be exported on the Structure page and with Ask Modelryx, and the list of the Library on
+the Library page.
 
 Purchasing, production and suppliers work with spreadsheets. Today a BOM can only be read on the screen, so people
 copy it by hand. This document proposes an **Export** button for a BOM and for the Library, with Excel and CSV files.
@@ -30,6 +31,7 @@ copy it by hand. This document proposes an **Export** button for a BOM and for t
 
 - **Contents:** Parts list, Structure or Direct components.
 - **Format:** Excel or CSV.
+- An assembly without components has no button.
 - Below, one line says which BOM it is: "Released BOM of revision B" or "Working BOM of revision C, can still change".
 
 The file is named after its contents: `ASM-1001_B_parts-list.xlsx`.
@@ -73,13 +75,14 @@ In Excel the levels are also grouped, so that subassemblies can be folded.
 ### Library
 
 Item number, name, type, current revision, state, CAD system, item status, class, standard status, material, mass (kg),
-description, and the date of the last change.
+description, and the date and time of the last change (UTC).
 
 ### In every Excel file
 
 A second sheet **About this file** answers what is asked later about a printed or forwarded list:
 
 - the assembly, its revision and version, and whether it was released or still in work;
+- for a list: the search, the filters and the order;
 - who exported it and when;
 - what was left out, such as "3 suppressed, 1 reference";
 - the number of lines, and for how many parts the mass is unknown.
@@ -108,7 +111,7 @@ A CSV file only has the table, because other programs read it.
 ## How it is built
 
 **Server.** A new module `services/table_export.py` writes a table as Excel or CSV and knows nothing about BOMs.
-`api/bom_export.py` turns a BOM into its lines. The table writer can be used later by other exports.
+`api/bom_export.py` turns a BOM into its lines, and `api/item_list_export.py` the results of a search. The table writer can be used later by other exports.
 
 | Method and path | Purpose |
 | --- | --- |
@@ -137,14 +140,17 @@ No migration is needed, and no CAD worker changes.
 - A user without access to one part.
 - 50,000 lines in about 2 seconds, with about 300 MB of memory at most. **Measured** with 495 subassemblies of 100 lines.
   It took 10 seconds until each subassembly was read only once, which also helps all other requests for a BOM.
+- A list of 10,000 items. **Measured** with 8 KB of metadata for each: 5 seconds and 100 MB of memory. With a text search
+  that finds all of them it takes 40 seconds, which is the time of the search itself, also on the page.
 
 ## Order of work
 
 1. **BOM export on the server**, with tests: table writer, parts list, structure, direct components, audit log.
    **Done.**
-2. **Export on the Structure page.**
-3. **Library export**, on the server and on the page.
+2. **Export on the Structure page.** **Done.**
+3. **Library export**, on the server and on the page. **Done.**
 4. **Ask Modelryx**: "export the parts list" shows the button for it. The file is still made by the user's click.
+   **Done.** See [Exporting a BOM](../ai/assistant.md#exporting-a-bom).
 
 Steps 1 and 2 already let purchasing work with the data.
 

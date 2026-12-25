@@ -1,4 +1,4 @@
-import { Box } from 'lucide-react';
+import { Box, Download } from 'lucide-react';
 import { ListSearch, ViewOptions, matchesQuery } from '../components/ListTools';
 import { revisionViewPath } from './RevisionNavigation';
 import { useState } from 'react';
@@ -6,8 +6,10 @@ import { Link } from 'react-router-dom';
 import type { ColumnDef } from '@tanstack/react-table';
 import { api, type Item, type Revision } from '../api';
 
+import { Button } from '../components/Button';
 import { DataTable } from '../components/DataTable';
 import { ResourceState, useResource } from '../components/ResourceState';
+import { BomExportDialog } from './BomExportDialog';
 
 export type Occurrence = {
   id: string;
@@ -389,25 +391,6 @@ function StructureTable({
     </>
   );
 }
-function AssemblyStructure({
-  path,
-  revisionId,
-  historical,
-}: {
-  path: string;
-  revisionId: string;
-  historical: boolean;
-}) {
-  const state = useResource<Bom>(path);
-  return (
-    <>
-      <ResourceState state={state} />
-      {!state.loading && !state.error && state.data && (
-        <StructureTable bom={state.data} revisionId={revisionId} historical={historical} />
-      )}
-    </>
-  );
-}
 export function StructureSection({
   item,
   revisionId,
@@ -418,24 +401,47 @@ export function StructureSection({
   snapshotId?: string;
 }) {
   const base = revisionLink(item.id, revisionId);
+  const isAssembly = item.item_type === 'ASSEMBLY';
   const path = `${base}/bom?depth=1${snapshotId ? `&snapshot_id=${encodeURIComponent(snapshotId)}` : ''}`;
+  const state = useResource<Bom>(isAssembly ? path : null);
+  const bom = !state.loading && !state.error ? state.data : undefined;
+  const [exporting, setExporting] = useState(false);
   return (
     <section>
       <div className="section-heading">
         <h2>Bill of materials</h2>
-        <Link className="line-action" to={revisionViewPath(base, 'preview', snapshotId)}>
-          <Box size={16} />
-          Open model
-        </Link>
+        <div className="bom-actions">
+          <Link className="line-action" to={revisionViewPath(base, 'preview', snapshotId)}>
+            <Box size={16} />
+            Open model
+          </Link>
+          {!!bom?.occurrences.length && (
+            <Button variant="secondary" className="line-action" onClick={() => setExporting(true)}>
+              <Download size={16} />
+              Export
+            </Button>
+          )}
+        </div>
       </div>
-      {snapshotId && item.item_type === 'ASSEMBLY' && (
+      {exporting && bom && (
+        <BomExportDialog
+          bom={bom}
+          path={base}
+          snapshotId={snapshotId}
+          onClose={() => setExporting(false)}
+        />
+      )}
+      {snapshotId && isAssembly && (
         <p className="section-description">
           Historical structure shows this assembly version&apos;s direct occurrences. Child
           assemblies are not expanded because their content versions were not pinned.
         </p>
       )}
-      {item.item_type === 'ASSEMBLY' ? (
-        <AssemblyStructure path={path} revisionId={revisionId} historical={!!snapshotId} />
+      {isAssembly ? (
+        <>
+          <ResourceState state={state} />
+          {bom && <StructureTable bom={bom} revisionId={revisionId} historical={!!snapshotId} />}
+        </>
       ) : (
         <p className="empty-panel">
           This revision is not an assembly.{' '}

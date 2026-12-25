@@ -62,6 +62,7 @@ number. A test runs each one against the assistant, so the list stays accurate.
 | Ask | What you get |
 | --- | --- |
 | "What components are in this assembly?" | The BOM with quantities and component revisions |
+| "Export the parts list" | A button that saves the BOM as an Excel file; say "as CSV", "the structure", "the direct components" or "of revision B" for another file. It also works with an item number: "Export the parts list of ASM-1001" |
 | "How many holes are in this assembly?" | Holes in all components, multiplied by quantity |
 | "Highlight all bearings" | Selects matching parts in the 3D view |
 | "Isolate all bearings" | Shows only matching parts |

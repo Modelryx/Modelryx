@@ -31,6 +31,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from modelryx.api.items import readable_item_revision
+from modelryx.assistant.export_requests import parse_export_request
 from modelryx.assistant.history import visible_message
 from modelryx.assistant.models import AssistantContext, AssistantReference, ItemContext
 from modelryx.core.auth import Principal
@@ -278,7 +279,7 @@ def _readable_subject(db, principal, subject) -> tuple[Item, Revision] | None:
     return item, revision
 
 
-def _visible_revisions(db, principal, item: Item) -> list[Revision]:
+def visible_revisions(db, principal, item: Item) -> list[Revision]:
     visible = []
     for revision in db.scalars(
         select(Revision)
@@ -335,6 +336,9 @@ def resolve_follow_up(
     if view is not None and view.certain:
         # "Now look from the top" is about the 3D view, not about the previous answer.
         return None
+    exporting = parse_export_request(message) is not None
+    if exporting and context.item is not None:
+        return None
     if (
         not turns
         or not looks_like_follow_up(message)
@@ -358,10 +362,10 @@ def resolve_follow_up(
 
     # 1. Another revision of the same subject: "what about rev B?"
     revision_match = _REVISION.search(message)
-    if revision_match and subject is not None:
+    if revision_match and subject is not None and not exporting:
         item, _ = subject
         code = revision_match.group(1).rstrip(".?").casefold()
-        revisions = _visible_revisions(db, principal, item)
+        revisions = visible_revisions(db, principal, item)
         target = next((row for row in revisions if row.revision_code.casefold() == code), None)
         if target is None:
             codes = ", ".join(row.revision_code for row in revisions) or "none"
@@ -386,7 +390,7 @@ def resolve_follow_up(
         )
 
     # 2. Another part: "what about OSP-1001?"
-    if _SWITCH.search(message) and subject is not None:
+    if _SWITCH.search(message) and subject is not None and not exporting:
         pointer = named_item(db, principal, message)
         old_item, _ = subject
         if pointer is not None and pointer.item_id != old_item.id:
@@ -415,7 +419,7 @@ def resolve_follow_up(
     where_used = state.intent in _WHERE_USED_INTENTS or any(
         tool.get("name") == "get_where_used" for tool in state.tools
     )
-    if where_used and (_RELEASED.search(message) or _CURRENT.search(message)):
+    if where_used and not exporting and (_RELEASED.search(message) or _CURRENT.search(message)):
         scope = "released" if _RELEASED.search(message) else "current"
         return FollowUp(
             "scope",
@@ -426,7 +430,7 @@ def resolve_follow_up(
         )
 
     # 4. Refine the previous search: "now only the released ones", "only the steel ones".
-    if state.search_request:
+    if state.search_request and not exporting:
         try:
             previous = SearchRequest.model_validate(state.search_request)
             cleaned = re.sub(r"\s+", " ", _FILLER.sub(" ", message)).strip()
@@ -445,7 +449,8 @@ def resolve_follow_up(
         except (HTTPException, ValidationError, ValueError):
             pass
 
-    # 5. "Where is it used?" with nothing open: carry the earlier subject over.
+    # 5. "Where is it used?" or "Export its parts list" with nothing open: carry the earlier
+    # subject over.
     if subject is not None and context.item is None and _SINGULAR.search(message):
         item, revision = subject
         return FollowUp(
