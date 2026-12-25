@@ -20,6 +20,7 @@ through **pythonocc-core**. These projects are independently maintained.
 | [SciPy](https://github.com/scipy/scipy) | STEP worker | BSD-3-Clause; binary distributions may have additional notices | [License](licenses/third-party/SciPy-LICENSE.txt) |
 | [trimesh](https://github.com/mikedh/trimesh) | CAD workers | MIT | [License](licenses/third-party/trimesh-LICENSE.txt) |
 | [Pillow](https://github.com/python-pillow/Pillow) | Server and FreeCAD workers | MIT-CMU; bundled codecs have separate terms | [License](licenses/third-party/Pillow-LICENSE.txt) |
+| [XlsxWriter](https://github.com/jmcnamara/XlsxWriter) | Server, Excel files | BSD-2-Clause | [License](licenses/third-party/XlsxWriter-LICENSE.txt) |
 | [PostgreSQL](https://www.postgresql.org/) | Database service | PostgreSQL License | [Copyright and license](licenses/third-party/PostgreSQL-COPYRIGHT.txt) |
 | [pgvector](https://github.com/pgvector/pgvector) | Database extension | PostgreSQL License | [License](licenses/third-party/pgvector-LICENSE.txt) |
 | [Miniforge](https://github.com/conda-forge/miniforge) | CAD worker base images | Installer code: BSD-3-Clause; installed packages have independent terms | [License](licenses/third-party/Miniforge-LICENSE.txt) |

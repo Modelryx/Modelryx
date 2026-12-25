@@ -9,6 +9,9 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- **BOM export** on the server, as an Excel or CSV file: the parts list with total quantities, the structure with all
+  levels, or the direct components. `GET /api/v1/items/{item}/revisions/{revision}/bom/export`; a button follows.
+  New dependency `XlsxWriter` (BSD 2-Clause). See [BOM and list export](docs/architecture/bom-export.md).
 - **PMI** in the 3D preview shows the dimensions, tolerances, datums and notes that a CAD system placed on the
   model, with a list that finds them and the faces that each applies to. The STEP worker reads them from STEP
   AP242 files, with their units and the signs of their limits. Models from Inventor bring them along
@@ -257,6 +260,8 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- `GET /api/v1/revisions/{revision}/bom?view=parts_only` keeps an assembly whose components are not known as one line.
+  It left it out without a word. A BOM that uses a subassembly many times is read several times faster.
 - A Solid Edge drawing that is stored together with its models can be edited. The edit job sent only the
   drawing, which the worker refuses, and the new version or revision would have lost the models.
 - A part whose dimension or material was changed from Modelryx keeps the dimensions and tolerances on its 3D

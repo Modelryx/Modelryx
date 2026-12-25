@@ -25,6 +25,7 @@ from modelryx.api.assistant import router as assistant_router
 from modelryx.api.attachments import router as attachments_router
 from modelryx.api.auth import router as auth_router
 from modelryx.api.bom_analysis import router as bom_analysis_router
+from modelryx.api.bom_export import router as bom_export_router
 from modelryx.api.bundles import router as bundles_router
 from modelryx.api.cad import editing_router as cad_editing_router
 from modelryx.api.cad import router as cad_router
@@ -121,6 +122,7 @@ app.include_router(attachments_router)
 app.include_router(parts_router)
 app.include_router(personal_router)
 app.include_router(assemblies_router)
+app.include_router(bom_export_router)
 app.include_router(checkouts_router)
 app.include_router(duplicate_checks_router)
 app.include_router(engineering_changes_router)

@@ -71,9 +71,15 @@ def build_occurrences(
     snapshot: RevisionContentSnapshot | None = None,
     pinned_revisions: dict | None = None,
     readable: dict[uuid.UUID, bool] | None = None,
+    known: dict[tuple, tuple[dict | None, list[BomOccurrenceResponse]]] | None = None,
 ) -> list[BomOccurrenceResponse]:
-    """``readable`` remembers the access checks, as an assembly often uses a part many times."""
+    """An assembly often uses a part or a subassembly many times.
+
+    ``readable`` remembers the access checks, and ``known`` the subassemblies with their pins. Their
+    occurrences are the same objects each time and must not be changed.
+    """
     readable = {} if readable is None else readable
+    known = {} if known is None else known
     if revision_id in ancestors:
         raise HTTPException(status_code=409, detail="Stored assembly BOM contains a cycle")
     if pinned_revisions is not None:
@@ -118,15 +124,20 @@ def build_occurrences(
                 child_release = db.get(RevisionRelease, child_revision.id)
                 if child_release is not None:
                     child_pins = child_release.evidence_json["revisions"]
-            children = build_occurrences(
-                db,
-                child_revision.id,
-                principal,
-                remaining_depth - 1,
-                ancestors | {revision_id},
-                pinned_revisions=child_pins,
-                readable=readable,
-            )
+            key = (child_revision.id, remaining_depth, id(child_pins))
+            if key not in known:
+                # With the pins, whose ID stays theirs as long as they are kept.
+                known[key] = child_pins, build_occurrences(
+                    db,
+                    child_revision.id,
+                    principal,
+                    remaining_depth - 1,
+                    ancestors | {revision_id},
+                    pinned_revisions=child_pins,
+                    readable=readable,
+                    known=known,
+                )
+            children = known[key][1]
         result.append(
             BomOccurrenceResponse(
                 id=line.id,
@@ -146,41 +157,57 @@ def build_occurrences(
     return result
 
 
-def _manufacturing_occurrences(
+# These are bought or made as one piece, whatever they consist of.
+TERMINAL_STRUCTURES = frozenset({"PURCHASED", "INSEPARABLE"})
+
+
+def bom_structure(occurrence: BomOccurrenceResponse) -> str:
+    """How the CAD system treats a component in a BOM, such as PURCHASED."""
+    return str((occurrence.properties or {}).get("bom_structure") or "NORMAL").upper()
+
+
+def left_out_reason(occurrence: BomOccurrenceResponse) -> str | None:
+    """Why a component is not in a BOM for production, if it is not."""
+    properties = occurrence.properties or {}
+    if occurrence.is_suppressed:
+        return "suppressed"
+    if properties.get("excluded") is True:
+        return "excluded"
+    if properties.get("reference") is True or bom_structure(occurrence) == "REFERENCE":
+        return "reference"
+    return None
+
+
+def manufacturing_occurrences(
     occurrences: list[BomOccurrenceResponse], *, parts_only: bool = False, multiplier: int = 1
 ) -> list[BomOccurrenceResponse]:
+    """The components to make or to buy. An assembly without known components stays as one."""
     result: list[BomOccurrenceResponse] = []
     for occurrence in occurrences:
-        properties = occurrence.properties or {}
-        structure = str(properties.get("bom_structure") or "NORMAL").upper()
-        if (
-            occurrence.is_suppressed
-            or properties.get("excluded") is True
-            or properties.get("reference") is True
-            or structure == "REFERENCE"
-        ):
+        structure = bom_structure(occurrence)
+        if left_out_reason(occurrence):
             continue
         quantity = max(1, occurrence.quantity) * multiplier
-        children = _manufacturing_occurrences(occurrence.children, parts_only=parts_only)
-        if structure == "PHANTOM":
+        if structure == "PHANTOM" and occurrence.children:
             result.extend(
-                _manufacturing_occurrences(
+                manufacturing_occurrences(
                     occurrence.children, parts_only=parts_only, multiplier=quantity
                 )
             )
             continue
-        terminal = structure in {"PURCHASED", "INSEPARABLE"}
-        if parts_only and occurrence.child_part.part_type == "ASSEMBLY" and not terminal:
+        terminal = structure in TERMINAL_STRUCTURES
+        if parts_only and occurrence.children and not terminal:
             result.extend(
-                _manufacturing_occurrences(
+                manufacturing_occurrences(
                     occurrence.children, parts_only=True, multiplier=quantity
                 )
             )
             continue
+        children = (
+            [] if terminal or parts_only else manufacturing_occurrences(occurrence.children)
+        )
         result.append(
-            occurrence.model_copy(
-                update={"quantity": quantity, "children": [] if terminal else children}
-            )
+            occurrence.model_copy(update={"quantity": quantity, "children": children})
         )
     if not parts_only:
         return result
@@ -239,7 +266,7 @@ def read_bom(
         db, revision.id, principal, depth, set(), snapshot, pinned_revisions
     )
     if view != "engineering":
-        occurrences = _manufacturing_occurrences(
+        occurrences = manufacturing_occurrences(
             occurrences, parts_only=view == "parts_only"
         )
     return BomResponse(
