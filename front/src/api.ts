@@ -344,7 +344,10 @@ export async function downloadManagedFile(path: string, filename: string): Promi
   const response = await authorizedFetch(url);
   if (!response.ok) {
     if (response.status === 401) requireSignIn();
-    throw new Error(`Download failed (${response.status})`);
+    const body = await response.json().catch(() => ({}));
+    throw new Error(
+      typeof body.detail === 'string' ? body.detail : `Download failed (${response.status})`
+    );
   }
   const objectUrl = URL.createObjectURL(await response.blob());
   const link = document.createElement('a');

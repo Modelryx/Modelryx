@@ -1,6 +1,7 @@
 # BOM and list export
 
-**Status:** step 1 of the [order of work](#order-of-work) is done: the server exports a BOM. There is no button yet.
+**Status:** steps 1 and 2 of the [order of work](#order-of-work) are done: a BOM can be exported on the Structure page.
+The Library cannot be exported yet.
 
 Purchasing, production and suppliers work with spreadsheets. Today a BOM can only be read on the screen, so people
 copy it by hand. This document proposes an **Export** button for a BOM and for the Library, with Excel and CSV files.
@@ -30,6 +31,7 @@ copy it by hand. This document proposes an **Export** button for a BOM and for t
 
 - **Contents:** Parts list, Structure or Direct components.
 - **Format:** Excel or CSV.
+- An assembly without components has no button.
 - Below, one line says which BOM it is: "Released BOM of revision B" or "Working BOM of revision C, can still change".
 
 The file is named after its contents: `ASM-1001_B_parts-list.xlsx`.
@@ -142,7 +144,7 @@ No migration is needed, and no CAD worker changes.
 
 1. **BOM export on the server**, with tests: table writer, parts list, structure, direct components, audit log.
    **Done.**
-2. **Export on the Structure page.**
+2. **Export on the Structure page.** **Done.**
 3. **Library export**, on the server and on the page.
 4. **Ask Modelryx**: "export the parts list" shows the button for it. The file is still made by the user's click.
 
