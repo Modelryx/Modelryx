@@ -21,7 +21,7 @@ def record_audit(
     actor_id: uuid.UUID,
     action: str,
     entity_type: str,
-    entity_id: uuid.UUID,
+    entity_id: uuid.UUID | None,
     request_id: str,
     details: dict | None = None,
 ) -> None:

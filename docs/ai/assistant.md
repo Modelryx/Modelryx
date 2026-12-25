@@ -496,6 +496,15 @@ extract are not checked. The verified tolerance count is the same one stored for
 reported as unknown when the worker did not report complete dimension and GD&T coverage. It counts
 drawings only. A PDF without structured entities is not read.
 
+## Exporting a BOM
+
+"Export the parts list", "Give me the BOM of ASM-1001 as CSV" or "Export the structure of revision B" use the
+read-only `EXPORT_REQUEST` intent, with and without a provider. The fixed phrases read which assembly, revision,
+contents and format is meant; an AI model has no tool for it. The answer has an `EXPORT_BOM` action, which the panel
+shows as a button. Nothing is made before the user clicks it: the file comes from the same endpoint as on the Structure
+page, which checks the access and writes the audit log. For a list of items, the answer points to the Library page. See
+[BOM and list export](../architecture/bom-export.md).
+
 ## Insights on upload (L3)
 
 With an item open, "Anything unusual about this part?", "Does this part look right?" or "Check

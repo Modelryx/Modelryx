@@ -120,6 +120,39 @@ describe('Ask Modelryx panel', () => {
     }
   });
 
+  it('saves a BOM when its button is clicked, and says why when it cannot', async () => {
+    const button = {
+      type: 'EXPORT_BOM',
+      item_id: 'i1',
+      revision_id: 'r1',
+      item_number: 'ASM-1',
+      revision_code: 'A',
+      contents: 'structure',
+      format: 'csv',
+    };
+    const fetchMock = routeFetch([
+      {
+        method: 'POST',
+        path: /assistant\/messages$/,
+        status: 201,
+        body: answer({ answer: 'Ready to export.', intent: 'EXPORT_REQUEST', actions: [button] }),
+      },
+      { path: /bom\/export/, status: 403, body: { detail: 'Not authorized' } },
+    ]);
+    const exports = () => fetchMock.mock.calls.filter(([url]) => /bom\/export/.test(String(url)));
+    localStorage.setItem('modelryx-server', 'https://api.example');
+    renderPanel(revisionPage({ isAssembly: true }));
+    ask('Export the structure as CSV');
+    const save = await screen.findByRole('button', { name: 'Export structure (CSV)' });
+    expect(exports()).toHaveLength(0);
+    fireEvent.click(save);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not authorized');
+    expect(String(exports()[0][0])).toBe(
+      'https://api.example/api/v1/items/i1/revisions/r1/bom/export?contents=structure&format=csv'
+    );
+    expect(save).toBeEnabled();
+  });
+
   it('works on pages with no item open and sends only the page name', async () => {
     const fetchMock = routeFetch([
       { method: 'POST', path: /assistant\/messages$/, status: 201, body: answer() },

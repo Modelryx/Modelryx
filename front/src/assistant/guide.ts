@@ -51,6 +51,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
     title: 'With an assembly open',
     questions: [
       'What components are in this assembly?',
+      'Export the parts list',
       'How many holes are in this assembly?',
       'Highlight all bearings',
       'Isolate all bearings',

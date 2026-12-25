@@ -143,6 +143,31 @@ class Gearbox:
             self.number = nodes["box"][0].part_number
             db.commit()
 
+    def release(self):
+        """Releases the box, with the BOM that it has now."""
+        with SessionLocal() as db:
+            box = db.get(Revision, self.revisions["box"])
+            snapshot = db.scalar(
+                select(RevisionContentSnapshot).where(
+                    RevisionContentSnapshot.revision_id == box.id
+                )
+            )
+            pins = {}
+            for revision_id in self.revisions.values():
+                view = db.scalar(
+                    select(BomViewRevision).where(BomViewRevision.revision_id == revision_id)
+                )
+                pins[str(revision_id)] = {"bom_view_id": str(view.id) if view else None}
+            box.lifecycle_state = "RELEASED"
+            db.add(
+                RevisionRelease(
+                    revision_id=box.id,
+                    snapshot_id=snapshot.id,
+                    evidence_json={"revisions": pins},
+                )
+            )
+            db.commit()
+
     def get(self, name="box", *, headers=AUTH, **params):
         return client.get(
             f"/api/v1/items/{self.items[name]}/revisions/{self.revisions[name]}/bom/export",
@@ -265,25 +290,8 @@ def test_a_csv_file(gearbox) -> None:
 
 
 def test_a_release_keeps_its_bom(gearbox) -> None:
+    gearbox.release()
     with SessionLocal() as db:
-        box = db.get(Revision, gearbox.revisions["box"])
-        snapshot = db.scalar(
-            select(RevisionContentSnapshot).where(RevisionContentSnapshot.revision_id == box.id)
-        )
-        pins = {}
-        for revision_id in gearbox.revisions.values():
-            view = db.scalar(
-                select(BomViewRevision).where(BomViewRevision.revision_id == revision_id)
-            )
-            pins[str(revision_id)] = {"bom_view_id": str(view.id) if view else None}
-        box.lifecycle_state = "RELEASED"
-        db.add(
-            RevisionRelease(
-                revision_id=box.id,
-                snapshot_id=snapshot.id,
-                evidence_json={"revisions": pins},
-            )
-        )
         # Later the unit gets one bolt less.
         unit = db.get(Revision, gearbox.revisions["unit"])
         later = RevisionContentSnapshot(
