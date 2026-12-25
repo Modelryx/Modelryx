@@ -10,7 +10,7 @@ from modelryx.assistant.export_requests import ExportRequest, parse_export_reque
 from modelryx.assistant.models import AssistantContext
 from modelryx.assistant.service import classify_intent
 from modelryx.core.db import SessionLocal
-from modelryx.models import AuditLog, Item, ItemProject, Project, Revision
+from modelryx.models import AuditLog, Item, ItemProject, Project
 from sqlalchemy import select
 from test_ai_feedback import identity
 from test_assembly_feature_search import _node
@@ -164,9 +164,7 @@ def test_a_part_that_the_user_may_not_read(gearbox) -> None:
 
 
 def test_a_released_bom_is_called_released(gearbox) -> None:
-    with SessionLocal() as db:
-        db.get(Revision, gearbox.revisions["box"]).lifecycle_state = "RELEASED"
-        db.commit()
+    gearbox.release()
     assert "is released" in _ask("Export the BOM", gearbox.items["box"])["answer"]
 
 
