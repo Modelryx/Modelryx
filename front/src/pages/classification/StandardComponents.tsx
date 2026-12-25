@@ -70,7 +70,13 @@ export function libraryFilters(attributes: ClassAttribute[], drafts: Record<stri
  * Standard Components library (C2): browse the class tree and find classified parts by
  * attribute values. Preferred parts come first and obsolete ones last.
  */
-export function StandardComponents({ canClassify = false }: { canClassify?: boolean }) {
+export function StandardComponents({
+  canClassify = false,
+  canSetStatus = false,
+}: {
+  canClassify?: boolean;
+  canSetStatus?: boolean;
+}) {
   const [classes, setClasses] = useState<PartClass[]>([]);
   const [classId, setClassId] = useState('');
   const [drafts, setDrafts] = useState<Record<string, FilterDraft>>({});
@@ -81,6 +87,9 @@ export function StandardComponents({ canClassify = false }: { canClassify?: bool
   const [result, setResult] = useState<LibraryResponse>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
 
   useEffect(() => {
     api<PartClass[]>('/classification/classes')
@@ -134,6 +143,30 @@ export function StandardComponents({ canClassify = false }: { canClassify?: bool
     setOffset(0);
   };
   const columns = result?.attributes ?? [];
+  // Only what is on the screen, so that nobody changes a part that a filter has hidden.
+  const marked = result?.items.filter((row) => chosen.includes(row.item_id)) ?? [];
+  const setStatus = async (status: StandardStatus) => {
+    setSaving(true);
+    setMessage('');
+    const failed: string[] = [];
+    for (const row of marked) {
+      try {
+        await api(`/items/${encodeURIComponent(row.item_id)}/classification`, 'PUT', {
+          class_id: row.class_id,
+          attribute_values: row.attribute_values,
+          standard_status: status,
+        });
+      } catch (reason) {
+        failed.push(`${row.item_number}: ${reason instanceof Error ? reason.message : 'failed'}`);
+      }
+    }
+    setChosen([]);
+    await search();
+    setSaving(false);
+    const label = STANDARD_STATUS_LABELS[status].toLowerCase();
+    setMessage(`${marked.length - failed.length} part(s) set to ${label}.`);
+    if (failed.length) setError(failed.join(' · '));
+  };
 
   return (
     <div className="standard-components">
@@ -142,9 +175,14 @@ export function StandardComponents({ canClassify = false }: { canClassify?: bool
         description="Classified parts to reuse. Preferred parts are listed first and obsolete ones last."
         actions={
           canClassify && (
-            <Link className="button secondary" to="/standard-parts/review">
-              Classify items
-            </Link>
+            <>
+              <Link className="button secondary" to="/standard-parts/import">
+                Import parts
+              </Link>
+              <Link className="button secondary" to="/standard-parts/review">
+                Classify items
+              </Link>
+            </>
           )
         }
       />
@@ -243,11 +281,44 @@ export function StandardComponents({ canClassify = false }: { canClassify?: bool
           {result && result.items.length === 0 && !loading && (
             <p className="empty-panel">No parts match these filters.</p>
           )}
+          {message && <p role="status">{message}</p>}
+          {canSetStatus && marked.length > 0 && (
+            <div className="classification-actions" role="group" aria-label="Set status">
+              <span>{marked.length} selected. Set status:</span>
+              {STATUSES.map((status) => (
+                <button
+                  key={status}
+                  type="button"
+                  className="button secondary"
+                  title={STANDARD_STATUS_HELP[status]}
+                  disabled={saving}
+                  onClick={() => void setStatus(status)}
+                >
+                  {STANDARD_STATUS_LABELS[status]}
+                </button>
+              ))}
+            </div>
+          )}
           {result && result.items.length > 0 && (
             <div className="standard-components-table-wrap">
               <table className="classification-attributes standard-components-table">
                 <thead>
                   <tr>
+                    {canSetStatus && (
+                      <th>
+                        <input
+                          type="checkbox"
+                          aria-label="Select all parts on this page"
+                          disabled={saving}
+                          checked={marked.length === result.items.length}
+                          onChange={(event) =>
+                            setChosen(
+                              event.target.checked ? result.items.map((row) => row.item_id) : []
+                            )
+                          }
+                        />
+                      </th>
+                    )}
                     <th>Part</th>
                     <th>Name</th>
                     <th>Status</th>
@@ -263,6 +334,23 @@ export function StandardComponents({ canClassify = false }: { canClassify?: bool
                 <tbody>
                   {result.items.map((row) => (
                     <tr key={row.item_id}>
+                      {canSetStatus && (
+                        <td>
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${row.item_number}`}
+                            disabled={saving}
+                            checked={chosen.includes(row.item_id)}
+                            onChange={(event) =>
+                              setChosen((current) =>
+                                event.target.checked
+                                  ? [...current, row.item_id]
+                                  : current.filter((id) => id !== row.item_id)
+                              )
+                            }
+                          />
+                        </td>
+                      )}
                       <td>
                         <Link
                           to={
@@ -274,6 +362,7 @@ export function StandardComponents({ canClassify = false }: { canClassify?: bool
                           {row.item_number}
                         </Link>
                         {row.revision_code && <span className="muted"> {row.revision_code}</span>}
+                        {!row.revision_id && <span className="muted"> no CAD file</span>}
                       </td>
                       <td>{row.name}</td>
                       <td>

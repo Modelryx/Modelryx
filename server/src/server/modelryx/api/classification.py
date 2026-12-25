@@ -13,13 +13,22 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from modelryx.api.admin import require_admin
-from modelryx.core.access import can_read_revision, can_see_unreleased
+from modelryx.core.access import can_read_revision, can_see_unreleased, is_library_entry
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
@@ -27,6 +36,7 @@ from modelryx.core.db import get_db
 from modelryx.core.roles import ADMINISTER, AUTHOR, REVIEW
 from modelryx.models import (
     Item,
+    ItemCadName,
     ItemClassification,
     PartClass,
     PartClassAttribute,
@@ -55,6 +65,14 @@ from modelryx.services.standard_library import (
     LibraryQuery,
     search_library,
 )
+from modelryx.services.standard_part_import import import_parts, suggest_columns
+from modelryx.services.table_import import (
+    MAX_BYTES,
+    MAX_COLUMNS,
+    MAX_ROWS,
+    TableError,
+    read_table,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["classification"])
 Db = Annotated[Session, Depends(get_db)]
@@ -64,6 +82,10 @@ DataType = Literal["TEXT", "NUMBER", "INTEGER", "BOOLEAN", "ENUM"]
 StandardStatus = Literal["PREFERRED", "APPROVED", "RESTRICTED", "OBSOLETE"]
 CODE = re.compile(r"^[A-Z0-9][A-Z0-9._-]{0,63}$")
 KEY = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+# Strict, so that a yes/no cell does not become the number 1.
+CellValue = (
+    StrictBool | StrictInt | StrictFloat | Annotated[StrictStr, Field(max_length=2000)] | None
+)
 
 
 class AttributeResponse(BaseModel):
@@ -165,6 +187,11 @@ class AttributeUpdate(BaseModel):
     sort_order: int | None = Field(default=None, ge=0, le=100000)
 
 
+class CadName(BaseModel):
+    cad_system: str
+    name: str
+
+
 class ItemClassificationResponse(BaseModel):
     item_id: uuid.UUID
     class_id: uuid.UUID | None = None
@@ -174,6 +201,7 @@ class ItemClassificationResponse(BaseModel):
     missing_required: list[str] = Field(default_factory=list)
     standard_status: StandardStatus | None = None
     updated_at: datetime | None = None
+    cad_names: list[CadName] = Field(default_factory=list)
     can_edit: bool = False
     can_set_status: bool = False
 
@@ -502,7 +530,7 @@ def _readable_item(db: Session, item_id: uuid.UUID, principal: Principal) -> Ite
         raise HTTPException(404, "Item not found")
     revision = db.get(Revision, item.current_revision_id) if item.current_revision_id else None
     if revision is None or not can_read_revision(db, revision, principal, item):
-        if not can_see_unreleased(db, item, principal):
+        if not can_see_unreleased(db, item, principal) and not is_library_entry(db, item):
             raise HTTPException(404, "Item not found")
     return item
 
@@ -527,6 +555,14 @@ def _item_classification(
         missing_required=missing_required(attributes, row.attribute_values or {}),
         standard_status=row.standard_status,
         updated_at=row.updated_at,
+        cad_names=[
+            CadName(cad_system=name.cad_system, name=name.name)
+            for name in db.scalars(
+                select(ItemCadName)
+                .where(ItemCadName.item_id == item.id)
+                .order_by(ItemCadName.cad_system, ItemCadName.name)
+            )
+        ],
         can_edit=principal.can(AUTHOR) and (row.standard_status is None or governs),
         can_set_status=governs,
     )
@@ -650,6 +686,13 @@ def remove_item_classification(
     if row.standard_status is not None and not _governs(principal):
         raise HTTPException(
             403, "This is a standard part; a reviewer or administrator must change it"
+        )
+    if is_library_entry(db, item):
+        # Without its class, only the person who imported it could still find it.
+        raise HTTPException(
+            409,
+            "This part has no CAD file yet, so its class is needed to find it. "
+            "Change the class instead, or ask an administrator to archive the item",
         )
     _audit(
         db,
@@ -875,4 +918,184 @@ def classification_review_queue(
             for item in items
         ],
         total=total,
+    )
+
+
+class ImportColumn(BaseModel):
+    title: str
+    examples: list[str]
+
+
+class ImportFileResponse(BaseModel):
+    columns: list[ImportColumn]
+    rows: list[list[CellValue]]
+    lines: list[int]
+    # The column number for each target whose title was recognized.
+    suggested: dict[str, int]
+
+
+class ImportRequest(BaseModel):
+    class_id: uuid.UUID
+    # "item_number", "name", "description", "cad_name" or "attribute:<key>" -> column number.
+    columns: dict[str, Annotated[int, Field(ge=0, lt=MAX_COLUMNS)]] = Field(max_length=MAX_COLUMNS)
+    rows: list[Annotated[list[CellValue], Field(max_length=MAX_COLUMNS)]] = Field(
+        min_length=1, max_length=MAX_ROWS
+    )
+    lines: list[int] = Field(max_length=MAX_ROWS)
+    cad_system: str = Field(default="", max_length=100)
+    # False only checks the rows.
+    create: bool = False
+
+    @model_validator(mode="after")
+    def one_line_number_per_row(self) -> ImportRequest:
+        if len(self.lines) != len(self.rows):
+            raise ValueError("lines must have one number for each row")
+        return self
+
+
+class ImportRowResponse(BaseModel):
+    line: int
+    result: Literal["new", "exists", "error"]
+    message: str
+    item_id: uuid.UUID | None
+    item_number: str | None
+    name: str | None
+    values: dict
+    adds_cad_name: bool
+
+
+class ImportResponse(BaseModel):
+    created: bool
+    new: int
+    existing: int
+    errors: int
+    cad_names: int
+    rows: list[ImportRowResponse]
+
+
+async def _file_content(request: Request) -> bytes:
+    """The request body, which is the file itself, without reading more than allowed."""
+    content = bytearray()
+    async for chunk in request.stream():
+        content += chunk
+        if len(content) > MAX_BYTES:
+            raise HTTPException(413, f"The file is larger than {MAX_BYTES // (1024 * 1024)} MB")
+    return bytes(content)
+
+
+def _import_class(tree: ClassTree, class_id: uuid.UUID) -> None:
+    if class_id not in tree.classes:
+        raise HTTPException(422, "Class not found")
+    if not tree.effectively_active(class_id):
+        raise HTTPException(422, "This class is retired; pick an active class")
+
+
+@router.post("/classification/import/read", response_model=ImportFileResponse)
+def read_import_file(
+    class_id: uuid.UUID,
+    filename: Annotated[str, Query(min_length=1, max_length=255)],
+    content: Annotated[bytes, Depends(_file_content)],
+    db: Db,
+    principal: Actor,
+) -> ImportFileResponse:
+    """Read an Excel or CSV file, sent as the request body, and suggest what its columns are."""
+    _require_author(principal)
+    tree = ClassTree.load(db)
+    _import_class(tree, class_id)
+    try:
+        table = read_table(content, filename)
+    except TableError as exc:
+        raise HTTPException(422, str(exc)) from None
+    examples = [
+        list(dict.fromkeys(str(row[index]) for row in table.rows if row[index] is not None))[:3]
+        for index in range(len(table.columns))
+    ]
+    return ImportFileResponse(
+        columns=[
+            ImportColumn(title=title, examples=values)
+            for title, values in zip(table.columns, examples, strict=True)
+        ],
+        rows=table.rows,
+        lines=table.lines,
+        suggested=suggest_columns(table.columns, tree.effective_attributes(class_id)),
+    )
+
+
+@router.post("/classification/import", response_model=ImportResponse)
+def import_standard_parts(
+    payload: ImportRequest, request: Request, db: Db, principal: Actor
+) -> ImportResponse:
+    """Check the rows of a parts list and, with ``create``, add them to the library.
+
+    New parts have no standard status, so a reviewer still decides which to recommend. Rows
+    with an error are left out; the others are added together or not at all."""
+    _require_author(principal)
+    tree = ClassTree.load(db)
+    _import_class(tree, payload.class_id)
+    user = user_for_principal(db, principal)
+    cad_system = " ".join(payload.cad_system.split())
+    try:
+        rows = import_parts(
+            db,
+            principal,
+            user.id,
+            tree=tree,
+            class_id=payload.class_id,
+            columns=payload.columns,
+            rows=payload.rows,
+            lines=payload.lines,
+            cad_system=cad_system,
+            create=payload.create,
+        )
+        new = [row for row in rows if row.result == "new"]
+        names = sum(row.adds_cad_name for row in rows)
+        if payload.create and (new or names):
+            for row in new:
+                record_audit(
+                    db,
+                    actor_id=user.id,
+                    action="item.created",
+                    entity_type="item",
+                    entity_id=row.item_id,
+                    request_id=getattr(request.state, "request_id", str(uuid.uuid4())),
+                    details={
+                        "item_number": row.item_number,
+                        "item_type": "PART",
+                        "source": "standard_part_import",
+                        "class_id": str(payload.class_id),
+                        "attribute_values": row.values,
+                    },
+                )
+            _audit(
+                db,
+                request,
+                user,
+                "parts.imported",
+                "part_class",
+                payload.class_id,
+                {
+                    "cad_system": cad_system,
+                    "created": len(new),
+                    "cad_names_added": [str(row.item_id) for row in rows if row.adds_cad_name],
+                },
+            )
+            db.commit()
+    except ClassificationError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            409, "Someone else changed the library at the same time; check the list again"
+        ) from None
+    except RuntimeError as exc:
+        # The numbering template has no free number.
+        db.rollback()
+        raise HTTPException(409, str(exc)) from None
+    return ImportResponse(
+        created=payload.create,
+        new=len(new),
+        existing=sum(row.result == "exists" for row in rows),
+        errors=sum(row.result == "error" for row in rows),
+        cad_names=names,
+        rows=[ImportRowResponse.model_validate(row, from_attributes=True) for row in rows],
     )

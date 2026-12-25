@@ -959,7 +959,7 @@ class AssistantToolGateway:
         seen = {revision.id}
         for insight in report.insights:
             for related_item, related_revision in insight.related:
-                if related_revision.id in seen:
+                if related_revision is None or related_revision.id in seen:
                     continue
                 seen.add(related_revision.id)
                 references.append(

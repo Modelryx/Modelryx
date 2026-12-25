@@ -282,3 +282,43 @@
   margin-inline-end: 0.6rem;
   white-space: nowrap;
 }
+
+/* Import of parts lists */
+.standard-import,
+.standard-import > section {
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.standard-import h2,
+.standard-import p {
+  margin: 0;
+}
+
+.standard-components .classification-actions {
+  align-items: center;
+}
+
+.import-result {
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.import-result-new {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.import-result-exists {
+  background: var(--tint);
+}
+
+.import-result-error {
+  background: var(--danger-soft);
+  color: var(--danger);
+}

@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from modelryx.api.parts import require_engineer
-from modelryx.api.staging import StagingProposalUpdate
+from modelryx.api.staging import StagingProposalUpdate, revision_target_is_current
 from modelryx.core.access import (
     apply_reuse_access,
     can_access_item,
@@ -970,22 +970,20 @@ def commit_staging_upload(
         raise HTTPException(status_code=422, detail="Proposal operation does not match staging")
 
     destination_item: Item | None = None
-    destination_revision: Revision | None = None
     if proposal.operation == "CREATE_REVISION":
         assert proposal.destination is not None
-        destination_item = db.get(Item, proposal.destination.item_id)
-        destination_revision = db.scalar(
-            select(Revision)
-            .where(Revision.id == proposal.destination.revision_id)
-            .with_for_update()
+        base_revision_id = proposal.destination.revision_id
+        # The lock lets only one of two uploads follow the same revision, or be the first.
+        if base_revision_id is not None:
+            db.scalar(select(Revision).where(Revision.id == base_revision_id).with_for_update())
+        destination_item = db.get(
+            Item,
+            proposal.destination.item_id,
+            with_for_update=base_revision_id is None,
+            populate_existing=True,
         )
-        if (
-            destination_item is None
-            or not can_access_item(db, destination_item, principal)
-            or destination_revision is None
-            or destination_revision.part_id != destination_item.id
-            or destination_item.current_revision_id != destination_revision.id
-            or staging.base_revision_id != destination_revision.id
+        if staging.base_revision_id != base_revision_id or not revision_target_is_current(
+            db, destination_item, base_revision_id, principal
         ):
             raise HTTPException(status_code=409, detail="The target Item revision changed")
         if proposal.item.item_number.strip().casefold() != destination_item.part_number.casefold():
@@ -1151,7 +1149,9 @@ def commit_staging_upload(
         assert destination_item is not None
         item = destination_item
         item.name = proposal.item.name.strip()
-        item.description = proposal.item.description
+        if staging.base_revision_id is not None or proposal.item.description is not None:
+            # The first file of a library entry keeps the imported description.
+            item.description = proposal.item.description
         item.category = proposal.item.category
         revision = Revision(
             part_id=item.id,

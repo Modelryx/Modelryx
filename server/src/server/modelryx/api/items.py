@@ -15,6 +15,7 @@ from modelryx.core.access import (
     can_access_item,
     can_read_revision,
     can_see_unreleased,
+    is_library_entry,
     item_project_ids,
     item_scope_condition,
     readable_state_condition,
@@ -425,7 +426,7 @@ def read_item(item_id: uuid.UUID, db: Db, principal: Actor) -> ItemResponse:
         raise HTTPException(status_code=404, detail="Item not found")
     revision = db.get(Revision, item.current_revision_id) if item.current_revision_id else None
     if revision is None or not can_read_revision(db, revision, principal, item):
-        if not can_see_unreleased(db, item, principal):
+        if not can_see_unreleased(db, item, principal) and not is_library_entry(db, item):
             raise HTTPException(status_code=404, detail="Item not found")
     checkout = db.scalar(
         select(Checkout).where(

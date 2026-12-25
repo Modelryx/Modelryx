@@ -92,16 +92,22 @@ export function ItemActions({
         >
           Edit item
         </Button>
-        <Button
-          variant="secondary"
-          onClick={() => {
-            setCreating(!creating);
-            setEditing(false);
-            setError('');
-          }}
-        >
-          Create revision
-        </Button>
+        {item.current_revision_id ? (
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setCreating(!creating);
+              setEditing(false);
+              setError('');
+            }}
+          >
+            Create revision
+          </Button>
+        ) : (
+          <Link className="button button--secondary button-link" to={`/checkin?${upload}`}>
+            Add CAD file
+          </Link>
+        )}
       </div>
       {editing && (
         <form className="item-action-form" onSubmit={save}>

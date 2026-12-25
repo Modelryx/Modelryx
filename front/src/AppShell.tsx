@@ -28,6 +28,11 @@ const ClassificationReview = lazy(() =>
     default: module.ClassificationReview,
   }))
 );
+const ImportStandardParts = lazy(() =>
+  import('./pages/classification/ImportStandardParts').then((module) => ({
+    default: module.ImportStandardParts,
+  }))
+);
 const StandardComponents = lazy(() =>
   import('./pages/classification/StandardComponents').then((module) => ({
     default: module.StandardComponents,
@@ -227,8 +232,23 @@ export function AppShell({
                   path="/standard-parts"
                   element={
                     <LazyPage label="Loading standard components…">
-                      <StandardComponents canClassify={canEdit} />
+                      <StandardComponents
+                        canClassify={canEdit}
+                        canSetStatus={canReview || isAdmin}
+                      />
                     </LazyPage>
+                  }
+                />
+                <Route
+                  path="/standard-parts/import"
+                  element={
+                    canEdit ? (
+                      <LazyPage label="Loading import…">
+                        <ImportStandardParts />
+                      </LazyPage>
+                    ) : (
+                      <Navigate to="/standard-parts" replace />
+                    )
                   }
                 />
                 <Route

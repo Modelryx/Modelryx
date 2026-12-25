@@ -25,7 +25,13 @@ type RevisionInsight = {
   severity: 'warning' | 'info';
   title: string;
   message: string;
-  related: { item_id: string; revision_id: string; item_number: string; revision_code: string }[];
+  /** Without a revision for a library part that has no CAD file yet. */
+  related: {
+    item_id: string;
+    revision_id: string | null;
+    item_number: string;
+    revision_code: string | null;
+  }[];
 };
 
 type RevisionInsights = { insights?: RevisionInsight[] };
@@ -155,11 +161,15 @@ export function RevisionOverview({
                   {insight.related.length > 0 && (
                     <p className="overview-insight-related">
                       {insight.related.map((related, index) => (
-                        <span key={related.revision_id}>
+                        <span key={related.revision_id ?? related.item_id}>
                           {index > 0 && ', '}
-                          <Link to={`/items/${related.item_id}/revisions/${related.revision_id}`}>
-                            {related.item_number} rev {related.revision_code}
-                          </Link>
+                          {related.revision_id ? (
+                            <Link to={`/items/${related.item_id}/revisions/${related.revision_id}`}>
+                              {related.item_number} rev {related.revision_code}
+                            </Link>
+                          ) : (
+                            <Link to={`/items/${related.item_id}`}>{related.item_number}</Link>
+                          )}
                         </span>
                       ))}
                     </p>

@@ -9,6 +9,14 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- **Import of standard parts**: **Import parts** on the Standard parts page adds the rows of an Excel or CSV list,
+  such as one exported from the library of a CAD system. The list is checked first. A part that is already in the
+  library is not added again, but keeps the name that each CAD system uses for it. Imported parts need no CAD file;
+  **Add CAD file** adds it later. Reviewers can set the status of several parts at once.
+  Update the server together with the web app (migration `0017`).
+- **Reuse hints**: the Insights of a part, and Ask Modelryx, say when a preferred or approved standard part with the
+  same sizes, or with this name in a CAD system, already exists. No AI provider is needed.
+  See [part classification](docs/architecture/part-classification.md#reuse-hints-c4).
 - **CAD servers** in Administrator shows when a CAD worker cannot reach the STEP server, or when that refuses its
   key, so that 3D previews are missing although the worker is online. Needs an updated AutoCAD or Inventor worker;
   registrations stay valid.

@@ -39,6 +39,8 @@ export type ItemClassification = {
   missing_required: string[];
   standard_status: StandardStatus | null;
   updated_at: string | null;
+  /** What CAD systems call this part. Missing from older servers. */
+  cad_names?: { cad_system: string; name: string }[];
   can_edit: boolean;
   can_set_status: boolean;
 };

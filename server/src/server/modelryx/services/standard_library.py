@@ -2,7 +2,7 @@
 
 One search serves the Library page, the API and Ask Modelryx's ``find_standard_parts`` tool, so
 they always agree. Results only include items the principal may read, with a current revision
-they may see, and are ordered so the parts to reuse come first.
+they may see or imported without a CAD file, ordered so the parts to reuse come first.
 """
 
 from __future__ import annotations
@@ -10,14 +10,25 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 
-from sqlalchemy import Numeric, and_, case, cast, func, or_, select
+from sqlalchemy import Numeric, and_, case, cast, exists, func, or_, select
 from sqlalchemy.orm import Session
 
-from modelryx.core.access import item_scope_condition, readable_state_condition
+from modelryx.core.access import (
+    item_scope_condition,
+    library_entry_condition,
+    readable_state_condition,
+)
 from modelryx.core.audit import user_for_principal
 from modelryx.core.auth import Principal
 from modelryx.core.roles import ADMINISTER
-from modelryx.models import Item, ItemClassification, PartClass, PartClassAttribute, Revision
+from modelryx.models import (
+    Item,
+    ItemCadName,
+    ItemClassification,
+    PartClass,
+    PartClassAttribute,
+    Revision,
+)
 from modelryx.services.classification import (
     STANDARD_STATUSES,
     ClassificationError,
@@ -186,6 +197,17 @@ def _condition(attribute: PartClassAttribute, rule: AttributeFilter):
     raise ClassificationError(f"Give equals or contains for {label}")
 
 
+def readable_conditions(db: Session, principal: Principal) -> list:
+    """Active items the person may read. The query must outer join the current ``Revision``."""
+    conditions = [Item.status == "ACTIVE", item_scope_condition(db, principal)]
+    if not principal.can(ADMINISTER):
+        user = user_for_principal(db, principal)
+        conditions.append(
+            or_(readable_state_condition(), Item.created_by == user.id, library_entry_condition())
+        )
+    return conditions
+
+
 def search_library(db: Session, principal: Principal, query: LibraryQuery) -> LibraryResult:
     tree = ClassTree.load(db)
     if query.class_id is not None and query.class_id not in tree.classes:
@@ -194,13 +216,7 @@ def search_library(db: Session, principal: Principal, query: LibraryQuery) -> Li
     if query.filters and query.class_id is None:
         raise ClassificationError("Choose a class to filter by its attributes")
 
-    conditions = [
-        Item.status == "ACTIVE",
-        item_scope_condition(db, principal),
-    ]
-    if not principal.can(ADMINISTER):
-        user = user_for_principal(db, principal)
-        conditions.append(or_(readable_state_condition(), Item.created_by == user.id))
+    conditions = readable_conditions(db, principal)
     applied: list[str] = []
     if query.class_id is not None:
         conditions.append(ItemClassification.class_id.in_(tree.subtree_ids(query.class_id)))
@@ -230,6 +246,9 @@ def search_library(db: Session, principal: Principal, query: LibraryQuery) -> Li
                 Item.part_number.ilike(pattern, escape="\\"),
                 Item.name.ilike(pattern, escape="\\"),
                 Item.description.ilike(pattern, escape="\\"),
+                exists().where(
+                    ItemCadName.item_id == Item.id, ItemCadName.name.ilike(pattern, escape="\\")
+                ),
             )
         )
         applied.append(f'text "{needle}"')

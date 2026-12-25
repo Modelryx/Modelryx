@@ -1069,7 +1069,13 @@ export function ItemWorkspace({
                     />
                   )
                 ) : (
-                  <OverviewProperties item={item.data} />
+                  <>
+                    <OverviewProperties item={item.data} />
+                    {/* Without a revision there is no Properties page to classify it on. */}
+                    {!item.data.current_revision_id && item.data.item_type === 'PART' && (
+                      <ClassificationSection itemId={itemId} />
+                    )}
+                  </>
                 )}
               </section>
             )}

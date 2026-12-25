@@ -4,7 +4,8 @@ Part classification gives every item an optional **class** from a managed class 
 **attribute values** for that class, and an optional **standard status** that puts the item in
 the standard component library. Phase C1 added classes and item
 classification; phase C2 added the Standard parts page, attribute search, the search class
-filter and Ask Modelryx's `find_standard_parts` tool. AI suggestions and reuse hints come next.
+filter and Ask Modelryx's `find_standard_parts` tool. Phase C3 added suggestions, and C4 the
+import of parts lists and reuse hints.
 
 ## Concepts
 
@@ -148,7 +149,55 @@ no-class case right, 0 of 5 hard cases (one lands on the parent class), value pr
 The set was written alongside the rules, so treat the plain score as a regression check, not a
 measure of real-world accuracy; an organization's own items are the real test.
 
+## Importing standard parts (C4)
+
+**Standard parts > Import parts** (designers) fills the library from an Excel or CSV list, for example one
+exported from the library of a CAD system. The list has no CAD files, and none are needed.
+
+1. Choose the class of the parts, and optionally the CAD system that the list comes from.
+2. Choose the file: `.xlsx`, `.xlsm` or CSV, up to 2,000 rows and 10 MB. The first row that is not empty has the
+   column titles, and only the first visible sheet is read. Columns are matched by title with the attributes of the
+   class and with item number, name, description and name in the CAD system. Correct them if needed.
+3. **Check the list** shows for each row whether it is new, already in the library, or has a problem.
+4. **Import** adds the new parts. Rows with a problem are left out.
+
+| Topic | Rule |
+| --- | --- |
+| Status | Imported parts have none. Reviewers and administrators select parts on the Standard parts page, with **Include parts without a status**, and set the status of all of them |
+| Same part | Same class, and the same value for every required attribute, with no other value that differs. Without all required values, all values must be the same. Text is compared without case |
+| Already in the library | Creates nothing. Its name in the CAD system is added, so one item can have a name for each CAD system |
+| Item number | From the file, or from the selected numbering template when empty |
+| Numbers | "20,5" and "20 mm" are read. Another unit is an error and is not converted, and so is "1,000", which can mean two numbers |
+| Access | New parts are General: everybody can read them, also before they have a CAD file |
+
+A part without a CAD file is listed on the Standard parts page, but not in the Library. **Add CAD file** on its page
+uploads the first revision. Until then its classification can be changed but not removed.
+
+| Method and path | Who | Purpose |
+| --- | --- | --- |
+| `POST /api/v1/classification/import/read?class_id&filename` | Designer | The file as request body; returns its columns, rows and suggested columns. Stores nothing |
+| `POST /api/v1/classification/import` | Designer | `{class_id, columns, rows, lines, cad_system?, create?}`; a result for each row. Only `create: true` writes |
+
+Vendor libraries can have license terms for their content. Import only lists that your organization may use;
+Modelryx has no vendor content of its own.
+
+## Reuse hints (C4)
+
+The **Insights** card of a part, and "Anything unusual about this part?" in Ask Modelryx, say when a preferred or
+approved part may do the same job (`services/standard_reuse.py`). No AI provider is needed. The first of these that
+finds something is used:
+
+1. **Name in a CAD system.** The item number, name or CAD file name is one that a library part has in a CAD system.
+   Case, punctuation and file endings do not matter: `ISO 4762 - M6 x 20.ipt` is `iso_4762 m6x20`.
+2. **Same sizes.** The class is the part's own, or a suggestion with high or medium confidence. Numbers and list
+   values must be the same; those that are required must be known. A different or unknown material is stated, since it
+   can be intended. Mass is not compared.
+
+A hint changes nothing. Parts that are preferred or approved themselves get none.
+
 ## Storage
 
 Migration `0012` adds `part_classes`, `part_class_attributes` and `item_classifications`
 (one row per classified item, values in JSONB). Purging an item deletes its classification.
+Migration `0017` adds `item_classifications.library_entry` for imported parts and `item_cad_names`
+for their names in CAD systems.

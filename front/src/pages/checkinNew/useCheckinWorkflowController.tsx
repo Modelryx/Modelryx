@@ -58,7 +58,8 @@ export function useCheckinWorkflowController({
   const targetItemName = searchParams.get('itemName') ?? editContext?.itemName ?? '';
   const targetItemType = searchParams.get('itemType') ?? editContext?.itemType ?? 'PART';
   const targetRevision = searchParams.get('revision') ?? editContext?.revisionCode ?? 'A';
-  const targetRevisionId = searchParams.get('revisionId') ?? editContext?.revisionId ?? null;
+  // Null for an item without a revision: the files become its first one.
+  const targetRevisionId = searchParams.get('revisionId') || editContext?.revisionId || null;
   const sourceSnapshotId = searchParams.get('sourceSnapshotId');
   const resumeStageId = searchParams.get('resumeStageId');
   const resumeTaskName = searchParams.get('taskName') ?? '';
@@ -654,7 +655,7 @@ export function useCheckinWorkflowController({
           ? await api<StagingResult>(`/staging/${resumeStageId}`)
           : await api<StagingResult>('/staging', 'POST', {
               client_staging_id: randomUUID(),
-              ...(targetItemId && targetRevisionId
+              ...(targetItemId
                 ? {
                     operation: 'CREATE_REVISION',
                     item_id: targetItemId,
@@ -1732,7 +1733,7 @@ export function useCheckinWorkflowController({
         expected_snapshot_version: staging.snapshot_version,
         operation: targetItemId ? 'CREATE_REVISION' : 'CREATE_ITEM',
         project_id: uploadProjectId || null,
-        ...(targetItemId && targetRevisionId
+        ...(targetItemId
           ? { destination: { item_id: targetItemId, revision_id: targetRevisionId } }
           : {}),
         item: {
@@ -1888,7 +1889,7 @@ export function useCheckinWorkflowController({
         expected_snapshot_version: staging.snapshot_version,
         operation: targetItemId ? 'CREATE_REVISION' : 'CREATE_ITEM',
         project_id: uploadProjectId || null,
-        ...(targetItemId && targetRevisionId
+        ...(targetItemId
           ? {
               destination: {
                 item_id: targetItemId,

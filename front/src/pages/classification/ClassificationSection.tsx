@@ -252,6 +252,14 @@ export function ClassificationSection({ itemId }: { itemId: string }) {
           ) : (
             <p className="empty-panel">This class has no attributes.</p>
           )}
+          {!!current.cad_names?.length && (
+            <p className="muted">
+              Name in CAD systems:{' '}
+              {current.cad_names
+                .map((row) => (row.cad_system ? `${row.name} (${row.cad_system})` : row.name))
+                .join(', ')}
+            </p>
+          )}
           {current.missing_required.length > 0 && (
             <p className="classification-missing">
               Missing required: {current.missing_required.map(labelFor).join(', ')}

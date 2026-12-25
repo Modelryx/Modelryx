@@ -345,6 +345,22 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
   }
   return response.status === 204 ? (undefined as T) : (response.json() as Promise<T>);
 }
+/** Send one file as the request body, without a form around it. */
+export async function uploadFile<T>(path: string, file: File): Promise<T> {
+  const response = await authorizedFetch(serverApiUrl(path), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: file,
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (response.status === 401) requireSignIn();
+    throw new Error(
+      typeof result.detail === 'string' ? result.detail : `Upload failed (${response.status})`
+    );
+  }
+  return result as T;
+}
 /** Sign in and start a browser session; the access token is kept in memory only. */
 export const login = signIn;
 

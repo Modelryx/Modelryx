@@ -11,6 +11,9 @@ The rule:
   every signed-in user. An item restricted to one or more projects is readable
   only by members of at least one of them (``can_access_item`` /
   ``item_scope_condition``; the Python check and SQL predicate must agree).
+* Library entries: an item imported into the standard part library has no revision until
+  somebody adds its CAD file. Until then everyone who can access the item can read it
+  (``is_library_entry`` / ``library_entry_condition``).
 * Revision state: revisions in a readable state (READY or READY_WITH_WARNINGS)
   are readable by anyone who can read the item; drafts and other unfinished
   revisions only by the item's creator.
@@ -23,7 +26,7 @@ from collections.abc import Iterable
 
 from fastapi import HTTPException
 from sqlalchemy import ColumnElement, Select, and_, exists, or_, select, true
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from modelryx.core.audit import user_for_principal
 from modelryx.core.auth import Principal
@@ -31,6 +34,7 @@ from modelryx.core.roles import ADMINISTER, group_subtree_ids, holds_permission_
 from modelryx.models import (
     GroupMember,
     Item,
+    ItemClassification,
     ItemProject,
     Project,
     ProjectGroup,
@@ -198,6 +202,24 @@ def readable_item_ids(
     return set(
         db.scalars(select(Item.id).where(Item.id.in_(ids), item_scope_condition(db, principal)))
     )
+
+
+def library_entry_condition() -> ColumnElement[bool]:
+    """SQL form of :func:`is_library_entry`; combine it with the item scope."""
+    # An alias, since the query often joins the classification itself.
+    entry = aliased(ItemClassification)
+    return and_(
+        Item.current_revision_id.is_(None),
+        exists().where(entry.item_id == Item.id, entry.library_entry.is_(True)),
+    )
+
+
+def is_library_entry(db: Session, item: Item) -> bool:
+    """Whether ``item`` was imported into the library and still has no CAD file."""
+    if item.current_revision_id is not None:
+        return False
+    row = db.get(ItemClassification, item.id)
+    return row is not None and row.library_entry
 
 
 # --- revisions --------------------------------------------------------------

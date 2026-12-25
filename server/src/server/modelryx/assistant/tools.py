@@ -917,6 +917,8 @@ class EngineeringToolRegistry:
         pairs = [(item, revision)]
         for insight in report.insights:
             for related in insight.related:
+                if related[1] is None:
+                    continue
                 if related[1].id not in {known.id for _, known in pairs}:
                     pairs.append(related)
         pairs = pairs[:12]

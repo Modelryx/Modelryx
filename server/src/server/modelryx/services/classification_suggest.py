@@ -321,7 +321,7 @@ def confidence_of(candidates: list[ClassCandidate]) -> Confidence | None:
     return "low"
 
 
-def _attribute_names(attribute: PartClassAttribute) -> set[str]:
+def attribute_names(attribute: PartClassAttribute) -> set[str]:
     return {attribute.key.casefold(), "_".join(words_of(attribute.label))}
 
 
@@ -333,7 +333,7 @@ def _validated(attribute: PartClassAttribute, value: Any) -> Any:
 
 
 def _value_from_text(attribute: PartClassAttribute, facts: ItemFacts) -> tuple[Any, str] | None:
-    names = _attribute_names(attribute)
+    names = attribute_names(attribute)
     if attribute.data_type == "ENUM":
         found = [
             allowed
@@ -364,7 +364,7 @@ def _value_from_text(attribute: PartClassAttribute, facts: ItemFacts) -> tuple[A
 
 
 def _value_from_metadata(attribute: PartClassAttribute, facts: ItemFacts) -> tuple[Any, str] | None:
-    names = _attribute_names(attribute)
+    names = attribute_names(attribute)
     if names & MATERIAL_KEYS and facts.material:
         if attribute.data_type == "ENUM":
             # The allowed value equal to the CAD material, else the longest one inside it

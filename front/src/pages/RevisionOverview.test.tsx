@@ -128,6 +128,7 @@ describe('Revision overview', () => {
                   message: 'P-100 B looks like a likely duplicate of P-7 A, 93% similar.',
                   related: [
                     { item_id: 'i7', revision_id: 'r7', item_number: 'P-7', revision_code: 'A' },
+                    { item_id: 'i8', revision_id: null, item_number: 'S-8', revision_code: null },
                   ],
                 },
               ],
@@ -146,6 +147,8 @@ describe('Revision overview', () => {
       'href',
       '/items/i7/revisions/r7'
     );
+    // A standard part without a CAD file has no revision to open.
+    expect(screen.getByRole('link', { name: 'S-8' })).toHaveAttribute('href', '/items/i8');
   });
 
   it('shows no insights card when nothing stands out', async () => {

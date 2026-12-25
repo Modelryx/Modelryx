@@ -517,6 +517,9 @@ something stands out. No provider or AI index is needed.
   exact-file, engineering or likely duplicates among active items. Candidates the user cannot
   read are left out. Once anyone records a decision on the check (use existing, create new or
   not a duplicate) the note is no longer shown.
+- **Standard part exists (info):** the standard library has a preferred or approved part with the
+  same sizes, or one that a CAD system calls by this part's name. See
+  [reuse hints](../architecture/part-classification.md#reuse-hints-c4).
 - **Missing material (warning):** a part whose geometry was measured for its latest content
   has no material.
 - **Feature or material mismatch (info):** the revision is compared with up to 10 parts of a

@@ -15,6 +15,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -99,6 +100,11 @@ class ItemClassification(Base):
         JSONB, default=dict, server_default=text("'{}'::jsonb")
     )
     standard_status: Mapped[str | None] = mapped_column(String(16), index=True)
+    # Imported from a parts list. Such an item has no revision until somebody adds a CAD file,
+    # and everybody who may access the item can read it before that (see core/access.py).
+    library_entry: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
     assigned_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
@@ -113,4 +119,30 @@ class ItemClassification(Base):
             "('PREFERRED', 'APPROVED', 'RESTRICTED', 'OBSOLETE')",
             name="ck_item_classifications_status",
         ),
+    )
+
+
+class ItemCadName(Base):
+    """What a CAD system calls a library part, such as a Content Center or Toolbox file name."""
+
+    __tablename__ = "item_cad_names"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    item_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("parts.id", ondelete="CASCADE")
+    )
+    cad_system: Mapped[str] = mapped_column(String(100), default="", server_default=text("''"))
+    name: Mapped[str] = mapped_column(String(255))
+    # The name without case, punctuation and file ending; see services/standard_reuse.py.
+    name_key: Mapped[str] = mapped_column(String(255))
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    # Two items may have the same name: the names of CAD libraries are not unique, and an error
+    # would tell about items that the person may not read.
+    __table_args__ = (
+        UniqueConstraint("item_id", "cad_system", "name_key", name="uq_item_cad_names"),
+        Index("ix_item_cad_names_name_key", "name_key"),
     )

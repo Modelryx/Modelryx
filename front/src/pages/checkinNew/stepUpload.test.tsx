@@ -10,7 +10,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderNewItem() {
+function renderNewItem(query = '') {
   const requests = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.includes('/workers/preflight')) {
@@ -33,7 +33,7 @@ function renderNewItem() {
   });
   vi.stubGlobal('fetch', requests);
   render(
-    <MemoryRouter initialEntries={['/']}>
+    <MemoryRouter initialEntries={[`/${query}`]}>
       <CheckinWorkflow />
     </MemoryRouter>
   );
@@ -83,6 +83,24 @@ describe('STEP upload from the browser', () => {
       expect.objectContaining({ logical_path: 'bracket.step', filename: 'bracket.step' }),
     ]);
     expect(await screen.findByText('bracket.step')).toBeInTheDocument();
+  });
+
+  it('stages the first file of an item without a revision for that item', async () => {
+    const requests = renderNewItem('?itemId=i1&revisionId=&itemNumber=SCR-1&itemName=Screw');
+    const input = (await screen.findByTestId('step-file-input')) as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(['ISO-10303-21;'], 'screw.step')] } });
+    const staging = await waitFor(() => {
+      const call = requests.mock.calls.find(
+        ([url, init]) => String(url).endsWith('/staging') && init?.method === 'POST'
+      );
+      expect(call).toBeDefined();
+      return JSON.parse(String(call?.[1]?.body));
+    });
+    expect(staging).toMatchObject({
+      operation: 'CREATE_REVISION',
+      item_id: 'i1',
+      base_revision_id: null,
+    });
   });
 
   it('rejects a file that is not STEP', async () => {

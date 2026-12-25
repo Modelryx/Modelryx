@@ -21,6 +21,8 @@ from modelryx.api.parts import require_engineer
 from modelryx.core.access import (
     apply_reuse_access,
     can_access_item,
+    can_see_unreleased,
+    is_library_entry,
     item_project_ids,
     item_scope_condition,
     require_member_project,
@@ -231,8 +233,9 @@ class StagingCreateRequest(BaseModel):
     @model_validator(mode="after")
     def paths_are_safe_and_unique(self) -> "StagingCreateRequest":
         if self.operation == "CREATE_REVISION":
-            if self.item_id is None or self.base_revision_id is None:
-                raise ValueError("CREATE_REVISION requires item_id and base_revision_id")
+            # Without a base, the files become the first revision of the item.
+            if self.item_id is None:
+                raise ValueError("CREATE_REVISION requires item_id")
         elif self.item_id is not None or self.base_revision_id is not None:
             raise ValueError("CREATE_ITEM cannot specify an existing destination")
         seen: set[str] = set()
@@ -399,7 +402,8 @@ class StagingDestinationProposal(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     item_id: uuid.UUID
-    revision_id: uuid.UUID
+    # None when the files become the first revision of the item.
+    revision_id: uuid.UUID | None = None
     base_snapshot_id: uuid.UUID | None = None
     source_snapshot_id: uuid.UUID | None = None
 
@@ -646,6 +650,8 @@ class StagingProposalUpdate(BaseModel):
                 raise ValueError("CREATE_ITEM requires item and revision and no destination")
         elif self.destination is None:
             raise ValueError(f"{self.operation} requires a destination")
+        elif self.operation != "CREATE_REVISION" and self.destination.revision_id is None:
+            raise ValueError(f"{self.operation} requires a destination revision")
         elif self.operation in {"CREATE_REVISION", "EDIT_ITEM_REVISION"} and (
             self.item is None or self.revision is None
         ):
@@ -657,6 +663,24 @@ class StagingReadyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     expected_snapshot_version: int = Field(ge=1)
+
+
+def revision_target_is_current(
+    db: Session,
+    item: Item | None,
+    base_revision_id: uuid.UUID | None,
+    principal: Principal,
+) -> bool:
+    """Whether a new revision can still follow ``base_revision_id``, the current one of the
+    item, or be the first one when that is None."""
+    if item is None or not can_access_item(db, item, principal):
+        return False
+    if item.current_revision_id != base_revision_id:
+        return False
+    if base_revision_id is None:
+        return can_see_unreleased(db, item, principal) or is_library_entry(db, item)
+    base = db.get(Revision, base_revision_id)
+    return base is not None and base.part_id == item.id
 
 
 def _owned_staging(
@@ -975,14 +999,7 @@ def create_staging(
     )
     if payload.operation == "CREATE_REVISION":
         item = db.get(Item, payload.item_id)
-        base_revision = db.get(Revision, payload.base_revision_id)
-        if (
-            item is None
-            or not can_access_item(db, item, principal)
-            or base_revision is None
-            or base_revision.part_id != item.id
-            or item.current_revision_id != base_revision.id
-        ):
+        if not revision_target_is_current(db, item, payload.base_revision_id, principal):
             raise HTTPException(status_code=409, detail="The target Item revision changed")
     db.add(staging)
     db.flush()
@@ -1603,14 +1620,9 @@ def mark_staging_ready(
     if proposal.operation == "CREATE_REVISION":
         assert proposal.destination is not None
         item = db.get(Item, proposal.destination.item_id)
-        revision = db.get(Revision, proposal.destination.revision_id)
-        if (
-            item is None
-            or not can_access_item(db, item, principal)
-            or revision is None
-            or revision.part_id != item.id
-            or item.current_revision_id != revision.id
-            or staging.base_revision_id != revision.id
+        base_id = proposal.destination.revision_id
+        if staging.base_revision_id != base_id or not revision_target_is_current(
+            db, item, base_id, principal
         ):
             raise HTTPException(status_code=409, detail="The target Item revision changed")
         if (

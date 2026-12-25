@@ -1,6 +1,6 @@
 """Proactive insights for a revision (L3): what Modelryx noticed after the upload.
 
-Three checks, each from recorded data only, each re-authorized for the person asking:
+Four checks, each from recorded data only, each re-authorized for the person asking:
 
 * **Likely duplicate**: the duplicate check that runs after processing classified a readable
   existing revision as an exact file, engineering or likely duplicate, and nobody has
@@ -10,6 +10,8 @@ Three checks, each from recorded data only, each re-authorized for the person as
 * **Differs from similar parts**: among readable parts with a similar shape and size
   (``find_similar_shapes``) with complete feature extraction, at least three agree on a
   feature count or a material and this part does not. Agreement needs three quarters of them.
+* **Standard part exists**: the library has a preferred or approved part with the same sizes,
+  or one that a CAD system calls by this part's name (``services/standard_reuse.py``).
 
 An insight is a prompt to look, not a verdict: the message says what was compared.
 """
@@ -32,6 +34,7 @@ from modelryx.models import (
     Revision,
 )
 from modelryx.services.artifact_content import latest_content_snapshot_id
+from modelryx.services.standard_reuse import find_standard_parts_to_reuse
 
 from .shape_similarity import find_similar_shapes
 
@@ -54,7 +57,8 @@ class Insight:
     severity: Severity
     title: str
     message: str
-    related: list[tuple[Item, Revision]] = field(default_factory=list)
+    # A library part without a CAD file has no revision.
+    related: list[tuple[Item, Revision | None]] = field(default_factory=list)
     evidence: dict = field(default_factory=dict)
 
     def data(self) -> dict:
@@ -66,9 +70,9 @@ class Insight:
             "related": [
                 {
                     "item_id": str(item.id),
-                    "revision_id": str(revision.id),
+                    "revision_id": str(revision.id) if revision else None,
                     "item_number": item.part_number,
-                    "revision_code": revision.revision_code,
+                    "revision_code": revision.revision_code if revision else None,
                 }
                 for item, revision in self.related
             ],
@@ -282,6 +286,35 @@ def _similar_parts(
             )
 
 
+def _standard_parts(db: Session, principal: Principal, report: InsightReport) -> None:
+    found = find_standard_parts_to_reuse(db, principal, report.item, report.revision)
+    report.checks["standard_parts"] = found.state
+    if not found.matches:
+        return
+    best = found.matches[0]
+    others = len(found.matches) - 1
+    report.insights.append(
+        Insight(
+            code="STANDARD_PART_EXISTS",
+            severity="info",
+            title="A standard part may already exist",
+            message=(
+                best.described
+                + (f" {others} more may fit." if others else "")
+                + " Use it instead of a new part if it fits."
+            ),
+            related=[(match.item, match.revision) for match in found.matches],
+            evidence={
+                "standard_status": best.status,
+                "cad_name": best.cad_name,
+                "same": best.same,
+                "different": best.different,
+                "unknown": best.unknown,
+            },
+        )
+    )
+
+
 def revision_insights(
     db: Session, principal: Principal, item: Item, revision: Revision
 ) -> InsightReport:
@@ -289,6 +322,7 @@ def revision_insights(
     report = InsightReport(item=item, revision=revision)
     extraction = _current_extraction(db, revision)
     _duplicates(db, principal, report)
+    _standard_parts(db, principal, report)
     _missing_material(report, extraction)
     _similar_parts(db, principal, report, extraction)
     order = {"warning": 0, "info": 1}

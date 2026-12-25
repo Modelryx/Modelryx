@@ -41,6 +41,7 @@ EXPECTED_TABLES = {
     "engineering_change_revisions",
     "engineering_change_submissions",
     "favorites",
+    "item_cad_names",
     "item_classifications",
     "item_number_templates",
     "knowledge_chunks",

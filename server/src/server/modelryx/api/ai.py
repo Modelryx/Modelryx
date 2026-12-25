@@ -523,9 +523,10 @@ def search_ai_documents(
 
 class RevisionInsightRelated(BaseModel):
     item_id: uuid.UUID
-    revision_id: uuid.UUID
+    # None for a library part without a CAD file.
+    revision_id: uuid.UUID | None
     item_number: str
-    revision_code: str
+    revision_code: str | None
 
 
 class RevisionInsight(BaseModel):
