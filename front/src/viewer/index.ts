@@ -5,6 +5,7 @@ export type { ModelViewState, ViewMeasurement, ViewStateResult } from './viewSta
 export type {
   AnnotationMode,
   AnnotationTarget,
+  AnnotationView,
   ColorShape,
   ComparisonMode,
   DisplayProfileName,

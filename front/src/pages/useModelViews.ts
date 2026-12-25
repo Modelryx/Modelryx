@@ -125,8 +125,9 @@ export function useModelViews({
       if (version === versions?.current) next.delete('version');
       else next.set('version', version);
       next.set('view', view);
-      // An open note also decides what the picture looks like.
+      // These also decide what the picture looks like.
       next.delete('note');
+      next.delete('cadView');
       return next;
     });
   };

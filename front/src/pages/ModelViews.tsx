@@ -4,13 +4,16 @@ import { ActionDialog } from '../components/ActionDialog';
 import { Button } from '../components/Button';
 import { ResourceState } from '../components/ResourceState';
 import { copyText, useRequest } from '../components/useRequest';
+import type { PmiView } from './pmiText';
+import type { CadViews } from './useCadViews';
 import type { ModelViews, SavedView, ViewDetails } from './useModelViews';
 
 type Dialog =
   | { kind: 'save' }
   | { kind: 'edit'; view: SavedView }
   | { kind: 'delete'; view: SavedView }
-  | { kind: 'link'; view: SavedView; copied: boolean };
+  | { kind: 'link'; view: SavedView; copied: boolean }
+  | { kind: 'cad-link'; view: PmiView; link: string; copied: boolean };
 
 const plural = (count: number, one: string, many: string) => (count === 1 ? one : many);
 
@@ -135,11 +138,11 @@ function LinkDialog({
   share,
   onClose,
 }: {
-  view: SavedView;
+  view: Pick<SavedView, 'name' | 'scope'>;
   link: string;
   copied: boolean;
   canShare: boolean;
-  share: () => Promise<unknown>;
+  share?: () => Promise<unknown>;
   onClose: () => void;
 }) {
   const { busy, error, run } = useRequest();
@@ -171,7 +174,7 @@ function LinkDialog({
         <Button variant="secondary" onClick={onClose}>
           {isPrivate ? 'Cancel' : 'Close'}
         </Button>
-        {isPrivate && canShare && (
+        {isPrivate && canShare && share && (
           <Button disabled={busy} onClick={() => void run(share)}>
             {busy ? 'Sharing…' : 'Share and copy link'}
           </Button>
@@ -292,7 +295,39 @@ function OpenViewBar({ views }: { views: ModelViews }) {
   );
 }
 
-export function ModelViewsPanel({ views }: { views: ModelViews }) {
+/** The same for a view of the CAD file, which nobody can change here. */
+function CadViewBar({ views }: { views: CadViews }) {
+  const { open, changed, missing } = views;
+  if (missing !== undefined)
+    return (
+      <div className="model-view-bar" role="alert">
+        <p>The CAD file of this version has no view “{missing}”.</p>
+        <div>
+          <button onClick={views.close}>Close</button>
+        </div>
+      </div>
+    );
+  if (!open) return null;
+  return (
+    <div className="model-view-bar" role="group" aria-label="Open view of the CAD file">
+      <div>
+        <Bookmark />
+        <strong title={open.name}>{open.name}</strong>
+        <span>from the CAD file{changed && ' · changed'}</span>
+        <button aria-label="Close view" title="Close view" onClick={views.close}>
+          <X />
+        </button>
+      </div>
+      {changed && (
+        <div>
+          <button onClick={views.reset}>Reset</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ModelViewsPanel({ views, cadViews }: { views: ModelViews; cadViews: CadViews }) {
   const [dialog, setDialog] = useState<Dialog>();
   const heading = useId();
   const { list, listOpen, open, error } = views;
@@ -301,6 +336,8 @@ export function ModelViewsPanel({ views }: { views: ModelViews }) {
     const linked = view.scope !== 'PERSONAL';
     setDialog({ kind: 'link', view, copied: linked && (await copyText(views.linkTo(view))) });
   };
+  const copyCad = async (view: PmiView, link: string) =>
+    setDialog({ kind: 'cad-link', view, link, copied: await copyText(link) });
   const all = list.data?.views ?? [];
   const groups = [
     ['Shared', all.filter((view) => view.scope === 'SHARED')],
@@ -310,6 +347,7 @@ export function ModelViewsPanel({ views }: { views: ModelViews }) {
   return (
     <>
       <OpenViewBar views={views} />
+      <CadViewBar views={cadViews} />
       {error && (
         <div className="model-view-bar" role="alert">
           <p>{error}</p>
@@ -330,8 +368,40 @@ export function ModelViewsPanel({ views }: { views: ModelViews }) {
             <Plus />
             Save this view
           </button>
+          {cadViews.list.length > 0 && (
+            <div>
+              <h4>From the CAD file</h4>
+              <ul>
+                {cadViews.list.map((view) => (
+                  <li key={view.name} data-open={cadViews.open?.name === view.name}>
+                    <button
+                      className="model-view-open"
+                      aria-current={cadViews.open?.name === view.name || undefined}
+                      onClick={() => cadViews.select(view)}
+                    >
+                      <span>{view.name}</span>
+                      <small>
+                        {view.annotations.length}{' '}
+                        {plural(view.annotations.length, 'annotation', 'annotations')}
+                        {view.section && ' · cut'}
+                      </small>
+                    </button>
+                    {cadViews.linkTo && (
+                      <button
+                        aria-label={`Copy link to ${view.name}`}
+                        title="Copy link"
+                        onClick={() => void copyCad(view, cadViews.linkTo!(view))}
+                      >
+                        <Link2 />
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {!list.data && <ResourceState state={list} />}
-          {list.data && !all.length && (
+          {list.data && !all.length && !cadViews.list.length && (
             <p>
               No views yet. Save one to return to exactly this picture, with its section, hidden
               parts and measurements.
@@ -378,6 +448,15 @@ export function ModelViewsPanel({ views }: { views: ModelViews }) {
       )}
       {dialog?.kind === 'delete' && (
         <DeleteDialog view={dialog.view} remove={() => views.remove(dialog.view)} onClose={close} />
+      )}
+      {dialog?.kind === 'cad-link' && (
+        <LinkDialog
+          view={{ name: dialog.view.name, scope: 'SHARED' }}
+          link={dialog.link}
+          copied={dialog.copied}
+          canShare={false}
+          onClose={close}
+        />
       )}
       {dialog?.kind === 'link' && (
         <LinkDialog

@@ -397,6 +397,16 @@ def test_a_view_keeps_whether_dimensions_are_shown(setup) -> None:
     assert refused.status_code == 422, refused.text
 
 
+def test_a_view_can_turn_the_model_over(setup) -> None:
+    for up in ("x", "-x", "y", "-y", "-z"):
+        view = setup.saved(
+            setup.owner, up, state={**STATE, "camera": {**STATE["camera"], "up": up}}
+        )
+        assert _view(view["id"], setup.owner).json()["state"]["camera"]["up"] == up
+    wrong = {**STATE, "camera": {**STATE["camera"], "up": "+z"}}
+    assert setup.create(setup.owner, "x", state=wrong).status_code == 422
+
+
 def test_unusual_part_ids_and_a_visible_list_are_kept(setup) -> None:
     ids = ["Gehäuse/Schraube:1", "零件/螺栓:2", "a b\\c\"d'e", "🙂"]
     state = _changed(["parts"], {"visible": ids})

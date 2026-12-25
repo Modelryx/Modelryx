@@ -5,11 +5,12 @@ import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { ClashInput, ClashPlace } from '../clash/clashFinder';
 import { clashComponents } from '../clash/clashParts';
 import { AnnotationLayer } from './annotations';
+import { axisOf } from './upAxis';
 import { displayProfiles } from './profiles';
 import { CadEdges, edgeLength, type CadEdge } from './cadEdges';
 import { EdgeShapes } from './edgeShapes';
 import { createGltfLoader } from './createGltfLoader';
-import { FIELD_OF_VIEW, framingDistance, viewDirection } from './camera';
+import { FIELD_OF_VIEW, framingDistance, toUpAxis, viewDirection } from './camera';
 import { ContactShading } from './contactShading';
 import { SMOOTH_TRIANGLE_LIMIT, withCreasedNormals } from './normals';
 import { explodeOffsets, explodePaths, structureChains } from './explode';
@@ -47,6 +48,7 @@ import {
 import type {
   AnnotationMode,
   AnnotationTarget,
+  AnnotationView,
   ColorShape,
   ComparisonLoadOptions,
   ComparisonMode,
@@ -861,7 +863,9 @@ export class ModelryxViewer {
   cutThrough(occurrenceIds?: string[], axis?: SectionAxis, position?: number): void {
     const facing = this.camera.position.clone().sub(this.controls.target).normalize();
     // In a view from a corner the axes face the user alike, and the cut stands upright.
-    const sides: SectionAxis[] = this.upAxis === 'z' ? ['x', 'y', 'z'] : ['x', 'z', 'y'];
+    const upright = axisOf(this.upAxis);
+    const sides = (['x', 'y', 'z'] as SectionAxis[]).filter((side) => side !== upright);
+    sides.push(upright);
     const across =
       axis ??
       sides.reduce((best, side) =>
@@ -1128,6 +1132,25 @@ export class ModelryxViewer {
     this.annotations.show(mode ? pictures : []);
     this.invalidate();
   }
+  /**
+   * Looks at the model as a view of the CAD system does. Its size is up to `fitAll`, once the
+   * pictures of its annotations are shown.
+   */
+  showAnnotationView({ direction, up, section }: AnnotationView): void {
+    this.setUpAxis(up);
+    this.setExplosion(0);
+    if (section) {
+      const { min, max } = this.meshBounds(this.modelRoot);
+      const depth = max[section.axis] - min[section.axis];
+      this.setSection({
+        axis: section.axis,
+        position: depth > 0 ? (section.position_mm / 1000 - min[section.axis]) / depth : 0.5,
+        flipped: section.removed === 'below',
+      });
+    } else this.setSection(undefined);
+    this.stopTurning();
+    this.setViewDirection(direction);
+  }
   /** Marks an annotation and the faces that it applies to. */
   selectAnnotation(target: AnnotationTarget | undefined): void {
     this.annotationLabel?.element.remove();
@@ -1348,9 +1371,7 @@ export class ModelryxViewer {
 
     const frame = this.modelFrame();
     if (frame) {
-      // Stop a turn that is still running out.
-      this.controls.enableDamping = false;
-      this.controls.update();
+      this.stopTurning();
       const { direction, target, size } = state.camera;
       const distance = (size * frame.diagonal) / 2 / this.reach(this.camera.aspect);
       this.controls.target
@@ -1363,7 +1384,6 @@ export class ModelryxViewer {
         .multiplyScalar(distance)
         .add(this.controls.target);
       this.controls.update();
-      this.controls.enableDamping = true;
     }
     if (measurements) this.restoreMeasurements(state.measurements);
     this.invalidate();
@@ -1682,6 +1702,13 @@ export class ModelryxViewer {
       .toArray();
   }
 
+  /** Ends a turn that is still running out, which would change the next picture a little. */
+  private stopTurning(): void {
+    this.controls.enableDamping = false;
+    this.controls.update();
+    this.controls.enableDamping = true;
+  }
+
   private lookFrom(direction: THREE.Vector3): void {
     const distance = this.camera.position.distanceTo(this.controls.target) || 5;
     this.camera.position.copy(direction).multiplyScalar(distance).add(this.controls.target);
@@ -1810,7 +1837,7 @@ export class ModelryxViewer {
   }
 
   private createControls(): OrbitControls {
-    this.camera.up.set(0, this.upAxis === 'y' ? 1 : 0, this.upAxis === 'z' ? 1 : 0);
+    toUpAxis(this.camera.up.set(0, 1, 0), this.upAxis);
     const controls = new OrbitControls(this.camera, this.renderer.domElement);
     controls.enableDamping = true;
     controls.zoomToCursor = true;

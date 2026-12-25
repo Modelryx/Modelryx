@@ -134,6 +134,7 @@ that is taken, a full list or a version without a 3D preview, and `422` for a ma
   Whoever opens it sees the view if they can read the revision. A personal view cannot be linked;
   the button offers to share it first. Browsers copy only over HTTPS or on `localhost`; otherwise the
   link is shown to be copied by hand.
+- If the CAD file has [views of its own](model-cad-views.md), they are in a group at the top.
 - An approval request can be sent with views. It keeps its own copies, which are listed under
   **In approval requests**; see [notes and approval requests](model-notes.md).
 

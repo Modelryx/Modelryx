@@ -1,4 +1,5 @@
 import type { StandardView, UpAxis } from '../viewer';
+import { turnUp } from '../viewer/upAxis';
 
 type Vector = [number, number, number];
 type Face = Exclude<StandardView, 'iso'>;
@@ -48,7 +49,6 @@ const HALF = 32;
 /** Order in which the sides are named, as in "Top front right". */
 const ORDER: Face[] = ['top', 'bottom', 'front', 'back', 'left', 'right'];
 
-const toUpAxis = ([x, y, z]: Vector, up: UpAxis): Vector => (up === 'z' ? [x, -z, y] : [x, y, z]);
 const matrix = (columns: number[][]) =>
   `matrix3d(${columns.map((column) => column.map((n) => +n.toFixed(6) + 0).join(',')).join(',')})`;
 
@@ -64,12 +64,12 @@ export function cubeFaces(up: UpAxis) {
         const label = sides.map((side) => FACE_NAMES[side].toLowerCase()).join(' ');
         return {
           label: label[0].toUpperCase() + label.slice(1),
-          direction: toUpAxis(direction, up),
+          direction: turnUp(direction, up),
           isFace: !row && !column,
         };
       })
     );
-    const [n, r, u] = [out, right, above].map((vector) => toUpAxis(vector, up));
+    const [n, r, u] = [out, right, above].map((vector) => turnUp(vector, up));
     return {
       view,
       cells,

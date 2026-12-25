@@ -48,6 +48,10 @@
   margin: 0;
   accent-color: var(--accent);
 }
+.model-pmi > label select {
+  flex: 1;
+  min-width: 0;
+}
 .model-pmi > div {
   min-height: 0;
   overflow: auto;

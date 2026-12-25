@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Projection, StandardView, UpAxis } from './types';
+import { turnUp } from './upAxis';
 
 /**
  * Parallel projection uses a very narrow lens from far away instead of a second camera
@@ -20,7 +21,7 @@ const Y_UP_VIEWS: Record<StandardView, [number, number, number]> = {
 
 /** Convert a direction written for a Y-up model to the model's own up axis. */
 export function toUpAxis(vector: THREE.Vector3, up: UpAxis): THREE.Vector3 {
-  return up === 'z' ? vector.set(vector.x, -vector.z, vector.y) : vector;
+  return vector.set(...turnUp([vector.x, vector.y, vector.z], up));
 }
 
 export function viewDirection(view: StandardView, up: UpAxis): THREE.Vector3 {

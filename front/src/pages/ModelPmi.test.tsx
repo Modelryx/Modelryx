@@ -55,7 +55,11 @@ function Page({ model = viewer, exploded = false, snapshotId }: PageProps) {
   return (
     <>
       {pmi.available && <button onClick={pmi.toggle}>PMI</button>}
-      <ModelPmiPanel pmi={pmi} exploded={exploded} />
+      <ModelPmiPanel
+        pmi={pmi}
+        cadViews={{ list: [], select: vi.fn(), showAll: pmi.showAll }}
+        exploded={exploded}
+      />
     </>
   );
 }

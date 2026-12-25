@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { toUpAxis } from './camera';
 import type { UpAxis } from './types';
+import { axisOf } from './upAxis';
 
 // Khronos PBR Neutral. It keeps CAD colors as specified and only compresses highlights;
 // the film-style curve used before washed colors out. This three.js release has no
@@ -33,7 +34,12 @@ export function createStudioEnvironment(
 ): THREE.WebGLRenderTarget {
   const scene = new THREE.Scene();
   const studio = new THREE.Group();
-  if (up === 'z') studio.rotation.x = Math.PI / 2;
+  const [x, y, z] = [
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+  ].map((axis) => toUpAxis(new THREE.Vector3(...axis), up));
+  studio.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
   scene.add(studio);
   const disposables: Array<{ dispose(): void }> = [];
 
@@ -148,8 +154,11 @@ export class GroundShadow {
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
     const diagonal = size.length();
-    const height = up === 'z' ? size.z : size.y;
-    const [width, depth] = up === 'z' ? [size.x, size.y] : [size.x, size.z];
+    const upright = axisOf(up);
+    const height = size[upright];
+    const [width, depth] = (['x', 'y', 'z'] as const)
+      .filter((axis) => axis !== upright)
+      .map((axis) => size[axis]);
     const extent = Math.max(width, depth) + diagonal * 0.5;
     const upward = toUpAxis(new THREE.Vector3(0, 1, 0), up);
     const floor = center.clone().addScaledVector(upward, -height / 2 - diagonal * 0.002);

@@ -26,6 +26,7 @@ import { ModelToolbar, modes, projections, upAxes, views } from './ModelToolbar'
 import { readUpAxis, saveUpAxis } from '../viewer/upAxisPreference';
 import { fetchPreviewBlob } from '../api';
 import { useAssistantSteps } from './useAssistantSteps';
+import { useCadViews } from './useCadViews';
 import { Button } from '../components/Button';
 import { FullScreenButton } from '../components/FullScreenButton';
 import { Link } from 'react-router-dom';
@@ -163,6 +164,16 @@ export function ModelPreview({
   };
   const savedViews = useModelViews({ viewer, revisionId, versions, compact, adopt });
   const notes = useModelNotes({ viewer, revisionId, versions, compact, adopt });
+  const cadViews = useCadViews({
+    viewer,
+    versions,
+    pmi,
+    compact: compact ? () => savedViews.setListOpen(false) : undefined,
+    adopt: (state) => {
+      setUpAxis(state.camera.up);
+      tools.adopt(state);
+    },
+  });
   const clashes = useClashes({ viewer, adopt });
   const clashMarks = useClashMarks(revisionId, clashes.open);
   // Unlike the links around the model, it also knows the parts of subassemblies.
@@ -629,7 +640,7 @@ export function ModelPreview({
                 selected={selected}
                 refresh={refreshVisibility}
               />
-              <ModelPmiPanel pmi={pmi} exploded={!!tools.explosion} />
+              <ModelPmiPanel pmi={pmi} cadViews={cadViews} exploded={!!tools.explosion} />
               <ClashPanel
                 clashes={clashes}
                 marks={clashMarks}
@@ -637,7 +648,7 @@ export function ModelPreview({
                 selected={selected}
                 notes={notes}
               />
-              {viewer && <ModelViewsPanel views={savedViews} />}
+              {viewer && <ModelViewsPanel views={savedViews} cadViews={cadViews} />}
               {viewer && <ModelNotesPanel notes={notes} revisionPath={revisionPath} />}
             </div>
             <ViewCube viewer={viewer} upAxis={upAxis} />
@@ -781,7 +792,7 @@ export function ModelPreview({
                         {projection === value && <span aria-hidden="true">&nbsp;✓</span>}
                       </button>
                     ))}
-                    {upAxes.map(([value, name]) => (
+                    {upAxes(upAxis).map(([value, name]) => (
                       <button
                         type="button"
                         role="menuitemradio"

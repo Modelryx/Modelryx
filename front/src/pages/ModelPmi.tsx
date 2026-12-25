@@ -3,13 +3,18 @@ import { Search, X } from 'lucide-react';
 import { fetchPreviewBlob } from '../api';
 import { useResource } from '../components/ResourceState';
 import type { AnnotationMode, ModelryxViewer } from '../viewer';
-import { PMI_GROUPS, pmiLine, pmiText, type PmiAnnotation } from './pmiText';
+import { PMI_GROUPS, pmiLine, pmiText, type PmiAnnotation, type PmiView } from './pmiText';
+import type { CadViews } from './useCadViews';
 import './ModelPmi.css';
 
 const MOST_ROWS = 300;
 
-/** The annotations that an answer of Ask Modelryx is about. Without IDs, all. */
-type Asked = { ids?: ReadonlySet<string> };
+/**
+ * The annotations that an answer of Ask Modelryx is about, or those of a view of the CAD file, which
+ * then has its name here. Without IDs, all.
+ */
+type Asked = { ids?: ReadonlySet<string>; view?: string };
+const NONE: never[] = [];
 
 /** Dimensions, tolerances and notes that the CAD system placed on the open model. */
 export function useModelPmi({
@@ -31,10 +36,12 @@ export function useModelPmi({
   const [attempt, setAttempt] = useState(0);
   const path = `/revisions/${encodeURIComponent(revisionId)}/preview/pmi`;
   const query = snapshotId ? `?snapshot_id=${encodeURIComponent(snapshotId)}` : '';
-  const { data } = useResource<{ annotations: PmiAnnotation[]; pictures: boolean }>(
-    viewer ? path + query : null
-  );
-  const all = useMemo(() => data?.annotations ?? [], [data]);
+  const { data } = useResource<{
+    annotations: PmiAnnotation[];
+    views?: PmiView[];
+    pictures: boolean;
+  }>(viewer ? path + query : null);
+  const all = data?.annotations ?? NONE;
   const annotations = useMemo(
     () => all.filter(({ stable_id }) => !asked?.ids || asked.ids.has(stable_id)),
     [all, asked]
@@ -43,6 +50,8 @@ export function useModelPmi({
   const ready = !!viewer && loaded === viewer;
   /** They were turned on, so the pictures around the model, or this one, should be visible at once. */
   const fit = useRef<boolean | string>(false);
+  /** To be called when the picture has its size. */
+  const fitted = useRef<() => void>();
   const panel = useRef<HTMLElement>(null);
 
   const wanted = open && !!data?.pictures && !ready;
@@ -66,19 +75,22 @@ export function useModelPmi({
       viewer.showAnnotations(undefined);
       return;
     }
-    // Hidden ones that were asked for are shown if there are no others.
-    const every = mode === 'all' || annotations.every(({ hidden }) => hidden);
+    // Hidden ones that were asked for are shown if there are no others. A view shows all of its own:
+    // a CAD system hides those of the views that are not open.
+    const every = mode === 'all' || !!asked?.view || annotations.every(({ hidden }) => hidden);
     const pictures = annotations
       .filter(({ picture, hidden }) => picture && (every || !hidden))
       .map(({ picture }) => picture!);
     viewer.showAnnotations(mode, ready ? pictures : []);
-    if (ready && fit.current) {
+    if ((ready || !data?.pictures) && fit.current) {
       const one = annotations.find(({ stable_id }) => stable_id === fit.current);
       fit.current = false;
       if (one) viewer.lookAtAnnotation(targetOf(one), coveredBy(panel.current));
       else viewer.fitAll(coveredBy(panel.current));
+      fitted.current?.();
+      fitted.current = undefined;
     }
-  }, [viewer, open, mode, ready, annotations]);
+  }, [viewer, open, mode, ready, annotations, asked, data]);
 
   const entry = open ? annotations.find(({ stable_id }) => stable_id === selected) : undefined;
   useEffect(() => {
@@ -103,6 +115,9 @@ export function useModelPmi({
   return {
     panel,
     available: all.length > 0,
+    /** Whether it is known by now what this version has. */
+    known: !!data,
+    views: data?.views ?? (NONE as PmiView[]),
     /** Those in the list: all, or those that were asked for. */
     annotations,
     total: all.length,
@@ -138,6 +153,15 @@ export function useModelPmi({
       setSelected(one);
       fit.current = camera === 'look' && one ? one : !!camera;
       return true;
+    },
+    /** Turns the model as in this view, and shows its annotations. `then` comes when that is done. */
+    showView: (view: PmiView, then: () => void) => {
+      viewer?.showAnnotationView(view);
+      setAsked({ ids: new Set(view.annotations), view: view.name });
+      setMode('shown');
+      setSelected(undefined);
+      fit.current = true;
+      fitted.current = then;
     },
     asked,
     /** What `asked` was before, after the view was put back to that time. */
@@ -210,13 +234,23 @@ function Row({ entry, pmi }: { entry: PmiAnnotation; pmi: ModelPmi }) {
             <i key={i}>{datum}</i>
           ))}
         </span>
-        {entry.hidden && <small title="The CAD system hides it at first">hidden</small>}
+        {entry.hidden && !pmi.asked?.view && (
+          <small title="The CAD system hides it at first">hidden</small>
+        )}
       </button>
     </li>
   );
 }
 
-export function ModelPmiPanel({ pmi, exploded }: { pmi: ModelPmi; exploded: boolean }) {
+export function ModelPmiPanel({
+  pmi,
+  cadViews,
+  exploded,
+}: {
+  pmi: ModelPmi;
+  cadViews: Pick<CadViews, 'list' | 'select' | 'showAll'>;
+  exploded: boolean;
+}) {
   const [filter, setFilter] = useState('');
   if (!pmi.open) return null;
   const wanted = filter.trim().toLowerCase();
@@ -247,6 +281,26 @@ export function ModelPmiPanel({ pmi, exploded }: { pmi: ModelPmi; exploded: bool
           <X />
         </button>
       </header>
+      {cadViews.list.length > 0 && (
+        <label className="pmi-views">
+          View
+          <select
+            value={pmi.asked?.view ?? ''}
+            onChange={(event) => {
+              const view = cadViews.list.find(({ name }) => name === event.target.value);
+              if (view) cadViews.select(view);
+              else cadViews.showAll();
+            }}
+          >
+            <option value="">{pmi.asked?.ids && !pmi.asked.view ? 'As asked' : 'All'}</option>
+            {cadViews.list.map(({ name, annotations }) => (
+              <option key={name} value={name}>
+                {name} ({annotations.length})
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {pmi.loading && <p role="status">Loading the pictures…</p>}
       {pmi.error && (
         <p role="alert" className="pmi-warning">
@@ -257,21 +311,24 @@ export function ModelPmiPanel({ pmi, exploded }: { pmi: ModelPmi; exploded: bool
       {exploded && <p>Not shown on the model while it is exploded.</p>}
       {pmi.annotations.length < pmi.total && (
         <p>
-          {pmi.annotations.length.toLocaleString()} of {pmi.total.toLocaleString()}, as asked.{' '}
-          <button onClick={pmi.showAll}>Show all</button>
+          {pmi.annotations.length.toLocaleString()} of {pmi.total.toLocaleString()},{' '}
+          {pmi.asked?.view ? 'in this view' : 'as asked'}.{' '}
+          <button onClick={cadViews.showAll}>Show all</button>
         </p>
       )}
-      {hidden > 0 && (hidden < pmi.annotations.length || pmi.annotations.length === pmi.total) && (
-        <label>
-          <input
-            type="checkbox"
-            checked={pmi.all}
-            onChange={(event) => pmi.showHidden(event.target.checked)}
-          />
-          Also show {hidden === 1 ? '1 that is' : `${hidden.toLocaleString()} that are`} hidden in
-          the CAD system
-        </label>
-      )}
+      {hidden > 0 &&
+        !pmi.asked?.view &&
+        (hidden < pmi.annotations.length || pmi.annotations.length === pmi.total) && (
+          <label>
+            <input
+              type="checkbox"
+              checked={pmi.all}
+              onChange={(event) => pmi.showHidden(event.target.checked)}
+            />
+            Also show {hidden === 1 ? '1 that is' : `${hidden.toLocaleString()} that are`} hidden in
+            the CAD system
+          </label>
+        )}
       <div>
         {PMI_GROUPS.map(([type, label]) => {
           const entries = rows.filter((entry) => entry.type === type);

@@ -5,7 +5,8 @@ export type DisplayProfileName = 'cad' | 'technical' | 'studio';
 export type RenderMode = 'shaded' | 'shaded-edges' | 'wireframe' | 'metal';
 export type StandardView = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | 'iso';
 export type Projection = 'perspective' | 'parallel';
-export type UpAxis = 'y' | 'z';
+/** Usually Y or Z. A view that was saved in a CAD system can also turn the model over. */
+export type UpAxis = 'x' | '-x' | 'y' | '-y' | 'z' | '-z';
 export type MeasurementUnit = 'mm' | 'cm' | 'm' | 'in';
 export type MeasurementType = 'distance' | 'edge' | 'diameter' | 'angle' | 'point';
 export type SectionAxis = 'x' | 'y' | 'z';
@@ -113,6 +114,15 @@ export interface AnnotationTarget {
   picture?: string;
   /** Shown at its faces if there is no picture. */
   label?: string;
+}
+
+/** How a view of the CAD system looks at the annotations. */
+export interface AnnotationView {
+  /** From the model to the reader. */
+  direction: [number, number, number];
+  up: UpAxis;
+  /** A cut across an axis, and the side of it that is taken away. */
+  section?: { axis: SectionAxis; position_mm: number; removed: 'above' | 'below' };
 }
 
 /** Something with a color of its own, to be colored by `colorParts`. */

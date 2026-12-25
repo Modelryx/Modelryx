@@ -40,7 +40,8 @@ class CameraState(StrictState):
     target: Vector
     size: float = Field(gt=0, le=1e6)
     projection: Literal["perspective", "parallel"]
-    up: Literal["y", "z"]
+    # Usually y or z. A view of the CAD file can turn the model over.
+    up: Literal["x", "-x", "y", "-y", "z", "-z"]
 
     @model_validator(mode="after")
     def has_a_direction(self):

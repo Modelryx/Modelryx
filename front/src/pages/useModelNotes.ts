@@ -202,6 +202,7 @@ export function useModelNotes({
       next.set('section', 'preview');
       // A saved view and a note both decide what the picture looks like.
       next.delete('view');
+      next.delete('cadView');
       next.set('note', id);
       // Without a version the page shows the current one, and no banner about versions.
       if (version === versions?.current) next.delete('version');

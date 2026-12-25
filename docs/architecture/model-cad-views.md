@@ -1,7 +1,7 @@
 # Views from the CAD file
 
-**Status:** steps 1 and 2 of the [order of work](#order-of-work) are done: the views are read and stored. Nothing is shown
-yet.
+**Status:** steps 1 to 3 of the [order of work](#order-of-work) are done: the views are read, stored and shown in the 3D
+preview.
 
 A designer who puts [dimensions and tolerances](model-pmi.md) on a 3D model also saves views for them: one shows
 the holes from the front, another the datums from below, a third a cut through the bore. Each view shows only its
@@ -68,13 +68,13 @@ label was a nameless "other symbol". Now it takes the one that stands for nothin
 - As with other views, the name is shown above the model. When the user turns it, it says "changed" and offers
   **Reset**.
 - **Copy link** opens this view of this version for everybody who can read the revision.
-- **Save this view** makes a saved view of one's own from it, for example with a part selected. It remembers which
-  view of the CAD file it came from, and so which annotations are shown. The same is true of views in approval
-  requests.
+- **Save this view** makes a saved view of one's own from it, for example with a part selected. In step 4 it will also
+  remember which view of the CAD file it came from, and so which annotations are shown. The same is true of views in
+  approval requests.
 - In the exploded view, annotations are hidden, as today.
 
-**On another version** a view is found by its name. If the new version has none of that name, the camera and the cut
-are still applied, all annotations are shown, and a message says so.
+The address of the page has the name of the open view (`cadView`), so it is found on another version too. If that
+version has none of that name, a message says so.
 
 ## How it is built
 
@@ -114,8 +114,10 @@ the name of a view. No new table or migration is needed.
 
 **Inventor worker.** It takes the list over from the STEP worker, like the annotations.
 
-**Viewer and page.** The viewer learns to turn the model with X, or the negative axes, up. The page uses what
-exists: the section, the choice of annotations from Ask Modelryx, and the list of views.
+**Viewer and page.** The viewer can turn the model with any axis up, in both directions (`viewer/upAxis.ts`).
+`showAnnotationView` sets the direction and the cut; the size follows when the pictures of the annotations are loaded.
+`pages/useCadViews.ts` keeps the open view. The page otherwise uses what was there: the section, the choice of
+annotations from Ask Modelryx, and the list of views.
 
 Files without views are not affected. Existing models need a new preview to get theirs.
 
@@ -124,7 +126,7 @@ Files without views are not affected. Existing models need a new preview to get 
 1. **Trial with Inventor. Done.** Its published views are in the AP242 file.
 2. **STEP worker: the list `pmi_views`. Done**, with the server that stores it and the Inventor worker that passes it on.
    Also the right picture for a datum, and the right side of the annotations in FTC-09.
-3. **Preview**: the group in **Views**, the choice in the PMI panel, and links.
+3. **Preview: the group in Views, the choice in the PMI panel, and links. Done.**
 4. **Saved views and approval requests** that remember a view of the CAD file.
 5. **Ask Modelryx**: "show view MBD_B", "which tolerances are in view MBD_B?".
 6. **Later, if wanted**: the cut of an Inventor view, which the Inventor worker has to read itself, and parts that a view

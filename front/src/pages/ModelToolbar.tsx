@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { ViewTools } from './ModelViewTools';
 import type { ModelryxViewer, Projection, RenderMode, StandardView, UpAxis } from '../viewer';
+import { upAxisName } from '../viewer/upAxis';
 
 export const views: [StandardView, string][] = [
   ['iso', 'Isometric'],
@@ -38,10 +39,9 @@ export const projections: [Projection, string][] = [
   ['perspective', 'Perspective'],
   ['parallel', 'Parallel'],
 ];
-export const upAxes: [UpAxis, string][] = [
-  ['z', 'Z axis up'],
-  ['y', 'Y axis up'],
-];
+/** Those to choose from, and the one that is there, which a view of the CAD file can have set. */
+export const upAxes = (current: UpAxis) =>
+  [...new Set<UpAxis>(['z', 'y', current])].map((up) => [up, upAxisName(up)] as const);
 export function ModelToolbar({
   viewer,
   selected,
@@ -148,7 +148,7 @@ export function ModelToolbar({
             ))}
           </optgroup>
           <optgroup label="Up direction">
-            {upAxes.map(([id, label]) => (
+            {upAxes(upAxis).map(([id, label]) => (
               <option key={id} value={`up:${id}`}>
                 {label + (id === upAxis ? ' ✓' : '')}
               </option>

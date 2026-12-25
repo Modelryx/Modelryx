@@ -4,6 +4,8 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api';
 import { ModelViewsPanel } from './ModelViews';
+import type { PmiView } from './pmiText';
+import type { CadViews } from './useCadViews';
 import { useModelViews, type SavedView } from './useModelViews';
 import type { ModelryxViewer, ModelViewState } from '../viewer';
 
@@ -83,10 +85,12 @@ function Harness({ shown = 'v2', compact = false }: { shown?: string; compact?: 
     <>
       <button onClick={() => views.setListOpen(!views.listOpen)}>Views</button>
       <output data-testid="address">{search}</output>
-      <ModelViewsPanel views={views} />
+      <ModelViewsPanel views={views} cadViews={cadViews} />
     </>
   );
 }
+/** This model has none, see CadViews.test.tsx. */
+const cadViews = { list: [] as PmiView[] } as CadViews;
 const start = (address = '/', shown?: string, compact?: boolean) => {
   render(
     <MemoryRouter initialEntries={[address]}>

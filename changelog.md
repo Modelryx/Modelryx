@@ -16,6 +16,10 @@ summaries, not evidence of a shipped 1.0.0 release.
   now version 2.2.0; existing models need a new preview. Ask Modelryx answers "which tolerances are on this
   part?" from the model as well as from its drawing, and "show the position tolerances" shows only these on the
   model. See [dimensions and tolerances on the model](docs/architecture/model-pmi.md).
+- The 3D preview shows the **views from the CAD file**: a designer saves them with the dimensions and tolerances, each
+  with its own direction, cut and annotations. They are in **Views** and at the top of the PMI panel, and can be linked
+  to. From STEP AP242 files, and from Inventor for design views with **Publish** on. Needs STEP worker 2.2.0 and a new
+  preview of existing models. See [views from the CAD file](docs/architecture/model-cad-views.md).
 - **Clashes** in the 3D preview finds parts of an assembly that take up the same space, lists them with the
   thickness of the overlap, and shows each place, where a note can be started. Intended overlaps, such as a
   screw in its thread, can be marked and are left out for everybody (migration `0016`). Ask Modelryx
