@@ -26,12 +26,8 @@ function assetUrl(folder: string) {
   return new URL(`assets/pdfjs-${version}/${folder}/`, base).href;
 }
 
-export async function openDrawing(
-  container: HTMLDivElement,
-  file: Blob,
-  onChange: (state: DrawingViewState) => void,
-  signal: AbortSignal
-): Promise<DrawingView> {
+/** Opens a PDF with its own worker. Both are released when the signal aborts. */
+async function loadPdf(file: Blob, signal: AbortSignal) {
   const data = new Uint8Array(await file.arrayBuffer());
   signal.throwIfAborted();
   const port = new PdfJsWorker();
@@ -62,6 +58,50 @@ export async function openDrawing(
     throw error;
   });
   signal.throwIfAborted();
+  return pdf;
+}
+
+/** A PNG picture of the first page, with its longer side `size` pixels long. */
+export async function renderFirstPage(
+  file: Blob,
+  size: number,
+  signal: AbortSignal
+): Promise<Blob> {
+  // Release PDF.js as soon as the picture is made, or when the caller stops.
+  const done = new AbortController();
+  const stop = () => done.abort();
+  signal.throwIfAborted();
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    const pdf = await loadPdf(file, done.signal);
+    const page = await pdf.getPage(1);
+    signal.throwIfAborted();
+    const natural = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({ scale: size / Math.max(natural.width, natural.height) });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(viewport.width));
+    canvas.height = Math.max(1, Math.round(viewport.height));
+    await page.render({ canvas, viewport, annotationMode: AnnotationMode.ENABLE }).promise;
+    signal.throwIfAborted();
+    return await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob(
+        (image) => (image ? resolve(image) : reject(new Error('The page could not be drawn.'))),
+        'image/png'
+      )
+    );
+  } finally {
+    signal.removeEventListener('abort', stop);
+    stop();
+  }
+}
+
+export async function openDrawing(
+  container: HTMLDivElement,
+  file: Blob,
+  onChange: (state: DrawingViewState) => void,
+  signal: AbortSignal
+): Promise<DrawingView> {
+  const pdf = await loadPdf(file, signal);
 
   const pages = document.createElement('div');
   pages.className = 'pdfViewer';

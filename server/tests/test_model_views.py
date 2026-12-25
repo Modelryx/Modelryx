@@ -419,6 +419,16 @@ def test_a_view_can_turn_the_model_over(setup) -> None:
     assert setup.create(setup.owner, "x", state=wrong).status_code == 422
 
 
+def test_a_view_can_be_tilted(setup) -> None:
+    top = [0.7, 0.7, -0.1]
+    view = setup.saved(setup.owner, "x", state=_changed(["camera", "top"], top))
+    assert _view(view["id"], setup.owner).json()["state"]["camera"]["top"] == top
+    # Along the direction of the camera, nothing is up.
+    for wrong in ([0, 0, 0], STATE["camera"]["direction"], [1, 0]):
+        refused = setup.create(setup.owner, "x", state=_changed(["camera", "top"], wrong))
+        assert refused.status_code == 422, refused.text
+
+
 def test_unusual_part_ids_and_a_visible_list_are_kept(setup) -> None:
     ids = ["Gehäuse/Schraube:1", "零件/螺栓:2", "a b\\c\"d'e", "🙂"]
     state = _changed(["parts"], {"visible": ids})

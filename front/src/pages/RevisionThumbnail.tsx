@@ -1,7 +1,36 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { fetchPreviewBlob } from '../api';
+import { api, fetchPreviewBlob } from '../api';
 import { Button } from '../components/Button';
+
+type Representation = {
+  kind: '2D' | '3D';
+  media_type: string;
+  preview_url: string | null;
+  state?: 'READY' | 'FAILED';
+};
+
+/** The first drawing of a revision that has no 3D model, or null. */
+async function drawingImage(
+  revisionId: string,
+  snapshotId: string | undefined,
+  signal: AbortSignal
+) {
+  const all = await api<Representation[]>(
+    `/revisions/${encodeURIComponent(revisionId)}/preview/representations${snapshotId ? `?snapshot_id=${encodeURIComponent(snapshotId)}` : ''}`
+  );
+  signal.throwIfAborted();
+  if (all.some((entry) => entry.kind === '3D')) return null;
+  const ready = all.filter((entry) => entry.state !== 'FAILED' && entry.preview_url);
+  const drawing =
+    ready.find((entry) => entry.media_type === 'application/pdf') ??
+    ready.find((entry) => entry.media_type === 'image/png');
+  if (!drawing?.preview_url) return null;
+  const file = await fetchPreviewBlob(drawing.preview_url, signal);
+  if (drawing.media_type === 'image/png') return file;
+  const { renderFirstPage } = await import('../drawing/pdfEngine');
+  return renderFirstPage(file, 1600, signal);
+}
 
 export function RevisionThumbnail({
   revisionId,
@@ -18,29 +47,36 @@ export function RevisionThumbnail({
 }) {
   const [url, setUrl] = useState('');
   const [status, setStatus] = useState<'loading' | 'ready' | 'unavailable' | 'error'>('loading');
+  const [isDrawing, setIsDrawing] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     let objectUrl = '';
     setUrl('');
     setStatus('loading');
+    setIsDrawing(false);
+    const show = (blob: Blob, drawing: boolean) => {
+      if (controller.signal.aborted) return;
+      objectUrl = URL.createObjectURL(blob);
+      setUrl(objectUrl);
+      setIsDrawing(drawing);
+      setStatus('ready');
+    };
     void fetchPreviewBlob(
       `/revisions/${encodeURIComponent(revisionId)}/preview/thumbnail?appearance=2${snapshotId ? `&snapshot_id=${encodeURIComponent(snapshotId)}` : ''}`,
       controller.signal
     )
-      .then((blob) => {
+      .then((blob) => show(blob, false))
+      .catch(async (reason) => {
         if (controller.signal.aborted) return;
-        objectUrl = URL.createObjectURL(blob);
-        setUrl(objectUrl);
-        setStatus('ready');
+        if (!(reason instanceof Error && reason.message === 'Revision thumbnail is unavailable'))
+          throw reason;
+        const image = await drawingImage(revisionId, snapshotId, controller.signal);
+        if (image) show(image, true);
+        else if (!controller.signal.aborted) setStatus('unavailable');
       })
-      .catch((reason) => {
-        if (!controller.signal.aborted)
-          setStatus(
-            reason instanceof Error && reason.message === 'Revision thumbnail is unavailable'
-              ? 'unavailable'
-              : 'error'
-          );
+      .catch(() => {
+        if (!controller.signal.aborted) setStatus('error');
       });
     return () => {
       controller.abort();
@@ -53,7 +89,7 @@ export function RevisionThumbnail({
         <img
           src={url}
           onError={() => setStatus('error')}
-          alt={`${itemNumber} revision ${revisionCode} model thumbnail`}
+          alt={`${itemNumber} revision ${revisionCode} ${isDrawing ? 'drawing' : 'model'} thumbnail`}
         />
       ) : (
         <div
@@ -77,10 +113,10 @@ export function RevisionThumbnail({
       <figcaption>
         {status === 'ready'
           ? snapshotId
-            ? "Selected version's 3D representation"
-            : 'Current 3D representation'
+            ? `Selected version's ${isDrawing ? 'drawing' : '3D representation'}`
+            : `Current ${isDrawing ? 'drawing' : '3D representation'}`
           : status === 'unavailable'
-            ? 'An image appears after 3D processing completes.'
+            ? 'An image appears after processing completes.'
             : 'Revision image'}{' '}
         <Link to={previewPath}>Open preview</Link>
       </figcaption>

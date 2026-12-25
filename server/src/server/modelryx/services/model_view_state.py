@@ -42,11 +42,19 @@ class CameraState(StrictState):
     projection: Literal["perspective", "parallel"]
     # Usually y or z. A view of the CAD file can turn the model over.
     up: Literal["x", "-x", "y", "-y", "z", "-z"]
+    # The upper side of the screen, if the model was turned so that it does not stand upright.
+    top: Vector | None = None
 
     @model_validator(mode="after")
     def has_a_direction(self):
         if not any(abs(value) > 1e-6 for value in self.direction):
             raise ValueError("The camera needs a direction")
+        if self.top is not None:
+            x, y, z = self.direction
+            a, b, c = self.top
+            across = (y * c - z * b, z * a - x * c, x * b - y * a)
+            if not any(abs(value) > 1e-6 for value in across):
+                raise ValueError("The upper side of the screen must be across the direction")
         return self
 
 

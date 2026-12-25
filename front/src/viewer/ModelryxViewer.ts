@@ -14,6 +14,7 @@ import { FIELD_OF_VIEW, framingDistance, toUpAxis, viewDirection } from './camer
 import { ContactShading } from './contactShading';
 import { SMOOTH_TRIANGLE_LIMIT, withCreasedNormals } from './normals';
 import { explodeOffsets, explodePaths, structureChains } from './explode';
+import { ClickWatch, orbitBy, OrbitDrag, uprightTop } from './freeOrbit';
 import { sectionCap, sectionMaterial, sectionSegments } from './section';
 import { correctStepUnits } from './legacyUnits';
 import { PartBatches } from './partBatches';
@@ -112,8 +113,6 @@ const REDRAWN_MS = 300;
 /** How often to look which pins are behind something, and for how long at a time. */
 const PIN_CHECK_MS = 180;
 const PIN_CHECK_BUDGET_MS = 10;
-/** A press that moves further than this turns the model instead of choosing a place. */
-const CLICK_PIXELS = 5;
 /** A click this close to a line or letter of an annotation means the annotation. */
 const ANNOTATION_PIXELS = 6;
 /** Around an overlap, how see-through the two parts are, and how much of them is in the picture. */
@@ -126,7 +125,9 @@ export class ModelryxViewer {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(FIELD_OF_VIEW.perspective, 1, 0.01, 10_000);
   private readonly renderer: THREE.WebGLRenderer;
+  /** Moves and zooms. Turning has no end stop and is done by `orbitDrag`. */
   private controls: OrbitControls;
+  private readonly orbitDrag: OrbitDrag;
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
   private readonly modelRoot = new THREE.Group();
@@ -288,7 +289,7 @@ export class ModelryxViewer {
   /** Center of the last round edge under the pointer, which can be picked as well. */
   private snapCenter: THREE.Vector3 | undefined;
   private placing = false;
-  private pressedAt: { x: number; y: number } | undefined;
+  private readonly click = new ClickWatch();
   private pins: Array<{ pin: ModelPin; point?: THREE.Vector3; state: PinState }> = [];
   private pinsOutdated = false;
   private pinTimer: number | undefined;
@@ -340,6 +341,11 @@ export class ModelryxViewer {
     this.camera.fov = FIELD_OF_VIEW[this.projection];
     this.camera.position.copy(viewDirection('iso', this.upAxis)).multiplyScalar(5);
     this.controls = this.createControls();
+    this.orbitDrag = new OrbitDrag(this.renderer.domElement, (pixels) => {
+      const { clientHeight } = this.renderer.domElement;
+      orbitBy(this.camera, this.controls.target, pixels, clientHeight);
+      this.invalidate();
+    });
     this.scene.add(
       this.groundShadow.object,
       this.modelRoot,
@@ -364,6 +370,7 @@ export class ModelryxViewer {
     this.setRenderMode(this.renderMode);
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp);
+    this.renderer.domElement.addEventListener('pointercancel', this.handlePointerCancel);
     this.renderer.domElement.addEventListener('pointermove', this.handlePointerMove);
     this.renderer.domElement.addEventListener('pointerleave', this.handlePointerLeave);
     this.renderer.domElement.addEventListener('contextmenu', this.handleCanvasContextMenu);
@@ -779,6 +786,7 @@ export class ModelryxViewer {
     window.clearTimeout(this.pinTimer);
     this.controls.removeEventListener('change', this.invalidate);
     this.controls.dispose();
+    this.orbitDrag.dispose();
     this.groundShadow.dispose();
     this.contactShading.dispose();
     this.edgeMaterial.dispose();
@@ -786,6 +794,7 @@ export class ModelryxViewer {
     this.gltfLoaders.dracoLoader.dispose();
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp);
+    this.renderer.domElement.removeEventListener('pointercancel', this.handlePointerCancel);
     this.renderer.domElement.removeEventListener('pointermove', this.handlePointerMove);
     this.renderer.domElement.removeEventListener('pointerleave', this.handlePointerLeave);
     this.renderer.domElement.removeEventListener('contextmenu', this.handleCanvasContextMenu);
@@ -1190,7 +1199,7 @@ export class ModelryxViewer {
     if (!place) return;
     const { direction, textUp, box } = place;
     if (direction) {
-      const up = this.camera.up.dot(direction);
+      const up = viewDirection('top', this.upAxis).dot(direction);
       // Straight from above or below, any turn is possible. Take the one with upright text.
       if (Math.abs(up) > 0.999 && textUp)
         direction.addScaledVector(textUp, -1e-3 * Math.sign(up)).normalize();
@@ -1330,6 +1339,8 @@ export class ModelryxViewer {
     const direction = this.camera.position.clone().sub(target);
     const distance = direction.length();
     direction.normalize();
+    const top = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion);
+    const tilted = top.angleTo(uprightTop(direction, this.upAxis)) > 1e-3;
     const offset = target.clone().sub(frame.center).divideScalar(frame.diagonal);
     return {
       version: 1,
@@ -1339,6 +1350,7 @@ export class ModelryxViewer {
         size: (2 * distance * this.reach(this.camera.aspect)) / frame.diagonal,
         projection: this.projection,
         up: this.upAxis,
+        ...(tilted && { top: [top.x, top.y, top.z] }),
       },
       ...(this.section && { section: { ...this.section } }),
       explosion: this.explosion,
@@ -1394,7 +1406,7 @@ export class ModelryxViewer {
     const frame = this.modelFrame();
     if (frame) {
       this.stopTurning();
-      const { direction, target, size } = state.camera;
+      const { direction, target, size, top } = state.camera;
       const distance = (size * frame.diagonal) / 2 / this.reach(this.camera.aspect);
       this.controls.target
         .set(...target)
@@ -1405,6 +1417,11 @@ export class ModelryxViewer {
         .normalize()
         .multiplyScalar(distance)
         .add(this.controls.target);
+      if (top) this.camera.up.set(...top).normalize();
+      else
+        this.camera.up.copy(
+          uprightTop(this.camera.position.clone().sub(this.controls.target), this.upAxis)
+        );
       this.controls.update();
     }
     if (measurements) this.restoreMeasurements(state.measurements);
@@ -1466,13 +1483,13 @@ export class ModelryxViewer {
   startPlacing(): void {
     this.cancelMeasurement();
     this.placing = true;
-    this.pressedAt = undefined;
+    this.click.cancel();
     this.renderer.domElement.style.cursor = 'crosshair';
   }
   stopPlacing(): void {
     if (!this.placing) return;
     this.placing = false;
-    this.pressedAt = undefined;
+    this.click.cancel();
     this.renderer.domElement.style.cursor = '';
   }
 
@@ -1731,7 +1748,9 @@ export class ModelryxViewer {
     this.controls.enableDamping = true;
   }
 
+  /** Shows the model upright from this side. */
   private lookFrom(direction: THREE.Vector3): void {
+    this.camera.up.copy(uprightTop(direction, this.upAxis));
     const distance = this.camera.position.distanceTo(this.controls.target) || 5;
     this.camera.position.copy(direction).multiplyScalar(distance).add(this.controls.target);
     this.camera.lookAt(this.controls.target);
@@ -1863,6 +1882,9 @@ export class ModelryxViewer {
     const controls = new OrbitControls(this.camera, this.renderer.domElement);
     controls.enableDamping = true;
     controls.zoomToCursor = true;
+    controls.enableRotate = false;
+    // The wheel zooms. As a button it turns the model, and moves it with Ctrl or Shift.
+    controls.mouseButtons.MIDDLE = THREE.MOUSE.ROTATE;
     controls.addEventListener('change', this.invalidate);
     return controls;
   }
@@ -2901,8 +2923,13 @@ export class ModelryxViewer {
     this.warmUpAfterLoad();
   };
 
-  private handlePointerDown = (event: PointerEvent): void => {
-    if (event.button !== 0) return;
+  private handlePointerDown = (event: PointerEvent): void => this.click.press(event);
+
+  private handlePointerCancel = (): void => this.click.cancel();
+
+  /** Only a click picks something. A drag turns or moves the model and leaves all as it is. */
+  private handlePointerUp = (event: PointerEvent): void => {
+    if (!this.click.release(event)) return;
     if (this.measurementActive) {
       const target = this.measurementTarget(event.clientX, event.clientY, event.shiftKey);
       const byEdge = this.measurementType === 'edge' || this.measurementType === 'diameter';
@@ -2916,10 +2943,7 @@ export class ModelryxViewer {
         });
       return;
     }
-    if (this.placing) {
-      this.pressedAt = { x: event.clientX, y: event.clientY };
-      return;
-    }
+    if (this.placing) return this.pickPlace(event);
     const picture = this.pickAnnotation(event);
     if (picture) return this.emit('annotationPicked', { picture });
     const hit = this.pick(event.clientX, event.clientY);
@@ -2932,11 +2956,7 @@ export class ModelryxViewer {
     else this.selectOccurrences([metadata.occurrenceId], 'viewer');
   };
 
-  private handlePointerUp = (event: PointerEvent): void => {
-    const pressed = this.pressedAt;
-    this.pressedAt = undefined;
-    if (!this.placing || !pressed || event.button !== 0) return;
-    if (Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > CLICK_PIXELS) return;
+  private pickPlace(event: PointerEvent): void {
     const hit = this.pick(event.clientX, event.clientY, true);
     const mesh = hit && ((hit.object.userData[SOURCE_MESH] as THREE.Mesh) ?? hit.object);
     if (!mesh) return this.emit('placePicked', {});
@@ -2944,7 +2964,7 @@ export class ModelryxViewer {
     if (!target) return;
     this.stopPlacing();
     this.emit('placePicked', { target });
-  };
+  }
 
   /** A point in the scene as a place on the part that a mesh belongs to. */
   private placeOn(mesh: THREE.Object3D, point: THREE.Vector3): PlacePickedEvent['target'] {
@@ -2963,6 +2983,7 @@ export class ModelryxViewer {
   }
 
   private handlePointerMove = (event: PointerEvent): void => {
+    this.click.move(event);
     if (this.measurementActive) {
       if (event.buttons === 0) this.showSnap(event.clientX, event.clientY, event.shiftKey);
       return;

@@ -9,6 +9,8 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- The **overview image** of a revision without a 3D model, such as a 2D AutoCAD drawing, is the first page of its
+  first drawing. The item inspector in the Library shows it too. Existing revisions need no new preview.
 - **BOM export**: **Export** on the Structure page of an assembly saves an Excel or CSV file with the parts list and its
   total quantities, the structure with all levels, or the direct components.
   On the server, `GET /api/v1/items/{item}/revisions/{revision}/bom/export`.
@@ -32,6 +34,11 @@ summaries, not evidence of a shipped 1.0.0 release.
   Ask Modelryx opens one with "show view MBD_B" and answers "which tolerances are in view MBD_B?".
   From STEP AP242 files, and from Inventor for design views with **Publish** on. Needs STEP worker 2.2.0 and a new
   preview of existing models. See [views from the CAD file](docs/architecture/model-cad-views.md).
+- The 3D preview **turns freely**, as in CAD systems: a drag turns the model around the screen in any direction and
+  further on, over the top and upside down, and follows the pointer without running on. The middle mouse button turns
+  as well; with Ctrl or Shift, and with the right button, the model moves. The view cube and the standard views set it
+  upright again. Only a click selects a part or measures a point; a drag leaves them as they are.
+  Saved views, notes and approval requests keep a tilted view. Update the server together with the web app.
 - The 3D preview of **AutoCAD solids and surfaces** draws the edges that AutoCAD knows, also where a rounding runs
   smoothly into a flat face, and measures them. Spheres, tori and meshes keep the edges that the viewer finds.
   Needs an updated STEP worker and AutoCAD worker, in any order, and a new preview of existing drawings.
@@ -302,7 +309,7 @@ summaries, not evidence of a shipped 1.0.0 release.
 - Selecting a large assembly no longer freezes the 3D preview for several seconds.
 - Measurements on models converted directly from STEP were 1,000 times too large, because the STEP worker wrote millimeters where the 3D format uses meters. Rebuild the STEP worker, then generate existing STEP previews again; until then, an old and a new preview cannot be compared by size.
 - **Edge length** measures the whole CAD edge. On a round hole it returned one short straight piece instead of the circumference. Measured values are shown on the model again, and models without part IDs can be measured.
-- The full screen button is back at the bottom right of the 3D view.
+- The 3D view has one full screen button, at the top right of the preview.
 - Drawing questions no longer fail when a CAD worker records a tolerance as text, such as `H7`,
   `0.05 mm` or an empty value. The text is shown as recorded.
 

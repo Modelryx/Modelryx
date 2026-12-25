@@ -440,17 +440,6 @@ body:has(.preview-frame[data-focus='true']) {
   color: var(--muted);
   font-size: 11px;
 }
-.preview-frame .model-layout .model-full-screen:not(.button) {
-  position: absolute;
-  right: 10px;
-  bottom: 10px;
-  z-index: 1;
-  width: 34px;
-  height: 34px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: 0 1px 6px #11264b18;
-}
 .model-status {
   position: absolute;
   bottom: 10px;

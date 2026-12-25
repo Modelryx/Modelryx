@@ -28,7 +28,6 @@ import { fetchPreviewBlob } from '../api';
 import { useAssistantSteps } from './useAssistantSteps';
 import { useCadViews } from './useCadViews';
 import { Button } from '../components/Button';
-import { FullScreenButton } from '../components/FullScreenButton';
 import { Link } from 'react-router-dom';
 import type {
   ModelryxBom,
@@ -685,7 +684,6 @@ export function ModelPreview({
                 </Button>
               </div>
             )}
-            <FullScreenButton className="model-full-screen" />
             {ready && (
               <div className="model-status" role="status">
                 {placing ? (

@@ -37,6 +37,8 @@ export interface ModelViewState {
     size: number;
     projection: Projection;
     up: UpAxis;
+    /** The upper side of the screen, if the model does not stand upright. */
+    top?: Vector;
   };
   section?: SectionView;
   explosion: number;

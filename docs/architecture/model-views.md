@@ -14,7 +14,7 @@ used for table layouts in the Library (`ui_saved_views`).
 
 | Kept | How |
 | --- | --- |
-| Camera | Direction, up axis, perspective or parallel. The target (from the middle of the model) and the size of the picture (the largest ball around the target that fits) are shares of the model's diagonal |
+| Camera | Direction, up axis, perspective or parallel. The target (from the middle of the model) and the size of the picture (the largest ball around the target that fits) are shares of the model's diagonal. `top` is the upper side of the screen, only if the model was turned so that it does not stand upright |
 | Section | Axis, position as a share of the model, and which side is removed |
 | Exploded view | Distance from 0 to 1 |
 | Parts shown | The hidden parts, or the only visible ones, whichever list is shorter |
