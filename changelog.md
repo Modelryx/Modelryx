@@ -254,6 +254,8 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- A Solid Edge drawing that is stored together with its models can be edited. The edit job sent only the
+  drawing, which the worker refuses, and the new version or revision would have lost the models.
 - A part whose dimension or material was changed from Modelryx keeps the dimensions and tolerances on its 3D
   model (PMI), with their new values. Before, the new version had none. The Properties tab names the CAD
   system that processed a file, instead of always FreeCAD.

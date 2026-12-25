@@ -1,12 +1,13 @@
-# Controlled CAD editing (FreeCAD, Inventor, AutoCAD)
+# Controlled CAD editing (FreeCAD, Inventor, AutoCAD, Solid Edge)
 
-Designers can change a dimension or the material of a FreeCAD or Inventor part, or a title block
-value or parameter of an AutoCAD drawing, from Modelryx,
+Designers can change a dimension or the material of a FreeCAD, Inventor or Solid Edge part, or a
+title block value or parameter of an AutoCAD drawing, from Modelryx,
 either on the revision page or by asking Ask Modelryx. The CAD worker applies the change to a
 working copy and checks that the part still rebuilds; the change reaches the item only after the
 designer reviews the result and saves it as a new version or revision.
 
-Editing is on by default. Solid Edge, SolidWorks and NX workers convert files only.
+Editing is on by default, for Solid Edge only of `.par` parts. SolidWorks and NX workers convert
+files only.
 
 ## Settings
 
@@ -15,6 +16,8 @@ Editing is on by default. Solid Edge, SolidWorks and NX workers convert files on
 | FreeCAD worker | `MODELRYX_FREECAD_EDITING_ENABLED` | `true` |
 | Inventor worker (`.env`) | `Worker__Editing__Enabled` | `true` |
 | AutoCAD worker (`.env`) | `ContractWorker__Editing__Enabled` | `true` |
+| Solid Edge worker (`.env`) | `Worker__Editing__Enabled` and `Worker__Editing__Parts` | `true` |
+| Solid Edge worker (`.env`) | `Worker__Editing__SheetMetal` and `Worker__Editing__Drawings` | `false` |
 | Modelryx server and general worker | `MODELRYX_CAD_EDITING_ENABLED` | `true` |
 
 Set a value to `false` to switch editing off there. A worker with editing on adds an `editing`
@@ -57,6 +60,11 @@ For AutoCAD drawings (DWG only, not DXF):
 
 AutoCAD drawings have no material edit. A title block tag shows only when it has a value in the
 drawing; give the attribute a placeholder value in AutoCAD to make it editable.
+
+For Solid Edge, see the README of its worker for the values that can be changed. A drawing (`.dft`)
+needs the models it shows: upload them together as one folder, with the drawing as the main file.
+Modelryx then sends the models to the worker with each edit, and the new version or revision keeps
+them. A drawing that was uploaded without its models cannot be edited.
 
 Named sketch constraints show their name. Unnamed ones show their type and index, so naming
 important constraints in FreeCAD makes them easier to pick. Assemblies, and drawings other than

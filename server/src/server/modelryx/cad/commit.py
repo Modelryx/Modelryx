@@ -28,6 +28,7 @@ from modelryx.services.artifact_content import (
     current_artifact_files,
     latest_content_snapshot_id,
 )
+from modelryx.services.cad_dependencies import linked_drawing_files
 from modelryx.services.storage import StorageProvider, get_storage
 
 
@@ -251,6 +252,7 @@ def commit_verified_result(
         revision.metadata_json = result_metadata
         revision.derived_metadata_json = {**preview, "partMetadata": part_metadata}
         revision.committed_at = now
+    linked = linked_drawing_files(db, source_artifact)
     created_keys = []
     persisted = {}
     relations: list[RevisionArtifactRelation] = []
@@ -295,7 +297,11 @@ def commit_verified_result(
             artifact = ArtifactFile(
                 id=artifact_id,
                 artifact_id=container.id,
-                reference_name="MODEL" if kind in {"NATIVE", "GLB"} else "CONTENT",
+                reference_name=source_artifact.reference_name
+                if kind == "NATIVE" and linked
+                else "MODEL"
+                if kind in {"NATIVE", "GLB"}
+                else "CONTENT",
                 role="PRIMARY",
                 revision_id=revision.id,
                 kind=kind,
@@ -309,6 +315,34 @@ def commit_verified_result(
             )
             db.add(artifact)
             persisted[key] = artifact
+            # The edited drawing still links to its models, so they stay in one package.
+            for file in linked if kind == "NATIVE" else []:
+                linked_id = uuid.uuid4()
+                linked_key = (
+                    f"parts/{item.id}/revisions/{revision.id}/cad-commits/{commit_plan.id}/"
+                    f"artifacts/{linked_id}/{Path(file.original_filename).name}"
+                )
+                storage.copy(file.storage_key, linked_key)
+                created_keys.append(linked_key)
+                if storage.sha256(linked_key).casefold() != file.sha256.casefold():
+                    raise ValueError(f"Linked file checksum failed: {file.original_filename}")
+                db.add(
+                    ArtifactFile(
+                        id=linked_id,
+                        artifact_id=container.id,
+                        reference_name=file.reference_name,
+                        role=file.role,
+                        revision_id=revision.id,
+                        kind=file.kind,
+                        storage_key=linked_key,
+                        original_filename=file.original_filename,
+                        mime_type=file.mime_type,
+                        byte_size=file.byte_size,
+                        sha256=file.sha256,
+                        state="VERIFIED",
+                        required=file.required,
+                    )
+                )
         db.flush()
         previous_snapshot = db.scalar(
             select(RevisionContentSnapshot)

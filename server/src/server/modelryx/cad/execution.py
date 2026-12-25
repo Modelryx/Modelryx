@@ -18,6 +18,7 @@ from modelryx.models import (
     CADSession,
     ProcessingJob,
 )
+from modelryx.services.cad_dependencies import linked_drawing_files
 from modelryx.services.cad_remote import (
     EDIT_OUTPUTS,
     NATIVE_PREFERRED_OUTPUTS,
@@ -26,15 +27,20 @@ from modelryx.services.cad_remote import (
 from modelryx.services.storage import StorageProvider, get_storage, key_name
 
 
-def run_remote_edit(worker, plan, source, package, settings, job, check_cancelled) -> None:
-    """Edit and convert on the worker that owns the session (edit contract version 1)."""
+def run_remote_edit(
+    worker, plan, source, package, settings, job, check_cancelled, *, upload_dir=None
+) -> None:
+    """Edit and convert on the worker that owns the session (edit contract version 1).
+
+    Everything in ``upload_dir`` (the folder of ``source`` by default) goes to the worker.
+    """
     # Workers can handle both native drawings and parts.
     edit_kinds = (worker["capabilities"].get("editing") or {}).get("documentKinds") or ["part"]
     is_drawing = source.suffix.casefold() in {".dwg", ".dft"} or "part" not in edit_kinds
     document_kind = "drawing" if "drawing" in edit_kinds and is_drawing else "part"
     convert_remote(
         source,
-        source.parent,
+        upload_dir or source.parent,
         package,
         settings,
         job,
@@ -230,6 +236,7 @@ def _execute(
         raise RuntimeError("Authoritative CAD source artifact is unavailable")
     from modelryx.services.processing import (
         check_processing_cancelled,
+        materialize_cad_workspace,
         read_converter_package,
         read_worker_metadata_sidecars,
         sha256_file,
@@ -278,12 +285,26 @@ def _execute(
     from modelryx.cad.registry import editing_worker
 
     worker = editing_worker(db, settings, session.worker_id)
-    # Upload only the native source: everything in the upload folder goes to the worker.
+    # Everything in the upload folder goes to the worker: the native source, and the models that a
+    # Solid Edge drawing links to.
     upload_dir = workspace / "upload"
     upload_dir.mkdir(exist_ok=True)
-    # Under its own file name: AutoCAD and Inventor name the document (and its metadata) after it.
-    upload = upload_dir / _upload_name(artifact.original_filename, source)
-    shutil.copyfile(source, upload)
+    linked = linked_drawing_files(db, artifact)
+    if linked:
+        if sum(file.byte_size for file in [artifact, *linked]) > settings.cad_session_max_bytes:
+            raise RuntimeError("The drawing and its linked files exceed the CAD session size limit")
+        for file in linked:
+            if (
+                not storage.exists(file.storage_key)
+                or storage.sha256(file.storage_key).casefold() != file.sha256.casefold()
+            ):
+                raise RuntimeError(f"Linked file failed verification: {file.original_filename}")
+        upload = materialize_cad_workspace(storage, artifact, linked, upload_dir)
+    else:
+        # Under its own file name: AutoCAD and Inventor name the document (and its metadata)
+        # after it.
+        upload = upload_dir / _upload_name(artifact.original_filename, source)
+        shutil.copyfile(source, upload)
     run_remote_edit(
         worker,
         json.loads(plan_path.read_text(encoding="utf-8")),
@@ -292,6 +313,7 @@ def _execute(
         settings,
         job,
         lambda: check_processing_cancelled(db, job),
+        **({"upload_dir": upload_dir} if linked else {}),
     )
     check_processing_cancelled(db, job)
     edited = package.parent / EDIT_OUTPUTS["edited-source"][0]
