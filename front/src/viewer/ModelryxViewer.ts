@@ -16,6 +16,7 @@ import { SMOOTH_TRIANGLE_LIMIT, withCreasedNormals } from './normals';
 import { explodeOffsets, explodePaths, structureChains } from './explode';
 import { ClickWatch, orbitBy, OrbitDrag, uprightTop } from './freeOrbit';
 import { sectionCap, sectionMaterial, sectionSegments } from './section';
+import { bindSinglePart } from './singlePart';
 import { correctStepUnits } from './legacyUnits';
 import { PartBatches } from './partBatches';
 import {
@@ -2251,6 +2252,12 @@ export class ModelryxViewer {
     };
     this.setExplosion(0);
     this.bom = navigationBom;
+    if (!this.comparisonFromRoot && bindSinglePart(this.modelRoot, navigationBom)) {
+      this.partIndex.clear();
+      this.occurrenceIndex.clear();
+      this.shapesById = undefined;
+      this.indexParts(this.modelRoot);
+    }
     this.explodeMoves = undefined;
     // The structure can bring its own colors.
     this.batchesOutdated = true;

@@ -35,6 +35,9 @@ import {
   logicalPathDepth,
   reuseNeedsAccessChoice,
   setOccurrenceCheckoutStatus,
+  isSingleItemPackage,
+  rootedAtDrawnModel,
+  savedDocumentTypes,
   withoutProcessingSupport,
 } from './model';
 
@@ -527,7 +530,8 @@ export function useCheckinWorkflowController({
     packagedMain?: string,
     packagedReport?: CadDependencyReport,
     forceFolder = false,
-    externalCadSystem?: string
+    externalCadSystem?: string,
+    resumedTypes?: Record<string, FileEntry['documentType']>
   ) => {
     const selectedFiles = Array.isArray(event) ? event : Array.from(event.target.files ?? []);
     if (selectedFiles.length === 0) return;
@@ -536,12 +540,18 @@ export function useCheckinWorkflowController({
     setWorkerWarning('');
     setDependencyReport(null);
     const selected = Array.from(selectedFiles);
+    const hasFreeCad = selected.some((file) => /\.fcstd$/i.test(file.name));
+    // Every packaged file is staged, so all of them must be listed and uploaded, also when the
+    // root is a part with drawings rather than an assembly.
     const effectiveMode =
-      forceFolder || (packagedMain && packagedReport?.document_type === 'ASSEMBLY')
+      forceFolder ||
+      (packagedMain &&
+        packagedReport &&
+        (packagedReport.document_type === 'ASSEMBLY' ||
+          (selected.length > 1 && (externalCadSystem || hasFreeCad))))
         ? 'folder'
         : 'single';
     setUploadMode(effectiveMode);
-    const hasFreeCad = selected.some((file) => /\.fcstd$/i.test(file.name));
     if (effectiveMode === 'folder' && !hasFreeCad && !externalCadSystem) {
       setFiles([]);
       setMainFileName('');
@@ -565,8 +575,11 @@ export function useCheckinWorkflowController({
       file,
       logicalPath: file.webkitRelativePath || file.name,
       externalCadSystem,
-      documentType:
-        externalCadSystem && forceFolder && !packagedReport
+      attachedToMain:
+        Boolean(resumedTypes) && (file.webkitRelativePath || file.name) !== packagedMain,
+      documentType: resumedTypes
+        ? resumedTypes[file.webkitRelativePath || file.name]
+        : externalCadSystem && forceFolder && !packagedReport
           ? (file.webkitRelativePath || file.name) === packagedMain
             ? 'ASSEMBLY'
             : 'SUPPORTING'
@@ -712,7 +725,13 @@ export function useCheckinWorkflowController({
         if (externalCadSystem) {
           sessionStorage.setItem(
             `modelryx-external-stage:${staging.id}`,
-            JSON.stringify({ root: initialMain, cadSystem: externalCadSystem })
+            JSON.stringify({
+              root: initialMain,
+              cadSystem: externalCadSystem,
+              documentTypes: Object.fromEntries(
+                entries.map((entry) => [entry.logicalPath, entry.documentType])
+              ),
+            })
           );
         }
         const identityEntries = entries.filter(
@@ -806,7 +825,11 @@ export function useCheckinWorkflowController({
     const proposedPrimaryId = stage.proposal?.artifacts
       ?.find((artifact: { is_primary?: boolean }) => artifact.is_primary)
       ?.files?.find((file: { role?: string }) => file.role === 'PRIMARY')?.staged_file_id;
-    let savedExternal: { root?: string; cadSystem?: string } = {};
+    let savedExternal: {
+      root?: string;
+      cadSystem?: string;
+      documentTypes?: Record<string, FileEntry['documentType']>;
+    } = {};
     try {
       savedExternal = JSON.parse(
         sessionStorage.getItem(`modelryx-external-stage:${stage.id}`) || '{}'
@@ -851,7 +874,10 @@ export function useCheckinWorkflowController({
       main.logical_path,
       undefined,
       stage.files.length > 1,
-      externalSystem
+      externalSystem,
+      externalSystem && stage.files.length > 1
+        ? savedDocumentTypes(stage, main.logical_path, savedExternal.documentTypes)
+        : undefined
     );
   };
 
@@ -1440,7 +1466,9 @@ export function useCheckinWorkflowController({
         : undefined;
       if (result.worker_id && !selectedWorker)
         throw new Error('The local CAD agent returned an unregistered worker.');
-      const report = selectedWorker ? result.report : withoutProcessingSupport(result.report);
+      const report = rootedAtDrawnModel(
+        selectedWorker ? result.report : withoutProcessingSupport(result.report)
+      );
       setDependencyReport(report);
       if (report.contract_version !== '1.0') {
         throw new Error(
@@ -1618,6 +1646,7 @@ export function useCheckinWorkflowController({
         } else if (
           uploadMode === 'folder' &&
           entry.logicalPath === mainFileName &&
+          !isSingleItemPackage(entry) &&
           entry.duplicateChoice === 'USE_EXISTING' &&
           selected?.item_type !== 'ASSEMBLY'
         ) {
@@ -1655,6 +1684,14 @@ export function useCheckinWorkflowController({
 
   const removeFile = (index: number) => {
     const removedPath = files[index]?.logicalPath;
+    if (removedPath === mainFileName && isSingleItemPackage(files[index])) {
+      // The attached files have no Item of their own without the main file.
+      setFiles([]);
+      setMainFileName('');
+      setSelectedAssemblyPath('');
+      setDependencyReport(null);
+      return;
+    }
     const remaining = files.filter((_, i) => i !== index);
     setFiles(remaining);
     if (removedPath === mainFileName) {
@@ -1686,8 +1723,8 @@ export function useCheckinWorkflowController({
     // the completion screen so a delayed or repeated click cannot submit it twice.
     if (committedItemId) return;
     if (uploadMode === 'folder') {
-      if (files.some((entry) => entry.externalCadSystem)) {
-        const root = files.find((entry) => entry.logicalPath === mainFileName);
+      const root = files.find((entry) => entry.logicalPath === mainFileName);
+      if (files.some((entry) => entry.externalCadSystem) || isSingleItemPackage(root)) {
         if (dependencyReport && root?.documentType === 'ASSEMBLY' && !targetItemId) {
           await uploadAssembly();
         } else {
@@ -1709,6 +1746,10 @@ export function useCheckinWorkflowController({
     const main = files.find((entry) => entry.logicalPath === mainFileName);
     if (!main || !stagingId || files.some((entry) => entry.status !== 'ready')) return;
     const index = files.indexOf(main);
+    if (main.duplicateChoice === 'USE_EXISTING' && isSingleItemPackage(main)) {
+      await commitNewItem(index);
+      return;
+    }
     if (!main.itemNumber.trim() || !main.itemName.trim() || !main.revision.trim()) {
       updateEntry(index, { formError: 'Item number, name and revision are required.' });
       return;
@@ -1723,13 +1764,40 @@ export function useCheckinWorkflowController({
     );
     try {
       let staging = await api<StagingResult>(`/staging/${stagingId}`);
+      const kept = new Set(files.map((entry) => entry.logicalPath));
+      if (staging.files.some((file) => !kept.has(file.logical_path))) {
+        // Files cannot leave a new-item stage, and a stage is complete only when all of its
+        // files are uploaded. Start a stage without the files the user removed.
+        const replaced = staging.id;
+        staging = await api<StagingResult>('/staging', 'POST', {
+          client_staging_id: randomUUID(),
+          ...(targetItemId
+            ? {
+                operation: 'CREATE_REVISION',
+                item_id: targetItemId,
+                base_revision_id: targetRevisionId,
+              }
+            : {}),
+          files: files.map((entry) => ({
+            logical_path: entry.logicalPath,
+            filename: entry.file.name,
+            byte_size: entry.file.size,
+            sha256: entry.sha256,
+            mime_type: 'application/octet-stream',
+          })),
+        });
+        setStagingId(staging.id);
+        await api(`/staging/${replaced}`, 'DELETE').catch(() => undefined);
+      }
+      const activeStagingId = staging.id;
       const staged = (entry: FileEntry) => {
         const row = staging.files.find((file) => file.logical_path === entry.logicalPath);
         if (!row) throw new Error(`${entry.file.name} is missing from staging.`);
         return row;
       };
       const relatedDrawings = files.filter((entry) => entry !== main && isDrawing(entry));
-      staging = await api<StagingResult>(`/staging/${stagingId}/proposal`, 'PUT', {
+      const profile = cadProfile(main.file.name, main.documentType);
+      staging = await api<StagingResult>(`/staging/${activeStagingId}/proposal`, 'PUT', {
         expected_snapshot_version: staging.snapshot_version,
         operation: targetItemId ? 'CREATE_REVISION' : 'CREATE_ITEM',
         project_id: uploadProjectId || null,
@@ -1745,8 +1813,8 @@ export function useCheckinWorkflowController({
         },
         revision: {
           revision_code: main.revision.trim(),
-          cad_system: main.externalCadSystem,
-          native_format: main.file.name.split('.').pop()?.toUpperCase(),
+          cad_system: main.externalCadSystem ?? profile.cadSystem,
+          native_format: profile.nativeFormat,
         },
         artifacts: [
           {
@@ -1801,9 +1869,12 @@ export function useCheckinWorkflowController({
           throw new Error(`Upload failed for ${entry.logicalPath} (${response.status}).`);
         staging = (await response.json()) as StagingResult;
       }
-      const workflow = await api<StagingWorkflowResult>(`/staging/${stagingId}/submit`, 'POST');
+      const workflow = await api<StagingWorkflowResult>(
+        `/staging/${activeStagingId}/submit`,
+        'POST'
+      );
       setCommitMessage(
-        'Assembly upload complete. Validation and publication are running in the background.'
+        'Upload complete. Validation and publication are running in the background.'
       );
       setFiles((previous) =>
         previous.map((entry) => ({
@@ -1813,7 +1884,7 @@ export function useCheckinWorkflowController({
         }))
       );
     } catch (reason) {
-      const message = reason instanceof Error ? reason.message : 'Unable to upload the assembly.';
+      const message = reason instanceof Error ? reason.message : 'Unable to upload the files.';
       setFiles((previous) =>
         previous.map((entry) => ({
           ...entry,

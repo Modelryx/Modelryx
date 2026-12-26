@@ -35,6 +35,8 @@ export type FileEntry = {
   file: File;
   logicalPath: string;
   externalCadSystem?: string;
+  /** Restored from a saved part or drawing upload: belongs to the main file's Item. */
+  attachedToMain?: boolean;
   documentType?:
     'PART' | 'ASSEMBLY' | 'DRAWING' | 'PRESENTATION' | 'PROJECT' | 'SUPPORTING' | 'UNKNOWN';
   sha256: string | null;
@@ -465,8 +467,14 @@ export const createsManagedItem = (
   entry: FileEntry,
   report: CadDependencyReport | null | undefined
 ) =>
-  report?.files?.find((file) => file.logical_path === entry.logicalPath)?.managed_item === false &&
-  entry.logicalPath !== report?.root_logical_path
+  entry.attachedToMain ||
+  (report &&
+    entry.logicalPath !== report.root_logical_path &&
+    // Only an assembly upload creates component Items. The other files of a part or
+    // drawing package belong to the root file's Item.
+    (report.document_type !== 'ASSEMBLY' ||
+      report.files?.find((file) => file.logical_path === entry.logicalPath)?.managed_item ===
+        false))
     ? false
     : entry.externalCadSystem && entry.documentType === 'SUPPORTING'
       ? false
@@ -476,6 +484,71 @@ export const isProcessingSupport = (_path: string, documentType?: string) =>
   documentType === 'PROJECT' || documentType === 'SUPPORTING';
 
 export const isDrawing = (entry: FileEntry) => entry.documentType === 'DRAWING';
+
+/** A part or drawing package commits one Item, with its other files attached. */
+export const isSingleItemPackage = (main: FileEntry | undefined) =>
+  main?.documentType === 'PART' || main?.documentType === 'DRAWING';
+
+/**
+ * Opening a drawing of one model uploads that model, with the drawing attached, exactly as if
+ * the model had been opened. A drawing of several models stays the root of its own upload.
+ */
+export const rootedAtDrawnModel = (report: CadDependencyReport): CadDependencyReport => {
+  if (report.document_type !== 'DRAWING') return report;
+  const drawn = new Set(
+    (report.references ?? [])
+      .filter((reference) => reference.parent_logical_path === report.root_logical_path)
+      .map((reference) => reference.child_logical_path)
+  );
+  const models = report.files.filter(
+    (file) =>
+      drawn.has(file.logical_path) &&
+      file.managed_item !== false &&
+      (file.document_type === 'PART' || file.document_type === 'ASSEMBLY')
+  );
+  if (models.length !== 1) return report;
+  const [model] = models;
+  return {
+    ...report,
+    document_type: model.document_type as 'PART' | 'ASSEMBLY',
+    root_file: model.logical_path.split('/').pop() ?? model.logical_path,
+    root_logical_path: model.logical_path,
+    files: [model, ...report.files.filter((file) => file !== model)].map((file) => ({
+      ...file,
+      is_root: file.logical_path === model.logical_path,
+    })),
+  };
+};
+
+/** Document types of a saved part or drawing upload, or undefined for an assembly. */
+export const savedDocumentTypes = (
+  stage: StagingResult,
+  mainPath: string,
+  saved?: Record<string, FileEntry['documentType']>
+): Record<string, FileEntry['documentType']> | undefined => {
+  const drawings = new Set(
+    (stage.proposal?.artifacts ?? [])
+      .filter((artifact) => artifact.artifact_type === 'DRAWING')
+      .flatMap((artifact) => artifact.files.map((file) => file.staged_file_id))
+  );
+  const main = stage.files.find((file) => file.logical_path === mainPath);
+  const mainType =
+    saved?.[mainPath] ??
+    (stage.proposal?.item?.item_type === 'PART'
+      ? main && drawings.has(main.id)
+        ? 'DRAWING'
+        : 'PART'
+      : undefined);
+  if (mainType !== 'PART' && mainType !== 'DRAWING') return undefined;
+  return Object.fromEntries(
+    stage.files.map((file) => [
+      file.logical_path,
+      file === main
+        ? mainType
+        : (saved?.[file.logical_path] ?? (drawings.has(file.id) ? 'DRAWING' : 'SUPPORTING')),
+    ])
+  );
+};
 
 export const relatedSupportPaths = (
   ownerPath: string,

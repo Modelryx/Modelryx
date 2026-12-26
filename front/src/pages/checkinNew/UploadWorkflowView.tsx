@@ -1,7 +1,13 @@
 import { useRef } from 'react';
 import { FileBox } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { STEP_FILE_ACCEPT, createsManagedItem, isDrawing, logicalPathDepth } from './model';
+import {
+  STEP_FILE_ACCEPT,
+  createsManagedItem,
+  isDrawing,
+  isSingleItemPackage,
+  logicalPathDepth,
+} from './model';
 import type { CheckinController } from './useCheckinWorkflowController';
 
 export function UploadWorkflowView({ controller }: { controller: CheckinController }) {
@@ -70,6 +76,9 @@ export function UploadWorkflowView({ controller }: { controller: CheckinControll
   const stepInputRef = useRef<HTMLInputElement>(null);
   const selectionLocked =
     cadSelectionBusy || identityBusy || files.some((entry) => entry.status === 'uploading');
+  const mainEntry = files.find((entry) => entry.logicalPath === mainFileName);
+  const singleItemPackage = isSingleItemPackage(mainEntry);
+
   return (
     <section className="page checkin-new-page">
       <div className="checkin-header">
@@ -304,7 +313,7 @@ export function UploadWorkflowView({ controller }: { controller: CheckinControll
           <p className="dependency-success" role="status">
             {dependencyReport.document_type === 'ASSEMBLY'
               ? `Assembly references resolved: ${dependencyReport.files.length} required files packaged. `
-              : `${dependencyReport.document_type === 'DRAWING' ? 'Drawing' : 'Part'} document packaged. `}
+              : `${dependencyReport.document_type === 'DRAWING' ? 'Drawing' : 'Part'} document packaged${dependencyReport.files.length > 1 ? `: ${dependencyReport.files.length} files` : ''}. `}
             The package was reopened successfully in isolation.
           </p>
         ) : null}
@@ -676,36 +685,44 @@ export function UploadWorkflowView({ controller }: { controller: CheckinControll
               <div className="assembly-file-panel">
                 <div className="assembly-panel-heading">
                   <div>
-                    <span className="checkin-eyebrow">Assembly contents</span>
-                    <h2>Parts</h2>
+                    <span className="checkin-eyebrow">
+                      {singleItemPackage ? 'Item contents' : 'Assembly contents'}
+                    </span>
+                    <h2>{singleItemPackage ? 'Files' : 'Parts'}</h2>
                   </div>
                   <span>{files.length} files</span>
                 </div>
-                <label className="assembly-main-select">
-                  Main assembly file
-                  <select
-                    value={mainFileName}
-                    disabled={identityBusy || files.some((entry) => entry.status === 'uploading')}
-                    onChange={(event) => {
-                      setMainFileName(event.target.value);
-                      setSelectedAssemblyPath(event.target.value);
-                      setFiles((previous) =>
-                        previous.map((entry) => ({ ...entry, formError: undefined }))
-                      );
-                    }}
-                  >
-                    {assemblyMainCandidates.map((entry) => (
-                      <option key={entry.logicalPath} value={entry.logicalPath}>
-                        {logicalPathDepth(entry.logicalPath) === 0
-                          ? 'Root · '
-                          : `${logicalPathDepth(entry.logicalPath)} folder${logicalPathDepth(entry.logicalPath) === 1 ? '' : 's'} deep · `}
-                        {entry.logicalPath}
-                      </option>
-                    ))}
-                  </select>
-                  <span>Choose the root part or assembly for this upload.</span>
-                </label>
-                <div className="assembly-file-list" role="listbox" aria-label="Assembly files">
+                {!singleItemPackage && (
+                  <label className="assembly-main-select">
+                    Main assembly file
+                    <select
+                      value={mainFileName}
+                      disabled={identityBusy || files.some((entry) => entry.status === 'uploading')}
+                      onChange={(event) => {
+                        setMainFileName(event.target.value);
+                        setSelectedAssemblyPath(event.target.value);
+                        setFiles((previous) =>
+                          previous.map((entry) => ({ ...entry, formError: undefined }))
+                        );
+                      }}
+                    >
+                      {assemblyMainCandidates.map((entry) => (
+                        <option key={entry.logicalPath} value={entry.logicalPath}>
+                          {logicalPathDepth(entry.logicalPath) === 0
+                            ? 'Root · '
+                            : `${logicalPathDepth(entry.logicalPath)} folder${logicalPathDepth(entry.logicalPath) === 1 ? '' : 's'} deep · `}
+                          {entry.logicalPath}
+                        </option>
+                      ))}
+                    </select>
+                    <span>Choose the root part or assembly for this upload.</span>
+                  </label>
+                )}
+                <div
+                  className="assembly-file-list"
+                  role="listbox"
+                  aria-label={singleItemPackage ? 'Item files' : 'Assembly files'}
+                >
                   <div className="assembly-file-list-header" aria-hidden="true">
                     <span>File / Item</span>
                     <span>Action</span>
@@ -742,7 +759,7 @@ export function UploadWorkflowView({ controller }: { controller: CheckinControll
                           removeFile(index);
                         }}
                       >
-                        Remove
+                        {singleItemPackage && entry === mainEntry ? 'Remove all' : 'Remove'}
                       </button>
                     </div>
                   ))}
@@ -760,7 +777,9 @@ export function UploadWorkflowView({ controller }: { controller: CheckinControll
               </div>
               <footer className="checkin-editor-footer assembly-editor-footer">
                 <p className="muted">
-                  Select a row to edit all properties. Only one file can be the main assembly.
+                  {singleItemPackage
+                    ? 'All listed files are saved in one Item.'
+                    : 'Select a row to edit all properties. Only one file can be the main assembly.'}
                 </p>
                 <div className="checkin-footer-actions">
                   <button
@@ -775,7 +794,13 @@ export function UploadWorkflowView({ controller }: { controller: CheckinControll
                   >
                     {resumeStageId
                       ? `Resume upload (${readyCount})`
-                      : `Commit Assembly (${readyCount})`}
+                      : !singleItemPackage
+                        ? `Commit Assembly (${readyCount})`
+                        : mainEntry?.isDuplicate
+                          ? 'Use existing Item'
+                          : targetItemId
+                            ? `Upload (${readyCount} files)`
+                            : `Commit New Item (${readyCount} files)`}
                   </button>
                 </div>
               </footer>
