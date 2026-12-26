@@ -472,7 +472,8 @@ export const createsManagedItem = (
     entry.logicalPath !== report.root_logical_path &&
     // Only an assembly upload creates component Items. The other files of a part or
     // drawing package belong to the root file's Item.
-    (report.document_type !== 'ASSEMBLY' ||
+    (report.document_type === 'PART' ||
+      report.document_type === 'DRAWING' ||
       report.files?.find((file) => file.logical_path === entry.logicalPath)?.managed_item ===
         false))
     ? false

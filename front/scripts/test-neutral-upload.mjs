@@ -83,8 +83,8 @@ assert.equal(proposal.bom.length, 2, 'Package dependencies do not create managed
 assert.equal(new Set(proposal.bom.map((line) => line.instance_name)).size, 2,
   'Filtered repeated occurrences retain distinct instance names');
 assert.deepEqual(proposal.artifacts.map((artifact) => artifact.artifact_type),
-  ['CAD_ASSEMBLY', 'DRAWING', 'CAD_MODEL']);
-assert.equal(proposal.artifacts[1].files[0].staged_file_id, 'file-2');
+  ['CAD_ASSEMBLY', 'CAD_MODEL', 'DRAWING'], 'Drawings follow the models that own them');
+assert.equal(proposal.artifacts[2].files[0].staged_file_id, 'file-2');
 assert.ok(proposal.artifacts[0].files.some((file) => file.staged_file_id === 'file-3'),
   'Support bytes remain in the authoritative package');
 assert.ok(!proposal.artifacts[0].files.some((file) => file.staged_file_id === 'file-2'),
