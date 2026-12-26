@@ -1,4 +1,5 @@
 import { useCallback, useEffect } from 'react';
+import { PageErrorBoundary } from '../components/PageLoader';
 import { AssistantConversation } from './AssistantConversation';
 import { AssistantGuide } from './AssistantGuide';
 import { AssistantHistory } from './AssistantHistory';
@@ -113,7 +114,7 @@ export function AssistantLauncher({ fullPage = false }: { fullPage?: boolean }) 
  * /ai page shows the same conversation full size, so the pane is hidden there.
  */
 export function AssistantPanel({ hidden = false }: { hidden?: boolean }) {
-  const { page, open, setOpen, view } = useAssistant();
+  const { page, open, setOpen, view, exchanges } = useAssistant();
   if (hidden || !open) return null;
   const close = () => {
     setOpen(false);
@@ -137,7 +138,10 @@ export function AssistantPanel({ hidden = false }: { hidden?: boolean }) {
         </div>
         <AssistantToolbar onClose={close} />
       </header>
-      <AssistantBody view={view} />
+      {/* The pane is outside the page, so without this its errors would blank the whole app. */}
+      <PageErrorBoundary resetKey={`${view}-${exchanges.length}`}>
+        <AssistantBody view={view} />
+      </PageErrorBoundary>
     </aside>
   );
 }

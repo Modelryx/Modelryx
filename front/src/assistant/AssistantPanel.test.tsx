@@ -479,6 +479,36 @@ describe('Ask Modelryx panel', () => {
     expect(await screen.findByText(/3 indexed revisions/)).toBeInTheDocument();
   });
 
+  it('shows an answer on a plain HTTP address, where browsers offer no randomUUID', async () => {
+    routeFetch([
+      {
+        method: 'POST',
+        path: /assistant\/messages$/,
+        body: answer({ answer: 'Both parts are ABS plastic.' }),
+      },
+    ]);
+    const { getRandomValues } = crypto;
+    vi.stubGlobal('crypto', { getRandomValues: getRandomValues.bind(crypto) });
+    renderPanel(null);
+    fireEvent.click(screen.getByRole('button', { name: 'Find bearings' }));
+    expect(await screen.findByText('Both parts are ABS plastic.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ask' })).toBeInTheDocument();
+  });
+
+  it('keeps the page when an answer cannot be drawn', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    routeFetch([
+      { method: 'POST', path: /assistant\/messages$/, body: answer({ references: null }) },
+    ]);
+    renderPanel(null);
+    fireEvent.click(screen.getByRole('button', { name: 'Find bearings' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong');
+    expect(screen.getByRole('button', { name: /^Ask Modelryx/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'New' }));
+    expect(await screen.findByLabelText('Suggested questions')).toBeInTheDocument();
+    vi.restoreAllMocks();
+  });
+
   it('lists what you can ask and asks a selected guide question', async () => {
     const fetchMock = routeFetch([
       {

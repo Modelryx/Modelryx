@@ -2,12 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, authorizedFetch, serverApiUrl, type Item } from '../../workflow-api';
 import { randomUUID } from '../../uuid';
+import { fileSha256 } from '../checkinNew/model';
 import type { AdditionalFile, AdditionalFileVersion } from './types';
-
-const fileSha256 = async (file: File) =>
-  Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer())))
-    .map((value) => value.toString(16).padStart(2, '0'))
-    .join('');
 
 const dateTime = (value?: string | null) => (value ? new Date(value).toLocaleString() : '—');
 

@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { api, type EngineeringSearchRequest } from '../workflow-api';
+import { randomUUID } from '../uuid';
 import './Feedback.css';
 
 export type FeedbackCandidate = {
@@ -73,7 +74,7 @@ function FeedbackForm({ origin }: { origin: FeedbackOrigin }) {
   const [shared, setShared] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const submissionId = useRef(crypto.randomUUID());
+  const submissionId = useRef(randomUUID());
 
   function restore(saved: FeedbackCandidate) {
     setCandidate(saved);
@@ -317,7 +318,7 @@ function FeedbackForm({ origin }: { origin: FeedbackOrigin }) {
                 try {
                   await api(`/ai/feedback/${candidate.id}`, 'DELETE');
                   setCandidate(null);
-                  submissionId.current = crypto.randomUUID();
+                  submissionId.current = randomUUID();
                 } catch (reason) {
                   setError(reason instanceof Error ? reason.message : 'Unable to delete feedback');
                 } finally {
