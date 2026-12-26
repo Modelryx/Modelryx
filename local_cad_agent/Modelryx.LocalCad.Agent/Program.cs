@@ -30,7 +30,7 @@ internal static class Program
             return 0;
         }
         Directory.CreateDirectory(DataRoot);
-        PruneOldSelections();
+        PruneOldSelections(DataRoot);
         using var listener = new HttpListener();
         listener.Prefixes.Add(Prefix);
         try { listener.Start(); }
@@ -48,12 +48,20 @@ internal static class Program
         return 0;
     }
 
-    private static async Task HandleAsync(HttpListenerContext context)
+    internal static async Task HandleAsync(HttpListenerContext context)
     {
         try
         {
             if (!AuthorizeOrigin(context))
             {
+                // Without this header the browser hides the 403, and the page reports a running
+                // agent as missing. Only the health refusal is readable; it holds no user data.
+                if (context.Request.HttpMethod == "GET"
+                    && context.Request.Url?.AbsolutePath.TrimEnd('/') == "/health")
+                {
+                    context.Response.Headers["Access-Control-Allow-Origin"] = context.Request.Headers["Origin"];
+                    context.Response.Headers["Vary"] = "Origin";
+                }
                 await JsonAsync(context, 403, new { error = "This web origin is not allowed." });
                 return;
             }
@@ -379,11 +387,14 @@ internal static class Program
             .Select(value => value.TrimEnd('/')).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
-    private static void PruneOldSelections()
+    internal static void PruneOldSelections(string dataRoot)
     {
-        foreach (var directory in Directory.EnumerateDirectories(DataRoot))
+        foreach (var directory in Directory.EnumerateDirectories(dataRoot))
             try
             {
+                // The installed application shares this folder. Selection workspaces are the only
+                // directories named with a bare GUID; never remove anything else.
+                if (!Guid.TryParseExact(Path.GetFileName(directory), "N", out _)) continue;
                 if (Directory.GetLastWriteTimeUtc(directory) < DateTime.UtcNow.AddHours(-24))
                     TryDeleteWorkspace(directory);
             }

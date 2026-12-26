@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.Net;
+using System.Net.Sockets;
 using System.Text.Json;
 using Modelryx.LocalCad.Agent;
 
@@ -136,5 +138,57 @@ finally
     if (previousSettings is null) File.Delete(settingsPath);
     else File.WriteAllBytes(settingsPath, previousSettings);
     Directory.Delete(directory, true);
+}
+
+// Startup cleanup removes expired selections and keeps the installed application.
+var dataRoot = Path.Combine(Path.GetTempPath(), "modelryx-agent-prune-" + Guid.NewGuid().ToString("N"));
+try
+{
+    var application = Path.Combine(dataRoot, "app");
+    var expired = Path.Combine(dataRoot, Guid.NewGuid().ToString("N"));
+    var recent = Path.Combine(dataRoot, Guid.NewGuid().ToString("N"));
+    foreach (var folder in new[] { application, expired, recent })
+    {
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "settings.json"), "{}");
+    }
+    foreach (var folder in new[] { application, expired })
+        Directory.SetLastWriteTimeUtc(folder, DateTime.UtcNow.AddDays(-3));
+    Modelryx.LocalCad.Agent.Program.PruneOldSelections(dataRoot);
+    Assert(File.Exists(Path.Combine(application, "settings.json")), "cleanup keeps the installed application");
+    Assert(!Directory.Exists(expired), "cleanup removes an expired selection");
+    Assert(Directory.Exists(recent), "cleanup keeps a recent selection");
+}
+finally { if (Directory.Exists(dataRoot)) Directory.Delete(dataRoot, true); }
+
+// A page on an unlisted origin can read the health refusal, and nothing else.
+var probe = new TcpListener(IPAddress.Loopback, 0);
+probe.Start();
+var address = $"http://127.0.0.1:{((IPEndPoint)probe.LocalEndpoint).Port}/";
+probe.Stop();
+using (var listener = new HttpListener())
+using (var client = new HttpClient())
+{
+    listener.Prefixes.Add(address);
+    listener.Start();
+    async Task<(HttpStatusCode Status, string? AllowedOrigin)> Send(HttpMethod method, string path, string origin)
+    {
+        using var request = new HttpRequestMessage(method, address + path);
+        request.Headers.Add("Origin", origin);
+        var pending = client.SendAsync(request);
+        await Modelryx.LocalCad.Agent.Program.HandleAsync(await listener.GetContextAsync());
+        using var response = await pending;
+        return (response.StatusCode, response.Headers.TryGetValues("Access-Control-Allow-Origin", out var values)
+            ? values.Single() : null);
+    }
+    const string unlisted = "http://unlisted.example:5173";
+    Assert(await Send(HttpMethod.Get, "health", "http://localhost:5173")
+        == (HttpStatusCode.OK, "http://localhost:5173"), "a listed origin reads health");
+    Assert(await Send(HttpMethod.Get, "health", unlisted)
+        == (HttpStatusCode.Forbidden, unlisted), "an unlisted origin can read the health refusal");
+    Assert(await Send(HttpMethod.Post, "api/v1/selections", unlisted)
+        == (HttpStatusCode.Forbidden, null), "an unlisted origin cannot start or read a selection");
+    Assert(await Send(HttpMethod.Options, "api/v1/selections", unlisted)
+        == (HttpStatusCode.Forbidden, null), "an unlisted origin fails the preflight");
 }
 Console.WriteLine("All local CAD agent contract tests passed.");
