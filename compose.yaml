@@ -29,7 +29,7 @@ services:
 
   db:
     image: pgvector/pgvector:0.8.6-pg17
-    restart: "no"
+    restart: unless-stopped
     environment:
       POSTGRES_DB: modelryx
       POSTGRES_USER: modelryx
@@ -153,6 +153,7 @@ services:
     build:
       context: .
       dockerfile: server/Dockerfile
+    restart: unless-stopped
     environment: *app-environment
     # Loopback only by default: publish the API through a TLS reverse proxy, or set
     # MODELRYX_API_BIND_ADDRESS to expose it directly; see docs/operations/deployment.md.

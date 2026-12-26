@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
+from modelryx.core.uploads import run_blocking
 from modelryx.core.worker_credentials import heartbeat_key_matches
 from modelryx.models import WorkerHeartbeat
 from modelryx.services.cad_systems import CAD_SYSTEMS, cad_system_identity, worker_system_fields
@@ -170,7 +171,8 @@ async def worker_preflight(
     workers = (
         []
         if worker_id is None and worker_type.upper() in PLATFORM_WORKER_TYPES
-        else discover_workers(db, settings)
+        # Asks the configured worker for its formats, which takes seconds when it is offline.
+        else await run_blocking(discover_workers, db, settings)
     )
     candidates = [
         worker
@@ -232,7 +234,7 @@ async def worker_preflight(
                 "Check its registration or configured endpoint."
             ),
         )
-    heartbeat, available = _best_heartbeat(db, worker_type, settings)
+    heartbeat, available = await run_blocking(_best_heartbeat, db, worker_type, settings)
     compatible = bool(available and heartbeat and heartbeat.compatibility_state != "INCOMPATIBLE")
     if not available:
         message = (

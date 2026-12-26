@@ -292,6 +292,12 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- The overview image of a very detailed part needs much less memory. A part with more than 1.5 million triangles is
+  simplified before it is drawn, and each process draws one image at a time.
+- Looking for a CAD worker that is offline no longer holds up all other requests to the server.
+- The API and the database start again after a crash or a restart of the computer, like the workers.
+- Builds of the server image install exact, hashed package versions, so two builds of one commit get the same.
+  See [server dependencies](docs/development/dependencies.md).
 - **Security**: a long `X-Request-ID` header no longer prevents the lock of an account after too many failed
   sign-ins. The server replaces IDs that it cannot store. Rebuild the server.
 - CAD packages sent to `POST /api/v1/cad/analyze` go through a scratch file and no longer into memory, and the MCP

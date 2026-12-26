@@ -1,7 +1,9 @@
 import json
 import struct
+import time
 import uuid
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from functools import partial
 from types import SimpleNamespace
@@ -9,6 +11,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from modelryx.api import previews
+from modelryx.services import glb_thumbnail
 from modelryx.services.glb_thumbnail import render_glb_thumbnail, up_axis
 from modelryx.services.software_render import creased_normals, sharp_edges
 from PIL import Image
@@ -21,9 +24,9 @@ CUBE_FACES = [
 RED, BLUE = "#C02020", "#2020C0"
 
 
-def _write_glb(path, nodes):
-    geometry = b"".join(struct.pack("<3f", *point) for point in CUBE)
-    indices = struct.pack(f"<{len(CUBE_FACES)}H", *CUBE_FACES)
+def _write_glb(path, nodes, points=CUBE, faces=CUBE_FACES):
+    geometry = np.asarray(points, dtype="<f4").tobytes()
+    indices = np.asarray(faces, dtype="<u4").tobytes()
     document = {
         "asset": {"version": "2.0"},
         "buffers": [{"byteLength": len(geometry) + len(indices)}],
@@ -35,15 +38,15 @@ def _write_glb(path, nodes):
             {
                 "bufferView": 0,
                 "componentType": 5126,
-                "count": len(CUBE),
+                "count": len(points),
                 "type": "VEC3",
                 "min": [-1, -1, -1],
                 "max": [1, 1, 1],
             },
             {
                 "bufferView": 1,
-                "componentType": 5123,
-                "count": len(CUBE_FACES),
+                "componentType": 5125,
+                "count": len(faces),
                 "type": "SCALAR",
             },
         ],
@@ -152,6 +155,67 @@ def test_a_very_large_model_keeps_its_largest_parts(tmp_path):
     assert _count(_render(tmp_path, nodes), 2) > 100
     picture = _render(tmp_path, nodes, max_triangles=20)
     assert _count(picture, 2) == 0 and _count(picture, 0) > 5_000
+
+
+def _ball(rings):
+    """A ball of radius 1 with 4 x rings x rings triangles."""
+    down, around = np.meshgrid(
+        np.linspace(0, np.pi, rings + 1), np.linspace(0, 2 * np.pi, 2 * rings + 1), indexing="ij"
+    )
+    points = np.stack(
+        [np.sin(down) * np.cos(around), np.sin(down) * np.sin(around), np.cos(down)], axis=-1
+    ).reshape(-1, 3)
+    at = np.arange(len(points)).reshape(down.shape)
+    a, b, c, d = at[:-1, :-1], at[1:, :-1], at[1:, 1:], at[:-1, 1:]
+    faces = np.stack([a, b, c, a, c, d], axis=-1).reshape(-1)
+    return points, faces
+
+
+def test_a_part_with_too_many_triangles_is_simplified(monkeypatch, tmp_path):
+    drawn = []
+    render = glb_thumbnail.render
+
+    def count(surfaces, *args):
+        drawn.append(sum(len(surface.corners) for surface in surfaces))
+        return render(surfaces, *args)
+
+    monkeypatch.setattr(glb_thumbnail, "render", count)
+    points, faces = _ball(150)
+    source, output = tmp_path / "ball.glb", tmp_path / "ball.png"
+
+    def picture(nodes, **options):
+        _write_glb(source, nodes, points, faces)
+        render_glb_thumbnail(source, output, size=(320, 200), **options)
+        with Image.open(output) as image:
+            return np.asarray(image).astype(int)
+
+    # All its edges are smooth, so a line in the picture would come from the simplification.
+    full = picture([_cube("ball", RED)])
+    simple = picture([_cube("ball", RED)], max_triangles=30_000)
+    assert drawn[0] == 90_000 and 10_000 < drawn[1] <= 30_000
+    assert np.abs(full - simple).mean() < 1.5
+    assert _count(simple, 0) > 0.98 * _count(full, 0) > 5_000
+
+    # It leaves room for others, and a second one of the same shape is drawn as well.
+    pair = [_cube("a", RED), _cube("b", BLUE, translation=[2.5, 0, 0])]
+    both = picture(pair, max_triangles=30_000)
+    assert drawn[2] <= 30_000
+    assert _count(both, 0) > 2_000 and _count(both, 2) > 2_000
+
+
+def test_one_image_is_drawn_at_a_time(monkeypatch, tmp_path):
+    running, most = [], []
+
+    def draw(*_args, **_options):
+        running.append(1)
+        most.append(len(running))
+        time.sleep(0.05)
+        running.pop()
+
+    monkeypatch.setattr(glb_thumbnail, "_draw", draw)
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda _: render_glb_thumbnail(tmp_path, tmp_path), range(4)))
+    assert most == [1, 1, 1, 1]
 
 
 @pytest.mark.parametrize(

@@ -13,7 +13,7 @@ dependencies = [
   "fastapi>=0.115,<1",
   "httpx>=0.28,<1",
   "jsonschema[format]>=4.23,<5",
-  "Pillow>=11,<13",
+  "Pillow>=11,<14",
   "modelryx-worker-sdk>=0.1.0,<0.2",
   "numpy>=2.1,<3",
   "psycopg[binary]>=3.2,<4",
@@ -52,3 +52,7 @@ select = ["E", "F", "I", "UP", "B"]
 [tool.ruff.lint.per-file-ignores]
 # Migration revisions keep generated SQL expressions on one line, as PostgreSQL reports them.
 "src/server/modelryx/migrations/versions/*" = ["E501"]
+
+# Where uv finds the SDK when it writes requirements.txt and requirements-dev.txt. pip ignores this.
+[tool.uv.sources]
+modelryx-worker-sdk = {path = "../worker-sdk"}

@@ -165,6 +165,9 @@ separate from liveness and cannot be inferred from an ONLINE card alone.
 
 ## Operational limitations and monitoring
 
+The database, API, general worker and STEP worker start again after a crash or a restart of the
+computer (`restart: unless-stopped`), once Docker itself runs. Services that you stopped stay stopped.
+
 Health probes are configured for the service role in Compose: the API and database
 use their readiness checks, and standalone FreeCAD has its own probe. The shared
 API/worker images do not define one generic Dockerfile `HEALTHCHECK`, because the

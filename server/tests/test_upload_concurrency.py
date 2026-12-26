@@ -22,6 +22,7 @@ from modelryx.api import attachments as attachments_api
 from modelryx.api import staging as staging_api
 from modelryx.api.main import app
 from modelryx.core.uploads import receive_body_to_file, receive_small_body
+from modelryx.services import external_workers
 from starlette.requests import Request
 
 client = TestClient(app)
@@ -289,3 +290,29 @@ def test_a_small_body_is_not_read_past_its_limit() -> None:
 
     assert asyncio.run(receive_small_body(Endless(), 25)) is None
     assert len(read) == 3
+
+
+def test_looking_for_an_offline_worker_does_not_stall_other_requests(monkeypatch) -> None:
+    gate = Gate()
+
+    def discover(_db, _settings):
+        gate.hold()
+        return []
+
+    monkeypatch.setattr(external_workers, "discover_workers", discover)
+
+    async def exercise():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+            check = asyncio.create_task(
+                http.get("/api/v1/workers/preflight?worker_type=example_cad", headers=AUTH)
+            )
+            try:
+                await _concurrent_request_is_served(check, gate, http)
+            finally:
+                gate.release.set()
+            return await check
+
+    response = asyncio.run(exercise())
+    assert response.status_code == 200, response.text
+    assert response.json()["available"] is False

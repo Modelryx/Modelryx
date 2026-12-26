@@ -1,6 +1,8 @@
 **
 !server/
 !server/pyproject.toml
+!server/requirements.txt
+!server/requirements-dev.txt
 !server/README.md
 !server/LICENSE
 !server/src/

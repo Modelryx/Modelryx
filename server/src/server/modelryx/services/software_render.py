@@ -113,10 +113,21 @@ def creased_normals(corners: np.ndarray) -> np.ndarray:
     return _unit(joined)[member].reshape(-1, 3, 3)
 
 
-def sharp_edges(corners: np.ndarray, angle: float = 20.0) -> np.ndarray:
-    """Sides of triangles where two faces meet at an angle, or where a surface ends."""
-    sides = np.roll(corners, -1, axis=1) - corners
-    face = _unit(np.cross(sides[:, 0], sides[:, 1]))
+def face_normals(corners: np.ndarray) -> np.ndarray:
+    return _unit(np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 1]))
+
+
+def sharp_edges(
+    corners: np.ndarray, angle: float = 20.0, *, face: np.ndarray | None = None
+) -> np.ndarray:
+    """Sides of triangles where two faces meet at an angle, or where a surface ends.
+
+    ``face`` has the true normals of the triangles of a simplified surface. Such a surface can
+    have small gaps, so where it ends is not shown.
+    """
+    simplified = face is not None
+    if face is None:
+        face = face_normals(corners)
     place = _weld(corners)
     ends = np.stack([place, np.roll(place, -1, axis=1)], axis=-1).reshape(-1, 2)
     kept = np.flatnonzero(ends[:, 0] != ends[:, 1])
@@ -130,7 +141,8 @@ def sharp_edges(corners: np.ndarray, angle: float = 20.0) -> np.ndarray:
     first = face[kept[start] // 3]
     second = face[kept[np.minimum(start + 1, max(len(key) - 1, 0))] // 3]
     sharp = np.abs(np.einsum("ix,ix->i", first, second)) < np.cos(np.radians(angle))
-    chosen = kept[start[(count == 1) | (paired & sharp)]]
+    ends_here = (count == 1) & (not simplified)
+    chosen = kept[start[ends_here | (paired & sharp)]]
     a, b = corners[chosen // 3, chosen % 3], corners[chosen // 3, (chosen + 1) % 3]
     return np.stack([a, b], axis=1)
 

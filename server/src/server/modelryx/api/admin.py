@@ -24,6 +24,7 @@ from modelryx.core.auth import Principal, current_principal, hash_password
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
 from modelryx.core.roles import legacy_role, roles_for_user, user_has_permission
+from modelryx.core.uploads import run_blocking
 from modelryx.core.worker_credentials import WORKER_KEY_HEADER, outbound_worker_key
 from modelryx.models import (
     ApplicationSetting,
@@ -378,7 +379,8 @@ async def get_cad_worker_status(
     db: Db, principal: Actor, settings: Config
 ) -> CadWorkerStatusResponse:
     require_admin(principal)
-    url, source = _cad_worker_configurations(db, settings)["worker_url"]
+    configurations = await run_blocking(_cad_worker_configurations, db, settings)
+    url, source = configurations["worker_url"]
     started = monotonic()
     worker = await _probe_cad_worker("worker", url, outbound_worker_key(settings, url))
     changes = {"configuration_source": source}
@@ -387,7 +389,8 @@ async def get_cad_worker_status(
     if url and worker.cad_system_id is None:
         registered_systems = {
             cad_system_identity(row["capabilities"]["cadSystem"])
-            for row in registered_workers(db) if row["url"].rstrip("/") == url.rstrip("/")
+            for row in await run_blocking(registered_workers, db)
+            if row["url"].rstrip("/") == url.rstrip("/")
         }
         if len(registered_systems) == 1:
             system = registered_systems.pop()
@@ -461,7 +464,7 @@ def list_external_workers(db: Db, principal: Actor) -> list[dict]:
 async def external_worker_status(db: Db, principal: Actor, settings: Config) -> list[dict]:
     """Probe registered workers without exposing credentials or guessing their CAD system."""
     require_admin(principal)
-    workers = registered_workers(db)
+    workers = await run_blocking(registered_workers, db)
 
     async def probe(worker: dict) -> dict:
         result = {
