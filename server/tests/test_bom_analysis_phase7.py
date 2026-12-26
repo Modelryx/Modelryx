@@ -134,6 +134,71 @@ def test_safe_planner_resolves_supported_intents_without_sql() -> None:
     assert "SQL" not in meaning
 
 
+def _stapler():
+    base, cover, clip = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    channel = occurrence(
+        key="channel",
+        item_number="PF-CHANNEL",
+        revision_id=uuid.uuid4(),
+        children=[
+            occurrence(key="base", item_number="PF-BASE", revision_id=base),
+            occurrence(key="cover", item_number="PF-COVER", revision_id=cover, quantity=2),
+        ],
+    )
+    channel.child_part.part_type = "ASSEMBLY"
+    return BOMAnalysisService.snapshot(
+        bom([channel, occurrence(key="clip", item_number="PF-CLIP", revision_id=clip)]),
+        None,
+        {
+            cover: {"material": "steel, mild", "mass_kg": 0.5},
+            clip: {"material": "rubber", "mass_kg": 0.25},
+        },
+    )
+
+
+def test_material_question_explains_coverage_and_lists_only_the_gaps() -> None:
+    for question in (
+        "Why 'material coverage is 93%?'",
+        "which part is missing material?",
+        "What materials are used?",
+    ):
+        response = BOMAnalysisService().answer(_stapler(), question)
+        assert response.plan.operation == "material_gaps"
+        assert [node.item_number for node in response.result.nodes] == ["PF-BASE"]
+        assert "recorded for 3 of 4 parts" in response.answer
+        assert "(75.0%). 1 has none" in response.answer
+        assert "steel, mild (2), rubber (1)" in response.answer
+
+
+def test_mass_question_explains_coverage_and_total() -> None:
+    response = BOMAnalysisService().answer(_stapler(), "How much does it weigh?")
+    assert [node.item_number for node in response.result.nodes] == ["PF-BASE"]
+    assert "A mass is recorded for 3 of 4 parts" in response.answer
+    assert "1.250 kg" in response.answer
+
+
+def test_unknown_question_is_refused_instead_of_listing_every_component() -> None:
+    service = BOMAnalysisService()
+    for question in ("Which parts are blue?", "Is this already released?", "???"):
+        response = service.answer(_stapler(), question)
+        assert response.plan is None
+        assert response.result.nodes == []
+        assert "cannot answer that question" in response.answer
+    for question in (
+        "List all components",
+        "What is in this assembly?",
+        "Show the bill of materials",
+    ):
+        response = service.answer(_stapler(), question)
+        assert response.plan.operation == "search"
+        assert response.result.total == 4
+
+
+def test_lifecycle_question_prefers_the_most_specific_state() -> None:
+    query, _ = BOMAnalysisService.plan("Which parts are ready with warnings?")
+    assert query.filters.lifecycle_status == ["READY_WITH_WARNINGS"]
+
+
 def test_snapshot_is_stable_and_diff_reports_revision_and_quantity_changes() -> None:
     old_revision = uuid.uuid4()
     new_revision = uuid.uuid4()

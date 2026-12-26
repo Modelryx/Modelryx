@@ -1,7 +1,7 @@
 import re
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Literal
 
 from fastapi import HTTPException
@@ -11,6 +11,8 @@ from sqlalchemy.orm import Session
 from modelryx.api.assemblies import read_bom, where_used
 from modelryx.api.items import readable_item_revision
 from modelryx.api.previews import preview_artifact
+from modelryx.bom_analysis.models import BOMQuery
+from modelryx.bom_analysis.service import BOMAnalysisService
 from modelryx.comparison.explanations import explain_comparison, explanation_response
 from modelryx.comparison.service import comparison_response, create_comparison
 from modelryx.core.auth import Principal
@@ -36,6 +38,7 @@ from modelryx.services.artifact_content import (
     artifact_files_for_snapshot,
     latest_content_snapshot_id,
 )
+from modelryx.services.part_data import physical_by_revision
 from modelryx.services.viewer_parts import PartQuery
 
 from .cad_views import CURRENT, asks_for_everything, asks_for_views, split_view
@@ -1476,6 +1479,57 @@ class AssistantToolGateway:
             summary,
         )
 
+    def _assembly_materials(self, item: Item, revision: Revision) -> ToolResult:
+        """An assembly has no material of its own, so the answer is about its parts."""
+        bom = read_bom(revision.id, self.db, self.principal, 20)
+        revision_ids = {row.child_revision.id for row in self._bom_rows(bom.occurrences)}
+        service = BOMAnalysisService()
+        snapshot = service.snapshot(
+            bom,
+            None,
+            {
+                revision_id: asdict(facts)
+                for revision_id, facts in physical_by_revision(self.db, revision_ids).items()
+            },
+        )
+        gaps = service.execute(snapshot, BOMQuery(operation="material_gaps", limit=25))
+        answer = (
+            f"{item.part_number}, revision {revision.revision_code}, is an assembly. "
+            + service.material_answer(snapshot)
+        )
+        if gaps.nodes:
+            answer += "\nParts without a material:\n" + "\n".join(
+                f"- {node.item_number} — {node.item_name}, revision {node.revision}"
+                for node in gaps.nodes
+            )
+            if gaps.truncated:
+                answer += f"\n- and {gaps.total - gaps.returned} more"
+        return ToolResult(
+            answer,
+            [
+                self._reference(item, revision, "METADATA"),
+                *(
+                    AssistantReference(
+                        type="ITEM",
+                        item_id=node.item_id,
+                        revision_id=node.revision_id,
+                        item_number=node.item_number,
+                        revision_code=node.revision,
+                        label=f"{node.item_number} — {node.item_name}, revision {node.revision}",
+                    )
+                    for node in gaps.nodes
+                ),
+            ],
+            [self._action(item, revision)],
+            {
+                "item_id": str(item.id),
+                "revision_id": str(revision.id),
+                "material": None,
+                "material_coverage": gaps.summary.material_coverage,
+                "component_revision_ids": sorted(str(value) for value in revision_ids),
+            },
+        )
+
     def _item_material(self, item: Item, revision: Revision) -> ToolResult:
         extraction = (
             self.db.get(MetadataExtraction, revision.current_metadata_extraction_id)
@@ -1489,6 +1543,8 @@ class AssistantToolGateway:
         if not material:
             properties = (revision.metadata_json or {}).get("properties", {})
             material = properties.get("material")
+        if not material and item.part_type == "ASSEMBLY":
+            return self._assembly_materials(item, revision)
         answer = (
             f"Revision {revision.revision_code} of {item.part_number} uses {material}."
             if material

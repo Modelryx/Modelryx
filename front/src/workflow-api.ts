@@ -278,7 +278,7 @@ export type BOMNode = {
   metadata_status: string | null;
 };
 export type BOMAIResponse = {
-  plan: Record<string, unknown>;
+  plan: Record<string, unknown> | null;
   result: {
     total: number;
     returned: number;

@@ -23,7 +23,7 @@ async function proposalFor(
     revision: 'A',
     category: '',
     uploadProgress: 0,
-    documentType: path.endsWith('.asm') ? 'ASSEMBLY' : 'PART',
+    documentType: path.endsWith('.asm') ? 'ASSEMBLY' : path.endsWith('.drw') ? 'DRAWING' : 'PART',
   }));
   const stage = {
     snapshot_version: 1,
@@ -115,4 +115,34 @@ it('leaves the link of a derived part to its master out of the BOM', async () =>
   expect(
     proposal.identity_decisions.map((row: { staged_file_id: string }) => row.staged_file_id)
   ).toContain('file-4');
+});
+
+it('gives a drawing to the assembly it shows, and lists it after the models', async () => {
+  const link = (parent_logical_path: string, child_logical_path: string) => ({
+    parent_logical_path,
+    child_logical_path,
+  });
+  const paths = ['stapler.asm', 'channel.asm', 'base.prt', 'top.drw', 'channel.drw', 'base.drw'];
+  const { artifacts } = await proposalFor(paths, [
+    link('stapler.asm', 'channel.asm'),
+    link('channel.asm', 'base.prt'),
+    link('top.drw', 'base.prt'),
+    link('top.drw', 'stapler.asm'),
+    link('channel.drw', 'base.prt'),
+    link('channel.drw', 'channel.asm'),
+    link('base.drw', 'base.prt'),
+  ]);
+  expect(
+    artifacts.map((artifact: { name: string; owner_staged_file_id: string | null }) => [
+      artifact.name,
+      artifact.owner_staged_file_id,
+    ])
+  ).toEqual([
+    ['stapler.asm', null],
+    ['channel.asm', 'file-1'],
+    ['base.prt', 'file-2'],
+    ['top', null],
+    ['channel', 'file-1'],
+    ['base', 'file-2'],
+  ]);
 });

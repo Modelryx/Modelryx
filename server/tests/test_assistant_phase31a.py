@@ -343,6 +343,24 @@ def test_assistant_material_follow_up_uses_current_context() -> None:
     assert "Aluminum 6061-T6" in response.json()["answer"]
 
 
+def test_assembly_material_question_names_the_parts_without_a_material() -> None:
+    item_id, revision_id, component_id, _, _ = _assembly_item()
+    response = client.post(
+        "/api/v1/ai/assistant/messages",
+        headers=AUTH,
+        json={
+            "message": "which part is missing material?",
+            "context": {"item": {"item_id": item_id, "revision_id": revision_id}},
+        },
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["intent"] == "ITEM_METADATA"
+    assert "recorded for 0 of 2 parts" in body["answer"]
+    assert "Selected Bearing" in body["answer"]
+    assert component_id in {row["item_id"] for row in body["references"]}
+
+
 def test_assistant_rejects_arbitrary_context_and_guides_unsupported_intent() -> None:
     item_id, _ = _assistant_item()
     invalid = client.post(

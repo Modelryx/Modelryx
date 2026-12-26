@@ -21,7 +21,15 @@ class BOMFilters(BaseModel):
 
 class BOMQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    operation: Literal["summary", "search", "documentation_gaps", "lifecycle", "single_use"]
+    operation: Literal[
+        "summary",
+        "search",
+        "documentation_gaps",
+        "material_gaps",
+        "mass_gaps",
+        "lifecycle",
+        "single_use",
+    ]
     traversal: BOMTraversal = Field(default_factory=BOMTraversal)
     filters: BOMFilters = Field(default_factory=BOMFilters)
     limit: int = Field(default=100, ge=1, le=500)
@@ -108,7 +116,8 @@ class BOMAIRequest(BaseModel):
 
 
 class BOMAIResponse(BaseModel):
-    plan: BOMQuery
+    # None when the question is not one this service can answer.
+    plan: BOMQuery | None
     result: BOMQueryResult
     mode: Literal["AI", "DETERMINISTIC"]
     answer: str

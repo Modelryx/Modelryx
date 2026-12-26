@@ -1,9 +1,11 @@
 import hashlib
 import json
+import re
 from collections import Counter
 from typing import Any
 
 from modelryx.bom_analysis.models import (
+    BOMAIResponse,
     BOMDiff,
     BOMDiffEntry,
     BOMDuplicatePair,
@@ -31,6 +33,20 @@ STANDARDIZATION_WEIGHTS = {
     "functional": 0.10,
     "usage": 0.10,
 }
+
+# Words that only ask for the parts themselves. A question with any other word asks for
+# something more specific, and the whole list would not answer it.
+LIST_WORDS = frozenset(
+    "a all an and are assembly bom can children component components contain contained contains "
+    "content contents display do does every everything full give has have i in inside is item "
+    "items list made me of part parts please readable show subassemblies subassembly tell the "
+    "there these this up used uses what what's which with you".split()
+)
+UNSUPPORTED_QUESTION = (
+    "This box cannot answer that question. It answers questions about materials, mass, "
+    "drawings, processing states, single-use components and totals, for example "
+    "\"Which parts have no material?\" or \"List all components\"."
+)
 
 
 def _hash(value: Any) -> str:
@@ -192,6 +208,11 @@ class BOMAnalysisService:
             nodes = [node for node in nodes if node.item_type in filters.item_type]
         if query.operation == "documentation_gaps":
             nodes = [node for node in nodes if not node.has_drawing]
+        # Subassemblies have no material of their own, so coverage counts only parts.
+        if query.operation == "material_gaps":
+            nodes = [node for node in nodes if node.item_type == "PART" and not node.material]
+        if query.operation == "mass_gaps":
+            nodes = [node for node in nodes if node.item_type == "PART" and node.mass_kg is None]
         if query.operation == "single_use":
             counts = Counter(node.revision_id for node in nodes)
             nodes = [node for node in nodes if counts[node.revision_id] == 1]
@@ -210,8 +231,13 @@ class BOMAnalysisService:
         )
 
     @staticmethod
-    def plan(message: str) -> tuple[BOMQuery, str]:
-        text = message.casefold()
+    def plan(message: str) -> tuple[BOMQuery | None, str]:
+        """The query that answers a question, or None when no query does."""
+        text = message.casefold().replace("bill of materials", "bom")
+        if re.search(r"\bmaterials?\b", text):
+            return BOMQuery(operation="material_gaps"), "parts without a material"
+        if re.search(r"\b(mass|masses|weigh\w*|heavy|heavier|heaviest)\b", text):
+            return BOMQuery(operation="mass_gaps"), "parts without a mass"
         if "drawing" in text or "document" in text:
             return BOMQuery(operation="documentation_gaps"), "components without drawings"
         if "only once" in text or "single-use" in text or "single use" in text:
@@ -225,11 +251,11 @@ class BOMAnalysisService:
                     "VALIDATING",
                     "COMMITTED",
                     "PROCESSING",
-                    "READY",
                     "READY_WITH_WARNINGS",
+                    "READY",
                     "FAILED",
                 )
-                if state.casefold().replace("_", " ") in text
+                if re.search(rf"\b{state.casefold().replace('_', ' ')}\b", text)
             ),
             None,
         )
@@ -238,9 +264,73 @@ class BOMAnalysisService:
                 BOMQuery(operation="lifecycle", filters={"lifecycle_status": [lifecycle]}),
                 f"components in {lifecycle} lifecycle state",
             )
-        if any(word in text for word in ("summary", "overview", "how many", "count")):
+        if re.search(r"\b(summary|summarize|overview|how many|count|totals?)\b", text):
             return BOMQuery(operation="summary"), "BOM summary"
-        return BOMQuery(operation="search"), "all readable components in this assembly"
+        words = re.findall(r"[\w']+", text)
+        if words and LIST_WORDS.issuperset(words):
+            return BOMQuery(operation="search"), "readable components in this assembly"
+        return None, "a question that is not supported"
+
+    def material_answer(self, snapshot: BOMSnapshot) -> str:
+        summary = self.summary(snapshot)
+        answer = self._coverage_answer("A material", summary.material_coverage)
+        if summary.materials:
+            used = sorted(summary.materials.items(), key=lambda row: (-row[1], row[0]))
+            shown = ", ".join(f"{name} ({count})" for name, count in used[:10])
+            more = f" and {len(used) - 10} more" if len(used) > 10 else ""
+            answer += f" Recorded materials: {shown}{more}."
+        return answer
+
+    @staticmethod
+    def _coverage_answer(what: str, coverage: dict[str, int | float]) -> str:
+        covered, missing = coverage["covered_quantity"], coverage["missing_quantity"]
+        total = covered + missing
+        if not total:
+            return "This BOM has no parts to check."
+        if not missing:
+            return f"{what} is recorded for all {total} parts, counted by quantity (100%)."
+        return (
+            f"{what} is recorded for {covered} of {total} parts, counted by quantity "
+            f"({coverage['coverage_percent']}%). {missing} "
+            f"{'has' if missing == 1 else 'have'} none. Subassemblies are not counted."
+        )
+
+    def answer(self, snapshot: BOMSnapshot, message: str) -> BOMAIResponse:
+        plan, interpretation = self.plan(message)
+        result = self.execute(snapshot, plan or BOMQuery(operation="summary"))
+        result.interpreted_as = interpretation
+        summary = result.summary
+        warnings = ["Deterministic interpretation used; no engineering substitution is implied."]
+        if plan is None:
+            result = result.model_copy(
+                update={"total": 0, "returned": 0, "truncated": False, "nodes": []}
+            )
+            text, warnings = UNSUPPORTED_QUESTION, []
+        elif plan.operation == "summary":
+            text = (
+                f"This BOM contains {summary.unique_component_revisions} unique component "
+                f"revisions across {summary.total_occurrences} occurrences "
+                f"({summary.total_quantity} total quantity)."
+            )
+        elif plan.operation == "material_gaps":
+            text = self.material_answer(snapshot)
+        elif plan.operation == "mass_gaps":
+            text = (
+                self._coverage_answer("A mass", summary.mass)
+                + f" The recorded part masses add up to {summary.mass['total_mass_kg']:.3f} kg."
+            )
+        else:
+            text = f"Modelryx found {result.total} {interpretation}."
+        if result.truncated:
+            text += f" The response shows the first {result.returned}."
+        return BOMAIResponse(
+            plan=plan,
+            result=result,
+            mode="DETERMINISTIC",
+            answer=text,
+            evidence_occurrence_ids=[node.occurrence_id for node in result.nodes],
+            warnings=warnings,
+        )
 
     @staticmethod
     def compare(before: BOMSnapshot, after: BOMSnapshot) -> BOMDiff:

@@ -193,33 +193,6 @@ export function createAssemblyUploadActions(context: Context) {
               role: entry === main ? 'PRIMARY' : 'SECONDARY',
             })),
         },
-        ...relatedDrawings.map((drawing) => ({
-          client_artifact_id: randomUUID(),
-          owner_staged_file_id: (() => {
-            const owner = createNewEntries.find(
-              (entry) =>
-                entry !== main &&
-                relatedSupportPaths(
-                  entry.logicalPath,
-                  [drawing.logicalPath],
-                  dependencyReport?.references ?? []
-                ).length > 0
-            );
-            return owner ? stagedFile(owner).id : null;
-          })(),
-          artifact_type: 'DRAWING',
-          name: drawing.file.name.replace(/\.[^.]+$/, ''),
-          classification: 'AUTHORITATIVE',
-          relation_type: 'DRAWING',
-          is_primary: false,
-          files: [
-            {
-              staged_file_id: stagedFile(drawing).id,
-              reference_name: drawing.logicalPath,
-              role: 'PRIMARY',
-            },
-          ],
-        })),
         ...createNewEntries
           .filter((entry) => entry !== main)
           .map((entry) => ({
@@ -237,6 +210,38 @@ export function createAssemblyUploadActions(context: Context) {
               role: packageEntry === entry ? 'PRIMARY' : 'SECONDARY',
             })),
           })),
+        // After the models, because the server processes the first file of an Item.
+        ...relatedDrawings.map((drawing) => ({
+          client_artifact_id: randomUUID(),
+          owner_staged_file_id: (() => {
+            const shown = [main, ...createNewEntries].filter(
+              (entry) =>
+                relatedSupportPaths(
+                  entry.logicalPath,
+                  [drawing.logicalPath],
+                  dependencyReport?.references ?? []
+                ).length > 0
+            );
+            // An assembly drawing often shows single parts too. It belongs to the assembly.
+            const owner =
+              shown.find((entry) => entry === main) ??
+              shown.find((entry) => entry.documentType === 'ASSEMBLY') ??
+              shown[0];
+            return owner && owner !== main ? stagedFile(owner).id : null;
+          })(),
+          artifact_type: 'DRAWING',
+          name: drawing.file.name.replace(/\.[^.]+$/, ''),
+          classification: 'AUTHORITATIVE',
+          relation_type: 'DRAWING',
+          is_primary: false,
+          files: [
+            {
+              staged_file_id: stagedFile(drawing).id,
+              reference_name: drawing.logicalPath,
+              role: 'PRIMARY',
+            },
+          ],
+        })),
       ];
       const identityDecisions = ready.map((entry) =>
         entry === main

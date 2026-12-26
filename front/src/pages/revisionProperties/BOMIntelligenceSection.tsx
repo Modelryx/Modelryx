@@ -424,11 +424,13 @@ export function BOMIntelligenceSection({ revisionId }: { revisionId: string }) {
                 {answer && (
                   <div className="bom-answer">
                     <p className="bom-answer-text">{answer.answer}</p>
-                    <p className="bom-panel-description">
-                      {answer.mode === 'AI' ? 'AI-assisted' : 'Deterministic'} interpretation ·{' '}
-                      {answer.result.returned} shown
-                      {answer.result.truncated ? ' · Results truncated' : ''}
-                    </p>
+                    {answer.plan && (
+                      <p className="bom-panel-description">
+                        {answer.mode === 'AI' ? 'AI-assisted' : 'Deterministic'} interpretation ·{' '}
+                        {answer.result.returned} shown
+                        {answer.result.truncated ? ' · Results truncated' : ''}
+                      </p>
+                    )}
                     {answer.result.nodes.length > 0 && (
                       <ul>
                         {answer.result.nodes.map((node) => (

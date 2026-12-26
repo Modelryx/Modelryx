@@ -164,29 +164,7 @@ def ai_query(
     db: Db,
     principal: Actor,
 ) -> BOMAIResponse:
-    service = BOMAnalysisService()
-    plan, interpretation = service.plan(payload.message)
-    result = service.execute(_snapshot(revision_id, db, principal), plan)
-    result.interpreted_as = interpretation
-    if plan.operation == "summary":
-        summary = result.summary
-        answer = (
-            f"This BOM contains {summary.unique_component_revisions} unique component "
-            f"revisions across {summary.total_occurrences} occurrences "
-            f"({summary.total_quantity} total quantity)."
-        )
-    else:
-        answer = f"Modelryx found {result.total} {interpretation}."
-        if result.truncated:
-            answer += f" The response shows the first {result.returned}."
-    return BOMAIResponse(
-        plan=plan,
-        result=result,
-        mode="DETERMINISTIC",
-        answer=answer,
-        evidence_occurrence_ids=[node.occurrence_id for node in result.nodes],
-        warnings=["Deterministic interpretation used; no engineering substitution is implied."],
-    )
+    return BOMAnalysisService().answer(_snapshot(revision_id, db, principal), payload.message)
 
 
 class CompareRequest(BaseModel):

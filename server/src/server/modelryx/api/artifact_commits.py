@@ -604,9 +604,11 @@ def _commit_edit(
             db.add(artifact_file)
             db.flush()
             if proposed_file.role == "PRIMARY":
+                # An attached drawing has a PRIMARY file too; the primary artifact wins.
                 if owner_revision.id == revision.id:
-                    new_primary_file = artifact_file
-                elif owner_revision.id not in child_primary_files:
+                    if new_primary_file is None or proposed.is_primary:
+                        new_primary_file = artifact_file
+                elif owner_revision.id not in child_primary_files or proposed.is_primary:
                     child_primary_files[owner_revision.id] = artifact_file
 
     snapshot = RevisionContentSnapshot(
@@ -1254,8 +1256,10 @@ def commit_staging_upload(
             )
             db.add(artifact_file)
             db.flush()
-            if owner_revision.id not in primary_file_by_revision and (
-                proposed.is_primary or proposed_file.role == "PRIMARY"
+            # An attached drawing has a PRIMARY file too; the primary artifact wins.
+            if (proposed.is_primary and proposed_file.role == "PRIMARY") or (
+                owner_revision.id not in primary_file_by_revision
+                and (proposed.is_primary or proposed_file.role == "PRIMARY")
             ):
                 primary_file_by_revision[owner_revision.id] = artifact_file
 

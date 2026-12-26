@@ -45,7 +45,11 @@ def artifact_files_for_snapshot(
     artifact_types: Collection[str] | None = None,
     states: Collection[str] = ("VERIFIED",),
 ) -> list[ArtifactFile]:
-    """Return files included in one immutable revision content snapshot."""
+    """Return files included in one immutable revision content snapshot.
+
+    The primary artifact comes first: callers process the first PRIMARY file, and a drawing
+    attached to a part has a PRIMARY file of its own.
+    """
     statement = (
         select(ArtifactFile)
         .join(Artifact, Artifact.id == ArtifactFile.artifact_id)
@@ -60,6 +64,7 @@ def artifact_files_for_snapshot(
             ArtifactFile.state.in_(states),
         )
         .order_by(
+            RevisionArtifactRelation.is_primary.desc(),
             RevisionContentSnapshotArtifact.sequence,
             ArtifactFile.reference_name,
             ArtifactFile.id,
