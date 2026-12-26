@@ -292,8 +292,13 @@ export function createAssemblyUploadActions(context: Context) {
           ? bomReferences
               .filter(
                 (reference) =>
-                  ready.some((entry) => entry.logicalPath === reference.parent_logical_path) &&
-                  ready.some((entry) => entry.logicalPath === reference.child_logical_path)
+                  // A part can also refer to a part, such as the master it is derived from.
+                  // That is a file dependency; only an assembly has a BOM.
+                  ready.some(
+                    (entry) =>
+                      entry.logicalPath === reference.parent_logical_path &&
+                      (entry === main || entry.documentType === 'ASSEMBLY')
+                  ) && ready.some((entry) => entry.logicalPath === reference.child_logical_path)
               )
               .map((reference, index) => {
                 const parent = ready.find(
