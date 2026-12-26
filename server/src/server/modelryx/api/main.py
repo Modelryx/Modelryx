@@ -1,4 +1,5 @@
 import logging
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -174,9 +175,20 @@ def apply_security_headers(request: Request, response) -> None:
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
 
 
+# The audit log stores at most 64 characters. A longer ID would make every audited change fail,
+# including the one that locks an account after too many failed sign-ins.
+_REQUEST_ID = re.compile(r"[A-Za-z0-9._:/=+-]{1,64}")
+
+
+def _request_id(request: Request) -> str:
+    """The caller's ``X-Request-ID`` if it is safe to store and log, otherwise a new one."""
+    supplied = request.headers.get("X-Request-ID", "")
+    return supplied if _REQUEST_ID.fullmatch(supplied) else str(uuid.uuid4())
+
+
 @app.middleware("http")
 async def request_context(request: Request, call_next):
-    request_id = request.headers.get("X-Request-ID", str(uuid.uuid4()))
+    request_id = _request_id(request)
     request.state.request_id = request_id
     started = time.monotonic()
     try:

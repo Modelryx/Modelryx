@@ -292,6 +292,12 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- **Security**: a long `X-Request-ID` header no longer prevents the lock of an account after too many failed
+  sign-ins. The server replaces IDs that it cannot store. Rebuild the server.
+- CAD packages sent to `POST /api/v1/cad/analyze` go through a scratch file and no longer into memory, and the MCP
+  server stops reading a request at its size limit.
+- An automatic retry of a failed STEP conversion converts the file again. Before, the STEP worker only repeated the
+  first failure. A conversion can also be cancelled while the worker repeats it. Rebuild the STEP worker.
 - `GET /api/v1/revisions/{revision}/bom?view=parts_only` keeps an assembly whose components are not known as one line.
   It left it out without a word. A BOM that uses a subassembly many times is read several times faster.
 - A Solid Edge drawing that is stored together with its models can be edited. The edit job sent only the

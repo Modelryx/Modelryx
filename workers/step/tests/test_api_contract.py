@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -261,3 +262,123 @@ def test_heartbeat_without_opencascade_says_version_unknown(monkeypatch, tmp_pat
         worker.geometry_kernel_versions.cache_clear()
     assert application == "OpenCascade (version unknown)"
     assert adapter == "pythonOCC (not found)"
+
+
+def submit(key: str) -> dict:
+    response = client.post(
+        "/api/v1/jobs",
+        headers={**AUTH_HEADER, "Idempotency-Key": key},
+        files={"source": ("part.step", b"step")},
+    )
+    assert response.status_code == 202, response.text
+    return response.json()
+
+
+def wait_for_state(job_id: str, state: str) -> dict:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        record = client.get(f"/api/v1/jobs/{job_id}", headers=AUTH_HEADER).json()
+        if record["state"] == state:
+            return record
+        time.sleep(0.01)
+    raise AssertionError(f"job stayed in {record['state']}")
+
+
+def test_a_failed_job_is_converted_again_when_it_is_submitted_again(monkeypatch) -> None:
+    runs = []
+
+    def fail(job_id, *_args):
+        runs.append(job_id)
+        raise RuntimeError("out of memory")
+
+    monkeypatch.setattr(worker, "run_converter_process", fail)
+    key = f"step:{uuid.uuid4()}"
+    first = submit(key)
+    wait_for_state(first["id"], "FAILED")
+
+    second = submit(key)
+    wait_for_state(second["id"], "FAILED")
+    assert runs == [first["id"], second["id"]]
+    # After a restart the key must lead to the second job only.
+    assert worker.read_job(first["id"])["idempotency_key"] is None
+    assert worker.read_job(second["id"])["idempotency_key"] == key
+
+
+def test_a_failure_after_all_own_attempts_is_not_repeated(monkeypatch) -> None:
+    runs = []
+
+    def time_out(job_id, *_args):
+        runs.append(job_id)
+        raise TimeoutError("conversion timed out")
+
+    monkeypatch.setattr(worker, "run_converter_process", time_out)
+    monkeypatch.setattr(worker, "RETRY_DELAY_SECONDS", 0)
+    key = f"step:{uuid.uuid4()}"
+    first = submit(key)
+    assert wait_for_state(first["id"], "FAILED")["attempts"] == worker.MAX_ATTEMPTS
+    assert submit(key)["id"] == first["id"]
+    assert len(runs) == worker.MAX_ATTEMPTS
+
+
+def test_a_submission_joins_a_job_that_did_not_fail(monkeypatch) -> None:
+    release = threading.Event()
+
+    def wait(*_args):
+        release.wait(10)
+        raise RuntimeError("done")
+
+    monkeypatch.setattr(worker, "run_converter_process", wait)
+    key = f"step:{uuid.uuid4()}"
+    first = submit(key)
+    try:
+        assert submit(key)["id"] == first["id"]
+    finally:
+        release.set()
+        wait_for_state(first["id"], "FAILED")
+
+
+def cancel_quickly(job_id: str) -> dict:
+    started = time.monotonic()
+    response = client.post(f"/api/v1/jobs/{job_id}/cancel", headers=AUTH_HEADER)
+    assert response.status_code == 200, response.text
+    assert time.monotonic() - started < 2
+    return response.json()
+
+
+def test_a_job_can_be_cancelled_during_a_repeated_attempt(monkeypatch) -> None:
+    repeated = threading.Event()
+
+    def attempt(job_id, *_args):
+        if worker.read_job(job_id)["attempts"] == 1:
+            raise TimeoutError("conversion timed out")
+        repeated.set()
+        deadline = time.monotonic() + 5
+        while not worker.is_cancel_requested(job_id) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        raise worker.JobCancelled("job cancelled by request")
+
+    monkeypatch.setattr(worker, "run_converter_process", attempt)
+    monkeypatch.setattr(worker, "RETRY_DELAY_SECONDS", 0)
+    job = submit(f"step:{uuid.uuid4()}")
+    assert repeated.wait(5)
+    cancel_quickly(job["id"])
+    assert wait_for_state(job["id"], "CANCELLED")["attempts"] == 2
+
+
+def test_a_job_can_be_cancelled_while_it_waits_for_the_next_attempt(monkeypatch) -> None:
+    runs = []
+
+    def time_out(job_id, *_args):
+        runs.append(job_id)
+        raise TimeoutError("conversion timed out")
+
+    monkeypatch.setattr(worker, "run_converter_process", time_out)
+    monkeypatch.setattr(worker, "RETRY_DELAY_SECONDS", 3)
+    job = submit(f"step:{uuid.uuid4()}")
+    deadline = time.monotonic() + 5
+    while not worker.read_job(job["id"])["error"] and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert cancel_quickly(job["id"])["state"] == "CANCELLED"
+    time.sleep(3.2)
+    assert worker.read_job(job["id"])["state"] == "CANCELLED"
+    assert len(runs) == 1

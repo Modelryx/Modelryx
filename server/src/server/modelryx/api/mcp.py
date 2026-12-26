@@ -36,6 +36,7 @@ from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal, principal_for_user
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
+from modelryx.core.uploads import receive_small_body
 from modelryx.models import McpToken
 
 router = APIRouter(prefix="/api/v1/mcp", tags=["mcp"])
@@ -350,8 +351,8 @@ async def mcp_endpoint(request: Request, db: Db, settings: Config) -> Response:
     message: Any = None
     try:
         _check_origin(request, settings)
-        raw = await request.body()
-        if len(raw) > MAX_BODY_BYTES:
+        raw = await receive_small_body(request, MAX_BODY_BYTES)
+        if raw is None:
             raise McpError(413, INVALID_REQUEST, "Request too large")
         try:
             message = json.loads(raw)

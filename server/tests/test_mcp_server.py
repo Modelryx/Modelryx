@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 from modelryx.api.main import app
-from modelryx.api.mcp import MODERN_VERSIONS, SUPPORTED_VERSIONS
+from modelryx.api.mcp import MAX_BODY_BYTES, MODERN_VERSIONS, SUPPORTED_VERSIONS
 from modelryx.assistant.tools import EngineeringToolRegistry
 from modelryx.core.auth import Principal
 from modelryx.core.config import Settings, get_settings
@@ -264,6 +264,9 @@ def test_modern_requests_and_header_validation() -> None:
         headers={"Authorization": f"Bearer {token}"},
     )
     assert batch.status_code == 400
+    # A body that is too large is refused at the limit, also without a token.
+    too_large = client.post("/api/v1/mcp", content=b" " * (MAX_BODY_BYTES + 1))
+    assert too_large.status_code == 413
     foreign = _legacy(token, "ping", headers={"Origin": "https://evil.example"})
     assert foreign.status_code == 403
 

@@ -39,6 +39,7 @@ from modelryx.services.external_workers import (
     matching_worker,
     validate_capabilities,
 )
+from modelryx.services.storage import work_root
 from sqlalchemy import select
 
 client = TestClient(app)
@@ -253,7 +254,8 @@ def test_external_dependency_analysis_is_authenticated_and_capability_checked(mo
 
         async def post(self, url, *, headers, content):
             calls.append(("analyze", headers["X-Modelryx-Worker-Key"]))
-            assert content == b"archive"
+            assert b"".join([chunk async for chunk in content]) == b"archive"
+            assert headers["Content-Length"] == "7"
             assert base64.b64decode(headers["X-Modelryx-Root-Path-B64"]) == b"root.generic"
             return httpx.Response(
                 200, json={"document_type": "ASSEMBLY"}, request=httpx.Request("POST", url)
@@ -290,6 +292,8 @@ def test_external_dependency_analysis_is_authenticated_and_capability_checked(mo
         )
         assert changed.status_code == 409, changed.text
         assert [call[0] for call in calls].count("analyze") == 1
+        # The scratch copies of the packages are gone.
+        assert not list((work_root(get_settings()) / "analysis").iterdir())
     finally:
         client.delete(f"/api/v1/admin/external-workers/{worker_id}", headers=AUTH)
 
@@ -310,7 +314,8 @@ def test_pooled_preflight_and_dependency_analysis_respect_explicit_ids(monkeypat
             return httpx.Response(200, json=capabilities, request=request)
 
         async def post(self, url, *, headers, content):
-            assert headers["X-Modelryx-Worker-Key"] and content == b"archive"
+            assert headers["X-Modelryx-Worker-Key"]
+            assert b"".join([chunk async for chunk in content]) == b"archive"
             uploads.append(httpx.URL(url).host)
             return httpx.Response(200, json={"document_type": "ASSEMBLY"})
 

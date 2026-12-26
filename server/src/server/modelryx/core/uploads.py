@@ -6,7 +6,7 @@ AnyIO worker thread pool so one large or slow upload cannot stall other requests
 served by the same process.
 """
 
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -24,6 +24,26 @@ WRITE_BATCH_BYTES = 1024 * 1024
 async def run_blocking(function: Callable[..., T], *args: Any, **kwargs: Any) -> T:
     """Run blocking work (database, filesystem, hashing) off the event loop."""
     return await run_in_threadpool(function, *args, **kwargs)
+
+
+async def receive_small_body(request: Request, limit: int) -> bytes | None:
+    """The request body, or None as soon as it passes ``limit`` bytes. For small bodies only."""
+    content = bytearray()
+    async for chunk in request.stream():
+        if len(content) + len(chunk) > limit:
+            return None
+        content += chunk
+    return bytes(content)
+
+
+async def file_chunks(path: Path) -> AsyncIterator[bytes]:
+    """The content of a file, for a request that must not hold all of it in memory."""
+    handle = await run_blocking(path.open, "rb")
+    try:
+        while chunk := await run_blocking(handle.read, WRITE_BATCH_BYTES):
+            yield chunk
+    finally:
+        handle.close()
 
 
 async def receive_body_to_file(

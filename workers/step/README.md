@@ -113,7 +113,8 @@ I/O and timeout failures are retried with exponential backoff. Configure this wi
 The executor accepts at most `STEP_WORKER_CONCURRENCY + STEP_WORKER_QUEUE_CAPACITY`
 active and waiting jobs (queue capacity defaults to `32`). Additional submissions receive
 HTTP `429` with `Retry-After`. Supplying `Idempotency-Key` (1–128 characters) makes a retried
-submission return the original durable job instead of creating another conversion.
+submission return the original durable job instead of creating another conversion. A failed job
+is converted again, unless the worker already used all of its own attempts on it.
 
 ## Verification
 

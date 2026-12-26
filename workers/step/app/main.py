@@ -286,96 +286,101 @@ def run_converter_process(job_id: str, directory: Path, input_path: Path) -> tup
             active_processes.pop(job_id, None)
 
 
+def convert_once(job_id: str) -> float | None:
+    """Run one attempt. Returns the seconds to wait before the next one, or None when done."""
+    directory = job_dir(job_id)
+    with job_lock(job_id):
+        record = read_job(job_id)
+        if record.get("state") == "CANCELLED":
+            return None
+        record.update(
+            state="PROCESSING",
+            attempts=int(record.get("attempts", 0)) + 1,
+            error=None,
+        )
+        write_job(directory, record)
+    started = time.monotonic()
+    failure: Exception | None = None
+    stdout = ""
+    stderr = ""
+    try:
+        input_name = record.get("input_name", "model.step")
+        input_path = directory / input_name
+        stdout, stderr = run_converter_process(job_id, directory, input_path)
+        output = directory / "model.glb"
+        validate_glb(output)
+        if (directory / "pmi.glb").is_file():
+            validate_glb(directory / "pmi.glb")
+        if input_path.suffix.casefold() in {".step", ".stp"}:
+            prepare_step_outputs(
+                directory, str(record.get("original_name") or input_name)
+            )
+        if stderr and stderr.strip():
+            logger.warning("conversion_stderr job_id=%s output=%s", job_id, stderr[-2000:])
+        if stdout and stdout.strip():
+            logger.info("conversion_stdout job_id=%s output=%s", job_id, stdout[-2000:])
+    except Exception as exc:  # noqa: BLE001 - conversion failures become job diagnostics
+        failure = exc
+    with job_lock(job_id):
+        record = read_job(job_id)
+        if isinstance(failure, JobCancelled) or is_cancel_requested(job_id):
+            record.update(
+                state="CANCELLED",
+                error="job cancelled by request",
+                cancel_reason=record.get("cancel_reason") or "requested",
+            )
+            logger.info("conversion_cancelled job_id=%s", job_id)
+        elif failure is not None:
+            retryable = isinstance(failure, (OSError, TimeoutError))
+            if retryable and int(record.get("attempts", 0)) < MAX_ATTEMPTS:
+                record.update(state="QUEUED", error=str(failure)[-4000:])
+                write_job(directory, record)
+                delay = RETRY_DELAY_SECONDS * (2 ** (int(record["attempts"]) - 1))
+                logger.warning(
+                    "conversion_retry_scheduled job_id=%s attempt=%s delay_seconds=%s error=%s",
+                    job_id,
+                    record["attempts"],
+                    delay,
+                    failure,
+                )
+                increment_metric("retries")
+                return delay
+            record.update(state="FAILED", error=str(failure)[-4000:])
+            increment_metric("failed")
+            logger.error(
+                "conversion_failed job_id=%s attempt=%s error=%s",
+                job_id,
+                record.get("attempts"),
+                failure,
+                exc_info=(type(failure), failure, failure.__traceback__),
+            )
+        else:
+            output = directory / "model.glb"
+            record.update(
+                state="READY",
+                output_bytes=output.stat().st_size,
+                output_sha256=hashlib.sha256(output.read_bytes()).hexdigest(),
+                error=None,
+            )
+            logger.info(
+                "conversion_succeeded job_id=%s input=%s output_bytes=%s duration_ms=%.2f",
+                job_id,
+                input_name,
+                record["output_bytes"],
+                (time.monotonic() - started) * 1000,
+            )
+        write_job(directory, record)
+    return None
+
+
 def convert(job_id: str) -> None:
     global active_jobs
     with active_jobs_lock:
         active_jobs += 1
     try:
-        directory = job_dir(job_id)
-        with job_lock(job_id):
-            record = read_job(job_id)
-            if record.get("state") == "CANCELLED":
-                return
-            record.update(
-                state="PROCESSING",
-                attempts=int(record.get("attempts", 0)) + 1,
-                error=None,
-            )
-            write_job(directory, record)
-        started = time.monotonic()
-        failure: Exception | None = None
-        stdout = ""
-        stderr = ""
-        try:
-            input_name = record.get("input_name", "model.step")
-            input_path = directory / input_name
-            stdout, stderr = run_converter_process(job_id, directory, input_path)
-            output = directory / "model.glb"
-            validate_glb(output)
-            if (directory / "pmi.glb").is_file():
-                validate_glb(directory / "pmi.glb")
-            if input_path.suffix.casefold() in {".step", ".stp"}:
-                prepare_step_outputs(
-                    directory, str(record.get("original_name") or input_name)
-                )
-            if stderr and stderr.strip():
-                logger.warning("conversion_stderr job_id=%s output=%s", job_id, stderr[-2000:])
-            if stdout and stdout.strip():
-                logger.info("conversion_stdout job_id=%s output=%s", job_id, stdout[-2000:])
-        except Exception as exc:  # noqa: BLE001 - conversion failures become job diagnostics
-            failure = exc
-        with job_lock(job_id):
-            record = read_job(job_id)
-            if isinstance(failure, JobCancelled) or is_cancel_requested(job_id):
-                record.update(
-                    state="CANCELLED",
-                    error="job cancelled by request",
-                    cancel_reason=record.get("cancel_reason") or "requested",
-                )
-                logger.info("conversion_cancelled job_id=%s", job_id)
-            elif failure is not None:
-                retryable = isinstance(failure, (OSError, TimeoutError))
-                if retryable and int(record.get("attempts", 0)) < MAX_ATTEMPTS:
-                    record.update(state="QUEUED", error=str(failure)[-4000:])
-                    write_job(directory, record)
-                    delay = RETRY_DELAY_SECONDS * (2 ** (int(record["attempts"]) - 1))
-                    logger.warning(
-                        "conversion_retry_scheduled job_id=%s attempt=%s delay_seconds=%s error=%s",
-                        job_id,
-                        record["attempts"],
-                        delay,
-                        failure,
-                    )
-                    increment_metric("retries")
-                    if delay:
-                        time.sleep(delay)
-                    convert(job_id)
-                    return
-                record.update(state="FAILED", error=str(failure)[-4000:])
-                increment_metric("failed")
-                logger.error(
-                    "conversion_failed job_id=%s attempt=%s error=%s",
-                    job_id,
-                    record.get("attempts"),
-                    failure,
-                    exc_info=(type(failure), failure, failure.__traceback__),
-                )
-            else:
-                output = directory / "model.glb"
-                record.update(
-                    state="READY",
-                    output_bytes=output.stat().st_size,
-                    output_sha256=hashlib.sha256(output.read_bytes()).hexdigest(),
-                    error=None,
-                )
-                logger.info(
-                    "conversion_succeeded job_id=%s input=%s output_bytes=%s duration_ms=%.2f",
-                    job_id,
-                    input_name,
-                    record["output_bytes"],
-                    (time.monotonic() - started) * 1000,
-                )
-            write_job(directory, record)
+        # The job is not locked while waiting or converting, so it can be cancelled any time.
+        while (delay := convert_once(job_id)) is not None:
+            time.sleep(delay)
     finally:
         clear_cancel_request(job_id)
         with active_jobs_lock:
@@ -647,6 +652,31 @@ def capabilities(x_modelryx_worker_key: str | None = Header(default=None)) -> di
     return payload
 
 
+def job_for_key(idempotency_key: str) -> dict | None:
+    """The job that a submission with this key joins, or None when it needs a new one.
+
+    A caller that submits a failed job again wants another attempt, unless this worker already
+    used all of its own attempts on it.
+    """
+    with idempotency_lock:
+        existing_id = idempotency_jobs.get(idempotency_key)
+        if existing_id is None:
+            return None
+        try:
+            record = read_job(existing_id)
+        except HTTPException:
+            idempotency_jobs.pop(idempotency_key, None)
+            return None
+        exhausted = int(record.get("attempts", 0)) >= MAX_ATTEMPTS > 1
+        if record.get("state") != "FAILED" or exhausted:
+            return record
+        idempotency_jobs.pop(idempotency_key, None)
+        # Otherwise a restart of the worker could find the failed job under this key again.
+        record["idempotency_key"] = None
+        write_job(job_dir(existing_id), record)
+        return None
+
+
 @app.post("/api/v1/jobs", status_code=202)
 async def create_job(
     source: Annotated[UploadFile, File()],
@@ -659,15 +689,10 @@ async def create_job(
         idempotency_key = idempotency_key.strip()
         if not idempotency_key or len(idempotency_key) > 128:
             raise HTTPException(400, "Idempotency-Key must contain 1 to 128 characters")
-        with idempotency_lock:
-            existing_id = idempotency_jobs.get(idempotency_key)
-        if existing_id is not None:
-            try:
-                increment_metric("duplicates")
-                return response(read_job(existing_id))
-            except HTTPException:
-                with idempotency_lock:
-                    idempotency_jobs.pop(idempotency_key, None)
+        existing = job_for_key(idempotency_key)
+        if existing is not None:
+            increment_metric("duplicates")
+            return response(existing)
     suffix = Path(source.filename or "").suffix.lower()
     if suffix not in {".step", ".stp", ".stl", ".zip"}:
         raise HTTPException(400, "geometry must have a .step, .stp, .stl, or .zip extension")

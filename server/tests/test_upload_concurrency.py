@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 from modelryx.api import attachments as attachments_api
 from modelryx.api import staging as staging_api
 from modelryx.api.main import app
-from modelryx.core.uploads import receive_body_to_file
+from modelryx.core.uploads import receive_body_to_file, receive_small_body
 from starlette.requests import Request
 
 client = TestClient(app)
@@ -276,3 +276,16 @@ def test_staging_upload_rejected_when_session_cancelled_mid_upload(monkeypatch) 
         content=content,
     )
     assert uploaded.status_code == 409, uploaded.text
+
+
+def test_a_small_body_is_not_read_past_its_limit() -> None:
+    read = []
+
+    class Endless:
+        async def stream(self):
+            for number in range(1000):
+                read.append(number)
+                yield b"x" * 10
+
+    assert asyncio.run(receive_small_body(Endless(), 25)) is None
+    assert len(read) == 3

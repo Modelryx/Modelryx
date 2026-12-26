@@ -224,3 +224,32 @@ def test_forwarded_header_is_ignored_unless_the_peer_is_a_trusted_proxy() -> Non
 def test_trusted_proxies_must_be_addresses_or_ranges() -> None:
     with pytest.raises(ValidationError):
         Settings(trusted_proxies=["proxy.example.com"])
+
+
+@pytest.mark.parametrize(
+    "request_id",
+    ["x" * 65, "x" * 5000, "a b", "<script>"],
+    ids=["too long", "far too long", "space", "markup"],
+)
+def test_an_unusable_request_id_cannot_prevent_the_account_lock(
+    account, limits, request_id
+) -> None:
+    limits(
+        login_max_failures_per_account_and_ip=100,
+        login_max_failures_per_ip=100,
+        login_account_lock_failures=3,
+    )
+    attacker = _client()
+    attacker.headers["X-Request-ID"] = request_id
+    for _ in range(3):
+        response = _login(attacker, account, "wrong-password")
+        assert response.status_code == 401
+        assert uuid.UUID(response.headers["X-Request-ID"])
+    assert _user(account).locked_until is not None
+    assert _login(attacker, account, PASSWORD).status_code == 401
+
+
+def test_a_usable_request_id_is_kept() -> None:
+    kept = "trace-1:a/b+c=" + "x" * 50
+    response = _client().get("/health/live", headers={"X-Request-ID": kept})
+    assert response.headers["X-Request-ID"] == kept

@@ -60,7 +60,7 @@ from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
-from modelryx.core.uploads import run_blocking
+from modelryx.core.uploads import file_chunks, receive_body_to_file, run_blocking
 from modelryx.core.worker_credentials import WORKER_KEY_HEADER, outbound_worker_key
 from modelryx.models import (
     ArtifactFile,
@@ -85,7 +85,7 @@ from modelryx.services.external_workers import (
     matching_workers,
     probe_external_worker,
 )
-from modelryx.services.storage import get_storage
+from modelryx.services.storage import get_storage, work_path
 
 router = APIRouter(prefix="/api/v1", tags=["cad-workers"])
 
@@ -163,18 +163,6 @@ def _resolve_cad_analyzers(
         db.rollback()
 
 
-async def _read_limited_body(request: Request, limit: int) -> bytes:
-    """Read the request body, rejecting it as soon as it passes ``limit`` bytes."""
-    chunks: list[bytes] = []
-    received = 0
-    async for chunk in request.stream():
-        received += len(chunk)
-        if received > limit:
-            raise HTTPException(status_code=413, detail="CAD analysis package is too large")
-        chunks.append(chunk)
-    return b"".join(chunks)
-
-
 @router.post("/cad/analyze")
 async def analyze_cad_upload(
     request: Request,
@@ -204,46 +192,62 @@ async def analyze_cad_upload(
             raise HTTPException(
                 status_code=422, detail="External worker does not support the requested root path"
             )
-    content = await _read_limited_body(request, settings.max_assembly_upload_bytes)
-    if not content:
-        raise HTTPException(status_code=413, detail="CAD analysis package is too large")
-    for worker in dispatch_order(analyzers):
-        try:
-            await probe_external_worker(worker, settings, check_ready=cad_system is not None)
-        except WorkerCapabilitiesChanged as exc:
-            if len(analyzers) == 1:
-                raise HTTPException(status_code=409, detail=str(exc)) from exc
-            continue
-        except (httpx.HTTPError, ValueError, TypeError):
-            continue
-        analyzer_url = worker["url"]
-        break
-    if not analyzer_url:
-        raise HTTPException(status_code=503, detail="No compatible CAD analyzer is available")
-    # Once upload starts, never replay the package against another endpoint.
-    analyzer_key = outbound_worker_key(settings, analyzer_url) or ""
+    # Packages can be many gigabytes, so they go through a scratch file and never into memory.
+    package = work_path(settings, "analysis", f"{uuid.uuid4().hex}.zip")
+    await run_blocking(package.parent.mkdir, parents=True, exist_ok=True)
     try:
-        async with httpx.AsyncClient(
-            timeout=settings.converter_timeout_seconds, follow_redirects=False
-        ) as client:
-            response = await client.post(
-                f"{analyzer_url.rstrip('/')}/analyze",
-                content=content,
-                headers={
-                    "Content-Type": "application/zip",
-                    "X-Modelryx-Root-Path-B64": encoded_root_path,
-                    WORKER_KEY_HEADER: analyzer_key,
-                },
-            )
-    except (httpx.HTTPError, ValueError) as exc:
-        raise HTTPException(status_code=503, detail="CAD analyzer could not be reached") from exc
-    if not response.is_success:
+        size = await receive_body_to_file(
+            request,
+            package,
+            mode="xb",
+            limit=settings.max_assembly_upload_bytes,
+            overflow=HTTPException(status_code=413, detail="CAD analysis package is too large"),
+        )
+        if not size:
+            raise HTTPException(status_code=413, detail="CAD analysis package is too large")
+        for worker in dispatch_order(analyzers):
+            try:
+                await probe_external_worker(worker, settings, check_ready=cad_system is not None)
+            except WorkerCapabilitiesChanged as exc:
+                if len(analyzers) == 1:
+                    raise HTTPException(status_code=409, detail=str(exc)) from exc
+                continue
+            except (httpx.HTTPError, ValueError, TypeError):
+                continue
+            analyzer_url = worker["url"]
+            break
+        if not analyzer_url:
+            raise HTTPException(status_code=503, detail="No compatible CAD analyzer is available")
+        # Once upload starts, never replay the package against another endpoint.
+        analyzer_key = outbound_worker_key(settings, analyzer_url) or ""
         try:
-            detail = response.json().get("detail")
-        except ValueError:
-            detail = None
-        raise HTTPException(response.status_code, detail or "CAD analysis failed")
-    return response.json()
+            async with httpx.AsyncClient(
+                timeout=settings.converter_timeout_seconds, follow_redirects=False
+            ) as client:
+                response = await client.post(
+                    f"{analyzer_url.rstrip('/')}/analyze",
+                    content=file_chunks(package),
+                    headers={
+                        "Content-Type": "application/zip",
+                        # Without it the package is sent in chunks, which not every analyzer reads.
+                        "Content-Length": str(size),
+                        "X-Modelryx-Root-Path-B64": encoded_root_path,
+                        WORKER_KEY_HEADER: analyzer_key,
+                    },
+                )
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(
+                status_code=503, detail="CAD analyzer could not be reached"
+            ) from exc
+        if not response.is_success:
+            try:
+                detail = response.json().get("detail")
+            except ValueError:
+                detail = None
+            raise HTTPException(response.status_code, detail or "CAD analysis failed")
+        return response.json()
+    finally:
+        package.unlink(missing_ok=True)
 
 
 def _has_active_edit_staging(db: Session, revision_id: uuid.UUID) -> bool:
