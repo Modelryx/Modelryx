@@ -618,6 +618,21 @@ def make_external_link_fixture(root: Path) -> Path:
         FreeCAD.closeDocument(component.Name)
 
 
+def make_suppressible(obj) -> None:
+    """Array elements can be suppressed natively since FreeCAD 26.3; a second extension conflicts."""
+    if not obj.hasExtension("App::SuppressibleExtension"):
+        obj.addExtension("App::SuppressibleExtensionPython")
+
+
+def array_face_count(path: Path) -> int:
+    """FreeCAD 26.3 leaves suppressed elements out of the combined shape; 1.1.3 includes them."""
+    document = FreeCAD.openDocument(str(path))
+    try:
+        return len(document.getObject("Fasteners").Shape.Faces)
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+
 def make_link_array_fixture(
     path: Path,
     *,
@@ -665,7 +680,7 @@ def make_link_array_fixture(
         array.ElementCount = 3
         array.ShowElement = expanded
         if suppressed_array:
-            array.addExtension("App::SuppressibleExtensionPython")
+            make_suppressible(array)
             array.Suppressed = True
         if expanded:
             document.recompute()
@@ -714,13 +729,13 @@ def make_link_array_fixture(
             )
         document.recompute()
         if suppressed_element:
-            array.ElementList[2].addExtension("App::SuppressibleExtensionPython")
+            make_suppressible(array.ElementList[2])
             array.ElementList[2].Suppressed = True
             document.recompute()
             assert array.ElementList[2].Suppressed is True
         if explicit_element_states:
             for index, element in enumerate(array.ElementList):
-                element.addExtension("App::SuppressibleExtensionPython")
+                make_suppressible(element)
                 element.Suppressed = all_elements_suppressed or index == 2
             document.recompute()
         if collapse_after_suppression:
@@ -778,13 +793,13 @@ def make_hidden_link_fixture(
         source.Shape = Part.makeBox(1, 2, 3)
         assembly = document.addObject("App::Part", "Assembly")
         if suppressed_parent:
-            assembly.addExtension("App::SuppressibleExtensionPython")
+            make_suppressible(assembly)
             assembly.Suppressed = True
         for index in range(2):
             link = document.addObject("App::Link", f"Link{index}")
             link.LinkedObject = source
             if index == 1 and suppressed_link:
-                link.addExtension("App::SuppressibleExtensionPython")
+                make_suppressible(link)
                 link.Suppressed = True
             if index == 1 and unverified_suppression:
                 link.addProperty("App::PropertyBool", "Suppressed", "Custom")
@@ -2286,9 +2301,15 @@ def main() -> int:
         )
         assert suppressed_array["quality"]["geometry"] == "partial"
         assert suppressed_array["physical"]["density_kg_m3"] == 7850
-        assert "mass_kg" not in suppressed_array["physical"]
-        assert "center_of_mass" not in suppressed_array["physical"]
-        assert suppressed_array["quality"]["physical"] == "partial"
+        if elements[1]["suppression"]["state"] == "active":
+            # FreeCAD 26.3 knows the state of every element, so the mass can be verified: the
+            # source and the one element that is visible and active, 24 mm3 each.
+            assert abs(suppressed_array["physical"]["mass_kg"] - 48 * 7850e-9) < 1e-12
+            assert suppressed_array["quality"]["physical"] == "complete"
+        else:
+            assert "mass_kg" not in suppressed_array["physical"]
+            assert "center_of_mass" not in suppressed_array["physical"]
+            assert suppressed_array["quality"]["physical"] == "partial"
         assert any(
             issue["code"] == "LINK_ARRAY_SUPPRESSED_GEOMETRY_UNVERIFIED"
             for issue in suppressed_array["native"]["extraction_diagnostics"]
@@ -2392,7 +2413,7 @@ def main() -> int:
             (255, 255, 0), (255, 0, 255), (0, 255, 255),
         ]
         excluded_color = (30, 40, 50)
-        colors = retained_colors + [excluded_color] * 6
+        colors = (retained_colors + [excluded_color] * 6)[: array_face_count(colored_array_source)]
         material_data = len(colors).to_bytes(4, "little") + b"".join(
             bytes((0, 0, 0, 0)) + bytes((255, blue, green, red)) for red, green, blue in colors
         )
@@ -2423,6 +2444,7 @@ def main() -> int:
             ambiguous_color_source, expanded=True, explicit_element_states=True, overlap_active=True,
         )
         overlap_colors = [(255, 0, 0)] * 6 + [(0, 0, 255)] * 6 + [(0, 255, 0)] * 6
+        overlap_colors = overlap_colors[: array_face_count(ambiguous_color_source)]
         overlap_material = len(overlap_colors).to_bytes(4, "little") + b"".join(
             bytes((0, 0, 0, 0)) + bytes((255, blue, green, red))
             for red, green, blue in overlap_colors

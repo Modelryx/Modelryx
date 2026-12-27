@@ -97,15 +97,22 @@ function Read-Value([string]$Label, [string]$Default)
 
 function Find-FreeCadCommand
 {
-    $Candidates = @(
-        "C:\Program Files\FreeCAD 1.1\bin\python.exe",
-        "C:\Program Files\FreeCAD 1.0\bin\python.exe",
-        "C:\Program Files\FreeCAD 0.21\bin\python.exe",
-        "C:\Program Files\FreeCAD 1.1\bin\FreeCADCmd.exe",
-        "C:\Program Files\FreeCAD 1.0\bin\FreeCADCmd.exe",
-        "C:\Program Files\FreeCAD 0.21\bin\FreeCADCmd.exe"
-    )
-    return $Candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    # Every installed version, newest first. Compare numbers, so that 26.10 is newer than 26.3.
+    $Installations = @("C:\Program Files", "$env:LOCALAPPDATA\Programs") |
+        Where-Object { Test-Path -LiteralPath $_ } |
+        ForEach-Object { Get-ChildItem -LiteralPath $_ -Directory -Filter "FreeCAD*" } |
+        Sort-Object -Descending -Property {
+            if ($_.Name -match '^FreeCAD[ _-]?(\d+\.\d+(?:\.\d+)?)') { [Version]$Matches[1] } else { [Version]"0.0" }
+        }
+    foreach ($Executable in @("python.exe", "FreeCADCmd.exe"))
+    {
+        foreach ($Installation in $Installations)
+        {
+            $Candidate = Join-Path $Installation.FullName "bin\$Executable"
+            if (Test-Path -LiteralPath $Candidate) { return $Candidate }
+        }
+    }
+    return $null
 }
 
 function Assert-HttpUrl([string]$Name, [string]$Value)

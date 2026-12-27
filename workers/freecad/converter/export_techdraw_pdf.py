@@ -2,15 +2,19 @@
 """Export every TechDraw page using FreeCAD's native GUI renderer."""
 
 import os
-import sys
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
 # GUI rendering is isolated in this subprocess; the API itself stays headless.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+# Import FreeCAD before the names that this script uses; see the end of the file.
+# ruff: noqa: I001
 import FreeCAD
 import FreeCADGui
+
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
 from pypdf import PdfReader, PdfWriter
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "shared"))
@@ -48,10 +52,18 @@ def main(source: Path, output: Path) -> None:
             writer.write(stream)
 
 
-if __name__ == "__main__":
+def run() -> None:
     main(Path(sys.argv[1]), Path(sys.argv[2]))
     # FreeCAD GUI teardown can crash after successful offscreen export when
     # embedded in Python. The isolated process has no state to preserve.
     sys.stdout.flush()
     sys.stderr.flush()
     os._exit(0)
+
+
+if __name__ == "__main__":
+    # FreeCAD 26.3 removes names such as Path and json from the main script while it loads its
+    # modules. An imported module keeps its names.
+    import export_techdraw_pdf
+
+    export_techdraw_pdf.run()

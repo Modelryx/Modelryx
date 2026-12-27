@@ -6,6 +6,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        # The FreeCAD release in the image: 1.1.3 or 26.3. Read "FreeCAD version" in README.md first.
+        MODELRYX_FREECAD_VERSION: ${MODELRYX_FREECAD_VERSION:-1.1.3}
     restart: unless-stopped
     environment:
       # This worker's own key (the server's MODELRYX_CAD_WORKER_KEYS entry for it); comma-separate

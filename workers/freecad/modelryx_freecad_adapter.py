@@ -134,7 +134,8 @@ class FreeCADWorkerAdapter:
     def compatibility(self) -> tuple[str, str | None]:
         value = self.application_version()
         minimum = os.environ.get("MODELRYX_FREECAD_MIN_SUPPORTED_VERSION", "1.1.3")
-        maximum = os.environ.get("MODELRYX_FREECAD_MAX_SUPPORTED_VERSION_EXCLUSIVE", "1.1.4")
+        # The native fixtures pass with 1.1.3 and 26.3; FreeCAD had no other release in between.
+        maximum = os.environ.get("MODELRYX_FREECAD_MAX_SUPPORTED_VERSION_EXCLUSIVE", "26.4")
         version = _version_tuple(value or "")
         lower = _version_tuple(minimum)
         upper = _version_tuple(maximum)

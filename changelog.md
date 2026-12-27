@@ -9,6 +9,9 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- **FreeCAD 26.3**: the FreeCAD worker runs with 26.3 or, as before, with 1.1.3. Set `MODELRYX_FREECAD_VERSION=26.3` in
+  its `.env` and rebuild it, and install 26.3 on the computers of the designers at the same time. **Open CAD File**
+  uses the newest FreeCAD on the computer. See [FreeCAD version](workers/freecad/README.md#freecad-version).
 - **Daily backups**: `scripts/modelryx_backup.py schedule` backs up Modelryx every day, puts an encrypted copy into a
   folder on another computer, removes old backups and tests a restore every month. Administrators see the result under
   Operations and get a notification when a backup fails or is overdue. See

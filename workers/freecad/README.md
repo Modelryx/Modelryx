@@ -235,6 +235,24 @@ The PDF export waits until FreeCAD has put the lines of every view on the page. 
 only a preferred output and is late, the worker stops it before the job expires and publishes the
 model with a warning.
 
+## FreeCAD version
+
+The worker runs with FreeCAD 1.1.3 (default) or 26.3. Set `MODELRYX_FREECAD_VERSION=26.3` in
+`workers/freecad/.env` and run `start-freecad-server.ps1` again to build the image with it. Use these
+two values only: conda also has preview builds such as `2026.09.16`, which it takes for newer.
+
+Install 26.3 on every computer that opens these files at the same time. The worker saves an edited
+part in the format of its own FreeCAD, and an older FreeCAD can lose newer features when it saves such
+a file. For the same reason, do not go back to 1.1.3 after parts were saved with 26.3: that worker
+refuses to edit them.
+
+26.3 supports the suppression of single elements in a link array, so more arrays get exact quantities
+and a mass. If an array from 1.1.3 has suppressed elements and colors on single faces, the preview
+shows it in one color until somebody saves the file in 26.3.
+
+The local preprocessor uses the newest FreeCAD on the computer. `MODELRYX_FREECAD_CMD` takes
+precedence, so change or remove it after installing a new version.
+
 ## Edits that are refused
 
 An edit saves the file with the FreeCAD of this worker, so anything that it cannot load would be

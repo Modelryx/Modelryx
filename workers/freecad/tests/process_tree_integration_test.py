@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+# FreeCAD 26.3 removes names imported by the main script, so import it first.
+import FreeCAD  # type: ignore # noqa: F401
+
 import subprocess
 import sys
 import tempfile

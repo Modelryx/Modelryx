@@ -234,7 +234,7 @@ def hierarchy_children(obj: Any) -> list[Any]:
         for child in (getattr(obj, "OutList", None) or [])
         if child is not obj
         and getattr(child, "Document", None) is document
-        and (is_group(child) or has_renderable_geometry(child))
+        and (is_group(child) or has_renderable_geometry(child) or is_suppressed_array(child))
     )
 
 
@@ -291,6 +291,22 @@ def has_native_mesh(obj: Any) -> bool:
 
 def has_renderable_geometry(obj: Any) -> bool:
     return has_shape(obj) or has_native_mesh(obj)
+
+
+def is_suppressed_array(obj: Any) -> bool:
+    """Whether every element of a link array is suppressed.
+
+    Since FreeCAD 26.3 such an array has no shape. It is still a part of the structure.
+    """
+    if getattr(obj, "TypeId", "") != "App::Link":
+        return False
+    try:
+        elements = list(getattr(obj, "ElementList", None) or [])
+        return len(elements) == int(getattr(obj, "ElementCount", 0) or 0) > 0 and all(
+            native_suppression(element) == (True, "native") for element in elements
+        )
+    except (AttributeError, RuntimeError, TypeError, ValueError, OverflowError):
+        return False
 
 
 def visible(obj: Any) -> bool:
@@ -2491,7 +2507,7 @@ class ModelryxExporter:
                 or self.object_visible(obj)
             )
             and obj.Name not in array_elements
-            and (is_group(obj) or has_renderable_geometry(obj))
+            and (is_group(obj) or has_renderable_geometry(obj) or is_suppressed_array(obj))
         ]
         # Traverse these groups before reference-only trees so the shared-object
         # guard cannot consume their geometry through a hidden dependency first.

@@ -27,7 +27,7 @@ from document_health import recompute_for_extraction
 from modelryx_freecad_shared import close_document_safely, wait_for_techdraw_tasks
 
 
-SUPPORTED_FREECAD_VERSION = ("1", "1", "3")
+SUPPORTED_FREECAD_VERSIONS = {("1", "1", "3"), ("26", "3", "0")}
 
 
 def save_document(path: Path, builder) -> None:
@@ -153,9 +153,10 @@ def verify_edits_keep_what_freecad_cannot_load(root: Path) -> None:
 
 # Runs in a FreeCAD with its window, which is where display settings are saved and used.
 GUI_SCRIPT = """
-import os, sys, json
+import os
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 import FreeCAD, FreeCADGui
+import sys, json
 FreeCADGui.showMainWindow()
 mode, path = sys.argv[1:]
 document = FreeCAD.openDocument(path)
@@ -581,8 +582,8 @@ def main() -> int:
     )
     args = parser.parse_args()
     installed = tuple(str(value) for value in FreeCAD.Version()[:3])
-    assert args.compatibility_candidate or installed == SUPPORTED_FREECAD_VERSION, (
-        f"Release fixture image uses FreeCAD {installed}, expected {SUPPORTED_FREECAD_VERSION}."
+    assert args.compatibility_candidate or installed in SUPPORTED_FREECAD_VERSIONS, (
+        f"Release fixture image uses FreeCAD {installed}, expected one of {SUPPORTED_FREECAD_VERSIONS}."
     )
     with tempfile.TemporaryDirectory(prefix="modelryx-production-fixtures-") as directory:
         root = Path(directory)

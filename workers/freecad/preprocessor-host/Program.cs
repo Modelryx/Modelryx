@@ -4,9 +4,10 @@ try
 {
     var python = Environment.GetEnvironmentVariable("MODELRYX_FREECAD_CMD");
     if (string.IsNullOrWhiteSpace(python))
-        python = new[] { "FreeCAD 1.1", "FreeCAD 1.0" }.Select(version => Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), version, "bin", "python.exe"))
-            .FirstOrDefault(File.Exists);
+        python = FreeCadInstallations.Find(
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"))
+            .FirstOrDefault();
     if (string.IsNullOrWhiteSpace(python) || !File.Exists(python))
         throw new FileNotFoundException("Set MODELRYX_FREECAD_CMD to a Python executable that can import FreeCAD.");
     var script = Path.Combine(AppContext.BaseDirectory, "local_preprocessor.py");
