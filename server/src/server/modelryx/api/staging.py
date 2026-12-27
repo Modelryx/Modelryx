@@ -60,7 +60,7 @@ from modelryx.models import (
     ValidationRun,
 )
 from modelryx.services.ai import AiGateway
-from modelryx.services.artifact_content import current_artifact_files
+from modelryx.services.artifact_content import current_artifact_files, identity_files
 from modelryx.services.cad_dependencies import is_managed_bom_reference
 from modelryx.services.item_numbers import allocate_item_number
 from modelryx.services.release_evidence import bom_view_at_snapshot
@@ -923,14 +923,12 @@ def upload_preflight(
     hashes_by_revision = {
         revision.id: {
             (row.sha256, row.byte_size)
-            for row in current_artifact_files(db, revision.id)
             # An assembly's authoritative Artifact also contains SECONDARY files so
             # that its native package can be reconstructed.  Those dependencies do
             # not represent the assembly Item's own identity: matching them made
             # every component look identical to the parent assembly.  Exact-file
-            # identity is therefore based only on the revision's primary native
-            # source file.
-            if row.kind in {"NATIVE", "STEP"} and row.role == "PRIMARY"
+            # identity is therefore based only on the revision's own source file.
+            for row in identity_files(db, revision.id)
         }
         for _item, revision in current_rows
     }
@@ -2416,8 +2414,7 @@ def save_assembly_analysis(
     primary_hashes = {
         revision.id: {
             (file.sha256, file.byte_size)
-            for file in current_artifact_files(db, revision.id)
-            if file.kind in {"NATIVE", "STEP"} and file.role == "PRIMARY"
+            for file in identity_files(db, revision.id)
         }
         for _item, revision in current_rows
     }

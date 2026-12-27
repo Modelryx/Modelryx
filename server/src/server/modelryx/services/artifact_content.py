@@ -37,6 +37,34 @@ def current_artifact_files(
     )
 
 
+def identity_files(db: Session, revision_id: uuid.UUID) -> list[ArtifactFile]:
+    """Return the CAD files that identify a revision when somebody uploads the same file.
+
+    Secondary files are the dependencies of a package, not the item itself. A drawing counts
+    only if the item was made from it: one that is attached to a part is not that part.
+    """
+    files = [file for file in current_artifact_files(db, revision_id) if file.role == "PRIMARY"]
+    drawings = {file.artifact_id for file in files if file.kind == "DRAWING"}
+    own_drawings = (
+        set(
+            db.scalars(
+                select(RevisionArtifactRelation.artifact_id).where(
+                    RevisionArtifactRelation.revision_id == revision_id,
+                    RevisionArtifactRelation.artifact_id.in_(drawings),
+                    RevisionArtifactRelation.is_primary.is_(True),
+                )
+            )
+        )
+        if drawings
+        else set()
+    )
+    return [
+        file
+        for file in files
+        if file.kind in {"NATIVE", "STEP"} or file.artifact_id in own_drawings
+    ]
+
+
 def artifact_files_for_snapshot(
     db: Session,
     revision_id: uuid.UUID,

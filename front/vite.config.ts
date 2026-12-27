@@ -132,7 +132,8 @@ export const contentSecurityPolicy = [
   "font-src 'self' data:",
   "connect-src 'self' http: https:",
   "worker-src 'self' blob:",
-  "frame-src 'self' blob:",
+  // modelryx-cad: starts the Local CAD Agent from a hidden frame.
+  "frame-src 'self' blob: modelryx-cad:",
   "object-src blob:",
   "base-uri 'self'",
   "form-action 'self'",

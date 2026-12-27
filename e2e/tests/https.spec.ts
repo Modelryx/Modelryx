@@ -11,7 +11,8 @@ const { hostname, port } = new URL(HTTPS_ORIGIN);
 
 /** Asks the HTTPS server like a computer that trusts only this certificate authority. */
 function request(path: string, ca?: string) {
-  return new Promise<{ status?: number; headers: Record<string, unknown> }>((resolve, reject) => {
+  type Answer = { status?: number; headers: Record<string, unknown>; body: string };
+  return new Promise<Answer>((resolve, reject) => {
     get(
       {
         host: '127.0.0.1',
@@ -22,8 +23,13 @@ function request(path: string, ca?: string) {
         headers: { Host: `${hostname}:${port}` },
       },
       (response) => {
-        response.resume();
-        resolve({ status: response.statusCode, headers: response.headers });
+        let body = '';
+        response.setEncoding('utf8');
+        response.on('data', (chunk) => (body += chunk));
+        response.on('error', reject);
+        response.on('end', () =>
+          resolve({ status: response.statusCode, headers: response.headers, body })
+        );
       }
     ).on('error', reject);
   });
@@ -46,6 +52,10 @@ test('computers that trust the certificate authority reach the app and the API',
     'content-security-policy': expect.stringContaining("connect-src 'self' http://127.0.0.1:47832"),
     'x-frame-options': 'DENY',
   });
+  // The header and the policy in the page both have to let it start the Local CAD Agent.
+  const startsAgent = /frame-src [^;]*modelryx-cad:/;
+  expect(app.headers['content-security-policy']).toMatch(startsAgent);
+  expect(app.body.replaceAll('&#39;', "'")).toMatch(startsAgent);
   expect((await request('/assets/missing.js', root)).status).toBe(404);
   const api = await request('/health/ready', root);
   expect(api.status).toBe(200);

@@ -89,7 +89,7 @@ applies on any web server:
 ```
 default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline';
 img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http: https:;
-worker-src 'self' blob:; frame-src 'self' blob:; object-src blob:; base-uri 'self';
+worker-src 'self' blob:; frame-src 'self' blob: modelryx-cad:; object-src blob:; base-uri 'self';
 form-action 'self'
 ```
 
@@ -107,6 +107,7 @@ your API. Have the web server send these headers as well (browsers apply both po
 - `Content-Security-Policy`: the policy above with `connect-src` narrowed to
   `'self' https://<your API origin> http://127.0.0.1:47832` (the last one is the Local CAD
   Agent) and `frame-ancestors 'none'` added
+  (`frame-src` needs `modelryx-cad:` in both, or **Open CAD File** cannot start that agent)
 - `X-Content-Type-Options: nosniff`
 - `X-Frame-Options: DENY`
 - `Referrer-Policy: no-referrer`

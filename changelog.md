@@ -312,6 +312,11 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- **Check-in finds duplicates of drawings**: uploading a file that already exists as a drawing item offers that item.
+  Only parts, assemblies and STEP files were compared before. Update the server.
+- **Open CAD File** starts the Local CAD Agent again when the web app is served over HTTPS or by your own web server.
+  The security rules of the page blocked it, so it only worked while the agent was already running. Rebuild the web
+  app; if you copied `front/deploy/nginx.conf` or `web.config`, add `modelryx-cad:` to `frame-src` there.
 - **FreeCAD worker**: rebuild the worker to get these fixes, and generate existing drawing PDFs again.
   - Drawing PDFs show the views of the model. Before, they had only the frame, title block and notes. Files that
     were saved without the FreeCAD window, such as by a script, also get their frame and title block.

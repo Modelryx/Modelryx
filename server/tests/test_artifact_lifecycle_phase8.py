@@ -1,6 +1,7 @@
 import hashlib
 import uuid
 
+import pytest
 from artifact_helpers import commit_item
 from auth_helpers import AUTH
 from fastapi.testclient import TestClient
@@ -257,6 +258,51 @@ def test_upload_preflight_does_not_treat_assembly_dependency_as_parent_identity(
 
     assert response.status_code == 200, response.text
     assert response.json()["files"][0]["duplicates"] == []
+
+
+@pytest.mark.parametrize("own_drawing", [True, False])
+def test_upload_preflight_finds_an_item_made_from_a_drawing(own_drawing: bool) -> None:
+    """The same file is a duplicate of a drawing item, but not of a part it is attached to."""
+    result = _released_item()
+    revision_id = uuid.UUID(result["revision_id"])
+    drawing = f"drawing-{uuid.uuid4()}".encode()
+    with SessionLocal() as db:
+        relation = db.scalar(
+            select(RevisionArtifactRelation).where(
+                RevisionArtifactRelation.revision_id == revision_id,
+                RevisionArtifactRelation.relation_type == "SPECIFICATION",
+            )
+        )
+        assert relation.is_primary is True
+        relation.is_primary = own_drawing
+        db.get(Artifact, relation.artifact_id).artifact_type = "DRAWING"
+        file = db.scalar(
+            select(ArtifactFile).where(
+                ArtifactFile.artifact_id == relation.artifact_id, ArtifactFile.role == "PRIMARY"
+            )
+        )
+        file.kind = "DRAWING"
+        file.sha256 = hashlib.sha256(drawing).hexdigest()
+        file.byte_size = len(drawing)
+        db.commit()
+
+    response = client.post(
+        "/api/v1/staging/upload-preflight",
+        headers=AUTH,
+        json={
+            "files": [
+                {
+                    "logical_path": "plate.FCStd",
+                    "sha256": hashlib.sha256(drawing).hexdigest(),
+                    "byte_size": len(drawing),
+                }
+            ]
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    found = [match["revision_id"] for match in response.json()["files"][0]["duplicates"]]
+    assert found == ([result["revision_id"]] if own_drawing else [])
 
 
 def _local_part_metadata() -> dict:
