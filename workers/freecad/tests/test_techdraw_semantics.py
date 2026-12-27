@@ -21,6 +21,7 @@ def test_cosmetic_geometry_is_not_gdt() -> None:
 
 def test_classifies_supported_engineering_annotations() -> None:
     assert techdraw_entity_kind("TechDraw::DrawViewDimension") == "DIMENSION"
+    assert techdraw_entity_kind("TechDraw::DrawViewDimExtent") == "DIMENSION"
     assert techdraw_entity_kind("TechDraw::DrawViewBalloon") == "BALLOON"
     assert techdraw_entity_kind("TechDraw::DrawViewSurfaceFinish") == "GDT"
     assert techdraw_entity_kind("TechDraw::DrawViewPart") == "VIEW"

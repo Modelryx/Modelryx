@@ -19,8 +19,11 @@ from techdraw_semantics import (
 logger = logging.getLogger(__name__)
 
 
-def _valid_2d_references(references: Any) -> bool:
-    """Check projected entities exist before trusting a dimension's raw value."""
+def _valid_2d_references(references: Any, whole_view: bool = False) -> bool:
+    """Check projected entities exist before trusting a dimension's raw value.
+
+    An extent dimension can measure the ``whole_view``, and then names no lines.
+    """
     if not isinstance(references, (list, tuple)) or not references:
         return False
     for reference in references:
@@ -31,6 +34,11 @@ def _valid_2d_references(references: Any) -> bool:
         if not isinstance(names, (list, tuple)) or not names:
             return False
         for name in names:
+            if whole_view and name == "":
+                edges = getattr(source, "getVisibleEdges", None)
+                if not callable(edges) or not edges():
+                    return False
+                continue
             method = (
                 "getEdgeBySelection"
                 if str(name).startswith("Edge")
@@ -165,7 +173,9 @@ def techdraw_entity(
         if coordinates and all(math.isfinite(value) for value in coordinates):
             entity["projection_direction"] = [round(value, 9) for value in coordinates]
     references_2d = getattr(view, "References2D", None) if entity_type == "DIMENSION" else None
-    usable_2d = _valid_2d_references(references_2d) if references_2d else False
+    usable_2d = _valid_2d_references(
+        references_2d, type_id == "TechDraw::DrawViewDimExtent"
+    ) if references_2d else False
     references_3d = getattr(view, "References3D", None) if entity_type == "DIMENSION" else None
     usable_3d = _valid_3d_references(references_3d) if references_3d else False
     measure_type = properties.get("MeasureType")

@@ -197,6 +197,23 @@ def test_dimension_requires_resolved_native_3d_subelements() -> None:
     assert "value" not in entity
 
 
+def test_only_an_extent_dimension_can_measure_the_whole_view() -> None:
+    projected = SimpleNamespace(Name="View", TypeId="TechDraw::DrawViewPart", Document=None,
+                                getVisibleEdges=lambda: ["edge"])
+
+    def value(type_id: str) -> float | None:
+        view = SimpleNamespace(TypeId=type_id, Name="Width", State=[],
+                               References2D=[(projected, ("",))], References3D=[],
+                               getRawValue=lambda: 120.0)
+        return techdraw_entity(view, 1, lambda _: {"Type": "DistanceX", "MeasureType": "Projected"},
+                               lambda *_: "id", lambda _: "doc").get("value")
+
+    assert value("TechDraw::DrawViewDimExtent") == 120.0
+    assert value("TechDraw::DrawViewDimension") is None
+    projected.getVisibleEdges = lambda: []
+    assert value("TechDraw::DrawViewDimExtent") is None
+
+
 def test_true_measurement_does_not_trust_valid_projected_reference_alone() -> None:
     projected = SimpleNamespace(Name="View", TypeId="TechDraw::DrawViewPart", Document=None,
                                 getEdgeBySelection=lambda _: SimpleNamespace(isNull=lambda: False))

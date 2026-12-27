@@ -21,6 +21,7 @@ source_shared = Path(__file__).resolve().parents[1] / "shared"
 if source_shared.is_dir():
     sys.path.insert(0, str(source_shared))
 
+from create_drawing import create_drawing
 from freecad_material import material_name
 from document_integrity import (
     declared_content,
@@ -478,6 +479,16 @@ def execute(plan_path: Path, source: Path, output: Path, report_path: Path) -> N
                 if operation == "sketch.create"
                 else _profile_body(document.getObject(feature_id)).Name
             )
+        elif operation == "drawing.create":
+            if plan["expected_value"] != {}:
+                raise ValueError("Drawing preconditions are malformed")
+            names_before = {obj.Name for obj in document.Objects}
+            observed_before = 0
+            requested_postconditions = create_drawing(document, plan["new_value"])
+            observed_after = requested_postconditions
+            created = {
+                obj.Name: None for obj in document.Objects if obj.Name not in names_before
+            }
         else:
             raise ValueError("Operation is not supported by the controlled worker")
         errors = feature_errors(document)
@@ -486,6 +497,8 @@ def execute(plan_path: Path, source: Path, output: Path, report_path: Path) -> N
             before_solids = geometry_before["solid_count"]
             if geometry == geometry_before or geometry["solid_count"] < 1 or before_solids < 1:
                 raise ValueError("Feature creation did not produce an observable solid change")
+        if operation == "drawing.create" and geometry != geometry_before:
+            raise ValueError("Making the drawing changed the part")
         if errors:
             raise ValueError(broken_features_message(document, errors))
         bodies_after = solid_bodies(document)
@@ -533,6 +546,9 @@ def execute(plan_path: Path, source: Path, output: Path, report_path: Path) -> N
                     if (shape := getattr(obj, "Shape", None)) is not None and not shape.isNull()
                 ):
                     raise ValueError("Saved native material postcondition failed")
+            elif operation == "drawing.create":
+                if any(reopened.getObject(name) is None for name in created):
+                    raise ValueError("Saved drawing postcondition failed")
             elif creation_postconditions(reopened, operation, plan["new_value"]) != requested_postconditions:
                 raise ValueError("Saved feature creation postcondition failed")
             geometry = saved_geometry

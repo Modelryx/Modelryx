@@ -285,6 +285,26 @@ of the first. Copies made by a PartDesign pattern or mirror count too, unless th
 part or on a hole that is already there. Holes made with the Part workbench, such as a cut with a
 cylinder, are not recognised.
 
+## Automatic drawings
+
+The worker can add a drawing page to a part: an ISO A3 sheet with the front, top and right view, a
+3D view, the overall size, and the diameter, number, depth and thread of the holes.
+**Modelryx does not offer this yet**, so the worker does not list it in its capabilities. It is the
+edit plan `drawing.create`, whose `new_value` can have `number`, `revision`, `title`, `material`,
+`created_by`, `owner` and `date` for the title block.
+
+- Every dimension is measured on the solid and compared with the value on the drawing. One that
+  differs or cannot be placed is left out, and the drawing says so.
+- Nothing else gets a dimension: no positions, pockets, slots, radii, countersinks, tolerances or
+  holes at an angle. The drawing is marked as a draft, and "Approved by" stays empty.
+- The file must have one solid and no drawing page yet. Assemblies and links are refused. The shape
+  of the part does not change.
+- The number of holes and their depth are text. They do not follow a later change of the part;
+  the diameters and the overall size do.
+
+`MODELRYX_FREECAD_DRAWING_PROJECTION` sets the arrangement of the views: `third` angle (US and
+Canada, the default) or `first` angle (Europe). The symbol in the title block follows it.
+
 ## Drawings inside a part or assembly
 
 Drawing pages in the file of a part or assembly are shown next to its 3D preview, as one PDF with

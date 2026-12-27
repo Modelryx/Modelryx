@@ -16,6 +16,8 @@ summaries, not evidence of a shipped 1.0.0 release.
 - **Holes of FreeCAD parts**: circles in the sketch of a pad or pocket are listed as holes, with diameter, count and
   depth, so that a search finds them. Copies made by a pattern or mirror count too. Before, only a pocket with one circle counted. Rebuild the FreeCAD worker and
   generate the metadata of existing parts again.
+- **Overall dimensions of FreeCAD drawings**: horizontal and vertical extent dimensions are listed with their values, so
+  that Ask Modelryx can answer questions about them. Rebuild the FreeCAD worker and generate the metadata again.
 - **Configurations of FreeCAD parts and assemblies**: choose a row of a FreeCAD configuration table under
   **Generate metadata & preview**. The preview, metadata, STEP file and drawing then show it. Rebuild and re-register
   the FreeCAD worker. See [Configurations](workers/freecad/README.md#configurations).

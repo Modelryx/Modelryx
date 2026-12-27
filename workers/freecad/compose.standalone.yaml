@@ -23,6 +23,8 @@ services:
       MODELRYX_FREECAD_EDITING_ENABLED: ${MODELRYX_FREECAD_EDITING_ENABLED:-true}
       # Make a STEP file of every part and assembly. Re-register the worker after a change.
       MODELRYX_FREECAD_STEP_ENABLED: ${MODELRYX_FREECAD_STEP_ENABLED:-true}
+      # View arrangement of automatic drawings: third (US, Canada) or first (Europe) angle.
+      MODELRYX_FREECAD_DRAWING_PROJECTION: ${MODELRYX_FREECAD_DRAWING_PROJECTION:-third}
     ports:
       - "${MODELRYX_FREECAD_BIND_ADDRESS:-127.0.0.1}:${MODELRYX_FREECAD_PORT:-8090}:8090"
     volumes:

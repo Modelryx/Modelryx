@@ -172,6 +172,7 @@ class FreeCADWorkerAdapter:
                 "feature.create_pocket",
                 "feature.create_hole",
                 "feature.create_fillet",
+                "drawing.create",
                 "document.recompute",
                 "document.save_as",
                 "export.glb",

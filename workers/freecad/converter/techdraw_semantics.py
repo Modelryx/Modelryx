@@ -49,7 +49,7 @@ def techdraw_entity_kind(type_id: str) -> str | None:
     """Return a conservative semantic kind for a TechDraw document object."""
     if not type_id.startswith("TechDraw::"):
         return None
-    if "Dimension" in type_id:
+    if "Dimension" in type_id or type_id == "TechDraw::DrawViewDimExtent":
         return "DIMENSION"
     if any(token in type_id for token in _GDT_TOKENS):
         return "GDT"
