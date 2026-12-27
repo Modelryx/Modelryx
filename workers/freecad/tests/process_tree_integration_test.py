@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-# FreeCAD 26.3 removes names imported by the main script, so import it first.
-import FreeCAD  # type: ignore # noqa: F401
+if __name__ == "__main__":
+    # FreeCAD 26.3 removes names that the main script imported before it, so import it first.
+    # Not under pytest, which also collects this file and runs without FreeCAD.
+    import FreeCAD  # type: ignore # noqa: F401
 
 import subprocess
 import sys
