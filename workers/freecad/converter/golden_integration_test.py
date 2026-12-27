@@ -228,6 +228,103 @@ def make_pocket_construction_fixture(path: Path, *, annular: bool = False) -> No
         FreeCAD.closeDocument(document.Name)
 
 
+def verify_drawn_holes(root: Path) -> None:
+    """Circles in a sketch are holes only if the solid has them."""
+    V = FreeCAD.Vector
+
+    def circle(x, y, radius):
+        return Part.Circle(V(x, y, 0), V(0, 0, 1), radius)
+
+    def rectangle(x, y, width, height):
+        points = [V(x, y, 0), V(x + width, y, 0), V(x + width, y + height, 0), V(x, y + height, 0)]
+        return [Part.LineSegment(points[i], points[(i + 1) % 4]) for i in range(4)]
+
+    corners = [circle(x, y, 3) for x in (10, 90) for y in (10, 50)]
+    plate = rectangle(0, 0, 100, 60)
+    slot = rectangle(40, 25, 20, 10)
+
+    def build(name, *steps):
+        """Each step is (feature type, height of the sketch, length or None for through, lines)."""
+        path = root / f"drawn-{name}.FCStd"
+        document = FreeCAD.newDocument("DrawnHoles")
+        try:
+            body = document.addObject("PartDesign::Body", "Body")
+            for index, (kind, height, length, lines) in enumerate(steps):
+                sketch = body.newObject("Sketcher::SketchObject", f"Sketch{index}")
+                sketch.Placement.Base = V(0, 0, height)
+                sketch.addGeometry(lines, False)
+                feature = body.newObject(f"PartDesign::{kind}", f"Feature{index}")
+                feature.Profile = sketch
+                if length is None:
+                    feature.Type = "ThroughAll"
+                else:
+                    feature.Length = length
+                document.recompute()
+                assert feature.isValid(), (name, index)
+            document.saveAs(str(path))
+        finally:
+            FreeCAD.closeDocument(document.Name)
+        output = path.with_suffix(".json")
+        extract_fcstd_part_metadata(str(path), str(output))
+        metadata = json.loads(output.read_text())
+        validate_part_metadata(metadata)
+        summary = metadata["features"]["summary"]
+        holes = sorted(
+            (hole["diameter_mm"], hole["count"], hole["through"], hole.get("depth_mm"))
+            for hole in metadata["features"].get("holes", [])
+        )
+        ambiguous = any(
+            issue["code"] == "POCKET_PROFILE_TOPOLOGY_AMBIGUOUS"
+            for issue in metadata["native"]["extraction_diagnostics"]
+        )
+        assert summary["hole_count"] == sum(hole[1] for hole in holes), (name, summary, holes)
+        return holes, summary["pocket_count"], ambiguous
+
+    base = ("Pad", 0, 10, plate)
+    cases = {
+        # The plate and its holes in one sketch, which is how many people draw them.
+        "pad": ([("Pad", 0, 10, plate + corners)], [(6, 4, True, None)], 0, False),
+        "pad-slot": ([("Pad", 0, 10, plate + corners + slot)], [(6, 4, True, None)], 0, False),
+        "round": ([("Pad", 0, 10, [circle(0, 0, 30), circle(0, 0, 5)])], [(10, 1, True, None)], 0, False),
+        "disc": ([("Pad", 0, 10, [circle(0, 0, 30)])], [], 0, False),
+        # Several circles in the sketch of one pocket.
+        "through": ([base, ("Pocket", 10, None, corners)], [(6, 4, True, None)], 0, False),
+        "blind": (
+            [base, ("Pocket", 10, 4, [*corners[:2], circle(50, 30, 5)])],
+            [(6, 2, False, 4), (10, 1, False, 4)], 0, False,
+        ),
+        # Deeper than the plate, so it goes through although the depth is a number.
+        "deep": ([base, ("Pocket", 10, 15, corners)], [(6, 4, True, None)], 0, False),
+        "with-slot": ([base, ("Pocket", 10, None, corners + slot)], [(6, 4, True, None)], 1, False),
+        # The second pocket makes the same hole deeper.
+        "deeper": (
+            [base, ("Pocket", 10, 4, [circle(50, 30, 5)]), ("Pocket", 6, 3, [circle(50, 30, 5)])],
+            [(10, 1, False, 4)], 0, False,
+        ),
+        # At the edge it is a notch.
+        "notch": ([base, ("Pocket", 10, None, [circle(0, 30, 5), circle(50, 30, 5)])],
+                  [(10, 1, True, None)], 1, False),
+        # A ring-shaped groove is no hole, but the circle beside it is one.
+        "ring": (
+            [base, ("Pocket", 10, 4, [circle(50, 30, 12), circle(50, 30, 6), circle(10, 10, 3)])],
+            [(6, 1, False, 4)], 1, True,
+        ),
+        # A second pad continues the hole of the first, or closes it.
+        "longer": (
+            [("Pad", 0, 10, plate + [circle(50, 30, 5)]),
+             ("Pad", 10, 5, [*rectangle(30, 10, 40, 40), circle(50, 30, 5)])],
+            [(10, 1, True, None)], 0, False,
+        ),
+        "on-plate": (
+            [base, ("Pad", 10, 5, [*rectangle(30, 10, 40, 40), circle(50, 30, 5)])],
+            [(10, 1, False, 5)], 0, False,
+        ),
+    }
+    for name, (steps, holes, pockets, ambiguous) in cases.items():
+        found = build(name, *steps)
+        assert found == (holes, pockets, ambiguous), (name, found, (holes, pockets, ambiguous))
+
+
 def make_feature_after_tip_fixture(path: Path, *, no_tip: bool = False) -> None:
     document = FreeCAD.newDocument("FeatureAfterTip")
     try:
@@ -1397,6 +1494,8 @@ def main() -> int:
         assert [
             (hole["diameter_mm"], hole["count"]) for hole in pocket_metadata["features"]["holes"]
         ] == [(4.0, 1)]
+
+        verify_drawn_holes(root)
 
         after_tip_source = root / "feature-after-tip.FCStd"
         after_tip_output = root / "feature-after-tip.json"

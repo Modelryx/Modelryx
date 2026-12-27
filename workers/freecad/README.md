@@ -273,6 +273,17 @@ show that configuration. The stored CAD file is not changed.
 
 The list appears after the metadata of a revision was generated with this version of the worker.
 
+## Holes in the metadata
+
+Holes come from PartDesign Hole features and from circles in the sketch of a pad or pocket. Each
+circle is confirmed on the solid, which also gives its depth and whether it goes through. Search and
+Ask Modelryx use the result.
+
+These are not counted as holes: a circle that cuts the edge of the part, a ring-shaped groove, and
+circles that overlap. A hole that a later feature repeats or makes deeper counts once, with the size
+of the first. Copies made by a pattern are listed as a pattern, and holes made with the Part
+workbench, such as a cut with a cylinder, are not recognised.
+
 ## Drawings inside a part or assembly
 
 Drawing pages in the file of a part or assembly are shown next to its 3D preview, as one PDF with

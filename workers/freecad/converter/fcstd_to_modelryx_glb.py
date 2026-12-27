@@ -66,6 +66,7 @@ from feature_properties import normalized_feature_properties
 from material_extractor import MaterialExtractor
 from model_states import model_states
 from native_hierarchy import unique_hierarchy_children
+from profile_holes import profile_holes
 from reference_geometry_extractor import ReferenceGeometryExtractor
 from parameter_graph import (
     BoundedParameterLoader, ParameterExtractor, add_external_graph_edges, cross_document_cycles, external_parameter_evidence,
@@ -1411,6 +1412,15 @@ class ModelryxExporter:
             worker_version=CONVERTER_VERSION
         ).normalize(self.raw_metadata_document)
 
+    @staticmethod
+    def drawn_holes(obj: Any) -> Any | None:
+        """Holes drawn in the sketch of a pad or pocket, or None to use the simpler rules."""
+        try:
+            return profile_holes(obj)
+        except Exception as error:  # noqa: BLE001 - native geometry errors have many types
+            warn_once("profile-holes", "Could not read the holes of a sketch: %s", error)
+            return None
+
     def model_state_metadata(self) -> dict[str, Any]:
         """The configurations to choose from, under the names that Modelryx reads."""
         names, active = model_states(self.document)
@@ -1693,6 +1703,23 @@ class ModelryxExporter:
                     else ()
                 )
                 wire_count = profile_closed_wire_count(obj) if obj is not None else 0
+                drawn = (
+                    self.drawn_holes(obj) if obj is not None and suppressed is not True else None
+                )
+                if drawn is not None:
+                    if drawn.ambiguous:
+                        self.record_section_issue(
+                            "features",
+                            "POCKET_PROFILE_TOPOLOGY_AMBIGUOUS",
+                            f"The sketch of '{obj.Name}' has circles inside each other; they were not counted as holes.",
+                            object_name=str(obj.Name),
+                        )
+                    recognized_features.extend(
+                        ["extrusion"] if type_id == "PartDesign::Pad" else ["pocket"] * drawn.pockets
+                    )
+                    recognized_features.extend(["hole"] * sum(hole["count"] for hole in drawn.holes))
+                    holes.extend(drawn.holes)
+                    continue
                 if (
                     type_id == "PartDesign::Pocket"
                     and suppressed is not True
