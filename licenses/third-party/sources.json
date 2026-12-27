@@ -44,12 +44,12 @@
     "sha256": "e94d14f078d66b1cc18d9c4180634ec6f70c10761123b86c26c442d6598bdf97"
   },
   "dotnet-runtime-LICENSE.txt": {
-    "url": "https://raw.githubusercontent.com/dotnet/runtime/v8.0.0/LICENSE.TXT",
+    "url": "https://raw.githubusercontent.com/dotnet/runtime/v10.0.0/LICENSE.TXT",
     "sha256": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310"
   },
   "dotnet-runtime-THIRD-PARTY-NOTICES.txt": {
-    "url": "https://raw.githubusercontent.com/dotnet/runtime/v8.0.0/THIRD-PARTY-NOTICES.TXT",
-    "sha256": "7238e7fd468427aa3fe45b1d0cee1c3e2d93ff96692820768521e9780225d473"
+    "url": "https://raw.githubusercontent.com/dotnet/runtime/v10.0.0/THIRD-PARTY-NOTICES.TXT",
+    "sha256": "66f1d4e44973185519bb4aa8a9718eb22fc7af2cc532e3ae9cfc4c127ee7fc54"
   },
   "pgvector-LICENSE.txt": {
     "url": "https://raw.githubusercontent.com/pgvector/pgvector/v0.8.0/LICENSE",

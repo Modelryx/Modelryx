@@ -8,7 +8,7 @@ Native/runtime files are reference copies from the release identified in their
 URL; they are not a lockfile or an inventory of a built Modelryx image. Frontend
 npm and Draco notices live in `front/licenses/third-party/` with the web app.
 The .NET third-party notice file is for the referenced runtime release, not every
-.NET 8 servicing version.
+.NET 10 servicing version.
 
 These texts must remain verbatim. Add the exact package notices, copyright files,
 source information, and exceptions needed by each shipped artifact. Updating a

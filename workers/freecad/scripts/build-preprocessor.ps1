@@ -12,7 +12,8 @@ if ($destination -ne (Join-Path $artifactRoot 'preprocessor')) {
 if (Test-Path -LiteralPath $destination) {
     Remove-Item -LiteralPath $destination -Recurse -Force
 }
-dotnet publish (Join-Path $root 'preprocessor-host\Modelryx.FreeCAD.Preprocessor.csproj') -c $Configuration -o $destination
+dotnet publish (Join-Path $root 'preprocessor-host\Modelryx.FreeCAD.Preprocessor.csproj') -c $Configuration -o $destination `
+    -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
 if ($LASTEXITCODE) { throw 'FreeCAD preprocessor host publish failed.' }
 foreach ($directory in @('preprocessor', 'shared')) {
     $target = Join-Path $destination $directory

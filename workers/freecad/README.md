@@ -59,7 +59,8 @@ See the [complete client setup](../../DEVELOPMENT.md#enable-open-cad-file-for-fr
 
 The generic Local CAD Agent launches a registered executable with two arguments: source path and
 an empty output directory. It reads a JSON dependency report from stdout. Build and register the
-FreeCAD implementation on each Windows client after installing FreeCAD, .NET 8 and the agent:
+FreeCAD implementation on each Windows client after installing FreeCAD and the agent. Building needs the .NET 10
+SDK; the result includes its .NET runtime, so other clients need no .NET:
 
 ```powershell
 .\workers\freecad\scripts\build-preprocessor.ps1

@@ -25,7 +25,7 @@ through **pythonocc-core**. These projects are independently maintained.
 | [pgvector](https://github.com/pgvector/pgvector) | Database extension | PostgreSQL License | [License](licenses/third-party/pgvector-LICENSE.txt) |
 | [Caddy](https://github.com/caddyserver/caddy) | Web server for HTTPS | Apache-2.0; the binary contains Go modules with their own terms | [License](licenses/third-party/Caddy-LICENSE.txt) |
 | [Miniforge](https://github.com/conda-forge/miniforge) | CAD worker base images | Installer code: BSD-3-Clause; installed packages have independent terms | [License](licenses/third-party/Miniforge-LICENSE.txt) |
-| [.NET runtime](https://github.com/dotnet/runtime) | Self-contained Local CAD Agent packages | MIT and additional third-party terms | [License](licenses/third-party/dotnet-runtime-LICENSE.txt), [third-party notices](licenses/third-party/dotnet-runtime-THIRD-PARTY-NOTICES.txt) |
+| [.NET runtime](https://github.com/dotnet/runtime) | Self-contained Local CAD Agent and FreeCAD preprocessor packages | MIT and additional third-party terms | [License](licenses/third-party/dotnet-runtime-LICENSE.txt), [third-party notices](licenses/third-party/dotnet-runtime-THIRD-PARTY-NOTICES.txt) |
 
 These entries identify important declared and native dependencies. They are not
 an exhaustive inventory of Python packages, Conda packages, OS packages, FreeCAD

@@ -76,7 +76,7 @@ The agent uses executable .NET harnesses, not `dotnet test`:
 
 ```powershell
 dotnet build local_cad_agent/tests/Modelryx.LocalCad.Agent.Tests -c Release -m:1
-dotnet local_cad_agent/tests/Modelryx.LocalCad.Agent.Tests/bin/Release/net8.0/Modelryx.LocalCad.Agent.Tests.dll
+dotnet local_cad_agent/tests/Modelryx.LocalCad.Agent.Tests/bin/Release/net10.0/Modelryx.LocalCad.Agent.Tests.dll
 ```
 
 These check CAD-system routing and package/native integration seams. Real vendor SDK and licensing

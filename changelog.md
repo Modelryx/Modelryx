@@ -280,6 +280,9 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Changed
 
+- The **Local CAD Agent** and the FreeCAD preprocessor use .NET 10, because .NET 8 gets no more security fixes. Install
+  the agent again on each computer, with `-BuildFromSource` from the repository. Settings and registered preprocessors are kept. The
+  FreeCAD preprocessor (1.1.0) now includes its .NET runtime, so a computer needs no .NET for it. Rebuild and register it.
 - The 3D viewer draws parts more clearly. Curved faces are smooth, holes and joints have contact
   shading, parts have a soft ground shadow, and lights follow the camera. Colors stay closer to the
   CAD colors, and models open with edges shown when that is quick. Models stand upright: Z is up,

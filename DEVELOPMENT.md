@@ -91,7 +91,7 @@ the Docker services alone does not install these client components.
 
 For a Windows source installation:
 
-1. Install FreeCAD and the .NET 8 SDK. No converter dependencies are needed locally; see the [FreeCAD preprocessor guide](workers/freecad/README.md#local-preprocessor-registration).
+1. Install FreeCAD and the .NET 10 SDK. No converter dependencies are needed locally; see the [FreeCAD preprocessor guide](workers/freecad/README.md#local-preprocessor-registration).
 2. Configure an enabled FreeCAD worker under **Administrator > External CAD
    Workers**, or set its reachable URL in **Operations > CAD server settings**.
    The dialog retrieves extensions from that server. Note the registered worker ID,

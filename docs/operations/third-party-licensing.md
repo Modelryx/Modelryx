@@ -47,7 +47,7 @@ third-party license file in the deployed `dist` output containing the actual
 copyright and license notices for bundled dependencies. An About or Open-source
 licenses link is a useful access point. Preserve required notices when minifying.
 
-Self-contained Local CAD Agent packages include .NET runtime components. Deliver
+Self-contained Local CAD Agent and FreeCAD preprocessor packages include .NET runtime components. Deliver
 its matching runtime license and third-party notices alongside the executable,
 plus notices for any bundled preprocessors or native libraries. A separately
 installed FreeCAD runtime is distinct from a FreeCAD runtime shipped in an
