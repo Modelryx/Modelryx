@@ -1,0 +1,13 @@
+# Added to the main compose.yaml by scripts/stack.mjs. Paths are relative to the repository root.
+services:
+  # Stands in for the Inventor worker, which needs Windows and a license.
+  cad-worker:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+      target: runtime
+    command: ["uvicorn", "worker:app", "--app-dir", "/cad-worker", "--host", "0.0.0.0", "--port", "8090"]
+    environment:
+      CAD_WORKER_KEY: ${MODELRYX_INTERNAL_WORKER_KEY}
+    volumes:
+      - ./e2e/cad-worker:/cad-worker:ro

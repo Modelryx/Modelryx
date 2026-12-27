@@ -1,0 +1,24 @@
+{
+  "name": "modelryx-e2e",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "stack:up": "node scripts/stack.mjs up --build",
+    "stack:logs": "node scripts/stack.mjs logs",
+    "stack:down": "node scripts/stack.mjs down",
+    "web:build": "node scripts/web.mjs build",
+    "typecheck": "tsc --noEmit",
+    "test": "playwright test",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "^22.0.0",
+    "fflate": "^0.8.0",
+    "typescript": "^5.3.3"
+  }
+}

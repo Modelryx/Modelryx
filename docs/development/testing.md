@@ -67,8 +67,10 @@ npm run format:check
 
 `npm test` runs the Vitest unit tests for API helpers, upload model logic and shared
 components (see `front/README.md`). It runs in CI. Some CI lint/format checks are informational; inspect the workflow
-before describing them as release gates. Native dialogs and browser workflows require separate
-end-to-end/manual qualification.
+before describing them as release gates. Native dialogs need manual qualification.
+
+The [browser tests](../../e2e/README.md) check whole workflows, from sign-in to release, in Chromium
+against a stack of their own. They run in CI too. From `e2e/`: `npm run stack:up`, then `npm test`.
 
 The agent uses executable .NET harnesses, not `dotnet test`:
 

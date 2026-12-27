@@ -179,6 +179,56 @@ jobs:
         run: npm run lint
       - name: Check frontend formatting
         run: npm run format:check
+  browser:
+    name: Browser tests
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.run_ci != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults: {run: {working-directory: e2e}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            front/package-lock.json
+            e2e/package-lock.json
+      - run: npm ci
+        working-directory: front
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npx playwright install --with-deps chromium
+      - uses: docker/setup-buildx-action@v3
+      # Takes long, so use the layers that STEP CI saves. Compose finds the image by this name.
+      - name: Build STEP worker image
+        uses: docker/build-push-action@v6
+        env:
+          DOCKER_BUILD_SUMMARY: "false"
+        with:
+          context: workers/step
+          load: true
+          push: false
+          tags: modelryx-e2e-step-worker:latest
+          cache-from: type=gha,scope=step-worker
+      - name: Start the stack
+        run: node scripts/stack.mjs up
+      - run: npm test
+      - name: Show server logs
+        if: failure()
+        run: npm run stack:logs
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-test-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          if-no-files-found: ignore
+      - name: Remove the stack
+        if: always()
+        run: npm run stack:down
   worker-sdk:
     name: Worker SDK
     needs: changes

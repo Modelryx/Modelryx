@@ -182,12 +182,12 @@ not exceed storage/provider budgets or starve unrelated users.
 tests, frontend type/build/lint/contracts, worker contracts/native STEP conversion,
 and security scanning. The [search release evidence](../ai/engineering-search.md)
 still lists production-like latency, user studies, sign-off, and defect review as
-external gates. The inspected [frontend scripts](../../front/package.json)
-do not define a browser end-to-end runner.
+external gates. [Browser tests](../../e2e/README.md) cover sign-in, uploads of a
+part, an assembly and a STEP file, the 3D preview, BOM questions, approval and release.
 
-- Add isolated browser tests for sign-in, upload/staging, duplicate resolution,
-  processing recovery, checkout/check-in, revision history, approval, download,
-  and assistant references/navigation. Cover supported roles and negative cases.
+- Extend the browser tests to duplicate resolution, processing recovery,
+  checkout/check-in, revision history, download, and assistant navigation.
+  Cover supported roles and negative cases.
 - Exercise keyboard navigation, focus restoration, modal behavior, small screens,
   failed requests, and stale workspace responses; extend existing accessibility
   affordances with automated checks and manual assistive-technology review.
