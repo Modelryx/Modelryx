@@ -244,8 +244,9 @@ def output_capabilities() -> dict:
         "outputRoles": [role for role in OUTPUTS if role != "step" or step],
         "processingProfile": {
             "preferredOutputs": {
-                "part": ["glb", *step],
-                "assembly": ["glb", *step],
+                # Parts and assemblies can contain drawing pages.
+                "part": ["glb", *step, "drawing-pdf"],
+                "assembly": ["glb", *step, "drawing-pdf"],
                 "drawing": ["glb", "drawing-pdf"],
             }
         },

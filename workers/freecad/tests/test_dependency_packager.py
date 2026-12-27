@@ -5,6 +5,7 @@ import json
 import sys
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from typing import ClassVar
 
 import pytest
@@ -748,6 +749,58 @@ def test_classifies_linked_techdraw_document_as_drawing(tmp_path: Path) -> None:
     drawing.Objects.append(page)
 
     assert module.classify_document(drawing) == "DRAWING"
+
+
+def typed_object(type_id: str, **properties):
+    obj = FakeObject(name=type_id.rsplit("::", 1)[-1])
+    obj.TypeId = type_id
+    obj.PropertiesList = []
+    for name, value in properties.items():
+        setattr(obj, name, value)
+    return obj
+
+
+SOLID = SimpleNamespace(Faces=[object()])
+
+
+@pytest.mark.parametrize(
+    ("objects", "expected"),
+    [
+        ([("PartDesign::Body", {"Shape": SOLID})], "PART"),
+        ([("Part::Box", {"Shape": SOLID})], "PART"),
+        ([("Mesh::Feature", {"Mesh": object()})], "PART"),
+        ([("App::Part", {})], "ASSEMBLY"),
+        ([("Assembly::AssemblyObject", {})], "ASSEMBLY"),
+        # Only lines of the drawing itself, or shapes that belong to another file.
+        ([], "DRAWING"),
+        ([("Sketcher::SketchObject", {"Shape": SOLID})], "DRAWING"),
+        ([("Part::Part2DObjectPython", {"Shape": SOLID})], "DRAWING"),
+        ([("PartDesign::SubShapeBinder", {"Shape": SOLID})], "DRAWING"),
+        ([("App::Link", {"Shape": SOLID})], "DRAWING"),
+        ([("Part::Feature", {"Shape": SimpleNamespace(Faces=[])})], "DRAWING"),
+    ],
+)
+def test_file_with_pages_is_a_drawing_only_without_its_own_model(tmp_path, objects, expected):
+    source = tmp_path / "file.FCStd"
+    source.write_bytes(b"pages")
+    document = FakeDocument(source)
+    document.Objects = [
+        typed_object("TechDraw::DrawPage"), typed_object("TechDraw::DrawViewPart"),
+        *(typed_object(type_id, **properties) for type_id, properties in objects),
+    ]
+    assert module.classify_document(document) == expected
+
+
+def test_part_whose_page_shows_another_file_is_no_assembly(tmp_path) -> None:
+    root, other = tmp_path / "part.FCStd", tmp_path / "other.FCStd"
+    root.write_bytes(b"part")
+    other.write_bytes(b"other")
+    document = FakeDocument(root, LinkedObject(FakeDocument(other)))
+    for obj in document.Objects:
+        obj.TypeId = "TechDraw::DrawViewPart"
+    assert any(item.path for item in module.document_references(document))
+    document.Objects.append(typed_object("PartDesign::Body", Shape=SOLID))
+    assert module.classify_document(document) == "PART"
 
 
 def test_classifies_native_mesh_document_as_part(tmp_path: Path) -> None:

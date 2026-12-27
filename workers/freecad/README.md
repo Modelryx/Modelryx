@@ -41,7 +41,7 @@ dependency analysis and these semantic output roles:
 | `part-metadata` | `application/json` | Normalized PartMetadata v1 |
 | `model-preview` | `application/json` | Viewer navigation and occurrence IDs |
 | `glb` | `model/gltf-binary` | Browser geometry |
-| `drawing-pdf` | `application/pdf` | Native TechDraw pages for drawing documents |
+| `drawing-pdf` | `application/pdf` | Native TechDraw pages, also those inside a part or assembly |
 | `step` | `model/step` | Exact shapes of a part or assembly, for other CAD and CAM programs |
 | `modelryx-preview` | `application/zip` | Existing PFG profile for the built-in remote client |
 
@@ -250,9 +250,20 @@ structure and the positions. Modelryx stores it with the revision and lists it u
   only its URL is configured.
 
 Set `MODELRYX_FREECAD_STEP_ENABLED=false` to switch it off. **Re-register the worker** after updating
-from a version without STEP files and after changing this setting. Until then Modelryx sends it no
+from a version without STEP files or without drawings inside parts, and after changing this setting. Until then Modelryx sends it no
 jobs, because its capabilities differ from the registration. Generate a preview again to get the STEP
 file of an existing revision.
+
+## Drawings inside a part or assembly
+
+Drawing pages in the file of a part or assembly are shown next to its 3D preview, as one PDF with
+all pages. **Open CAD File** treats such a file as the part or assembly that it is. Only a file
+without a model of its own is a drawing: one whose pages show links to other files.
+
+Rebuild and register the local preprocessor to get this. It applies to files that are checked in
+afterwards; existing items are not changed. An assembly that was checked in as a drawing is stored
+as a single part without components, so check it in as a new item. Pages in the files of linked parts belong to those parts, and drawings in separate
+files that show a part are attached as before.
 
 ## FreeCAD version
 

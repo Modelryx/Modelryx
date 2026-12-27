@@ -27,6 +27,7 @@ import zipfile
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 from typing import Any
 
 source_shared = Path(__file__).resolve().parents[1] / "shared"
@@ -323,22 +324,52 @@ def validate_reference_properties(document: Any, model: str) -> list[dict[str, A
 
 
 # Classify the purpose of a FreeCAD document based on its contents.
+ASSEMBLY_TYPES = {
+    "App::Part",
+    "App::LinkGroup",
+    "Assembly::AssemblyObject",
+    "Assembly::Assembly",
+}
+
+
+def has_own_model(objects: list[Any]) -> bool:
+    """Whether the document defines a model itself, and does not only show one of another file."""
+    for obj in objects:
+        type_id = str(getattr(obj, "TypeId", ""))
+        if type_id in ASSEMBLY_TYPES or type_id == "PartDesign::Body":
+            return True
+        # Links and binders show the shape of something else. Sketches and Draft objects are
+        # flat, and a drawing can use them for its own lines.
+        if (
+            type_id in {"App::Link", "App::LinkElement"}
+            or type_id.startswith(("PartDesign::", "Sketcher::"))
+            or "Part2DObject" in type_id
+        ):
+            continue
+        if type_id.startswith("Mesh::") and getattr(obj, "Mesh", None) is not None:
+            return True
+        try:
+            if getattr(getattr(obj, "Shape", None), "Faces", None):
+                return True
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            continue
+    return False
+
+
 def classify_document(document: Any) -> str:
     objects = list(document.Objects)
-    # Drawings commonly link to a model in another document.  Detect the
-    # authored document purpose before treating any external reference as an
-    # assembly occurrence.
-    if any(
-        str(getattr(obj, "TypeId", "")).startswith("TechDraw::")
-        for obj in objects
-    ):
-        return "DRAWING"
-    assembly_types = {
-        "App::Part",
-        "App::LinkGroup",
-        "Assembly::AssemblyObject",
-        "Assembly::Assembly",
-    }
+    model_objects = [
+        obj for obj in objects if not str(getattr(obj, "TypeId", "")).startswith("TechDraw::")
+    ]
+    if len(model_objects) != len(objects):
+        # Drawings commonly link to a model in another document. But many FreeCAD users keep
+        # the pages in the file of the part or assembly, and that file is still the model.
+        if not has_own_model(model_objects):
+            return "DRAWING"
+        # A view can show another document. That does not make this one an assembly.
+        document = SimpleNamespace(FileName=document.FileName, Objects=model_objects)
+        objects = model_objects
+    assembly_types = ASSEMBLY_TYPES
     external = any(reference.path for reference in document_references(document))
     if external or any(
         getattr(obj, "TypeId", "") in assembly_types

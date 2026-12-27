@@ -15,6 +15,7 @@ from threading import Event, RLock, Thread
 from uuid import uuid4
 from zipfile import ZipFile
 
+from document_integrity import declared_content
 from modelryx_worker_sdk import describe_output, validate_result
 from worker_io import atomic_write_json
 
@@ -73,6 +74,15 @@ def edit_failure_message(error: Exception) -> str:
     reasons = _NATIVE_ERROR.findall(str(error))
     reason = reasons[-1].strip() if reasons else "see the worker log"
     return f"FreeCAD could not apply the edit: {reason}"[:500]
+
+
+def may_have_drawing_pages(source: Path) -> bool:
+    """Whether to start the FreeCAD window for the PDF, which takes seconds."""
+    try:
+        types = declared_content(source).types.values()
+    except ValueError:
+        return True  # Let FreeCAD decide.
+    return any(type_id.startswith("TechDraw::DrawPage") for type_id in types)
 
 
 def seconds_left(request: ConversionRequest) -> float:
@@ -411,10 +421,21 @@ class JobStore:
             for role in ("step", "drawing-pdf"):
                 if role not in requested:
                     continue
+                if (
+                    role == "drawing-pdf"
+                    and role not in request.requiredOutputs
+                    and request.documentKind != "drawing"
+                    and not may_have_drawing_pages(source)
+                ):
+                    continue
                 failure = self.export_extra(role, request, source, workspace, check_interrupted)
                 if failure:
                     warnings.append(failure)
-                elif role == "drawing-pdf" and not (workspace / OUTPUTS[role][0]).exists():
+                elif (
+                    role == "drawing-pdf"
+                    and request.documentKind == "drawing"
+                    and not (workspace / OUTPUTS[role][0]).exists()
+                ):
                     warnings.append("FreeCAD document contains no exportable drawing pages.")
             outputs = []
             for role, (name, media_type, limit) in ALL_OUTPUTS.items():

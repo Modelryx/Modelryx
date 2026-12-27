@@ -23,7 +23,14 @@ if not converter_root.is_dir():
     converter_root = worker_root / "modelryx-converter"
 sys.path.insert(0, str(converter_root))
 
-from modelryx_freecad_preprocessor import analyze, build_package, logical_paths, rebase_package_copies
+from modelryx_freecad_preprocessor import (
+    analyze,
+    build_package,
+    classify_document,
+    logical_paths,
+    rebase_package_copies,
+)
+from modelryx_freecad_shared import wait_for_techdraw_tasks
 from fcstd_to_modelryx_glb import convert_fcstd_to_modelryx_package
 
 
@@ -136,9 +143,66 @@ def analyze_graph(root: Path):
         close_all_documents()
 
 
+def verify_document_types(workspace: Path) -> None:
+    """Pages in the file of a model do not make it a drawing."""
+
+    def save(name: str, build) -> Path:
+        document = FreeCAD.newDocument(name)
+        path = workspace / f"{name}.FCStd"
+        document.saveAs(str(path))
+        build(document)
+        document.recompute()
+        wait_for_techdraw_tasks(document)
+        document.save()
+        close_all_documents()
+        return path
+
+    def add_page(document, sources, *, external=False) -> None:
+        page = document.addObject("TechDraw::DrawPage", "Page")
+        template = document.addObject("TechDraw::DrawSVGTemplate", "Template")
+        template.Template = str(
+            Path(FreeCAD.getResourceDir())
+            / "Mod/TechDraw/Templates/Default_Template_A4_Landscape.svg"
+        )
+        page.Template = template
+        view = document.addObject("TechDraw::DrawViewPart", "View")
+        setattr(view, "XSource" if external else "Source", sources)
+        page.addView(view)
+
+    def part(document) -> None:
+        body = document.addObject("PartDesign::Body", "Body")
+        body.newObject("PartDesign::AdditiveBox", "Box")
+        add_page(document, [body])
+
+    def assembly(document) -> None:
+        container = document.addObject("App::Part", "Assembly")
+        container.addObject(document.addObject("Part::Box", "Box"))
+        add_page(document, [container])
+
+    model = save("typed_model", lambda document: document.addObject("Part::Box", "Box"))
+
+    def drawing(document) -> None:
+        source = FreeCAD.openDocument(str(model))
+        link = document.addObject("App::Link", "Model")
+        link.LinkedObject = source.getObject("Box")
+        document.addObject("Sketcher::SketchObject", "Notes")
+        add_page(document, [link], external=True)
+
+    for path, expected in (
+        (model, "PART"),
+        (save("typed_part", part), "PART"),
+        (save("typed_assembly", assembly), "ASSEMBLY"),
+        (save("typed_drawing", drawing), "DRAWING"),
+    ):
+        document = FreeCAD.openDocument(str(path))
+        assert classify_document(document) == expected, (path.name, classify_document(document))
+        close_all_documents()
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="modelryx-freecad-release-gate-") as directory:
         workspace = Path(directory)
+        verify_document_types(workspace)
         project = workspace / "project"
         external = workspace / "component-library"
         (project / "assemblies").mkdir(parents=True)

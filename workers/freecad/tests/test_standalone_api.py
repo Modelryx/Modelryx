@@ -106,6 +106,7 @@ def test_missing_drawing_pdf_respects_required_outputs(tmp_path, required):
         request = request.model_copy(update={
             "requiredOutputs": [role for role in request.requiredOutputs if role != "drawing-pdf"],
             "preferredOutputs": ["drawing-pdf"],
+            "documentKind": "drawing",
         })
     jobs = JobStore(tmp_path, NoDrawing())
     jobs.submit(request, io.BytesIO(source), "application/zip")
@@ -634,3 +635,51 @@ def test_step_file_can_be_switched_off(tmp_path, monkeypatch, value, offered):
     assert ("step" in capabilities["outputRoles"]) is offered
     assert ("step" in preferred["part"]) is ("step" in preferred["assembly"]) is offered
     assert preferred["drawing"] == ["glb", "drawing-pdf"]
+    assert preferred["part"][-1] == preferred["assembly"][-1] == "drawing-pdf"
+
+
+@pytest.mark.parametrize(
+    ("kind", "pages", "exports", "warning"),
+    [
+        ("part", True, 1, None),
+        ("assembly", True, 1, None),
+        # No page: do not start the FreeCAD window, and nothing is missing.
+        ("part", False, 0, None),
+        ("drawing", False, 1, "FreeCAD document contains no exportable drawing pages."),
+    ],
+)
+def test_pages_inside_a_model_file_are_exported(tmp_path, kind, pages, exports, warning):
+    class Pages(Editor):
+        calls = 0
+
+        def export_drawing_pdf(self, source, output, **_kwargs):
+            self.calls += 1
+            if pages:
+                output.write_bytes(b"%PDF-1.4\n%%EOF\n")
+
+    page = '<Object type="TechDraw::DrawPage" name="Page"/>' if pages else ""
+    package = io.BytesIO()
+    with ZipFile(package, "w") as archive:
+        archive.writestr(
+            "Document.xml",
+            f'<Document><Objects><Object type="Part::Box" name="Box"/>{page}</Objects></Document>',
+        )
+    source = package.getvalue()
+    request = edit_request(source).model_copy(update={
+        "editPlan": None,
+        "documentKind": kind,
+        "requiredOutputs": ["native-snapshot", "part-metadata", "model-preview"],
+        "preferredOutputs": ["glb", "drawing-pdf"],
+    })
+    converter = Pages()
+    jobs = JobStore(tmp_path, converter)
+    jobs.submit(request, io.BytesIO(source), "application/octet-stream")
+    jobs.start()
+    try:
+        record = wait_for_terminal(jobs, request.jobId)
+    finally:
+        jobs.close()
+    assert converter.calls == exports
+    assert record["result"]["warnings"] == ([warning] if warning else [])
+    roles = {output["role"] for output in record["result"]["outputs"]}
+    assert ("drawing-pdf" in roles) is pages
