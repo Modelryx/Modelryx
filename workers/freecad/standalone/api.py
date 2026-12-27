@@ -24,6 +24,7 @@ from .conversion import (
     OUTPUTS,
     PACKAGE_TYPES,
     ConversionRequest,
+    RejectedRequest,
 )
 from .jobs import JobConflict, JobStore, QueueFull
 
@@ -132,7 +133,11 @@ def create_app(*, adapter=None, root: Path | None = None, worker_key: str | None
                     raise HTTPException(400, "Expected request and source file parts")
                 media_type = source.content_type
                 if media_type not in PACKAGE_TYPES:
-                    raise HTTPException(400, "Unsupported source media type")
+                    return rejected(
+                        "UNSUPPORTED_MEDIA_TYPE",
+                        "The source must be sent as application/octet-stream (one FCStd file) or "
+                        "application/zip (a dependency package)",
+                    )
                 payload = await envelope.read(MAX_REQUEST_BYTES + 1)
                 if len(payload) > MAX_REQUEST_BYTES:
                     raise HTTPException(400, "Request JSON exceeds its size limit")
@@ -142,10 +147,12 @@ def create_app(*, adapter=None, root: Path | None = None, worker_key: str | None
                     record = await run_in_threadpool(
                         store(request).submit, job, source.file, media_type
                     )
-                except (ValidationError, ValueError) as error:
-                    raise HTTPException(
-                        400, "Invalid FreeCAD job request or source bytes"
-                    ) from error
+                except RejectedRequest as error:
+                    return rejected(error.code, str(error))
+                except ValidationError as error:
+                    return rejected("INVALID_REQUEST", validation_message(error))
+                except ValueError as error:
+                    return rejected("INVALID_REQUEST", str(error))
                 except JobConflict as error:
                     raise HTTPException(
                         409, "Job ID already refers to a different request"
@@ -239,6 +246,20 @@ def editing_capabilities(adapter) -> dict:
     if not operations:
         return {}
     return {"editing": {"version": "1", "documentKinds": ["part"], "operations": operations}}
+
+
+def rejected(code: str, reason: str) -> JSONResponse:
+    """A refused job: ``detail`` for people, ``code`` for programs."""
+    return JSONResponse({"detail": reason, "code": code}, status_code=400)
+
+
+def validation_message(error: ValidationError) -> str:
+    """The fields that are wrong and why, without repeating the submitted values."""
+    problems = [
+        f"{'.'.join(str(part) for part in item['loc']) or 'request'}: {item['msg']}"
+        for item in error.errors(include_url=False, include_input=False, include_context=False)
+    ]
+    return ("The job request is invalid: " + "; ".join(problems[:5]))[:500]
 
 
 async def bounded_body(request: Request):

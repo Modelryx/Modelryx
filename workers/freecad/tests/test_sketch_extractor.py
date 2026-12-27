@@ -4,6 +4,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "converter"))
 from sketch_extractor import SketchExtractor, _indexed_topology_references
 
@@ -92,14 +94,43 @@ def test_solver_conflicts_override_up_to_date_fully_constrained_state() -> None:
     assert any(item["code"] == "SKETCH_SOLVER_ERROR" for item in result.diagnostics)
 
 
-def test_negative_solver_dof_is_not_interpreted_as_fully_constrained() -> None:
+@pytest.mark.parametrize(
+    ("result_code", "dof", "expected", "state"),
+    [
+        (0, 2, 2, "under_constrained"),
+        (0, 0, 0, "fully_constrained"),
+        (0, -1, None, "unknown"),
+        (-3, 0, None, "unknown"),
+    ],
+)
+def test_freedom_is_read_only_after_solving(result_code, dof, expected, state) -> None:
+    class Sketch(SimpleNamespace):
+        DoF = 0  # What FreeCAD 1.1.3 reports for a sketch that was only opened.
+
+        def solve(self):
+            self.DoF = dof
+            return result_code
+
+    sketch = Sketch(
+        TypeId="Sketcher::SketchObject", Name="Sketch", Geometry=[], Constraints=[],
+        State=["Up-to-date"],
+    )
+    result = SketchExtractor(
+        lambda _value: None, lambda _value: (None, None), lambda _value: []
+    ).extract(SimpleNamespace(Objects=[sketch]))
+    assert result.records[0]["degrees_of_freedom"] == expected
+    assert result.records[0]["solver_state"] == state
+    assert result.capability == ("complete" if expected is not None else "partial")
+
+
+def test_freedom_of_an_unsolved_sketch_is_not_interpreted_as_fully_constrained() -> None:
     sketch = SimpleNamespace(
         TypeId="Sketcher::SketchObject",
         Name="Sketch",
         Geometry=[],
         Constraints=[],
         State=["Up-to-date"],
-        getSolverDoFs=lambda: -1,
+        DoF=0,
     )
     result = SketchExtractor(
         lambda _value: None, lambda _value: (None, None), lambda _value: []

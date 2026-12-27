@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import time
 import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Callable
@@ -35,6 +36,38 @@ def wait_for_techdraw_tasks(document: Any, timeout_ms: int = 30_000) -> None:
 
     if not QtCore.QThreadPool.globalInstance().waitForDone(timeout_ms):
         raise TimeoutError("Timed out waiting for native TechDraw tasks before document closure")
+
+
+def settle_techdraw_views(document: Any, timeout_seconds: float = 120) -> None:
+    """Put the finished lines of every view on its page, for an export through the GUI.
+
+    FreeCAD computes the lines in the background and hands them to the view in a Qt event.
+    Without a running event loop nobody handles these events, and the page has no views.
+    Handling them can start more work, such as the faces or a section of the view, so repeat
+    until the views stop changing.
+
+    Deliver only these events. QCoreApplication.processEvents() also runs the delayed start of
+    the FreeCAD window, which can block forever on a computer without a screen.
+    """
+    from PySide import QtCore
+
+    views = [obj for obj in document.Objects if hasattr(obj, "getVisibleEdges")]
+    pool = QtCore.QThreadPool.globalInstance()
+    finished = QtCore.QEvent.FutureCallOut
+    finished = int(getattr(finished, "value", finished))
+    deadline = time.monotonic() + timeout_seconds
+    previous: list[int] | None = None
+    quiet_rounds = 0
+    while quiet_rounds < 3:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not pool.waitForDone(max(1, int(remaining * 1000))):
+            raise TimeoutError("Timed out waiting for the TechDraw views to be drawn")
+        QtCore.QCoreApplication.sendPostedEvents(None, finished)
+        lines = [len(view.getVisibleEdges()) for view in views]
+        quiet = lines == previous and pool.activeThreadCount() == 0
+        quiet_rounds = quiet_rounds + 1 if quiet else 0
+        previous = lines
+        time.sleep(0.02)
 
 
 def close_document_safely(document: Any, freecad: Any) -> None:

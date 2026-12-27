@@ -231,6 +231,31 @@ freeing drawing or referenced base objects. A timeout fails the operation; the
 isolated worker deadline remains responsible for terminating stalled native work.
 This applies to extraction and dependency preprocessing.
 
+The PDF export waits until FreeCAD has put the lines of every view on the page. If the PDF is
+only a preferred output and is late, the worker stops it before the job expires and publishes the
+model with a warning.
+
+## Edits that are refused
+
+An edit saves the file with the FreeCAD of this worker, so anything that it cannot load would be
+lost. The worker therefore refuses an edit, with the reason, when:
+
+- the file was saved with a newer FreeCAD release (major and minor version) than the worker has;
+- FreeCAD could not load an object of the file;
+- an object belongs to an add-on that is not installed in the worker. The message names the add-on;
+- a body that had a solid has none after the change.
+
+These files can still be converted for the preview and metadata.
+
+## Errors and damaged jobs
+
+A refused job gets HTTP 400 with the reason in `detail` and one of these values in `code`:
+`INVALID_REQUEST`, `UNSUPPORTED_MEDIA_TYPE`, `SOURCE_SIZE_MISMATCH`, `SOURCE_CHECKSUM_MISMATCH` or
+`REQUEST_EXPIRED`. A job whose file is not a FreeCAD document fails with `INVALID_SOURCE`.
+
+A job folder with an unreadable `job.json` is renamed to `.damaged-...` in the job volume, and the
+queue continues. It is removed after the same 24 hours as other jobs, and the job can be sent again.
+
 ## Assembly evidence
 
 Native joint references include `occurrence_resolution`: `resolved` carries an occurrence ID,
@@ -268,7 +293,8 @@ density evidence remains available.
 Joint `degrees_of_freedom` describes the nominal joint type, identified by
 `degrees_of_freedom_basis: nominal_joint_type`. It is not a solver measurement;
 `solver_status` remains unavailable until native solver evidence can be inspected. Built-in
-assemblies emit `ASSEMBLY_SOLVER_OBSERVATION_UNAVAILABLE` with the assembly object name.
+assemblies emit `ASSEMBLY_SOLVER_OBSERVATION_UNAVAILABLE` with the assembly object name. It is a
+limit of the worker with severity `info`, so it does not make the result partial.
 Metadata extraction does not explicitly call the mutating assembly solver: its return code alone
 does not identify observed freedom or establish that every constraint is satisfied. The existing
 document recompute can itself invoke FreeCAD's solver and change in-memory placements; extraction

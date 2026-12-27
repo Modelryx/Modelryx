@@ -33,6 +33,27 @@ def _indexed_topology_references(
     )
 
 
+def _solved_degrees_of_freedom(sketch: Any) -> int | None:
+    """Solve the sketch and read its remaining freedom.
+
+    A sketch that was only opened reports DoF 0 until it is solved, so DoF alone would make
+    every sketch look fully constrained. Call this after reading the geometry: the solver may
+    adjust it, in memory only.
+    """
+    solve = getattr(sketch, "solve", None)
+    if not callable(solve):
+        return None
+    try:
+        if solve() != 0:
+            return None
+        dof = getattr(sketch, "DoF", None)
+    except (AttributeError, RuntimeError, TypeError, ValueError):
+        return None
+    if isinstance(dof, int) and not isinstance(dof, bool) and dof >= 0:
+        return dof
+    return None
+
+
 def native_sketches(
     document: Any, to_vector: Any, to_numeric: Any, to_references: Any, to_placement: Any = None
 ) -> tuple[list[dict[str, Any]], int]:
@@ -153,12 +174,7 @@ def native_sketches(
                     record["unit"] = unit
                 constraint_records.append(record)
 
-            dof = None
-            dof_method = getattr(sketch, "getSolverDoFs", None)
-            if callable(dof_method):
-                raw_dof = dof_method()
-                if isinstance(raw_dof, int) and not isinstance(raw_dof, bool) and raw_dof >= 0:
-                    dof = raw_dof
+            dof = _solved_degrees_of_freedom(sketch)
             sketch_states = {
                 str(value).casefold() for value in (getattr(sketch, "State", ()) or ())
             }

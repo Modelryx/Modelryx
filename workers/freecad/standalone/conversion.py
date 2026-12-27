@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
 from typing import Any, BinaryIO
 from uuid import UUID
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 from modelryx_worker_sdk import CONTRACT_VERSION
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -36,6 +36,14 @@ EDIT_PLAN_FIELDS = frozenset(
 )
 MAX_EDIT_PLAN_BYTES = 16 * 1024
 PACKAGE_TYPES = {"application/zip", "application/octet-stream"}
+
+
+class RejectedRequest(ValueError):
+    """A request that cannot run, with a stable code and a reason that is safe to return."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
 
 
 def logical_parts(path: str) -> list[str]:
@@ -173,6 +181,15 @@ def materialize_source(
             with archive.open(entry) as stream:
                 copy_source(stream, output, check_interrupted)
     return root
+
+
+def is_fcstd_document(path: Path) -> bool:
+    """Whether the file has the document entry that every FCStd file starts from."""
+    try:
+        with ZipFile(path) as archive:
+            return archive.getinfo("Document.xml").file_size > 0
+    except (BadZipFile, KeyError, OSError):
+        return False
 
 
 def expired(request: ConversionRequest) -> bool:

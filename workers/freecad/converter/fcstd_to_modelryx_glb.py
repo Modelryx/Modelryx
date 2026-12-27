@@ -57,6 +57,7 @@ from cad_references import object_reference, object_references
 from joint_occurrences import map_joint_occurrences
 from dependency_evidence import dependency_report_evidence, find_dependency_report
 from document_health import DocumentInspector, recompute_for_extraction
+from document_integrity import declared_content
 from fcstd_visibility import read_saved_visibility
 from link_array_evidence import compose_world_transform
 from link_array_geometry import filtered_expanded_array_shape, filtered_face_appearances
@@ -116,6 +117,9 @@ except ImportError:
 
 SCHEMA_VERSION = 1
 CONVERTER_VERSION = "modelryx-fcstd-30"
+# Limits of this worker, not problems of the document. They are kept in the diagnostics, but
+# do not turn the result into a partial one.
+LIMITATION_CODES = frozenset({"ASSEMBLY_SOLVER_OBSERVATION_UNAVAILABLE"})
 logger = logging.getLogger(__name__)
 _warned_conditions: set[str] = set()
 
@@ -1280,12 +1284,14 @@ class ModelryxExporter:
             "section": section,
             "code": code,
             "message": message,
-            "severity": "warning",
+            "severity": "info" if code in LIMITATION_CODES else "warning",
         }
         if object_name:
             diagnostic["object_name"] = object_name
         if diagnostic not in self.section_diagnostics:
             self.section_diagnostics.append(diagnostic)
+        if code in LIMITATION_CODES:
+            return
         warning = {"code": code, "message": message}
         if warning not in self.warnings:
             self.warnings.append(warning)
@@ -1305,9 +1311,22 @@ class ModelryxExporter:
         )
         self.provider_durations_ms["documentHealth"] = round(result.duration_ms)
         self.document_health = result.evidence
+        linked_files: dict[str, list[str]] = {}
+        source_path = str(getattr(self.document, "FileName", "") or "")
+        if source_path and any(
+            item["code"] == "UNRESOLVED_LINK_TARGET" for item in result.diagnostics
+        ):
+            try:
+                linked_files = declared_content(Path(source_path)).linked_files
+            except ValueError:
+                pass
         for item in result.diagnostics + (recompute_diagnostics or []):
+            message = item["message"]
+            files = linked_files.get(str(item.get("object_name", "")))
+            if item["code"] == "UNRESOLVED_LINK_TARGET" and files:
+                message = f"{message} Linked file: {', '.join(files)}."
             self.record_section_issue(
-                item["section"], item["code"], item["message"],
+                item["section"], item["code"], message,
                 object_name=item.get("object_name"),
             )
         self.document_health["issues"] = sorted(

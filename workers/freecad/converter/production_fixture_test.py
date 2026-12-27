@@ -13,6 +13,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import types
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -76,6 +77,78 @@ def controlled_pad_fixture(document) -> None:
     pad = body.newObject("PartDesign::Pad", "Pad")
     pad.Profile = profile
     pad.Length = 10
+
+
+def rewrite_document_xml(source: Path, target: Path, *replacements: tuple[str, str]) -> None:
+    with zipfile.ZipFile(source) as original, zipfile.ZipFile(target, "w") as changed:
+        for entry in original.infolist():
+            data = original.read(entry)
+            if entry.filename == "Document.xml":
+                text = data.decode()
+                for old, new in replacements:
+                    assert old in text, old
+                    text = text.replace(old, new)
+                data = text.encode()
+            changed.writestr(entry, data)
+
+
+def verify_edits_keep_what_freecad_cannot_load(root: Path) -> None:
+    """An edit is refused if saving would lose an object or its link to an add-on."""
+    add_on = types.ModuleType("modelryx_test_addon")
+
+    class Screw:
+        def __init__(self, obj):
+            obj.Proxy = self
+
+        def execute(self, obj):
+            obj.Shape = Part.makeCylinder(2, 10)
+
+        def dumps(self):
+            return {"size": "M4"}
+
+        def loads(self, state):
+            self.state = state
+
+    Screw.__module__ = add_on.__name__
+    add_on.Screw = Screw
+    sys.modules[add_on.__name__] = add_on
+
+    def pad_and_screw(document):
+        controlled_pad_fixture(document)
+        Screw(document.addObject("Part::FeaturePython", "Screw"))
+
+    source = root / "add-on.FCStd"
+    save_document(source, pad_and_screw)
+    program = f'ProgramVersion="{".".join(FreeCAD.Version()[:2])}'
+    cases = {
+        "supported": ((), None),
+        "newer": (((program, 'ProgramVersion="99.1'),), "saved with FreeCAD 99.1"),
+        "unknown-type": (
+            (('type="PartDesign::Pad"', 'type="PartDesign::FutureFeature"'),),
+            "Pad (PartDesign::FutureFeature)",
+        ),
+        "missing-add-on": (
+            (('module="modelryx_test_addon"', 'module="modelryx_absent_addon"'),),
+            "modelryx_absent_addon (used by Screw)",
+        ),
+    }
+    for name, (replacements, reason) in cases.items():
+        candidate, output = root / f"load-{name}.FCStd", root / f"load-{name}-edited.FCStd"
+        rewrite_document_xml(source, candidate, *replacements)
+        plan, report = root / f"load-{name}-plan.json", root / f"load-{name}-report.json"
+        plan.write_text(json.dumps({
+            "operation": "material.set", "target_id": "document", "parameter": "material",
+            "expected_value": None, "new_value": "Steel", "source_sha256": sha256_file(candidate),
+        }))
+        try:
+            execute(plan, candidate, output, report)
+        except ValueError as error:
+            assert reason is not None and reason in str(error), (name, str(error))
+            assert not output.exists() and not report.exists()
+        else:
+            assert reason is None, f"The edit of the {name} fixture was accepted"
+            with zipfile.ZipFile(output) as archive:
+                assert b'module="modelryx_test_addon"' in archive.read("Document.xml")
 
 
 def verify_reliability_fixtures(root: Path) -> None:
@@ -293,6 +366,31 @@ def techdraw_page(document) -> None:
     page.addView(angular)
 
 
+def empty_techdraw_page(document) -> None:
+    techdraw_page(document)
+    for name in ("LengthDimension", "AngleDimension", "DrawingView"):
+        document.removeObject(name)
+
+
+def framed_techdraw_page(document) -> None:
+    empty_techdraw_page(document)
+    template = document.getObject("Template")
+    template.Template = str(Path(template.Template).parent / "ISO" / "A4_Landscape_TD.svg")
+
+
+def export_pdf(source: Path) -> list[int]:
+    """Export the drawing as the worker does; return the number of straight lines per page."""
+    pdf = source.with_suffix(".pdf")
+    subprocess.run(
+        [sys.executable, str(Path(__file__).with_name("export_techdraw_pdf.py")),
+         str(source), str(pdf)],
+        check=True, timeout=120,
+    )
+    return [
+        page.get_contents().get_data().split().count(b"l") for page in PdfReader(str(pdf)).pages
+    ]
+
+
 def two_techdraw_pages(document) -> None:
     techdraw_page(document)
     page = document.addObject("TechDraw::DrawPage", "SecondPage")
@@ -416,6 +514,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="modelryx-production-fixtures-") as directory:
         root = Path(directory)
         verify_reliability_fixtures(root)
+        verify_edits_keep_what_freecad_cannot_load(root)
 
         edit_source = root / "sketch-edit.FCStd"
         save_document(edit_source, sketch_edit_fixture)
@@ -543,13 +642,15 @@ def main() -> int:
 
         save_document(root / "techdraw.FCStd", techdraw_page)
         save_document(root / "two-pages.FCStd", two_techdraw_pages)
-        pdf = root / "two-pages.pdf"
-        subprocess.run(
-            [sys.executable, str(Path(__file__).with_name("export_techdraw_pdf.py")),
-             str(root / "two-pages.FCStd"), str(pdf)],
-            check=True, timeout=120,
-        )
-        assert len(PdfReader(str(pdf)).pages) == 2
+        save_document(root / "empty-page.FCStd", empty_techdraw_page)
+        [frame_lines] = export_pdf(root / "empty-page.FCStd")
+        save_document(root / "framed-page.FCStd", framed_techdraw_page)
+        [framed_lines] = export_pdf(root / "framed-page.FCStd")
+        assert framed_lines > frame_lines + 100, "The frame and title block are missing."
+        page_lines = export_pdf(root / "two-pages.FCStd")
+        assert len(page_lines) == 2
+        # The view of a box adds at least four lines to the blank default template.
+        assert all(count >= frame_lines + 4 for count in page_lines), (frame_lines, page_lines)
         convert(root, "techdraw")
         drawing_metadata = json.loads((root / "techdraw.part-metadata.json").read_text())
         validate_part_metadata(drawing_metadata)

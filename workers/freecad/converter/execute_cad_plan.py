@@ -22,6 +22,11 @@ if source_shared.is_dir():
     sys.path.insert(0, str(source_shared))
 
 from freecad_material import material_name
+from document_integrity import (
+    declared_content,
+    require_completely_loaded,
+    require_supported_release,
+)
 from document_health import check_document_object_limit
 from modelryx_freecad_shared import close_document_safely
 from worker_io import check_native_document_size, sha256_file
@@ -144,6 +149,15 @@ def shape_report(document: Any) -> dict[str, Any]:
         "face_count": sum(len(shape.Faces) for shape in shapes),
         "edge_count": sum(len(shape.Edges) for shape in shapes),
         "all_shapes_valid": bool(shapes) and all(shape.isValid() for shape in shapes),
+    }
+
+
+def solid_bodies(document: Any) -> dict[str, str]:
+    """Names and labels of the PartDesign bodies that have a solid."""
+    return {
+        obj.Name: str(obj.Label)
+        for obj in document.Objects
+        if obj.TypeId == "PartDesign::Body" and not obj.Shape.isNull() and obj.Shape.Solids
     }
 
 
@@ -347,13 +361,17 @@ def execute(plan_path: Path, source: Path, output: Path, report_path: Path) -> N
         raise ValueError("Plan contains unsupported fields")
     if sha256_file(source) != plan["source_sha256"]:
         raise ValueError("Working source checksum does not match the confirmed plan")
+    declared = declared_content(source)
+    require_supported_release(declared, ".".join(str(value) for value in FreeCAD.Version()[:3]))
     document = FreeCAD.open(str(source))
     try:
         check_document_object_limit(document)
+        require_completely_loaded(declared, document)
         operation = plan["operation"]
         observed_before: float | str | None
         observed_after: Any
         geometry_before = shape_report(document)
+        bodies_before = solid_bodies(document)
         requested_postconditions: dict[str, Any] = {}
         if operation == "sketch.constraint.set_value":
             sketch, index, unit = sketch_constraint(document, plan)
@@ -443,6 +461,10 @@ def execute(plan_path: Path, source: Path, output: Path, report_path: Path) -> N
                 raise ValueError("Feature creation did not produce an observable solid change")
         if errors:
             raise ValueError(broken_features_message(document, errors))
+        bodies_after = solid_bodies(document)
+        emptied = [label for name, label in bodies_before.items() if name not in bodies_after]
+        if emptied:
+            raise ValueError("The change left these bodies without a solid: " + ", ".join(emptied))
         if not geometry["all_shapes_valid"] or geometry["solid_count"] < 1:
             raise ValueError("FreeCAD result has no valid solid")
         document.saveAs(str(output))
@@ -456,7 +478,11 @@ def execute(plan_path: Path, source: Path, output: Path, report_path: Path) -> N
         try:
             check_document_object_limit(reopened)
             saved_geometry = shape_report(reopened)
-            if feature_errors(reopened) or not saved_geometry["all_shapes_valid"]:
+            if (
+                feature_errors(reopened)
+                or not saved_geometry["all_shapes_valid"]
+                or solid_bodies(reopened) != bodies_after
+            ):
                 raise ValueError("Saved native result health postcondition failed")
             if any(
                 not math.isclose(saved_geometry[key], value, rel_tol=1e-9, abs_tol=1e-7)

@@ -7,16 +7,26 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, RLock, Thread
+from uuid import uuid4
 from zipfile import ZipFile
 
 from modelryx_worker_sdk import describe_output, validate_result
 from worker_io import atomic_write_json
 
-from .conversion import ALL_OUTPUTS, OUTPUTS, ConversionRequest, expired, materialize_source
+from .conversion import (
+    ALL_OUTPUTS,
+    OUTPUTS,
+    ConversionRequest,
+    RejectedRequest,
+    expired,
+    is_fcstd_document,
+    materialize_source,
+)
 
 
 def export_preview_members(package: ZipFile, workspace: Path, requested: set[str]) -> None:
@@ -45,6 +55,8 @@ def export_preview_members(package: ZipFile, workspace: Path, requested: set[str
 
 
 LOGGER = logging.getLogger(__name__)
+DAMAGED_PREFIX = ".damaged-"
+SIZE_MISMATCH = "The uploaded source does not have the size given in the request"
 ACTIVE = {"Queued", "Reconstructing", "Extracting", "Validating"}
 
 
@@ -56,6 +68,15 @@ def edit_failure_message(error: Exception) -> str:
     reasons = _NATIVE_ERROR.findall(str(error))
     reason = reasons[-1].strip() if reasons else "see the worker log"
     return f"FreeCAD could not apply the edit: {reason}"[:500]
+
+
+def seconds_left(request: ConversionRequest) -> float:
+    return (request.expiresAt - datetime.now(UTC)).total_seconds()
+
+
+def publish_reserve(remaining: float) -> float:
+    """Time kept free after an optional output, so that a finished model still gets published."""
+    return min(30.0, remaining * 0.2)
 
 
 class JobInterrupted(Exception):
@@ -85,9 +106,6 @@ class JobStore:
         self.root.mkdir(parents=True, exist_ok=True)
         for path in self.root.glob(".upload-*"):
             shutil.rmtree(path)
-        for record in self.records():
-            if record["state"] in ACTIVE - {"Queued"}:
-                self.write(record, state="Queued", stage="recovering", progress=0)
         self.thread.start()
 
     def close(self):
@@ -95,9 +113,48 @@ class JobStore:
         self.thread.join()
 
     def records(self):
-        return [
-            json.loads(path.read_text(encoding="utf-8")) for path in self.root.glob("*/job.json")
-        ]
+        """Every readable job. A damaged one is set aside, so that it cannot stop the others."""
+        found = []
+        for path in self.root.glob("[!.]*/job.json"):
+            try:
+                found.append(self.read(path))
+            except ValueError:
+                self.set_aside(path.parent)
+        return found
+
+    @staticmethod
+    def read(path: Path) -> dict:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(record, dict) or record.get("id") != path.parent.name:
+            raise ValueError("The job record is incomplete")
+        try:
+            ConversionRequest.model_validate(record["request"])
+            for field in ("createdAt", "updatedAt"):
+                if datetime.fromisoformat(record[field]).tzinfo is None:
+                    raise ValueError("The job record has a time without a timezone")
+            record["state"], record["sourceMediaType"], record["cancellationRequested"]
+        except (KeyError, TypeError) as error:
+            raise ValueError("The job record is incomplete") from error
+        return record
+
+    def set_aside(self, directory: Path) -> None:
+        target = self.root / f"{DAMAGED_PREFIX}{directory.name}-{uuid4().hex[:8]}"
+        try:
+            directory.rename(target)
+            # Its age decides when it is removed; the rename does not change it.
+            os.utime(target)
+        except OSError:
+            LOGGER.exception("Could not set aside the damaged job %s", directory.name)
+        else:
+            LOGGER.error("Set aside the damaged job %s as %s", directory.name, target.name)
+
+    def remove_old_damaged(self) -> None:
+        for path in self.root.glob(f"{DAMAGED_PREFIX}*"):
+            try:
+                if time.time() - path.stat().st_mtime >= self.retention:
+                    shutil.rmtree(path)
+            except OSError:
+                LOGGER.warning("Could not remove the damaged job %s", path.name, exc_info=True)
 
     def write(self, record: dict, **changes) -> None:
         record.update(changes, updatedAt=datetime.now(UTC).isoformat())
@@ -107,7 +164,11 @@ class JobStore:
         path = self.root / job_id / "job.json"
         if not path.is_file():
             return None
-        return json.loads(path.read_text(encoding="utf-8"))
+        try:
+            return self.read(path)
+        except ValueError:
+            self.set_aside(path.parent)
+            return None
 
     def cancel(self, job_id: str) -> bool:
         with self.lock:
@@ -128,11 +189,16 @@ class JobStore:
                 while chunk := stream.read(1024 * 1024):
                     size += len(chunk)
                     if size > request.source.size:
-                        raise ValueError("Source size does not match the request")
+                        raise RejectedRequest("SOURCE_SIZE_MISMATCH", SIZE_MISMATCH)
                     digest.update(chunk)
                     target.write(chunk)
-            if size != request.source.size or digest.hexdigest() != request.source.sha256.lower():
-                raise ValueError("Source bytes do not match the declared size and SHA-256")
+            if size != request.source.size:
+                raise RejectedRequest("SOURCE_SIZE_MISMATCH", SIZE_MISMATCH)
+            if digest.hexdigest() != request.source.sha256.lower():
+                raise RejectedRequest(
+                    "SOURCE_CHECKSUM_MISMATCH",
+                    "The uploaded source does not match the SHA-256 in the request",
+                )
             with self.lock:
                 current = self.get(request.jobId)
                 if current is not None:
@@ -140,7 +206,11 @@ class JobStore:
                         raise JobConflict
                     return current
                 if expired(request):
-                    raise ValueError("The job request has expired")
+                    raise RejectedRequest(
+                        "REQUEST_EXPIRED",
+                        "The job request has expired. If it is new, compare the clocks of the "
+                        "server and the worker",
+                    )
                 if self.adapter.compatibility()[0] != "COMPATIBLE":
                     raise QueueFull
                 if sum(record["state"] in ACTIVE for record in self.records()) >= self.capacity:
@@ -163,26 +233,38 @@ class JobStore:
 
     def run(self):
         while not self.stop.is_set():
-            with self.lock:
-                pending = []
-                for record in self.records():
-                    if record["state"] == "Queued":
-                        pending.append(record)
-                    elif (
-                        record["state"] not in ACTIVE
-                        and (
-                            datetime.now(UTC) - datetime.fromisoformat(record["updatedAt"])
-                        ).total_seconds()
-                        >= self.retention
-                    ):
-                        try:
-                            shutil.rmtree(self.root / record["id"])
-                        except OSError:
-                            LOGGER.warning("Could not reclaim job %s", record["id"], exc_info=True)
-            if pending:
-                self.process(min(pending, key=lambda record: record["createdAt"]))
-            else:
-                self.stop.wait(1)
+            try:
+                self.run_next()
+            except Exception:
+                # For example a full disk. The queue has to survive it.
+                LOGGER.exception("The FreeCAD job queue could not continue; trying again")
+                self.stop.wait(5)
+
+    def run_next(self):
+        with self.lock:
+            self.remove_old_damaged()
+            pending = []
+            for record in self.records():
+                if record["state"] in ACTIVE - {"Queued"}:
+                    # No job runs at this point: a restart or a queue error interrupted this one.
+                    self.write(record, state="Queued", stage="recovering", progress=0)
+                if record["state"] == "Queued":
+                    pending.append(record)
+                elif (
+                    record["state"] not in ACTIVE
+                    and (
+                        datetime.now(UTC) - datetime.fromisoformat(record["updatedAt"])
+                    ).total_seconds()
+                    >= self.retention
+                ):
+                    try:
+                        shutil.rmtree(self.root / record["id"])
+                    except OSError:
+                        LOGGER.warning("Could not reclaim job %s", record["id"], exc_info=True)
+        if pending:
+            self.process(min(pending, key=lambda record: record["createdAt"]))
+        else:
+            self.stop.wait(1)
 
     def edit(self, request: ConversionRequest, workspace: Path, source: Path, report, check):
         """Apply the confirmed plan to a private copy; the edited document is then converted."""
@@ -230,6 +312,7 @@ class JobStore:
                     record, state="Extracting", stage=stage, progress=min(80, max(10, progress))
                 )
 
+        source = None
         try:
             with self.lock:
                 check_interrupted()
@@ -278,12 +361,16 @@ class JobStore:
             ]
             if "drawing-pdf" in requested:
                 pdf = workspace / OUTPUTS["drawing-pdf"][0]
+                pdf_failure = ""
                 try:
+                    # The model is finished. Unless the PDF is required, stop it early enough to
+                    # publish the model before the job expires.
+                    remaining = seconds_left(request)
+                    if "drawing-pdf" not in request.requiredOutputs:
+                        remaining -= publish_reserve(remaining)
                     self.adapter.export_drawing_pdf(
                         source, pdf,
-                        timeout_seconds=min(
-                            1800, max(1, (request.expiresAt - datetime.now(UTC)).total_seconds())
-                        ),
+                        timeout_seconds=min(1800, max(1, remaining)),
                         cancellation_callback=check_interrupted,
                     )
                     if pdf.exists():
@@ -292,16 +379,21 @@ class JobStore:
                         with pdf.open("rb") as stream:
                             if stream.read(5) != b"%PDF-":
                                 raise ValueError("FreeCAD produced an invalid drawing PDF")
-                except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired):
+                except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as error:
                     if "drawing-pdf" in request.requiredOutputs:
                         raise
                     LOGGER.warning("FreeCAD could not export the drawing PDF", exc_info=True)
                     pdf.unlink(missing_ok=True)
-                    warnings.append("FreeCAD could not export the drawing PDF.")
+                    pdf_failure = (
+                        "The drawing PDF took too long and is missing. The model is complete."
+                        if isinstance(error, subprocess.TimeoutExpired)
+                        else "FreeCAD could not export the drawing PDF."
+                    )
+                    warnings.append(pdf_failure)
                 if not pdf.exists():
                     if "drawing-pdf" in request.requiredOutputs:
                         raise ValueError("FreeCAD drawing PDF is unavailable")
-                    if "FreeCAD could not export the drawing PDF." not in warnings:
+                    if not pdf_failure:
                         warnings.append("FreeCAD document contains no exportable drawing pages.")
             outputs = []
             for role, (name, media_type, limit) in ALL_OUTPUTS.items():
@@ -381,6 +473,11 @@ class JobStore:
                     code = "TIMEOUT" if timed_out else "EDIT_FAILED" if editing else (
                         "CONVERSION_FAILED"
                     )
+                    if timed_out:
+                        message = "FreeCAD did not finish within the time limit."
+                    elif source and not editing and not is_fcstd_document(source):
+                        code = "INVALID_SOURCE"
+                        message = f"{source.name} is not a FreeCAD document, or it is damaged."
                     self.write(
                         record,
                         state="Failed",

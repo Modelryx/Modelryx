@@ -1,7 +1,9 @@
 import base64
 import hashlib
 import io
+import os
 import stat
+import subprocess
 import time
 from datetime import UTC, datetime, timedelta
 from threading import Event
@@ -421,3 +423,139 @@ def test_edit_outputs_need_an_edit_plan():
     job = edit_request(source).model_copy(update={"editPlan": None})
     with pytest.raises(ValueError):
         job.check_profile()
+
+
+def without_required_pdf(source, **changes):
+    return request_for(source).model_copy(update={
+        "requiredOutputs": [role for role in OUTPUTS if role != "drawing-pdf"],
+        "preferredOutputs": ["drawing-pdf"],
+        **changes,
+    })
+
+
+def test_late_drawing_pdf_does_not_lose_the_finished_model(tmp_path):
+    class SlowDrawing(Converter):
+        def export_drawing_pdf(self, source, output, *, timeout_seconds, cancellation_callback):
+            output.write_bytes(b"half a PDF")
+            deadline = time.monotonic() + timeout_seconds
+            while time.monotonic() < deadline:
+                cancellation_callback()
+                time.sleep(0.01)
+            raise subprocess.TimeoutExpired("freecad", timeout_seconds)
+
+    source = source_package()
+    request = without_required_pdf(
+        source, expiresAt=datetime.now(UTC) + timedelta(seconds=3)
+    )
+    jobs = JobStore(tmp_path, SlowDrawing())
+    jobs.submit(request, io.BytesIO(source), "application/zip")
+    jobs.start()
+    try:
+        record = wait_for_terminal(jobs, request.jobId)
+    finally:
+        jobs.close()
+    assert record["state"] == "Partial", record
+    assert (
+        "The drawing PDF took too long and is missing. The model is complete."
+        in record["result"]["warnings"]
+    )
+    roles = {output["role"] for output in record["result"]["outputs"]}
+    assert "glb" in roles and "drawing-pdf" not in roles
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["", "{", "[]", "{}", '{"id": "%s"}', '{"id": "%s", "state": "Queued", "request": {}}'],
+)
+def test_damaged_job_file_does_not_stop_the_queue(tmp_path, content):
+    broken = tmp_path / str(uuid4())
+    broken.mkdir()
+    (broken / "job.json").write_text(content.replace("%s", broken.name), encoding="utf-8")
+    source = source_package()
+    request = request_for(source)
+    jobs = JobStore(tmp_path, Converter())
+    jobs.start()
+    try:
+        jobs.submit(request, io.BytesIO(source), "application/zip")
+        assert wait_for_terminal(jobs, request.jobId)["state"] == "Partial"
+        # The same job can be sent again.
+        again = request.model_copy(update={"jobId": broken.name})
+        jobs.submit(again, io.BytesIO(source), "application/zip")
+        assert wait_for_terminal(jobs, again.jobId)["state"] == "Partial"
+    finally:
+        jobs.close()
+    aside = list(tmp_path.glob(".damaged-*"))
+    assert len(aside) == 1 and (aside[0] / "job.json").is_file()
+    os.utime(aside[0], (0, 0))
+    jobs.remove_old_damaged()
+    assert not aside[0].exists()
+
+
+def test_queue_survives_an_error_and_finishes_the_interrupted_job(tmp_path, monkeypatch):
+    source = source_package()
+    request = request_for(source)
+    jobs = JobStore(tmp_path, Converter())
+    jobs.submit(request, io.BytesIO(source), "application/zip")
+    process, calls = jobs.process, []
+
+    def full_disk_once(record):
+        calls.append(record["id"])
+        if len(calls) == 1:
+            jobs.write(record, state="Extracting")
+            raise OSError("No space left on device")
+        process(record)
+
+    monkeypatch.setattr(jobs, "process", full_disk_once)
+    monkeypatch.setattr(jobs.stop, "wait", lambda _seconds: time.sleep(0.01))
+    jobs.start()
+    try:
+        assert wait_for_terminal(jobs, request.jobId)["state"] == "Partial"
+        assert jobs.thread.is_alive() and calls == [request.jobId] * 2
+    finally:
+        jobs.close()
+
+
+def test_unreadable_source_is_named_as_the_reason(tmp_path):
+    class Failing(Converter):
+        def convert(self, source, preview, **_kwargs):
+            raise RuntimeError("Traceback with internal paths")
+
+    source = source_package()
+    request = request_for(source)
+    jobs = JobStore(tmp_path, Failing())
+    jobs.submit(request, io.BytesIO(source), "application/zip")
+    jobs.start()
+    try:
+        error = wait_for_terminal(jobs, request.jobId)["error"]
+    finally:
+        jobs.close()
+    assert error["code"] == "INVALID_SOURCE" and error["retryable"] is False
+    assert error["message"] == "Root.FCStd is not a FreeCAD document, or it is damaged."
+
+
+def test_refused_jobs_say_why(tmp_path):
+    source = source_package()
+    good = request_for(source)
+    root = good.source.model_copy(update={"rootPath": "Part.step"})
+    expired = good.model_copy(update={"expiresAt": datetime.now(UTC) - timedelta(minutes=1)})
+    cases = [
+        (good, source, "text/plain", "UNSUPPORTED_MEDIA_TYPE", "application/octet-stream"),
+        (good, b"short", "application/zip", "SOURCE_SIZE_MISMATCH", "size"),
+        (good, b"x" * len(source), "application/zip", "SOURCE_CHECKSUM_MISMATCH", "SHA-256"),
+        (expired, source, "application/zip", "REQUEST_EXPIRED", "expired"),
+        (good.model_copy(update={"source": root}), source, "application/zip",
+         "INVALID_REQUEST", "source.rootPath"),
+        (good.model_copy(update={"cadSystem": "other"}), source, "application/zip",
+         "INVALID_REQUEST", "CAD system"),
+    ]
+    app = create_app(adapter=Converter(), root=tmp_path, worker_key="test-key")
+    with TestClient(app) as client:
+        for job, content, media_type, code, reason in cases:
+            response = client.post("/api/v1/jobs", headers=KEY, files={
+                "request": ("request.json", job.model_dump_json(), "application/json"),
+                "source": ("source.zip", content, media_type),
+            })
+            assert response.status_code == 400
+            assert response.json()["code"] == code
+            assert reason in response.json()["detail"]
+        assert app.state.store.records() == []

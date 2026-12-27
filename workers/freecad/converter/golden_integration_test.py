@@ -1287,17 +1287,20 @@ def main() -> int:
             "Radius",
         }
         assert sketch_metadata["extraction"]["sections"]["sketches"] == {
-            "status": "partial",
+            "status": "complete",
             "records_found": 1,
             "records_skipped": 0,
             "method": "native_sketcher",
-            "confidence": 0.65,
+            "confidence": 1.0,
         }
-        assert sketch_metadata["extraction"]["capabilities"]["sketch_constraints"] == "partial"
+        assert sketch_metadata["extraction"]["capabilities"]["sketch_constraints"] == "complete"
         assert (
             sketch_metadata["extraction"]["capabilities"]["sketch_degrees_of_freedom"]
-            == "unavailable"
+            == "complete"
         )
+        # The line keeps 2 of its 4 degrees of freedom, and the circle 2 of its 3.
+        assert sketches[0]["degrees_of_freedom"] == 4
+        assert sketches[0]["solver_state"] == "under_constrained"
 
         angle_source = root / "angular-sketch.FCStd"
         angle_output = root / "angular-sketch.json"
@@ -1640,6 +1643,7 @@ def main() -> int:
         assert any(
             issue["code"] == "ASSEMBLY_SOLVER_OBSERVATION_UNAVAILABLE"
             and issue.get("object_name") == "Assembly"
+            and issue["severity"] == "info"
             for issue in native_assembly_metadata["native"]["extraction_diagnostics"]
         )
         joints = {

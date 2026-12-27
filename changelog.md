@@ -299,6 +299,16 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- **FreeCAD worker**: rebuild the worker to get these fixes, and generate existing drawing PDFs again.
+  - Drawing PDFs show the views of the model. Before, they had only the frame, title block and notes. Files that
+    were saved without the FreeCAD window, such as by a script, also get their frame and title block.
+  - An edit no longer removes features of a newer FreeCAD, or the link to an add-on that the worker does not have.
+    The worker refuses such an edit and says why.
+  - A late drawing PDF no longer throws away the finished model.
+  - A damaged job file or a full disk no longer stops the queue.
+  - Sketches show their remaining degrees of freedom, and a sketch or a joint assembly alone no longer makes a
+    result "partial".
+  - Errors give a reason and a code, and a missing part is named by its file.
 - **Settings in `.env` that had no effect** now reach the server: the MCP server, the embedding provider, address and key,
   `MODELRYX_AI_ASSISTANT_ACTIONS_ENABLED`, the log level and several time limits. Check these values in your `.env`
   before you update, because they start to work.

@@ -87,6 +87,10 @@ If the CAD system cannot rebuild the part, the panel says why, for example "The 
 features fail to rebuild: Fillet (Touched, Invalid). Fillets and chamfers point at specific
 edges...". The working copy is discarded and the revision is unchanged.
 
+The FreeCAD worker refuses to edit a file that was saved with a newer FreeCAD, or that uses an
+add-on which the worker does not have. Saving it would remove features or cut the link to the add-on.
+The panel gives the reason.
+
 While an edit is open the revision is checked out to the designer, so a second edit or a
 revision edit waits until it is saved or discarded.
 
