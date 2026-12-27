@@ -9,6 +9,10 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- **STEP files from FreeCAD**: the FreeCAD worker makes a STEP file of every part and assembly, for suppliers and other
+  CAD programs. It has what the preview shows, without hidden parts, and is listed under **Artifacts**.
+  **Re-register the FreeCAD worker** after rebuilding it; until then Modelryx sends it no jobs.
+  See [STEP files](workers/freecad/README.md#step-files).
 - **FreeCAD 26.3**: the FreeCAD worker runs with 26.3 or, as before, with 1.1.3. Set `MODELRYX_FREECAD_VERSION=26.3` in
   its `.env` and rebuild it, and install 26.3 on the computers of the designers at the same time. **Open CAD File**
   uses the newest FreeCAD on the computer. See [FreeCAD version](workers/freecad/README.md#freecad-version).

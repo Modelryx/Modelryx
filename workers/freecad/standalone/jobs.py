@@ -56,6 +56,11 @@ def export_preview_members(package: ZipFile, workspace: Path, requested: set[str
 
 LOGGER = logging.getLogger(__name__)
 DAMAGED_PREFIX = ".damaged-"
+# Files exported beside the model, with their name in messages and their first bytes.
+EXTRA_OUTPUTS = {
+    "step": ("STEP file", b"ISO-10303-21;"),
+    "drawing-pdf": ("drawing PDF", b"%PDF-"),
+}
 SIZE_MISMATCH = "The uploaded source does not have the size given in the request"
 ACTIVE = {"Queued", "Reconstructing", "Extracting", "Validating"}
 
@@ -290,6 +295,50 @@ class JobStore:
         shutil.copyfile(edited, converted)
         return converted
 
+    def export_extra(
+        self, role: str, request: ConversionRequest, source: Path, workspace: Path, check
+    ) -> str | None:
+        """Export a file beside the finished model; return the warning if that failed.
+
+        A document can have nothing to export, and then there is no file and no warning.
+        """
+        label, signature = EXTRA_OUTPUTS[role]
+        name, _, limit = OUTPUTS[role]
+        file = workspace / name
+        required = role in request.requiredOutputs
+        export = (
+            self.adapter.export_step if role == "step" else self.adapter.export_drawing_pdf
+        )
+        try:
+            # The model is finished. Unless this file is required, stop it early enough to
+            # publish the model before the job expires.
+            remaining = seconds_left(request)
+            if not required:
+                remaining -= publish_reserve(remaining)
+            export(
+                source,
+                file,
+                timeout_seconds=min(1800, max(1, remaining)),
+                cancellation_callback=check,
+            )
+            if file.exists():
+                if file.stat().st_size > limit:
+                    raise ValueError(f"FreeCAD {label} exceeds its size limit")
+                with file.open("rb") as stream:
+                    if stream.read(len(signature)) != signature:
+                        raise ValueError(f"FreeCAD produced an invalid {label}")
+            elif required:
+                raise ValueError(f"FreeCAD {label} is unavailable")
+        except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as error:
+            if required:
+                raise
+            LOGGER.warning("FreeCAD could not export the %s", label, exc_info=True)
+            file.unlink(missing_ok=True)
+            if isinstance(error, subprocess.TimeoutExpired):
+                return f"The {label} took too long and is missing. The model is complete."
+            return f"FreeCAD could not export the {label}."
+        return None
+
     def process(self, record: dict):
         request = ConversionRequest.model_validate(record["request"])
         directory = self.root / request.jobId
@@ -359,48 +408,20 @@ class JobStore:
                 for warning in diagnostics.get("warnings", [])
                 if warning.get("message", "").strip()
             ]
-            if "drawing-pdf" in requested:
-                pdf = workspace / OUTPUTS["drawing-pdf"][0]
-                pdf_failure = ""
-                try:
-                    # The model is finished. Unless the PDF is required, stop it early enough to
-                    # publish the model before the job expires.
-                    remaining = seconds_left(request)
-                    if "drawing-pdf" not in request.requiredOutputs:
-                        remaining -= publish_reserve(remaining)
-                    self.adapter.export_drawing_pdf(
-                        source, pdf,
-                        timeout_seconds=min(1800, max(1, remaining)),
-                        cancellation_callback=check_interrupted,
-                    )
-                    if pdf.exists():
-                        if pdf.stat().st_size > OUTPUTS["drawing-pdf"][2]:
-                            raise ValueError("FreeCAD drawing PDF exceeds its size limit")
-                        with pdf.open("rb") as stream:
-                            if stream.read(5) != b"%PDF-":
-                                raise ValueError("FreeCAD produced an invalid drawing PDF")
-                except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as error:
-                    if "drawing-pdf" in request.requiredOutputs:
-                        raise
-                    LOGGER.warning("FreeCAD could not export the drawing PDF", exc_info=True)
-                    pdf.unlink(missing_ok=True)
-                    pdf_failure = (
-                        "The drawing PDF took too long and is missing. The model is complete."
-                        if isinstance(error, subprocess.TimeoutExpired)
-                        else "FreeCAD could not export the drawing PDF."
-                    )
-                    warnings.append(pdf_failure)
-                if not pdf.exists():
-                    if "drawing-pdf" in request.requiredOutputs:
-                        raise ValueError("FreeCAD drawing PDF is unavailable")
-                    if not pdf_failure:
-                        warnings.append("FreeCAD document contains no exportable drawing pages.")
+            for role in ("step", "drawing-pdf"):
+                if role not in requested:
+                    continue
+                failure = self.export_extra(role, request, source, workspace, check_interrupted)
+                if failure:
+                    warnings.append(failure)
+                elif role == "drawing-pdf" and not (workspace / OUTPUTS[role][0]).exists():
+                    warnings.append("FreeCAD document contains no exportable drawing pages.")
             outputs = []
             for role, (name, media_type, limit) in ALL_OUTPUTS.items():
                 if role in requested:
                     check_interrupted()
                     file = workspace / name
-                    if role == "drawing-pdf" and not file.exists():
+                    if role in EXTRA_OUTPUTS and not file.exists():
                         continue
                     if file.stat().st_size > limit:
                         raise ValueError("FreeCAD output exceeds its size limit")

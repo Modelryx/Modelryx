@@ -46,11 +46,14 @@ class Converter:
             package.writestr("model.glb", b"glTF" + (2).to_bytes(4,"little") + (12).to_bytes(4,"little"))
             package.writestr("diagnostics.json", '{"warnings":[{"message":"Example warning"}]}')
         for role, (name, _, _) in OUTPUTS.items():
-            if role not in {"modelryx-preview", "model-preview", "glb", "drawing-pdf"}:
+            if role in {"part-metadata", "native-snapshot"}:
                 (preview.parent / name).write_text("{}", encoding="utf-8")
 
     def export_drawing_pdf(self, source, output, **_kwargs):
         output.write_bytes(b"%PDF-1.4\n%%EOF\n")
+
+    def export_step(self, source, output, **_kwargs):
+        output.write_bytes(b"ISO-10303-21;\nEND-ISO-10303-21;\n")
 
 
 def source_package():
@@ -312,7 +315,7 @@ class Editor(Converter):
             package.writestr("model.glb", b"glTF" + (2).to_bytes(4,"little") + (12).to_bytes(4,"little"))
             package.writestr("diagnostics.json", '{"warnings":[]}')
         for role, (name, _, _) in OUTPUTS.items():
-            if role not in {"modelryx-preview", "model-preview", "glb", "drawing-pdf"}:
+            if role in {"part-metadata", "native-snapshot"}:
                 (preview.parent / name).write_text("{}", encoding="utf-8")
 
 
@@ -559,3 +562,75 @@ def test_refused_jobs_say_why(tmp_path):
             assert response.json()["code"] == code
             assert reason in response.json()["detail"]
         assert app.state.store.records() == []
+
+
+def step_job(source, **changes):
+    return request_for(source).model_copy(update={
+        "requiredOutputs": ["native-snapshot", "part-metadata", "model-preview"],
+        "preferredOutputs": ["glb", "step"],
+        **changes,
+    })
+
+
+def run_step_job(tmp_path, export, **changes):
+    converter = Converter()
+    converter.export_step = export
+    source = source_package()
+    request = step_job(source, **changes)
+    jobs = JobStore(tmp_path, converter)
+    jobs.submit(request, io.BytesIO(source), "application/zip")
+    jobs.start()
+    try:
+        return wait_for_terminal(jobs, request.jobId)
+    finally:
+        jobs.close()
+
+
+def step_failure(source, output, **_kwargs):
+    output.write_bytes(b"half a file")
+    raise RuntimeError("FreeCAD crashed")
+
+
+@pytest.mark.parametrize(
+    ("export", "delivered", "warning"),
+    [
+        (lambda source, output, **_: output.write_bytes(b"ISO-10303-21;"), True, None),
+        # A document without shapes, such as a mesh, is no problem.
+        (lambda source, output, **_: None, False, None),
+        (lambda source, output, **_: output.write_bytes(b"no STEP"), False,
+         "FreeCAD could not export the STEP file."),
+        (step_failure, False, "FreeCAD could not export the STEP file."),
+    ],
+)
+def test_step_file_is_an_extra(tmp_path, export, delivered, warning):
+    record = run_step_job(tmp_path, export)
+    assert record["state"] == "Partial", record
+    roles = {output["role"] for output in record["result"]["outputs"]}
+    assert ("step" in roles) is delivered and "glb" in roles
+    # The fake converter always gives one warning of its own.
+    assert record["result"]["warnings"] == ["Example warning"] + ([warning] if warning else [])
+
+
+def test_required_step_file_must_exist(tmp_path):
+    record = run_step_job(
+        tmp_path, lambda source, output, **_: None,
+        requiredOutputs=["native-snapshot", "part-metadata", "model-preview", "step"],
+        preferredOutputs=[],
+    )
+    assert record["state"] == "Failed"
+
+
+@pytest.mark.parametrize(("value", "offered"), [(None, True), ("true", True), ("false", False)])
+def test_step_file_can_be_switched_off(tmp_path, monkeypatch, value, offered):
+    if value is None:
+        monkeypatch.delenv("MODELRYX_FREECAD_STEP_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("MODELRYX_FREECAD_STEP_ENABLED", value)
+    app = create_app(adapter=Converter(), root=tmp_path, worker_key="test-key")
+    with TestClient(app) as client:
+        capabilities = client.get("/api/v1/capabilities", headers=KEY).json()
+    preferred = capabilities["processingProfile"]["preferredOutputs"]
+    assert set(preferred) == set(capabilities["documentKinds"])
+    assert ("step" in capabilities["outputRoles"]) is offered
+    assert ("step" in preferred["part"]) is ("step" in preferred["assembly"]) is offered
+    assert preferred["drawing"] == ["glb", "drawing-pdf"]

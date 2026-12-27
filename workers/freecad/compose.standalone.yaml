@@ -21,6 +21,8 @@ services:
       # Apply confirmed edit plans (docs/workers/cad-editing.md). On by default; set false to
       # switch it off. The server setting MODELRYX_CAD_EDITING_ENABLED must also be on (default).
       MODELRYX_FREECAD_EDITING_ENABLED: ${MODELRYX_FREECAD_EDITING_ENABLED:-true}
+      # Make a STEP file of every part and assembly. Re-register the worker after a change.
+      MODELRYX_FREECAD_STEP_ENABLED: ${MODELRYX_FREECAD_STEP_ENABLED:-true}
     ports:
       - "${MODELRYX_FREECAD_BIND_ADDRESS:-127.0.0.1}:${MODELRYX_FREECAD_PORT:-8090}:8090"
     volumes:

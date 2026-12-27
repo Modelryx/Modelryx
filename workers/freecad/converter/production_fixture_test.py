@@ -225,6 +225,95 @@ def verify_edits_keep_display_settings(root: Path) -> None:
         assert 0.039 < scene.bounds[1][0] < 0.041, scene.bounds
 
 
+def verify_step_export(root: Path) -> None:
+    """The STEP file has the parts of the preview, with their names and positions."""
+    from golden_integration_test import make_external_link_fixture, make_link_array_fixture
+
+    def mixed_visibility(document) -> None:
+        def box(name, x, *, hidden=False, parent=None):
+            item = document.addObject("Part::Box", name)
+            item.Placement.Base = FreeCAD.Vector(x, 0, 0)
+            item.Visibility = not hidden
+            if parent is not None:
+                parent.addObject(item)
+
+        controlled_pad_fixture(document)
+        document.getObject("Pad").Visibility = document.getObject("Profile").Visibility = False
+        box("ShownBox", 30)
+        box("SecretBox", 60, hidden=True)
+        assembly = document.addObject("App::Part", "Frame")
+        box("FrameBox", 90, parent=assembly)
+        box("SecretFrameBox", 120, hidden=True, parent=assembly)
+        # The usual way to build with links: the original is hidden, its copies are shown.
+        box("Bolt", 150, hidden=True)
+        link = document.addObject("App::Link", "BoltCopy")
+        link.LinkedObject = document.getObject("Bolt")
+        link.Placement.Base = FreeCAD.Vector(180, 0, 0)
+
+    mixed = root / "step-mixed.FCStd"
+    save_document(mixed, mixed_visibility)
+    # Keep the visibility in the file as the FreeCAD window does.
+    providers = "".join(
+        f'<ViewProvider name="{name}"><Properties><Property name="Visibility">'
+        f'<Bool value="false"/></Property></Properties></ViewProvider>'
+        for name in ("Pad", "Profile", "SecretBox", "SecretFrameBox", "Bolt")
+    )
+    with zipfile.ZipFile(mixed, "a") as archive:
+        archive.writestr(
+            "GuiDocument.xml",
+            f"<Document><ViewProviderData>{providers}</ViewProviderData></Document>",
+        )
+    links = root / "step-links"
+    links.mkdir()
+    linked = make_external_link_fixture(links)
+    array = root / "step-array.FCStd"
+    make_link_array_fixture(
+        array, expanded=True, explicit_element_states=True, extra_link=True
+    )
+    scaled = root / "step-scaled.FCStd"
+    save_document(scaled, scaled_link_assembly)
+    surface = root / "step-surface.FCStd"
+    save_document(surface, open_surface)
+    mesh = root / "step-mesh.FCStd"
+    save_document(mesh, mesh_only)
+
+    def export(source: Path) -> Path:
+        output = root / f"{source.stem}.step"
+        subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("export_step.py")),
+             str(source), str(output)],
+            check=True, timeout=120,
+        )
+        return output
+
+    # Without display data, the preview and the STEP file also show the original of the links.
+    for source, solids in ((mixed, 4), (linked, 2), (array, None), (scaled, 4), (surface, 0)):
+        original = sha256_file(source)
+        step = export(source)
+        assert sha256_file(source) == original
+        text = step.read_text()
+        assert str(root) not in text, "The STEP file contains a local path."
+        shape = Part.Shape()
+        shape.read(str(step))
+        assert shape.isValid()
+        assert solids is None or len(shape.Solids) == solids, (source.name, len(shape.Solids))
+        metadata_path = root / f"{source.stem}-step-metadata.json"
+        extract_fcstd_part_metadata(str(source), str(metadata_path))
+        geometry = json.loads(metadata_path.read_text())["geometry"]
+        assert abs(shape.Volume - geometry["shape"]["volume_mm3"]) < 1e-3, (
+            source.name, shape.Volume, geometry["shape"]["volume_mm3"]
+        )
+        assert abs(shape.Area - geometry["shape"]["surface_area_mm2"]) < 1e-3, source.name
+        bounds = shape.BoundBox
+        for axis, length in (("x", bounds.XLength), ("y", bounds.YLength), ("z", bounds.ZLength)):
+            assert abs(length - geometry["bounding_box"][f"{axis}_mm"]) < 1e-3, source.name
+        if source == mixed:
+            for name in ("Body", "ShownBox", "Frame", "FrameBox"):
+                assert f"PRODUCT('{name}'" in text, name
+            assert "Secret" not in text
+    assert not export(mesh).exists()
+
+
 def verify_reliability_fixtures(root: Path) -> None:
     source = root / "controlled-pad.FCStd"
     save_document(source, controlled_pad_fixture)
@@ -590,6 +679,7 @@ def main() -> int:
         verify_reliability_fixtures(root)
         verify_edits_keep_what_freecad_cannot_load(root)
         verify_edits_keep_display_settings(root)
+        verify_step_export(root)
 
         edit_source = root / "sketch-edit.FCStd"
         save_document(edit_source, sketch_edit_fixture)

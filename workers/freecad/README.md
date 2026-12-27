@@ -42,6 +42,7 @@ dependency analysis and these semantic output roles:
 | `model-preview` | `application/json` | Viewer navigation and occurrence IDs |
 | `glb` | `model/gltf-binary` | Browser geometry |
 | `drawing-pdf` | `application/pdf` | Native TechDraw pages for drawing documents |
+| `step` | `model/step` | Exact shapes of a part or assembly, for other CAD and CAM programs |
 | `modelryx-preview` | `application/zip` | Existing PFG profile for the built-in remote client |
 
 Generic Modelryx jobs require the first three roles and prefer GLB. Outputs include hashes,
@@ -234,6 +235,24 @@ This applies to extraction and dependency preprocessing.
 The PDF export waits until FreeCAD has put the lines of every view on the page. If the PDF is
 only a preferred output and is late, the worker stops it before the job expires and publishes the
 model with a warning.
+
+## STEP files
+
+The worker makes one STEP file (AP214) of every part and assembly, with the names, the assembly
+structure and the positions. Modelryx stores it with the revision and lists it under **Artifacts**.
+
+- The file has what the preview shows. Hidden and suppressed components are left out, so check the
+  preview before you send the file to somebody.
+- It has no sketches, features, parameters or colors. Meshes have no exact shape and are left out;
+  a document with meshes only gets no STEP file.
+- If the export fails or takes too long, the model is still published, with a warning.
+- Modelryx asks for the file only if the worker is registered under **External CAD Workers**, not if
+  only its URL is configured.
+
+Set `MODELRYX_FREECAD_STEP_ENABLED=false` to switch it off. **Re-register the worker** after updating
+from a version without STEP files and after changing this setting. Until then Modelryx sends it no
+jobs, because its capabilities differ from the registration. Generate a preview again to get the STEP
+file of an existing revision.
 
 ## FreeCAD version
 

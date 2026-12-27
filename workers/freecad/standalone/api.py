@@ -102,7 +102,7 @@ def create_app(*, adapter=None, root: Path | None = None, worker_key: str | None
             "cadVersion": f"FreeCAD {cad_version}" if cad_version else None,
             "documentKinds": list(DOCUMENT_KINDS),
             "sourceExtensions": [".fcstd"],
-            "outputRoles": list(OUTPUTS),
+            **output_capabilities(),
             "dependencyAnalysis": True,
             **editing_capabilities(store(request).adapter),
         }
@@ -229,15 +229,36 @@ EDIT_OPERATIONS = (
 )
 
 
+def switched_off(name: str) -> bool:
+    return os.environ.get(name, "").strip().casefold() in {"0", "false", "no", "off"}
+
+
+def output_capabilities() -> dict:
+    """The files this worker makes, and which of them Modelryx should ask for.
+
+    MODELRYX_FREECAD_STEP_ENABLED=false leaves out the STEP file. Modelryx compares this with the
+    registration, so re-register the worker after the value changes.
+    """
+    step = [] if switched_off("MODELRYX_FREECAD_STEP_ENABLED") else ["step"]
+    return {
+        "outputRoles": [role for role in OUTPUTS if role != "step" or step],
+        "processingProfile": {
+            "preferredOutputs": {
+                "part": ["glb", *step],
+                "assembly": ["glb", *step],
+                "drawing": ["glb", "drawing-pdf"],
+            }
+        },
+    }
+
+
 def editing_capabilities(adapter) -> dict:
     """Advertise controlled edits unless this worker opts out (MODELRYX_FREECAD_EDITING_ENABLED).
 
     On by default; false, 0, no or off switches it off. A worker registered under
     Administration > External CAD Workers must be re-registered after the value changes.
     """
-    if os.environ.get("MODELRYX_FREECAD_EDITING_ENABLED", "").strip().casefold() in {
-        "0", "false", "no", "off"
-    }:
+    if switched_off("MODELRYX_FREECAD_EDITING_ENABLED"):
         return {}
     if adapter.compatibility()[0] != "COMPATIBLE" or not hasattr(adapter, "execute_plan"):
         return {}
