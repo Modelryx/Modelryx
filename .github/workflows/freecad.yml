@@ -76,6 +76,28 @@ jobs:
       - name: Clean up native test swap
         if: always()
         run: bash scripts/ci-memory.sh cleanup
+  freecad-preprocessor:
+    name: FreeCAD preprocessor
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: {dotnet-version: 10.0.x}
+      - name: Test the choice of the FreeCAD version
+        run: dotnet run --project workers/freecad/preprocessor-host-tests
+      - name: Build the distribution
+        run: workers/freecad/scripts/build-preprocessor.ps1
+      - name: Start the built program with a damaged file
+        shell: bash
+        run: |
+          echo 'no document' > damaged.FCStd
+          mkdir out
+          if workers/freecad/artifacts/preprocessor/Modelryx.FreeCAD.Preprocessor.exe damaged.FCStd out 2> message.txt; then
+            echo "A damaged file was accepted."; exit 1
+          fi
+          cat message.txt
+          grep -q 'damaged.FCStd is not a FreeCAD document' message.txt
   worker-security:
     name: FreeCAD security
     runs-on: ubuntu-24.04

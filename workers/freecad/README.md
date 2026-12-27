@@ -299,8 +299,15 @@ refuses to edit them.
 and a mass. If an array from 1.1.3 has suppressed elements and colors on single faces, the preview
 shows it in one color until somebody saves the file in 26.3.
 
-The local preprocessor uses the newest FreeCAD on the computer. `MODELRYX_FREECAD_CMD` takes
-precedence, so change or remove it after installing a new version.
+Several versions can be installed side by side. The local preprocessor uses the release that saved
+the file, or the next newer one if that is not installed. For a file with links, the newest release
+among all its files counts. It refuses a file that is newer than every installed FreeCAD, because an
+older one could lose features. `MODELRYX_FREECAD_CMD` switches this selection off and is used for
+every file. Only `Program Files` and `%LOCALAPPDATA%\Programs` are searched, for folders with the
+version in their name, such as `FreeCAD 26.3`.
+
+The worker has one version for all files. It converts files of older releases without changing them,
+but saves an edited part in its own format.
 
 ## Edits that are refused
 
@@ -380,11 +387,12 @@ native external link properties, packages only reachable documents, maps outside
 is performed on temporary copies: resolved native links are rebound to the copied documents and the
 root is reopened before the ZIP is returned. Analysis never saves the original source documents.
 
-The local CAD selection service invokes it through FreeCAD's bundled Python runtime. Configure the
-Windows agent when automatic discovery is not sufficient:
+The local CAD selection service invokes it through FreeCAD's bundled Python runtime. It
+[chooses the installed version](#freecad-version) for each file. Only if FreeCAD is in another folder,
+name its Python in the environment of the Windows agent. This version is then used for every file:
 
 ```powershell
-$env:MODELRYX_FREECAD_CMD = "C:\Program Files\FreeCAD 1.1\bin\python.exe"
+$env:MODELRYX_FREECAD_CMD = "D:\Apps\FreeCAD 26.3\bin\python.exe"
 ```
 
 The production FreeCAD worker does not perform dependency discovery or package rewriting. It

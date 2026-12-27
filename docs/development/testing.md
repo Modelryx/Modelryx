@@ -72,9 +72,10 @@ before describing them as release gates. Native dialogs need manual qualificatio
 The [browser tests](../../e2e/README.md) check whole workflows, from sign-in to release, in Chromium
 against a stack of their own. They run in CI too. From `e2e/`: `npm run stack:up`, then `npm test`.
 
-The agent uses executable .NET harnesses, not `dotnet test`:
+The agent and the FreeCAD preprocessor use executable .NET harnesses, not `dotnet test`:
 
 ```powershell
+dotnet run --project workers/freecad/preprocessor-host-tests
 dotnet build local_cad_agent/tests/Modelryx.LocalCad.Agent.Tests -c Release -m:1
 dotnet local_cad_agent/tests/Modelryx.LocalCad.Agent.Tests/bin/Release/net10.0/Modelryx.LocalCad.Agent.Tests.dll
 ```

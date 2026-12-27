@@ -1,11 +1,12 @@
 # Workflow layout
 
 - `ci.yml` runs required backend schema initialization and tests, frontend checks, SDK tests,
-  and repository checks. Backend coverage and the Trivy security report are uploaded as artifacts.
+  the Local CAD Agent tests on Windows and Linux, and repository checks. Backend coverage and the Trivy security report are uploaded as artifacts.
 - `step.yml` runs STEP contract tests, a cached Docker build, native converter tests, and an
   authenticated smoke test when STEP or SDK inputs change, or when the workflow or classifier
   changes. See [the STEP change policy](../WORKFLOWS.md#step-ci).
-- `freecad.yml` runs FreeCAD unit tests and native release gates for non-Markdown
+- `freecad.yml` runs FreeCAD unit tests, native release gates and, on Windows, the tests and build of
+  the local preprocessor for non-Markdown
   changes under `workers/freecad/` or `worker-sdk/`, and supports manual dispatch.
 - `freecad-compatibility.yml` is manually dispatched for the FreeCAD version matrix.
   Failures for versions other than the supported production version are advisory.

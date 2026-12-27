@@ -2,13 +2,18 @@ using System.Diagnostics;
 if (args.Length != 2) { Console.Error.WriteLine("Usage: Modelryx.FreeCAD.Preprocessor <source.FCStd> <output-directory>"); return 2; }
 try
 {
+    // Also finds damaged files, which FreeCAD would explain badly.
+    var saved = FreeCadDocument.NewestRelease(args[0]);
     var python = Environment.GetEnvironmentVariable("MODELRYX_FREECAD_CMD");
     if (string.IsNullOrWhiteSpace(python))
-        python = FreeCadInstallations.Find(
+    {
+        var installed = FreeCadInstallations.Find(
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"))
-            .FirstOrDefault();
-    if (string.IsNullOrWhiteSpace(python) || !File.Exists(python))
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"));
+        python = FreeCadInstallations.Select(installed, saved).Python;
+        Console.Error.WriteLine($"File of FreeCAD {saved?.ToString() ?? "unknown"}; using {python}");
+    }
+    if (!File.Exists(python))
         throw new FileNotFoundException("Set MODELRYX_FREECAD_CMD to a Python executable that can import FreeCAD.");
     var script = Path.Combine(AppContext.BaseDirectory, "local_preprocessor.py");
     if (!File.Exists(script)) throw new FileNotFoundException("Install the complete FreeCAD preprocessor distribution.");
