@@ -325,6 +325,156 @@ def verify_drawn_holes(root: Path) -> None:
         assert found == (holes, pockets, ambiguous), (name, found, (holes, pockets, ambiguous))
 
 
+def verify_pattern_holes(root: Path) -> None:
+    """Copies made by a pattern are holes if the solid has them."""
+    V = FreeCAD.Vector
+
+    def build(name, make):
+        path = root / f"pattern-{name}.FCStd"
+        document = FreeCAD.newDocument("PatternHoles")
+        try:
+            body = document.addObject("PartDesign::Body", "Body")
+            block = body.newObject("PartDesign::AdditiveBox", "Block")
+            block.Length, block.Width, block.Height = 100, 60, 10
+            document.recompute()
+
+            def sketch(label, x, y, radius, height=10):
+                result = body.newObject("Sketcher::SketchObject", label)
+                result.Placement.Base = V(0, 0, height)
+                result.addGeometry(Part.Circle(V(x, y, 0), V(0, 0, 1), radius), False)
+                return result
+
+            def pocket(label, x, y, radius, depth=None):
+                feature = body.newObject("PartDesign::Pocket", label)
+                feature.Profile = sketch(f"{label}Sketch", x, y, radius)
+                if depth is None:
+                    feature.Type = "ThroughAll"
+                else:
+                    feature.Length = depth
+                document.recompute()
+                return feature
+
+            def pattern(kind, label, originals, **values):
+                feature = body.newObject(f"PartDesign::{kind}", label)
+                feature.Originals = originals
+                for key, value in values.items():
+                    setattr(feature, key, value)
+                body.Tip = feature
+                document.recompute()
+                assert feature.isValid(), (name, label)
+                return feature
+
+            make(document, body, sketch, pocket, pattern)
+            document.recompute()
+            document.saveAs(str(path))
+        finally:
+            FreeCAD.closeDocument(document.Name)
+        output = path.with_suffix(".json")
+        extract_fcstd_part_metadata(str(path), str(output))
+        metadata = json.loads(output.read_text())
+        validate_part_metadata(metadata)
+        found = {}
+        for hole in metadata["features"].get("holes", []):
+            key = (hole["diameter_mm"], hole["through"], hole.get("depth_mm"), hole["kind"])
+            assert key not in found, (name, "Equal holes are one entry", metadata["features"]["holes"])
+            found[key] = hole["count"]
+        assert metadata["features"]["summary"]["hole_count"] == sum(found.values()), (name, found)
+        return found
+
+    def axis(feature, name):
+        return (feature.Profile[0], [name])
+
+    def linear(document, body, sketch, pocket, pattern):
+        hole = pocket("Hole", 10, 10, 3)
+        pattern("LinearPattern", "Row", [hole], Direction=axis(hole, "H_Axis"), Length=60, Occurrences=4)
+
+    def beside(document, body, sketch, pocket, pattern):
+        """Two of the six copies are beside the plate."""
+        hole = pocket("Hole", 10, 10, 3, 4)
+        pattern("LinearPattern", "Row", [hole], Direction=axis(hole, "H_Axis"), Length=125, Occurrences=6)
+
+    def existing(document, body, sketch, pocket, pattern):
+        """One copy falls on a hole that is already there."""
+        pocket("Other", 30, 10, 3)
+        hole = pocket("Hole", 10, 10, 3)
+        pattern("LinearPattern", "Row", [hole], Direction=axis(hole, "H_Axis"), Length=60, Occurrences=4)
+
+    def stepped(document, body, sketch, pocket, pattern):
+        """The original goes through the thin half, and its copy ends in the thick one."""
+        thick = body.newObject("PartDesign::AdditiveBox", "Thick")
+        thick.Length, thick.Width, thick.Height = 50, 60, 10
+        thick.Placement.Base = V(50, 0, -10)
+        document.recompute()
+        hole = pocket("Hole", 10, 10, 3, 12)
+        pattern("LinearPattern", "Row", [hole], Direction=axis(hole, "H_Axis"), Length=60, Occurrences=2)
+
+    def two_sizes(document, body, sketch, pocket, pattern):
+        first, second = pocket("First", 10, 10, 3), pocket("Second", 10, 30, 5, 4)
+        pattern("LinearPattern", "Row", [first, second], Direction=axis(first, "H_Axis"), Length=40,
+                Occurrences=2)
+
+    def polar(document, body, sketch, pocket, pattern):
+        center = pocket("Center", 0, 0, 1, 1)  # Its corner notch is no hole; it gives the axis.
+        center.Profile[0].Placement.Base = V(50, 30, 10)
+        hole = pocket("Hole", 70, 30, 2)
+        pattern("PolarPattern", "Circle", [hole], Axis=axis(center, "N_Axis"), Angle=360, Occurrences=6)
+
+    def chained(document, body, sketch, pocket, pattern):
+        """A second pattern that repeats the hole in the other direction."""
+        hole = pocket("Hole", 10, 10, 3)
+        row = body.newObject("PartDesign::LinearPattern", "Row")
+        row.Direction, row.Length, row.Occurrences = axis(hole, "H_Axis"), 60, 4
+        column = body.newObject("PartDesign::LinearPattern", "Column")
+        column.Direction, column.Length, column.Occurrences = axis(hole, "V_Axis"), 40, 3
+        pattern("MultiTransform", "Grid", [hole], Transformations=[row, column])
+
+    def mirrored(document, body, sketch, pocket, pattern):
+        """A blind hole on the other side, on the same line as the original."""
+        hole = pocket("Hole", 20, 30, 4, 3)
+        middle = body.newObject("PartDesign::Plane", "Middle")
+        middle.Placement.Base = V(0, 0, 5)
+        document.recompute()
+        pattern("Mirrored", "Mirror", [hole], MirrorPlane=(middle, [""]))
+
+    def whole(document, body, sketch, pocket, pattern):
+        """The pattern repeats the complete body, with both of its holes."""
+        hole = pocket("Hole", 10, 10, 3)
+        pocket("Blind", 10, 40, 4, 4)
+        pattern("LinearPattern", "Bodies", [], TransformMode="Whole shape",
+                Direction=axis(hole, "H_Axis"), Length=100, Occurrences=2)
+
+    def tapped(document, body, sketch, pocket, pattern):
+        profile = sketch("TapSketch", 15, 15, 2)
+        tap = body.newObject("PartDesign::Hole", "Tap")
+        tap.Profile = profile
+        tap.DepthType = "ThroughAll"
+        tap.ThreadType = "ISOMetricProfile"
+        tap.ThreadSize = next(
+            value for value in tap.getEnumerationsOfProperty("ThreadSize") if value.startswith("M8")
+        )
+        tap.Threaded = True
+        document.recompute()
+        pattern("LinearPattern", "Row", [tap], Direction=(profile, ["H_Axis"]), Length=60, Occurrences=3)
+
+    through, blind = (6, True, None, "simple"), (6, False, 4, "simple")
+    for name, make, expected in (
+        ("linear", linear, {through: 4}),
+        ("beside", beside, {blind: 4}),
+        ("existing", existing, {through: 4}),
+        ("stepped", stepped, {through: 1, (6, False, 12, "simple"): 1}),
+        ("two-sizes", two_sizes, {through: 2, (10, False, 4, "simple"): 2}),
+        ("polar", polar, {(4, True, None, "simple"): 6, (2, False, 1, "simple"): 1}),
+        ("chained", chained, {through: 12}),
+        ("mirrored", mirrored, {(8, False, 3, "simple"): 2}),
+        ("whole", whole, {through: 2, (8, False, 4, "simple"): 2}),
+    ):
+        assert build(name, make) == expected, (name, build(name, make), expected)
+    tapped_holes = build("tapped", tapped)
+    assert [(key[1], key[3], count) for key, count in tapped_holes.items()] == [(True, "tapped", 3)], (
+        tapped_holes
+    )
+
+
 def make_feature_after_tip_fixture(path: Path, *, no_tip: bool = False) -> None:
     document = FreeCAD.newDocument("FeatureAfterTip")
     try:
@@ -1496,6 +1646,7 @@ def main() -> int:
         ] == [(4.0, 1)]
 
         verify_drawn_holes(root)
+        verify_pattern_holes(root)
 
         after_tip_source = root / "feature-after-tip.FCStd"
         after_tip_output = root / "feature-after-tip.json"

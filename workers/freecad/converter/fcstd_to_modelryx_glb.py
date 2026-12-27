@@ -66,7 +66,7 @@ from feature_properties import normalized_feature_properties
 from material_extractor import MaterialExtractor
 from model_states import model_states
 from native_hierarchy import unique_hierarchy_children
-from profile_holes import profile_holes
+from profile_holes import PATTERNS, merged_holes, pattern_holes, profile_holes
 from reference_geometry_extractor import ReferenceGeometryExtractor
 from parameter_graph import (
     BoundedParameterLoader, ParameterExtractor, add_external_graph_edges, cross_document_cycles, external_parameter_evidence,
@@ -1421,6 +1421,39 @@ class ModelryxExporter:
             warn_once("profile-holes", "Could not read the holes of a sketch: %s", error)
             return None
 
+    def add_pattern_holes(
+        self, patterns: dict[str, Any], holes_by_feature: dict[str, list[dict[str, Any]]]
+    ) -> None:
+        """Add the holes that patterns copy, in the order in which the body builds them."""
+        for body in self.document.Objects:
+            if str(getattr(body, "TypeId", "")) != "PartDesign::Body":
+                continue
+            earlier: list[dict[str, Any]] = []
+            for feature in getattr(body, "Group", ()) or ():
+                name = str(feature.Name)
+                if name in patterns:
+                    try:
+                        originals = list(getattr(feature, "Originals", ()) or ())
+                        whole = str(getattr(feature, "TransformMode", "")) == "Whole shape"
+                        # A step of a MultiTransform has neither; the MultiTransform does the work.
+                        copied = earlier if whole else [
+                            hole for original in originals
+                            for hole in holes_by_feature.get(str(original.Name), ())
+                        ]
+                        found = pattern_holes(feature, copied) if whole or originals else []
+                    except Exception as error:  # noqa: BLE001 - native geometry errors vary
+                        warn_once("pattern-holes", "Could not read the holes of a pattern: %s", error)
+                        found = None
+                    if found is None:
+                        found = []
+                        self.record_section_issue(
+                            "features", "PATTERN_HOLES_UNAVAILABLE",
+                            f"The holes that pattern '{name}' copies could not be counted.",
+                            object_name=name,
+                        )
+                    holes_by_feature[name] = found
+                earlier = [*earlier, *holes_by_feature.get(name, ())]
+
     def model_state_metadata(self) -> dict[str, Any]:
         """The configurations to choose from, under the names that Modelryx reads."""
         names, active = model_states(self.document)
@@ -1680,7 +1713,8 @@ class ModelryxExporter:
             except (AttributeError, RuntimeError, TypeError, ValueError):
                 body_membership_unavailable = True
         recognized_features = []
-        holes: list[dict[str, Any]] = []
+        holes_by_feature: dict[str, list[dict[str, Any]]] = {}
+        patterns: dict[str, Any] = {}
         skipped_features = 0
         for item, type_id in zip(history_items, history_types, strict=True):
             source = item.get("source", {})
@@ -1718,7 +1752,7 @@ class ModelryxExporter:
                         ["extrusion"] if type_id == "PartDesign::Pad" else ["pocket"] * drawn.pockets
                     )
                     recognized_features.extend(["hole"] * sum(hole["count"] for hole in drawn.holes))
-                    holes.extend(drawn.holes)
+                    holes_by_feature[object_name] = drawn.holes
                     continue
                 if (
                     type_id == "PartDesign::Pocket"
@@ -1745,7 +1779,11 @@ class ModelryxExporter:
                     )
                 )
                 if obj is not None and suppressed is not True:
-                    holes.extend(feature_holes(obj, type_id, item.get("properties", {})))
+                    holes_by_feature[object_name] = feature_holes(
+                        obj, type_id, item.get("properties", {})
+                    )
+                    if type_id in PATTERNS:
+                        patterns[object_name] = obj
             except (AttributeError, RuntimeError, TypeError, ValueError) as error:
                 skipped_features += 1
                 object_name = str(source.get("objectName") or item.get("name") or "unknown")
@@ -1755,6 +1793,11 @@ class ModelryxExporter:
                     f"Feature '{object_name}' could not be normalized: {error}",
                     object_name=object_name,
                 )
+        self.add_pattern_holes(patterns, holes_by_feature)
+        holes = merged_holes([hole for found in holes_by_feature.values() for hole in found])
+        recognized_features.extend(
+            "hole" for name in patterns for hole in holes_by_feature[name] for _ in range(hole["count"])
+        )
         feature_summary = {} if invalid_body_names or unresolved_profile_names else {
             f"{name}_count": recognized_features.count(name) for name in FEATURE_NAMES
         }

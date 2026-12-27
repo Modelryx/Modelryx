@@ -14,7 +14,7 @@ summaries, not evidence of a shipped 1.0.0 release.
   **Re-register the FreeCAD worker** after rebuilding it; until then Modelryx sends it no jobs.
   See [STEP files](workers/freecad/README.md#step-files).
 - **Holes of FreeCAD parts**: circles in the sketch of a pad or pocket are listed as holes, with diameter, count and
-  depth, so that a search finds them. Before, only a pocket with one circle counted. Rebuild the FreeCAD worker and
+  depth, so that a search finds them. Copies made by a pattern or mirror count too. Before, only a pocket with one circle counted. Rebuild the FreeCAD worker and
   generate the metadata of existing parts again.
 - **Configurations of FreeCAD parts and assemblies**: choose a row of a FreeCAD configuration table under
   **Generate metadata & preview**. The preview, metadata, STEP file and drawing then show it. Rebuild and re-register

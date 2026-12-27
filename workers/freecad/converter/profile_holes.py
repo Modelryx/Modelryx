@@ -1,7 +1,8 @@
-"""Holes that a designer drew as circles in the sketch of a pad or pocket.
+"""Holes that a designer drew as circles in the sketch of a pad or pocket, and their copies.
 
 The sketch says what was meant, and the solid whether it became a hole: a circle can also be the
-wall of a ring-shaped groove, a boss, or a notch at the edge of the part.
+wall of a ring-shaped groove, a boss, or a notch at the edge of the part. In the same way, a copy
+made by a pattern can lie beside the part, or on a hole that is already there.
 """
 
 from __future__ import annotations
@@ -130,6 +131,10 @@ def _complete(walls: list[_Wall]) -> bool:
     return sum(wall.angle for wall in walls) >= 2 * math.pi - 1e-3
 
 
+def _touches(wall: _Wall, start: float, end: float) -> bool:
+    return wall.start - TOLERANCE <= end and wall.end + TOLERANCE >= start
+
+
 def _measured_hole(circle: Any, result: _Cylinders, base: _Cylinders | None) -> dict[str, Any] | None:
     """Confirm the hole on the solid and measure it.
 
@@ -143,17 +148,83 @@ def _measured_hole(circle: Any, result: _Cylinders, base: _Cylinders | None) -> 
     if base is not None:
         before = base.around(center, axis, radius)
         # Such as a pad on a plate that repeats the hole of the plate.
-        if _complete(before) and any(
-            wall.start - TOLERANCE <= end and wall.end + TOLERANCE >= start for wall in before
-        ):
+        if _complete(before) and any(_touches(wall, start, end) for wall in before):
             return {}
+    return {"diameter_mm": round(radius * 2, 9), **_extent(center, axis, start, end, result)}
+
+
+def _extent(center: Any, axis: Any, start: float, end: float, result: _Cylinders) -> dict[str, Any]:
     through = not (
         result.is_closed(center + axis * start, axis * -1) or result.is_closed(center + axis * end, axis)
     )
-    hole: dict[str, Any] = {"diameter_mm": round(radius * 2, 9), "through": through}
-    if not through:
-        hole["depth_mm"] = round(end - start, 6)
-    return hole
+    return {"through": True} if through else {"through": False, "depth_mm": round(end - start, 6)}
+
+
+def _add(grouped: dict[tuple[Any, ...], dict[str, Any]], hole: dict[str, Any]) -> None:
+    key = tuple(sorted((name, value) for name, value in hole.items()))
+    grouped.setdefault(key, {**hole, "count": 0})["count"] += 1
+
+
+def merged_holes(holes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """List equal holes once with their total, such as an original and its copies."""
+    merged: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for hole in holes:
+        key = tuple(sorted((name, value) for name, value in hole.items() if name != "count"))
+        merged.setdefault(key, {**hole, "count": 0})["count"] += hole["count"]
+    return list(merged.values())
+
+
+PATTERNS = {
+    f"PartDesign::{name}"
+    for name in ("LinearPattern", "PolarPattern", "Mirrored", "Scaled", "MultiTransform")
+}
+
+
+def pattern_holes(feature: Any, copied: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    """The holes that a pattern adds to the solid, or None if that cannot be determined.
+
+    ``copied`` are the holes of the features that it repeats. The original keeps its own record.
+    """
+    base_shape = getattr(getattr(feature, "BaseFeature", None), "Shape", None)
+    if feature.Shape.isNull() or base_shape is None or base_shape.isNull():
+        return None
+    if not copied:
+        return []
+    result, base = _Cylinders(feature.Shape), _Cylinders(base_shape)
+    grouped: dict[tuple[Any, ...], dict[str, Any]] = {}
+    seen: set[tuple[Any, ...]] = set()
+    for radius, center, axis, _bottom, _top, _angle in result.walls:
+        original = next(
+            (hole for hole in copied if abs(hole["diameter_mm"] / 2 - radius) <= TOLERANCE), None
+        )
+        if original is None:
+            continue
+        # One hole can have several walls. Name it by its line in space, in either direction.
+        if next(value for value in (axis.x, axis.y, axis.z) if abs(value) > 1e-6) < 0:
+            axis = axis * -1
+        foot = center - axis * center.dot(axis)
+        line = tuple(
+            round(value, 4) + 0.0 for value in (foot.x, foot.y, foot.z, axis.x, axis.y, axis.z)
+        )
+        if (original["diameter_mm"], line) in seen:
+            continue
+        seen.add((original["diameter_mm"], line))
+        before = base.around(foot, axis, radius)
+        added = [
+            wall for wall in result.around(foot, axis, radius)
+            if not any(_touches(old, wall.start, wall.end) for old in before)
+        ]
+        if not _complete(added):
+            continue
+        hole = {name: value for name, value in original.items() if name != "count"}
+        if hole.get("kind") == "simple":
+            # Copies can end in another place than the original.
+            hole.pop("depth_mm", None)
+            hole.update(_extent(
+                foot, axis, min(wall.start for wall in added), max(wall.end for wall in added), result
+            ))
+        _add(grouped, hole)
+    return list(grouped.values())
 
 
 def profile_holes(feature: Any) -> ProfileHoles | None:
@@ -202,10 +273,6 @@ def profile_holes(feature: Any) -> ProfileHoles | None:
             continue
         if not hole:
             continue
-        key = (hole["diameter_mm"], hole["through"], hole.get("depth_mm"))
-        if key in grouped:
-            grouped[key]["count"] += 1
-        else:
-            grouped[key] = {**hole, "count": 1, "kind": "simple", "confidence": 0.9}
+        _add(grouped, {**hole, "kind": "simple", "confidence": 0.9})
     found.holes = list(grouped.values())
     return found

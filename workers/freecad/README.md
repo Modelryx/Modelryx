@@ -281,8 +281,9 @@ Ask Modelryx use the result.
 
 These are not counted as holes: a circle that cuts the edge of the part, a ring-shaped groove, and
 circles that overlap. A hole that a later feature repeats or makes deeper counts once, with the size
-of the first. Copies made by a pattern are listed as a pattern, and holes made with the Part
-workbench, such as a cut with a cylinder, are not recognised.
+of the first. Copies made by a PartDesign pattern or mirror count too, unless they lie beside the
+part or on a hole that is already there. Holes made with the Part workbench, such as a cut with a
+cylinder, are not recognised.
 
 ## Drawings inside a part or assembly
 
