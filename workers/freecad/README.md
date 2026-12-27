@@ -247,6 +247,10 @@ lost. The worker therefore refuses an edit, with the reason, when:
 
 These files can still be converted for the preview and metadata.
 
+An edited file keeps the colors, visibility and other display settings of the original. A new
+feature hides its sketch and the previous solid, as in FreeCAD. The thumbnail is left out, because
+it shows the part before the edit; FreeCAD makes a new one when somebody saves the file.
+
 ## Errors and damaged jobs
 
 A refused job gets HTTP 400 with the reason in `detail` and one of these values in `code`:

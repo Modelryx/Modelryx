@@ -151,6 +151,79 @@ def verify_edits_keep_what_freecad_cannot_load(root: Path) -> None:
                 assert b'module="modelryx_test_addon"' in archive.read("Document.xml")
 
 
+# Runs in a FreeCAD with its window, which is where display settings are saved and used.
+GUI_SCRIPT = """
+import os, sys, json
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+import FreeCAD, FreeCADGui
+FreeCADGui.showMainWindow()
+mode, path = sys.argv[1:]
+document = FreeCAD.openDocument(path)
+if mode == "color":
+    # A file saved without the window opens with every object hidden.
+    for name in ("Body", "Pad", "RedBox"):
+        document.getObject(name).ViewObject.show()
+    document.getObject("Body").ViewObject.ShapeColor = (0.0, 1.0, 0.0)
+    box = document.getObject("RedBox").ViewObject
+    box.DiffuseColor = [(1.0, 0.0, 0.0)] + [(0.0, 0.0, 1.0)] * 5
+    document.getObject("HiddenBox").ViewObject.hide()
+    document.getObject("Profile").ViewObject.hide()
+    document.save()
+else:
+    print("STATE" + json.dumps({
+        obj.Name: [obj.ViewObject.Visibility, [
+            [round(value, 2) for value in color[:3]] for color in obj.ViewObject.DiffuseColor
+        ] if hasattr(obj.ViewObject, "DiffuseColor") else None]
+        for obj in document.Objects if hasattr(obj, "Shape")
+    }))
+sys.stdout.flush()
+os._exit(0)
+"""
+
+
+def with_window(mode: str, path: Path) -> str:
+    return subprocess.run(
+        [sys.executable, "-c", GUI_SCRIPT, mode, str(path)],
+        check=True, timeout=120, capture_output=True, text=True,
+    ).stdout
+
+
+def verify_edits_keep_display_settings(root: Path) -> None:
+    def colored_part(document):
+        controlled_pad_fixture(document)
+        document.getObject("Pad").Reversed = True
+        document.addObject("Part::Box", "RedBox").Placement.Base = FreeCAD.Vector(30, 0, 0)
+        document.addObject("Part::Box", "HiddenBox").Placement.Base = FreeCAD.Vector(60, 0, 0)
+
+    source = root / "colored.FCStd"
+    save_document(source, colored_part)
+    with_window("color", source)
+    hole = {"feature_id": "NewHole", "plane": "XY", "x_mm": 5, "y_mm": 5,
+            "diameter_mm": 2, "depth_mm": 3}
+    for index, (operation, target, parameter, expected, value) in enumerate((
+        ("feature.parameter.set_value", "Pad", "length_mm", 10, 12),
+        ("feature.create_hole", "Body", "feature", {}, hole),
+    )):
+        plan, output = root / f"colored-plan-{index}.json", root / f"colored-{index}.FCStd"
+        plan.write_text(json.dumps({
+            "operation": operation, "target_id": target, "parameter": parameter,
+            "expected_value": expected, "new_value": value, "source_sha256": sha256_file(source),
+        }))
+        execute(plan, source, output, root / f"colored-report-{index}.json")
+        state = json.loads(with_window("read", output).split("STATE")[1])
+        assert state["Body"] == [True, [[0, 1, 0]]], state
+        assert state["RedBox"] == [True, [[1, 0, 0]] + [[0, 0, 1]] * 5], state
+        assert state["HiddenBox"][0] is False and state["Profile"][0] is False, state
+        if operation == "feature.create_hole":
+            assert state["Pad"][0] is False and state["NewHole_Profile"][0] is False, state
+            assert state["NewHole"] == [True, [[0, 1, 0]]], state
+        else:
+            assert state["Pad"][0] is True, state
+        _preview, _diagnostics, scene = convert(root, output.stem)
+        # The hidden box at x = 60 mm is not part of the preview.
+        assert 0.039 < scene.bounds[1][0] < 0.041, scene.bounds
+
+
 def verify_reliability_fixtures(root: Path) -> None:
     source = root / "controlled-pad.FCStd"
     save_document(source, controlled_pad_fixture)
@@ -515,6 +588,7 @@ def main() -> int:
         root = Path(directory)
         verify_reliability_fixtures(root)
         verify_edits_keep_what_freecad_cannot_load(root)
+        verify_edits_keep_display_settings(root)
 
         edit_source = root / "sketch-edit.FCStd"
         save_document(edit_source, sketch_edit_fixture)

@@ -27,6 +27,7 @@ from document_integrity import (
     require_completely_loaded,
     require_supported_release,
 )
+from display_data import carry_display_data
 from document_health import check_document_object_limit
 from modelryx_freecad_shared import close_document_safely
 from worker_io import check_native_document_size, sha256_file
@@ -281,6 +282,23 @@ def create_feature(
     return creation_postconditions(document, operation, values)
 
 
+def hide_replaced_objects(document: Any, feature_id: str) -> set[str]:
+    """Hide the sketch and the previous solid of a new feature, as the FreeCAD window does.
+
+    Otherwise the previous solid covers the change.
+    """
+    feature = document.getObject(feature_id)
+    if feature.TypeId == "Sketcher::SketchObject":
+        return set()
+    profile = getattr(feature, "Profile", None)
+    if isinstance(profile, (tuple, list)):
+        profile = profile[0] if profile else None
+    replaced = [obj for obj in (profile, feature.BaseFeature) if obj is not None]
+    for obj in replaced:
+        obj.Visibility = False
+    return {obj.Name for obj in replaced}
+
+
 def creation_postconditions(
     document: Any, operation: str, values: dict[str, Any]
 ) -> dict[str, Any]:
@@ -373,6 +391,8 @@ def execute(plan_path: Path, source: Path, output: Path, report_path: Path) -> N
         geometry_before = shape_report(document)
         bodies_before = solid_bodies(document)
         requested_postconditions: dict[str, Any] = {}
+        replaced: set[str] = set()
+        created: dict[str, str | None] = {}
         if operation == "sketch.constraint.set_value":
             sketch, index, unit = sketch_constraint(document, plan)
             observed_before = numeric(sketch.getDatum(index))
@@ -451,6 +471,13 @@ def execute(plan_path: Path, source: Path, output: Path, report_path: Path) -> N
                 document, operation, plan["target_id"], plan["new_value"]
             )
             observed_after = requested_postconditions
+            feature_id = str(plan["new_value"]["feature_id"])
+            replaced = hide_replaced_objects(document, feature_id)
+            created[feature_id] = (
+                None
+                if operation == "sketch.create"
+                else _profile_body(document.getObject(feature_id)).Name
+            )
         else:
             raise ValueError("Operation is not supported by the controlled worker")
         errors = feature_errors(document)
@@ -474,6 +501,7 @@ def execute(plan_path: Path, source: Path, output: Path, report_path: Path) -> N
         # the in-memory result. Reopening must not repair it through recompute.
         close_document_safely(document, FreeCAD)
         document = None
+        carry_display_data(source, output, hidden=replaced, created=created)
         reopened = FreeCAD.openDocument(str(output))
         try:
             check_document_object_limit(reopened)

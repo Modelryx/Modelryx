@@ -304,6 +304,7 @@ summaries, not evidence of a shipped 1.0.0 release.
     were saved without the FreeCAD window, such as by a script, also get their frame and title block.
   - An edit no longer removes features of a newer FreeCAD, or the link to an add-on that the worker does not have.
     The worker refuses such an edit and says why.
+  - An edited part keeps its colors and its hidden objects. Before, every edit removed these settings.
   - A late drawing PDF no longer throws away the finished model.
   - A damaged job file or a full disk no longer stops the queue.
   - Sketches show their remaining degrees of freedom, and a sketch or a joint assembly alone no longer makes a
