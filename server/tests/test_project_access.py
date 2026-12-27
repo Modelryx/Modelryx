@@ -22,6 +22,7 @@ from modelryx.core.access import (
     item_scope_condition,
     readable_revision_condition,
 )
+from modelryx.core.audit import record_audit
 from modelryx.core.db import SessionLocal
 from modelryx.models import (
     ArtifactFile,
@@ -600,3 +601,42 @@ def test_identical_file_from_another_project_becomes_an_independent_item(scoped)
             db.execute(delete(ProjectMember).where(ProjectMember.project_id == other_id))
             db.delete(db.get(Project, other_id))
             db.commit()
+
+
+def test_item_history_hides_drafts_of_other_people(scoped) -> None:
+    author_id, _, author_headers = identity("engineer")
+    owner_id = scoped.who["owner"][0]
+    with SessionLocal() as db:
+        db.add(ProjectMember(project_id=scoped.project_id, user_id=author_id))
+        draft = Revision(
+            part_id=scoped.secret_item,
+            revision_code="B",
+            cad_system="STEP",
+            native_format="STEP",
+            metadata_json={},
+            search_text="",
+            state="DRAFT",
+            created_by=author_id,
+        )
+        db.add(draft)
+        db.flush()
+        for revision_id, code in ((scoped.secret_revision, "A"), (draft.id, "B")):
+            record_audit(
+                db,
+                actor_id=owner_id,
+                action="revision.created",
+                entity_type="revision",
+                entity_id=revision_id,
+                request_id="test",
+                details={"revision_code": code},
+            )
+        db.commit()
+
+    def codes(headers):
+        response = client.get(f"/api/v1/items/{scoped.secret_item}/history", headers=headers)
+        assert response.status_code == 200, response.text
+        return {row["details"].get("revision_code") for row in response.json()} - {None}
+
+    assert codes(_headers(scoped, "member")) == {"A"}
+    for headers in (author_headers, _headers(scoped, "owner"), _headers(scoped, "admin")):
+        assert codes(headers) == {"A", "B"}

@@ -80,7 +80,14 @@ one, in the folder of the agent package or the repository:
 ./local_cad_agent/install-windows.ps1 -AllowedOrigins 'https://192.168.1.20'
 ```
 
-This replaces the list, so also name an old address that is still in use, separated by a comma. The browser
+On Linux:
+
+```sh
+./local_cad_agent/install-linux.sh --allowed-origins 'https://192.168.1.20'
+```
+
+A running agent is stopped first, so finish opening CAD files before. This replaces the list, so also name an old
+address that is still in use, separated by a comma. The browser
 may ask whether the page may reach apps on this device; allow it, because that is how it reaches the agent.
 
 ## Close the plain HTTP address

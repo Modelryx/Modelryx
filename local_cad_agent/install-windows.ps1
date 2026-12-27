@@ -9,6 +9,15 @@ $ErrorActionPreference = "Stop"
 $Project = Join-Path $PSScriptRoot "Modelryx.LocalCad.Agent\Modelryx.LocalCad.Agent.csproj"
 $Publish = Join-Path $InstallDirectory "app"
 New-Item -ItemType Directory -Force -Path $Publish | Out-Null
+# Windows does not let a running program be replaced.
+$InstalledExecutable = Join-Path $Publish "Modelryx.LocalCad.Agent.exe"
+$RunningAgent = @(Get-Process -Name 'Modelryx.LocalCad.Agent' -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -eq $InstalledExecutable })
+if ($RunningAgent) {
+    Write-Host "Stopping the running Local CAD Agent."
+    $RunningAgent | Stop-Process -Force
+    $RunningAgent | Wait-Process -Timeout 15 -ErrorAction SilentlyContinue
+}
 $Prebuilt = Join-Path $PSScriptRoot "artifacts\$Runtime\Modelryx.LocalCad.Agent.exe"
 if ($BuildFromSource) {
     if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
@@ -62,3 +71,7 @@ Set-Item -Path (Join-Path $Protocol "shell\open\command") -Value ('"{0}" "%1"' -
 
 Write-Host "Modelryx Local CAD Agent installed: $Executable"
 Write-Host "The application is self-contained; the user does not need to install .NET."
+if ($RunningAgent) {
+    Start-Process -FilePath $Executable -ArgumentList 'modelryx-cad://start/' -WindowStyle Minimized
+    Write-Host "Started the Local CAD Agent again."
+}

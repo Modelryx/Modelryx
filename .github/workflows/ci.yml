@@ -249,6 +249,7 @@ jobs:
           scripts/tests/test_score_ai_pilot.py scripts/tests/test_benchmark_ai_pilot.py
           scripts/tests/test_check_ai_pilot_gates.py scripts/tests/test_check_ai_onprem_scorecard.py
           scripts/tests/test_modelryx_backup.py scripts/tests/test_requirements_lock.py
+          scripts/tests/test_compose_settings.py scripts/tests/test_linux_agent_installer.py
   repository-safety:
     # Always scan documentation too: secrets can be accidentally committed there.
     runs-on: ubuntu-24.04

@@ -21,9 +21,11 @@ files and runs the browser. Deploy the remote conversion worker separately.
 
 On Windows, run `./local_cad_agent/install-windows.ps1`. A release package uses its prebuilt,
 self-contained executable. Source installations require the .NET 8 SDK; `-BuildFromSource`
-forces rebuilding the agent. Set `-AllowedOrigins` to your frontend's origins.
+forces rebuilding the agent. Set `-AllowedOrigins` to your frontend's origins. A running agent is
+stopped, replaced and started again.
 
-On Linux, use `./local_cad_agent/install-linux.sh`. Install FreeCAD and a supported native
+On Linux, use `./local_cad_agent/install-linux.sh`, with
+`--allowed-origins 'https://pdm.example.com'` for your frontend's origins. Install FreeCAD and a supported native
 file dialog utility as described by that script. Windows-only external runtimes must be
 installed and supported by their own preprocessor distributions.
 

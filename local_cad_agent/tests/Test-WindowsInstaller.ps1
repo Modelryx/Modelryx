@@ -94,6 +94,39 @@ try {
         }
         Write-Output "PASS: $case ($expectedBuilds publishes)"
     }
+
+    # Windows locks the file of a running program, so the installer must stop and restart the agent.
+    $directory = Join-Path $testRoot 'running'
+    $agentSource = Join-Path $directory 'source'
+    $release = Join-Path $agentSource 'artifacts/win-x64'
+    $app = Join-Path $directory 'install/app'
+    [IO.Directory]::CreateDirectory($release) | Out-Null
+    [IO.Directory]::CreateDirectory($app) | Out-Null
+    foreach ($name in 'install-windows.ps1', 'register-preprocessor.ps1') {
+        Copy-Item -LiteralPath (Join-Path (Split-Path $originalInstaller) $name) -Destination $agentSource
+    }
+    $program = Join-Path $env:SystemRoot 'System32/ping.exe'
+    $installed = Join-Path $app 'Modelryx.LocalCad.Agent.exe'
+    Copy-Item -LiteralPath $program -Destination $installed
+    Copy-Item -LiteralPath $program -Destination (Join-Path $release 'Modelryx.LocalCad.Agent.exe')
+    $running = Start-Process -FilePath $installed -ArgumentList '-t', '127.0.0.1' -WindowStyle Hidden -PassThru
+    try {
+        Start-Sleep -Milliseconds 500
+        if ($running.HasExited) { throw 'The stand-in for the agent did not keep running.' }
+        $output = & (Join-Path $agentSource 'install-windows.ps1') -InstallDirectory (Join-Path $directory 'install') `
+            -AllowedOrigins 'https://pdm.example.com' 6>&1 | Out-String
+        if (-not $running.WaitForExit(5000)) { throw 'The running agent was not stopped.' }
+        if ($output -notmatch 'Started the Local CAD Agent again') { throw 'The agent was not started again.' }
+        $settings = Get-Content -LiteralPath (Join-Path $app 'settings.json') -Raw | ConvertFrom-Json
+        if (@($settings.AllowedOrigins) -notcontains 'https://pdm.example.com') { throw 'The new address was not saved.' }
+    }
+    finally {
+        if (-not $running.HasExited) { $running.Kill() }
+        Get-Process -Name 'Modelryx.LocalCad.Agent' -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -eq $installed } | Stop-Process -Force
+        Start-Sleep -Milliseconds 300
+    }
+    Write-Output 'PASS: running agent is replaced'
 }
 finally {
     $resolved = [IO.Path]::GetFullPath($testRoot)

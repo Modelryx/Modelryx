@@ -837,15 +837,27 @@ def schedule(compose: Compose, plan: Plan, at: str, remove: bool) -> None:
         report_run(compose, {"outcome": "stopped"})
 
 
-def run_logged(compose: Compose, plan: Plan) -> int:
+def run_logged(compose: Compose, values: Mapping[str, str]) -> int:
     global log_file
-    plan.directory.mkdir(parents=True, exist_ok=True)
-    path = plan.directory / "backup.log"
+    # Before the settings are checked: a mistake in them must be reported like other problems.
+    directory = ROOT / (values.get("MODELRYX_BACKUP_DIR", "").strip() or "backups")
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "backup.log"
     if path.is_file() and path.stat().st_size > 5 * 1024 * 1024:
         path.replace(path.with_suffix(".old.log"))
     with path.open("a", encoding="utf-8", errors="replace") as log_file:
         try:
             log("Backup run started")
+            try:
+                plan = load_plan(values)
+            except BackupError as exc:
+                detail = f"The backup settings are wrong: {exc}"
+                log(f"error: {detail}")
+                report_run(compose, {"outcome": "failed", "detail": detail[:1000]})
+                webhook = values.get("MODELRYX_BACKUP_ALERT_WEBHOOK", "").strip()
+                if webhook.startswith(("https://", "http://")):
+                    send_alert(webhook, f"Modelryx backup on {platform.node()}: {detail}")
+                return 1
             problems = run_plan(compose, plan)
             log("Backup run finished" + (" with problems" if problems else ""))
             return 1 if problems else 0
@@ -887,10 +899,10 @@ def main(argv: list[str] | None = None) -> int:
     compose = Compose(args.project_name)
     try:
         if args.command in {"run", "schedule"}:
-            plan = load_plan({**read_env_file(ROOT / ".env"), **os.environ})
+            values = {**read_env_file(ROOT / ".env"), **os.environ}
             if args.command == "run":
-                return run_logged(compose, plan)
-            schedule(compose, plan, args.time, args.remove)
+                return run_logged(compose, values)
+            schedule(compose, load_plan(values), args.time, args.remove)
             return 0
         if args.command == "backup":
             with exclusive(args.output_dir):

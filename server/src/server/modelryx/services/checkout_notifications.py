@@ -2,7 +2,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from modelryx.core.audit import record_audit
@@ -78,6 +78,17 @@ def record_checkout_notification_run(
     trigger: str = "scheduled",
 ) -> None:
     failed = failure_detail is not None
+    if not failed and trigger == "scheduled":
+        # This runs every few minutes. Of the runs that found nothing, the newest one is enough
+        # to show that notifications work; keeping all would only fill the audit log.
+        db.execute(
+            delete(AuditLog).where(
+                AuditLog.action == "checkout.expiry_notification_run_completed",
+                AuditLog.actor_id.is_(None),
+                AuditLog.details_json["trigger"].astext == "scheduled",
+                AuditLog.details_json["created"].astext == "0",
+            )
+        )
     db.add(
         AuditLog(
             actor_id=actor_id,

@@ -397,3 +397,20 @@ def test_an_encrypted_copy_opens_only_with_its_key(tmp_path) -> None:
         mb.copy_backup(folder, "p", _plan(tmp_path, copy_dir=tmp_path / "share",
                                           recipients=("age1wrong",)))
     assert [file.name for file in copy.parent.iterdir()] == [copy.name]
+
+
+def test_a_mistake_in_the_settings_is_logged_and_reported(tmp_path, monkeypatch) -> None:
+    alerts = []
+    monkeypatch.setattr(mb, "send_alert", lambda webhook, text: alerts.append(text))
+    docker = FakeDocker(tmp_path)
+    values = {
+        "MODELRYX_BACKUP_DIR": str(tmp_path / "backups"),
+        "MODELRYX_BACKUP_KEEP": "seven",
+        "MODELRYX_BACKUP_ALERT_WEBHOOK": "https://chat.example/secret",
+    }
+    assert mb.run_logged(mb.Compose(runner=docker), values) == 1
+    assert "MODELRYX_BACKUP_KEEP" in (tmp_path / "backups/backup.log").read_text("utf-8")
+    [report] = _reports(docker)
+    assert report["outcome"] == "failed"
+    assert "MODELRYX_BACKUP_KEEP" in report["detail"]
+    assert "MODELRYX_BACKUP_KEEP" in alerts[0]

@@ -1,10 +1,18 @@
 name: modelryx-platform
 
+# Docker keeps the messages of a service forever unless there is a limit.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 20m
+    max-file: "5"
+
 services:
   step-worker:
     build:
       context: ./workers/step
     restart: unless-stopped
+    logging: *logging
     environment:
       STEP_WORKER_DATA_ROOT: /data/jobs
       STEP_WORKER_TIMEOUT_SECONDS: 600
@@ -30,6 +38,7 @@ services:
   db:
     image: pgvector/pgvector:0.8.6-pg17
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_DB: modelryx
       POSTGRES_USER: modelryx
@@ -53,7 +62,9 @@ services:
     environment: &app-environment
       MODELRYX_DATABASE_URL: "postgresql://modelryx:${POSTGRES_PASSWORD:?Error: POSTGRES_PASSWORD must be set in .env}@db:5432/modelryx"
       MODELRYX_ENVIRONMENT: "${MODELRYX_ENVIRONMENT:?Error: MODELRYX_ENVIRONMENT must be set in .env}"
+      MODELRYX_LOG_LEVEL: ${MODELRYX_LOG_LEVEL:-INFO}
       MODELRYX_STORAGE_ROOT: /var/lib/modelryx/objects
+      MODELRYX_WORK_ROOT: ${MODELRYX_WORK_ROOT:-}
       # Object storage backend: local (the object-data volume) or s3. With s3 the
       # volume only holds host-local scratch; see docs/operations/object-storage.md.
       MODELRYX_STORAGE_BACKEND: ${MODELRYX_STORAGE_BACKEND:-local}
@@ -74,6 +85,12 @@ services:
       MODELRYX_AI_SEARCH_EFFORT: ${MODELRYX_AI_SEARCH_EFFORT:-low}
       MODELRYX_AI_TOOL_CALLING_ENABLED: ${MODELRYX_AI_TOOL_CALLING_ENABLED:-true}
       MODELRYX_AI_CLASSIFICATION_SUGGESTIONS_ENABLED: ${MODELRYX_AI_CLASSIFICATION_SUGGESTIONS_ENABLED:-true}
+      MODELRYX_AI_ASSISTANT_ACTIONS_ENABLED: ${MODELRYX_AI_ASSISTANT_ACTIONS_ENABLED:-true}
+      MODELRYX_AI_CHAT_STREAMING_ENABLED: ${MODELRYX_AI_CHAT_STREAMING_ENABLED:-true}
+      MODELRYX_AI_CITATION_WARNINGS_ENABLED: ${MODELRYX_AI_CITATION_WARNINGS_ENABLED:-true}
+      MODELRYX_AI_CLAIM_VERIFIER_ENABLED: ${MODELRYX_AI_CLAIM_VERIFIER_ENABLED:-true}
+      MODELRYX_AI_KNOWLEDGE_GROUNDING_ENABLED: ${MODELRYX_AI_KNOWLEDGE_GROUNDING_ENABLED:-true}
+      MODELRYX_AI_KNOWLEDGE_GROUNDING_LIMIT: ${MODELRYX_AI_KNOWLEDGE_GROUNDING_LIMIT:-3}
       # Controlled CAD editing of FreeCAD parts (docs/workers/cad-editing.md).
       MODELRYX_CAD_EDITING_ENABLED: ${MODELRYX_CAD_EDITING_ENABLED:-true}
       MODELRYX_AI_CHAT_FORCED_TOOL_CHOICE: ${MODELRYX_AI_CHAT_FORCED_TOOL_CHOICE:-auto}
@@ -87,6 +104,10 @@ services:
       MODELRYX_AI_PROVIDER_REQUEST_DEADLINE_SECONDS: ${MODELRYX_AI_PROVIDER_REQUEST_DEADLINE_SECONDS:-120}
       MODELRYX_AI_PROVIDER_MAX_RETRIES: ${MODELRYX_AI_PROVIDER_MAX_RETRIES:-2}
       MODELRYX_AI_EMBEDDING_MODEL: ${MODELRYX_AI_EMBEDDING_MODEL:-}
+      MODELRYX_AI_EMBEDDING_PROVIDER: ${MODELRYX_AI_EMBEDDING_PROVIDER:-openai_compatible}
+      MODELRYX_AI_EMBEDDING_BASE_URL: ${MODELRYX_AI_EMBEDDING_BASE_URL:-}
+      MODELRYX_AI_EMBEDDING_API_KEY: ${MODELRYX_AI_EMBEDDING_API_KEY:-}
+      MODELRYX_AI_EMBEDDING_SEND_DIMENSIONS: ${MODELRYX_AI_EMBEDDING_SEND_DIMENSIONS:-true}
       MODELRYX_AI_EMBEDDING_ALLOWED_ORIGINS: ${MODELRYX_AI_EMBEDDING_ALLOWED_ORIGINS:-null}
       MODELRYX_AI_EMBEDDING_SPACE_VERSION: ${MODELRYX_AI_EMBEDDING_SPACE_VERSION:-1}
       MODELRYX_AI_ASSISTANT_RETENTION_DAYS: ${MODELRYX_AI_ASSISTANT_RETENTION_DAYS:-30}
@@ -98,6 +119,12 @@ services:
       MODELRYX_STEP_WORKER_URL: http://step-worker:8080
       MODELRYX_CAD_WORKER_URL: ${MODELRYX_CAD_WORKER_URL-${MODELRYX_FREECAD_WORKER_URL:-}}
       MODELRYX_CONVERTER_VERSION: ${MODELRYX_CONVERTER_VERSION:-modelryx-cad-1}
+      MODELRYX_CONVERTER_TIMEOUT_SECONDS: ${MODELRYX_CONVERTER_TIMEOUT_SECONDS:-1800}
+      MODELRYX_EXTERNAL_WORKER_READY_WAIT_SECONDS: ${MODELRYX_EXTERNAL_WORKER_READY_WAIT_SECONDS:-900}
+      MODELRYX_EXTERNAL_WORKER_BUSY_RETRY_SECONDS: ${MODELRYX_EXTERNAL_WORKER_BUSY_RETRY_SECONDS:-10}
+      MODELRYX_WORKER_HEARTBEAT_TIMEOUT_SECONDS: ${MODELRYX_WORKER_HEARTBEAT_TIMEOUT_SECONDS:-30}
+      MODELRYX_PROCESSING_STALE_SECONDS: ${MODELRYX_PROCESSING_STALE_SECONDS:-3600}
+      MODELRYX_MAINTENANCE_CLEANUP_SECONDS: ${MODELRYX_MAINTENANCE_CLEANUP_SECONDS:-300}
       # Worker credentials. Each worker and direction can have its own key; the legacy shared
       # key remains the fallback while set. See docs/security/worker-security.md.
       MODELRYX_INTERNAL_WORKER_KEY: ${MODELRYX_INTERNAL_WORKER_KEY:-}
@@ -109,6 +136,12 @@ services:
       MODELRYX_BOOTSTRAP_ADMIN_PASSWORD: "${MODELRYX_BOOTSTRAP_ADMIN_PASSWORD:?Error: MODELRYX_BOOTSTRAP_ADMIN_PASSWORD must be set in .env}"
       MODELRYX_CORS_ORIGINS: ${MODELRYX_CORS_ORIGINS:-["http://localhost:5173"]}
       MODELRYX_TRUSTED_PROXIES: ${MODELRYX_TRUSTED_PROXIES:-[]}
+      # Read-only tools for MCP clients; see docs/ai/mcp-server.md.
+      MODELRYX_MCP_ENABLED: ${MODELRYX_MCP_ENABLED:-false}
+      MODELRYX_MCP_TOKEN_DEFAULT_DAYS: ${MODELRYX_MCP_TOKEN_DEFAULT_DAYS:-90}
+      MODELRYX_MCP_TOKEN_MAX_DAYS: ${MODELRYX_MCP_TOKEN_MAX_DAYS:-365}
+      MODELRYX_MCP_MAX_TOKENS_PER_USER: ${MODELRYX_MCP_MAX_TOKENS_PER_USER:-10}
+      MODELRYX_JWT_EXPIRY_MINUTES: ${MODELRYX_JWT_EXPIRY_MINUTES:-60}
       # Web app sign-in sessions; see docs/security/browser-sessions.md.
       MODELRYX_SESSION_ACCESS_TOKEN_MINUTES: ${MODELRYX_SESSION_ACCESS_TOKEN_MINUTES:-15}
       MODELRYX_SESSION_IDLE_HOURS: ${MODELRYX_SESSION_IDLE_HOURS:-8}
@@ -154,6 +187,7 @@ services:
       context: .
       dockerfile: server/Dockerfile
     restart: unless-stopped
+    logging: *logging
     environment: *app-environment
     # Loopback only by default: publish the API through a TLS reverse proxy, or set
     # MODELRYX_API_BIND_ADDRESS to expose it directly; see docs/operations/deployment.md.
@@ -197,6 +231,7 @@ services:
       step-worker:
         condition: service_healthy
     restart: unless-stopped
+    logging: *logging
 
   test:
     profiles: ["test"]
@@ -208,6 +243,17 @@ services:
       <<: *app-environment
       MODELRYX_DATABASE_URL: postgresql://modelryx:modelryx@db-test:5432/modelryx_test
       MODELRYX_ENVIRONMENT: test
+      # The tests must never use the AI account of this installation.
+      MODELRYX_AI_GATEWAY_BASE_URL: ""
+      MODELRYX_AI_GATEWAY_API_KEY: ""
+      MODELRYX_AI_CHAT_PROVIDER: openai_compatible
+      MODELRYX_AI_CHAT_BASE_URL: ""
+      MODELRYX_AI_CHAT_API_KEY: ""
+      MODELRYX_AI_CHAT_MODEL: ""
+      MODELRYX_AI_EMBEDDING_PROVIDER: openai_compatible
+      MODELRYX_AI_EMBEDDING_BASE_URL: ""
+      MODELRYX_AI_EMBEDDING_API_KEY: ""
+      MODELRYX_AI_EMBEDDING_MODEL: ""
     user: "100:101"
     volumes:
       - test-object-data:/var/lib/modelryx/objects

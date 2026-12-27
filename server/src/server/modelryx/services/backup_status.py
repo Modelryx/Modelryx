@@ -67,7 +67,7 @@ def record_backup_report(db: Session, report: BackupReport) -> None:
 def _latest(db: Session, *actions: str) -> AuditLog | None:
     return db.scalar(
         select(AuditLog)
-        .where(AuditLog.entity_type == ENTITY_TYPE, AuditLog.action.in_(actions))
+        .where(AuditLog.action.in_(actions))
         .order_by(AuditLog.occurred_at.desc())
         .limit(1)
     )

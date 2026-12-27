@@ -184,3 +184,28 @@ def test_notification_page_finds_old_unread_records_and_clamps_page():
     page = client.get(url + "&state=read&offset=150", headers=headers).json()
     assert page["offset"] == 100
     assert [row["title"] for row in page["rows"]] == [f"{tag} warning 100"]
+
+
+def test_scheduled_runs_that_found_nothing_do_not_fill_the_audit_log() -> None:
+    def record(**values):
+        record_checkout_notification_run(db, **values)
+        db.flush()
+
+    def runs():
+        return db.scalars(
+            select(AuditLog)
+            .where(AuditLog.action == "checkout.expiry_notification_run_completed")
+            .order_by(AuditLog.occurred_at)
+        ).all()
+
+    with SessionLocal() as db:
+        nothing = CheckoutNotificationResult(examined=0, created=0)
+        record(result=nothing, trigger="manual")
+        record(result=CheckoutNotificationResult(examined=1, created=1))
+        record(result=nothing)
+        before = len(runs())
+        for _ in range(3):
+            record(result=nothing)
+        assert len(runs()) == before
+        assert checkout_notification_health(db).last_success_at == runs()[-1].occurred_at
+        db.rollback()

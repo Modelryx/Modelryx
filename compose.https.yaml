@@ -9,6 +9,11 @@ services:
     build:
       context: ./front
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "5"
     environment:
       MODELRYX_WEB_HOST: "${MODELRYX_WEB_HOST:?Error: MODELRYX_WEB_HOST must be set in .env}"
       MODELRYX_WEB_ORIGIN: "https://${MODELRYX_WEB_HOST}:${MODELRYX_WEB_HTTPS_PORT:-443}"

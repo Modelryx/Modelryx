@@ -299,6 +299,15 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- **Settings in `.env` that had no effect** now reach the server: the MCP server, the embedding provider, address and key,
+  `MODELRYX_AI_ASSISTANT_ACTIONS_ENABLED`, the log level and several time limits. Check these values in your `.env`
+  before you update, because they start to work.
+- The **history of an item** no longer shows entries about unfinished revisions of other people.
+- The installers of the Local CAD Agent replace an agent that is running. On Linux, `--allowed-origins` sets the web
+  addresses that it accepts.
+- A mistake in the backup settings is written to `backup.log` and reported, instead of silently stopping daily backups.
+- Docker keeps at most 100 MB of messages per service, and checks for expiring checkouts that found nothing no longer
+  fill the audit log. Update the server (migration `0018`).
 - A **restore on a new computer** no longer stops with "The target object volume is not empty" the first time, when
   Docker still has to build an image.
 - The overview image of a very detailed part needs much less memory. A part with more than 1.5 million triangles is

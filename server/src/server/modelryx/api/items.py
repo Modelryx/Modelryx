@@ -18,6 +18,7 @@ from modelryx.core.access import (
     is_library_entry,
     item_project_ids,
     item_scope_condition,
+    readable_revision_condition,
     readable_state_condition,
     require_member_project,
 )
@@ -941,7 +942,18 @@ def list_item_revisions(item_id: uuid.UUID, db: Db, principal: Actor) -> list[It
 @router.get("/items/{item_id}/history", response_model=list[ItemHistoryEntry])
 def list_item_history(item_id: uuid.UUID, db: Db, principal: Actor) -> list[ItemHistoryEntry]:
     get_item_or_404(db, item_id, principal)
-    revision_ids = select(Revision.id).where(Revision.part_id == item_id)
+    # Drafts of other people stay hidden here too; authors see what happened to their own.
+    revision_ids = (
+        select(Revision.id)
+        .join(Item, Item.id == Revision.part_id)
+        .where(
+            Revision.part_id == item_id,
+            or_(
+                readable_revision_condition(db, principal),
+                Revision.created_by == user_for_principal(db, principal).id,
+            ),
+        )
+    )
     rows = db.execute(
         select(AuditLog, User.display_name)
         .outerjoin(User, User.id == AuditLog.actor_id)
