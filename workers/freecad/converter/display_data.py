@@ -63,11 +63,12 @@ def carry_display_data(
     *,
     hidden: Collection[str] = (),
     created: Mapping[str, str | None] | None = None,
+    removed: Collection[str] = (),
 ) -> bool:
     """Add the display settings of ``source`` to ``output``.
 
     Hide the ``hidden`` objects, and show the ``created`` ones in the color of the object that
-    each names. Return whether the source had settings that can be read. The thumbnail is left
+    each names. Leave out those of the ``removed`` ones. Return whether the source had settings that can be read. The thumbnail is left
     out, because it shows the part before the edit.
     """
     with zipfile.ZipFile(source) as original, zipfile.ZipFile(
@@ -81,6 +82,14 @@ def carry_display_data(
             root = ET.fromstring(content)
         except ET.ParseError:
             return False
+        changed = False
+        data = root.find("ViewProviderData")
+        for provider in list(data) if data is not None else ():
+            if provider.get("name") in removed:
+                data.remove(provider)
+                changed = True
+        if changed:
+            data.set("Count", str(len(data.findall("ViewProvider"))))
         references = [element for element in root.iter() if element.get("file")]
         names = {element.get("file") for element in references}
         # FreeCAD reads the files in the order of the archive, so keep the order of the source.
@@ -94,7 +103,6 @@ def carry_display_data(
             taken.add(name)
             if name != entry.filename:
                 renamed[entry.filename] = name
-        changed = False
         for element in references:
             if new_name := renamed.get(element.get("file", "")):
                 element.set("file", new_name)

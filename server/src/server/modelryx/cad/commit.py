@@ -111,7 +111,7 @@ def verified_execution(db: Session, session: CADSession) -> tuple[CADOperationPl
     return plan, execution
 
 
-def _result_key(storage: StorageProvider, workspace_key: str, relative: str) -> str:
+def result_key(storage: StorageProvider, workspace_key: str, relative: str) -> str:
     try:
         value = workspace_object_key(workspace_key, relative)
     except ValueError as exc:
@@ -209,15 +209,20 @@ def commit_verified_result(
         ("raw_metadata", "OTHER", "cad-raw-metadata.json", "application/json", False),
         ("part_metadata", "OTHER", "part-metadata.json", "application/json", False),
         ("pmi", "OTHER", "pmi.glb", "model/gltf-binary", False),
+        ("step", "OTHER", "model.step", "model/step", False),
+        ("drawing_pdf", "PDF", "drawing.pdf", "application/pdf", False),
     )
     # Native-contract workers return a GLB only when they could convert the edited geometry, and
-    # pictures of dimensions and tolerances only for a model that has some.
+    # pictures of dimensions and tolerances only for a model that has some. The same goes for the
+    # STEP file and drawing.
     specifications = tuple(
-        spec for spec in specifications if spec[0] not in {"glb", "pmi"} or spec[0] in artifacts
+        spec
+        for spec in specifications
+        if spec[0] not in {"glb", "pmi", "step", "drawing_pdf"} or spec[0] in artifacts
     )
     resolved = {}
     for key, *_ in specifications:
-        source = _result_key(storage, workspace_key, str(artifacts.get(key, "")))
+        source = result_key(storage, workspace_key, str(artifacts.get(key, "")))
         if storage.sha256(source) != hashes.get(key):
             raise ValueError(f"CAD result artifact checksum failed: {key}")
         resolved[key] = source
@@ -270,7 +275,8 @@ def commit_verified_result(
                     "NATIVE": native_artifact_type,
                     "GLB": "GLB",
                     "METADATA": "METADATA",
-                    "OTHER": "OTHER" if key == "pmi" else "METADATA",
+                    "PDF": "PDF",
+                    "OTHER": "OTHER" if key in {"pmi", "step"} else "METADATA",
                 }[kind],
                 name=filename,
                 classification="AUTHORITATIVE" if kind == "NATIVE" else "DERIVED",

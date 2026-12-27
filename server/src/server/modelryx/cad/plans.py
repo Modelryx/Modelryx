@@ -15,7 +15,7 @@ from modelryx.cad.models import (
     CADPocketCreateRequest,
     CADSketchCreateRequest,
 )
-from modelryx.models import CADOperationPlan, CADSession
+from modelryx.models import CADOperationPlan, CADSession, Item, User
 
 POSITIVE_PARAMETERS = {
     "length_mm",
@@ -114,6 +114,27 @@ def state_token(session: CADSession, inspection: CADDocumentInspection) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def _one_line(value: str | None) -> str:
+    """Text for the title block. The worker refuses anything that is not one printable line."""
+    text = "".join(char if char.isprintable() else " " for char in value or "")
+    return " ".join(text.split())[:255]
+
+
+def drawing_values(item: Item, material: str | None, user: User) -> dict[str, str]:
+    """What the title block says about the part.
+
+    It has no revision: the designer chooses only after the review whether the result becomes a new
+    version of this revision or a new one.
+    """
+    values = {
+        "number": item.part_number,
+        "title": item.name,
+        "material": material,
+        "created_by": user.display_name,
+    }
+    return {key: text for key, value in values.items() if (text := _one_line(value))}
+
+
 def _format(value, unit: str | None) -> str:
     if value is None:
         return "none"
@@ -150,6 +171,8 @@ def parameter_label(inspection: CADDocumentInspection, target_id: str, parameter
     """ "Pad Length", "BaseSketch Width" or "Material" for a plan target."""
     if parameter == "material":
         return "Material"
+    if parameter == "drawing":
+        return "Drawing"
     features = [feature for feature in inspection.features if feature.id == target_id]
     if len(features) == 1 and features[0].type == "PARAMETERS":
         return f"Parameter {parameter}"
@@ -171,6 +194,8 @@ def describe_change(
     unit: str | None,
 ) -> str:
     """One readable line for the plan preview, e.g. "Change Pad Length from 8 mm to 12 mm"."""
+    if parameter == "drawing" and isinstance(new_value, dict):
+        return f"Make a drawing of {new_value.get('number') or 'this part'}"
     if parameter == "material":
         return f"Change material from {_format(expected, None)} to {_format(new_value, None)}"
     features = [feature for feature in inspection.features if feature.id == target_id]

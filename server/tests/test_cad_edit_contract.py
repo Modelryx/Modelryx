@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from modelryx.core.config import Settings
-from modelryx.services.cad_remote import OUTPUTS, convert_remote
+from modelryx.services.cad_remote import EDIT_EXTRA_OUTPUTS, OUTPUTS, convert_remote
 from modelryx.services.external_workers import validate_editing_capabilities
 
 EDITING = {
@@ -44,9 +44,10 @@ def test_editing_capabilities_are_strict():
         validate_editing_capabilities(EDITING, ["drawing"])
 
 
-def fake_worker(monkeypatch, editing, sent):
-    contents = {role: role.encode() for role in [*OUTPUTS, "edited-source", "edit-report"]}
+def fake_worker(monkeypatch, editing, sent, extra=()):
+    contents = {role: role.encode() for role in [*OUTPUTS, "edited-source", "edit-report", *extra]}
     media = {"edited-source": "application/octet-stream", "edit-report": "application/json"}
+    media.update({role: value[1] for role, value in EDIT_EXTRA_OUTPUTS.items()})
     media.update({role: value[1] for role, value in OUTPUTS.items()})
 
     def handle(request):
@@ -131,6 +132,30 @@ def test_edit_job_sends_the_plan_and_downloads_the_edited_file(tmp_path, monkeyp
     assert (tmp_path / "edited-source.native").read_bytes() == b"edited-source"
     assert (tmp_path / "edit-report.json").read_bytes() == b"edit-report"
     assert output.read_bytes() == b"modelryx-preview"
+
+
+def test_edit_job_brings_the_step_file_and_drawing_of_the_edited_part(tmp_path, monkeypatch):
+    sent = {}
+    fake_worker(monkeypatch, EDITING, sent, extra=("step", "drawing-pdf"))
+    run(tmp_path, PLAN)
+    assert sent["preferredOutputs"] == ["step", "drawing-pdf"]
+    assert (tmp_path / "model.step").read_bytes() == b"step"
+    assert (tmp_path / "drawing.pdf").read_bytes() == b"drawing-pdf"
+
+
+def test_drawing_job_requires_the_pdf(tmp_path, monkeypatch):
+    sent = {}
+    plan = {**PLAN, "operation": "drawing.create"}
+    editing = {**EDITING, "operations": ["drawing.create"]}
+    fake_worker(monkeypatch, editing, sent, extra=("step", "drawing-pdf"))
+    run(tmp_path, plan)
+    assert "drawing-pdf" in sent["requiredOutputs"] and sent["preferredOutputs"] == ["step"]
+
+
+def test_drawing_needs_a_worker_that_makes_pdf_files(tmp_path, monkeypatch):
+    fake_worker(monkeypatch, {**EDITING, "operations": ["drawing.create"]}, {})
+    with pytest.raises(RuntimeError, match="cannot make a PDF"):
+        run(tmp_path, {**PLAN, "operation": "drawing.create"})
 
 
 def test_edit_is_not_sent_to_a_worker_that_does_not_offer_it(tmp_path, monkeypatch):

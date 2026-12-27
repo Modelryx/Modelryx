@@ -7,6 +7,8 @@ than a wrong one.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import os
 import tempfile
@@ -24,6 +26,8 @@ from profile_holes import PATTERNS
 
 PAGE_NAME = "AutomaticDrawing"
 TEMPLATE = "Mod/TechDraw/Templates/ISO/A3_Landscape_ISO5457_minimal.svg"
+# On the page: the values of the title block, and what the page looked like when it was made.
+PROPERTY = "ModelryxDrawing"
 PROJECTION_SETTING = "MODELRYX_FREECAD_DRAWING_PROJECTION"
 # The fields that Modelryx fills in, with the longest text that fits in the title block.
 FIELDS = {
@@ -675,6 +679,11 @@ def create_drawing(document: Any, values: Any) -> dict[str, Any]:
     note.X, note.Y = 24 + max(map(len, lines)) * 1.15, 35
     document.recompute()
     settle_techdraw_views(document)
+    page.addProperty("App::PropertyString", PROPERTY, "Modelryx")
+    setattr(page, PROPERTY, json.dumps({
+        "values": {**values, "projection": "third" if is_third else "first"},
+        "fingerprint": _fingerprint(page),
+    }))
     return {
         "page": page.Name,
         "projection": "third" if is_third else "first",
@@ -682,3 +691,109 @@ def create_drawing(document: Any, values: Any) -> dict[str, Any]:
         "dimensions": shown,
         "not_dimensioned": left_out,
     }
+
+
+# Keeping it up to date ---------------------------------------------------------------------------
+
+
+def _views(page: Any) -> list[Any]:
+    """The views and dimensions of a page, also those in a group of projections."""
+    found = []
+    for view in page.Views:
+        found.append(view)
+        if view.TypeId == "TechDraw::DrawProjGroup":
+            found.extend(view.Views)
+    return found
+
+
+def _fingerprint(page: Any) -> str:
+    """What a designer can change on the page. A change of the part does not count."""
+
+    def plain(value: Any) -> Any:
+        if hasattr(value, "Value"):
+            value = value.Value
+        if hasattr(value, "x"):
+            return [round(number, 3) + 0.0 for number in (value.x, value.y, value.z)]
+        if isinstance(value, float):
+            return round(value, 3) + 0.0
+        return value if isinstance(value, (bool, int, str)) else [str(item) for item in value]
+
+    views = {
+        view.Name: [
+            view.TypeId,
+            *(
+                plain(getattr(view, name))
+                for name in (
+                    "X", "Y", "Scale", "Rotation", "Direction", "HardHidden", "Type", "FormatSpec",
+                    "Arbitrary", "EqualTolerance", "OverTolerance", "UnderTolerance", "Text",
+                )
+                if name in view.PropertiesList
+            ),
+        ]
+        for view in _views(page)
+    }
+    content = [views, dict(page.Template.EditableTexts) if page.Template else None]
+    return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
+
+
+@dataclass
+class AutomaticDrawing:
+    """The drawing page that Modelryx made earlier in this file."""
+
+    values: dict[str, Any]
+    names: set[str]
+    changed_by_hand: bool
+
+
+def take_down_drawing(document: Any) -> AutomaticDrawing | None:
+    """Remove the automatic drawing before an edit. One that a designer changed stays."""
+    page = next(
+        (
+            obj for obj in document.Objects
+            if obj.TypeId == "TechDraw::DrawPage" and PROPERTY in obj.PropertiesList
+        ),
+        None,
+    )
+    if page is None:
+        return None
+    try:
+        record = json.loads(getattr(page, PROPERTY))
+        values, fingerprint = record["values"], record["fingerprint"]
+        _check_values(values)
+    except (KeyError, TypeError, ValueError):
+        values, fingerprint = {}, None
+    if fingerprint != _fingerprint(page):
+        return AutomaticDrawing(values, set(), True)
+    objects = [*reversed(_views(page)), page.Template, page]
+    names = [obj.Name for obj in objects]
+    _remove(document, names)
+    return AutomaticDrawing(values, set(names), False)
+
+
+def _remove(document: Any, names: Iterable[str]) -> None:
+    for name in names:
+        if document.getObject(name) is not None:  # A group removes its views itself.
+            document.removeObject(name)
+
+
+def redraw(document: Any, drawing: AutomaticDrawing, **changed: Any) -> dict[str, Any]:
+    """Make the drawing again after an edit, and say what happened to it."""
+    if drawing.changed_by_hand:
+        return {
+            "status": "kept",
+            "message": "The drawing was changed by hand, so it was not made again. "
+            "Check its hole numbers and depths.",
+        }
+    before = {obj.Name for obj in document.Objects}
+    values = {key: value for key, value in drawing.values.items() if key != "date"}
+    try:
+        return {"status": "redrawn", **create_drawing(document, {**values, **changed})}
+    except ValueError as error:
+        # An outdated drawing is worse than none.
+        added = [obj.Name for obj in document.Objects if obj.Name not in before]
+        _remove(document, reversed(added))
+        document.recompute()
+        return {
+            "status": "removed",
+            "message": f"The drawing was removed, because it could not be made again: {error}",
+        }

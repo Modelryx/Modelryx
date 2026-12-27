@@ -289,9 +289,12 @@ cylinder, are not recognised.
 
 The worker can add a drawing page to a part: an ISO A3 sheet with the front, top and right view, a
 3D view, the overall size, and the diameter, number, depth and thread of the holes.
-**Modelryx does not offer this yet**, so the worker does not list it in its capabilities. It is the
-edit plan `drawing.create`, whose `new_value` can have `number`, `revision`, `title`, `material`,
-`created_by`, `owner` and `date` for the title block.
+It is the edit operation `drawing.create`; see [Controlled CAD editing](../../docs/workers/cad-editing.md#drawing-of-a-part).
+Its `new_value` can have `number`, `revision`, `title`, `material`, `created_by`, `owner` and `date`
+for the title block.
+
+**Update the Modelryx server first, then rebuild this worker and register it again.** A server from
+before this operation refuses the registration.
 
 - Every dimension is measured on the solid and compared with the value on the drawing. One that
   differs or cannot be placed is left out, and the drawing says so.
@@ -299,8 +302,11 @@ edit plan `drawing.create`, whose `new_value` can have `number`, `revision`, `ti
   holes at an angle. The drawing is marked as a draft, and "Approved by" stays empty.
 - The file must have one solid and no drawing page yet. Assemblies and links are refused. The shape
   of the part does not change.
-- The number of holes and their depth are text. They do not follow a later change of the part;
-  the diameters and the overall size do.
+- The number of holes and their depth are text, so the worker makes the page again after each edit
+  in Modelryx and for another configuration. It leaves a page alone that somebody changed in FreeCAD.
+  If the drawing cannot be made again, it is removed. The edit report says what happened.
+- After a change of the part in FreeCAD itself, the diameters and the overall size follow, but the
+  numbers and depths do not. Make the drawing again.
 
 `MODELRYX_FREECAD_DRAWING_PROJECTION` sets the arrangement of the views: `third` angle (US and
 Canada, the default) or `first` angle (Europe). The symbol in the title block follows it.

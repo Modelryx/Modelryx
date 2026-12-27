@@ -6,7 +6,7 @@ from pathlib import Path, PurePosixPath
 from typing import Annotated
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -18,6 +18,7 @@ from modelryx.cad.commit import (
     commit_state_token,
     commit_verified_result,
     next_revision_code,
+    result_key,
     verified_execution,
 )
 from modelryx.cad.inspection import inspect_metadata_snapshot
@@ -27,6 +28,7 @@ from modelryx.cad.models import (
     CADCommitPlanResponse,
     CADCommitResponse,
     CADDocumentInspection,
+    CADDrawingCreateRequest,
     CADExecutionResponse,
     CADFeatureCreateRequest,
     CADMaterialChangeRequest,
@@ -41,6 +43,7 @@ from modelryx.cad.models import (
 )
 from modelryx.cad.plans import (
     describe_change,
+    drawing_values,
     refresh_plan_state,
     resolve_attribute_change,
     resolve_feature_creation,
@@ -54,6 +57,7 @@ from modelryx.cad.sessions import (
     expire_if_needed,
     isolated_workspace_key,
     remove_workspace,
+    validate_workspace_key,
     workspace_key_for,
 )
 from modelryx.core.audit import record_audit, user_for_principal
@@ -88,6 +92,8 @@ from modelryx.services.external_workers import (
 from modelryx.services.storage import get_storage, work_path
 
 router = APIRouter(prefix="/api/v1", tags=["cad-workers"])
+# The page that the FreeCAD worker makes for drawing.create, and may make again.
+AUTOMATIC_DRAWING_PAGE = "AutomaticDrawing"
 
 
 def require_cad_editing(settings: Annotated[Settings, Depends(get_settings)]) -> None:
@@ -370,6 +376,21 @@ def _revision_inspection(db: Session, revision: Revision) -> CADDocumentInspecti
     )
 
 
+def _has_own_drawing(db: Session, revision: Revision) -> bool:
+    """Whether the part has a drawing page that Modelryx did not make. The worker checks it too."""
+    extraction = (
+        db.get(MetadataExtraction, revision.current_metadata_extraction_id)
+        if revision.current_metadata_extraction_id
+        else None
+    )
+    native = (extraction.metadata_json or {}).get("native") if extraction else None
+    sheets = native.get("drawing_sheets") if isinstance(native, dict) else None
+    return any(
+        isinstance(sheet, dict) and sheet.get("stable_id") != AUTOMATIC_DRAWING_PAGE
+        for sheet in (sheets if isinstance(sheets, list) else [])
+    )
+
+
 def owned_session(
     db: Session, session_id: uuid.UUID, principal: Principal, *, lock: bool = False
 ) -> CADSession:
@@ -647,6 +668,7 @@ def create_cad_plan(
     payload: CADParameterChangeRequest
     | CADMaterialChangeRequest
     | CADAttributeChangeRequest
+    | CADDrawingCreateRequest
     | CADFeatureCreateRequest,
     request: Request,
     db: Db,
@@ -668,6 +690,7 @@ def build_cad_plan(
     payload: CADParameterChangeRequest
     | CADMaterialChangeRequest
     | CADAttributeChangeRequest
+    | CADDrawingCreateRequest
     | CADFeatureCreateRequest,
     request_id: str | None,
     audit_details: dict | None = None,
@@ -688,8 +711,8 @@ def build_cad_plan(
         target_id = "document"
         parameter = "material"
         feature_type = "DOCUMENT"
-        expected: float | str | None = inspection.material
-        new_value: float | str = payload.material
+        expected: float | str | dict | None = inspection.material
+        new_value: float | str | dict = payload.material
         unit = None
         operation = "material.set"
     elif isinstance(payload, CADAttributeChangeRequest):
@@ -702,6 +725,21 @@ def build_cad_plan(
         new_value = payload.text
         unit = None
         operation = "attribute.set_value"
+    elif isinstance(payload, CADDrawingCreateRequest):
+        item = db.get(Item, revision.part_id)
+        if item is None:
+            raise HTTPException(status_code=409, detail="CAD session item is unavailable")
+        if _has_own_drawing(db, revision):
+            raise HTTPException(
+                status_code=422, detail="The file of this part already has a drawing page"
+            )
+        target_id = "document"
+        parameter = "drawing"
+        feature_type = "DRAWING"
+        expected = {}
+        new_value = drawing_values(item, inspection.material, user_for_principal(db, principal))
+        unit = None
+        operation = payload.operation
     elif isinstance(payload, CADParameterChangeRequest):
         try:
             feature_type, expected, unit, operation = resolve_parameter_change(payload, inspection)
@@ -918,6 +956,32 @@ def get_cad_result(session_id: uuid.UUID, db: Db, principal: Actor) -> CADResult
         session=session_response(session),
         plan=plan_response(plan),
         execution=execution_response(execution),
+    )
+
+
+@editing_router.get("/cad-sessions/{session_id}/result/drawing")
+def get_cad_result_drawing(
+    session_id: uuid.UUID, db: Db, principal: Actor, settings: Config
+) -> Response:
+    """The drawing of the edited part as PDF, to look at before the result is saved."""
+    session = owned_session(db, session_id, principal)
+    if session.status != "READY_TO_REVIEW":
+        raise HTTPException(status_code=409, detail="CAD session is not ready to review")
+    storage = get_storage(settings)
+    try:
+        _, execution = verified_execution(db, session)
+        relative = execution.result_json.get("artifacts", {}).get("drawing_pdf")
+        if not relative:
+            raise HTTPException(status_code=404, detail="The edited part has no drawing")
+        key = result_key(storage, validate_workspace_key(session.workspace_key), relative)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return storage.file_response(
+        key,
+        media_type="application/pdf",
+        filename="drawing.pdf",
+        content_disposition_type="inline",
+        headers={"Cache-Control": "private, no-store"},
     )
 
 

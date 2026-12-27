@@ -158,6 +158,8 @@ EDIT_OPERATIONS = frozenset(
         "feature.create_pocket",
         "feature.create_hole",
         "feature.create_fillet",
+        # A drawing page with the views and main dimensions of a part (FreeCAD).
+        "drawing.create",
     }
 )
 

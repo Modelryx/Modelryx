@@ -26,6 +26,12 @@ EDIT_OUTPUTS = {
     "edited-source": ("edited-source.native", "application/octet-stream"),
     "edit-report": ("edit-report.json", "application/json"),
 }
+# An edited part also gets the files that a conversion makes beside the model. The new version has
+# only the files of this job, so without them it would lose its STEP file and drawing.
+EDIT_EXTRA_OUTPUTS = {
+    "step": ("model.step", "model/step"),
+    "drawing-pdf": ("drawing.pdf", "application/pdf"),
+}
 EDIT_REPORT_MAX_BYTES = 8 * 1024 * 1024
 # Workers on the native contract (Inventor, AutoCAD) return the conversion outputs as separate
 # roles instead of a Modelryx preview package; an edit job lands them under these names.
@@ -136,6 +142,14 @@ def convert_remote(
                 (advertised.get("editing") or {}).get("operations", [])
             ):
                 raise RuntimeError("The CAD worker does not offer this edit; check its settings")
+            if edit_plan is not None and package:
+                extra = [role for role in EDIT_EXTRA_OUTPUTS if role in roles]
+                if edit_plan["operation"] == "drawing.create":
+                    if "drawing-pdf" not in extra:
+                        raise RuntimeError("The CAD worker cannot make a PDF of the drawing")
+                    extra.remove("drawing-pdf")
+                    request["requiredOutputs"].append("drawing-pdf")
+                request["preferredOutputs"] = extra
             request["cadSystem"] = advertised["cadSystem"]
             with upload.open("rb") as stream:
                 response = client.post(
@@ -189,7 +203,13 @@ def convert_remote(
                 time.sleep(1)
             result = record.get("result")
             validate_result(request, result, state, settings, advertised.get("adapterVersion"))
-            names = {**OUTPUTS, **NATIVE_OUTPUTS, **NATIVE_PREFERRED_OUTPUTS, **EDIT_OUTPUTS}
+            names = {
+                **OUTPUTS,
+                **NATIVE_OUTPUTS,
+                **NATIVE_PREFERRED_OUTPUTS,
+                **EDIT_OUTPUTS,
+                **EDIT_EXTRA_OUTPUTS,
+            }
             for manifest in result["outputs"]:
                 role = manifest["role"]
                 path = output.parent / names[role][0]
@@ -227,6 +247,8 @@ def validate_result(request, result, state, settings, expected_adapter_version=N
     limits["model-preview"] = (NATIVE_OUTPUTS["model-preview"][1], settings.max_preview_bom_bytes)
     for role, (_, media_type) in NATIVE_PREFERRED_OUTPUTS.items():
         limits[role] = (media_type, settings.max_preview_glb_bytes)
+    limits["step"] = (EDIT_EXTRA_OUTPUTS["step"][1], settings.max_preview_package_bytes)
+    limits["drawing-pdf"] = (EDIT_EXTRA_OUTPUTS["drawing-pdf"][1], settings.max_pdf_preview_bytes)
     limits["edited-source"] = (EDIT_OUTPUTS["edited-source"][1], settings.cad_session_max_bytes)
     limits["edit-report"] = (EDIT_OUTPUTS["edit-report"][1], EDIT_REPORT_MAX_BYTES)
     try:

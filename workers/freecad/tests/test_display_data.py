@@ -54,6 +54,15 @@ def test_replaced_object_is_hidden(files):
     assert read_saved_visibility(files[1]) == {"Pad": False, "Box": False}
 
 
+def test_settings_of_a_removed_object_are_left_out(files):
+    # An object that is made again gets new settings under its old name.
+    carry_display_data(*files, removed={"Pad", "Box"}, created={"Pad": None})
+    assert read_saved_visibility(files[1]) == {"Pad": True}
+    with ZipFile(files[1]) as archive:
+        assert b'Count="1"' in archive.read("GuiDocument.xml")
+        assert "ShapeAppearance" not in archive.namelist()
+
+
 def test_file_name_that_the_document_uses_is_renamed(files):
     with ZipFile(files[1], "a") as archive:
         archive.writestr("ShapeAppearance", b"document data")

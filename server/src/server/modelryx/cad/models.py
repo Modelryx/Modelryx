@@ -30,6 +30,7 @@ CADMutationCapability = Literal[
     "feature.create_pocket",
     "feature.create_hole",
     "feature.create_fillet",
+    "drawing.create",
     "document.recompute",
     "document.save_as",
     "export.glb",
@@ -184,6 +185,12 @@ class CADFilletCreateRequest(StrictModel):
     base_feature_id: str = Field(min_length=1, max_length=255)
     edge_indices: list[int] = Field(min_length=1, max_length=32)
     radius_mm: float = Field(gt=0, le=1_000_000)
+
+
+class CADDrawingCreateRequest(StrictModel):
+    """Add a drawing page to a part. The server fills in the title block from the item."""
+
+    operation: Literal["drawing.create"]
 
 
 CADFeatureCreateRequest = (

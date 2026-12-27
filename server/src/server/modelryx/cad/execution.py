@@ -20,6 +20,7 @@ from modelryx.models import (
 )
 from modelryx.services.cad_dependencies import linked_drawing_files
 from modelryx.services.cad_remote import (
+    EDIT_EXTRA_OUTPUTS,
     EDIT_OUTPUTS,
     NATIVE_PREFERRED_OUTPUTS,
     convert_remote,
@@ -82,6 +83,25 @@ def _annotation_pictures(result_dir: Path) -> Path | None:
 
     pictures = result_dir / NATIVE_PREFERRED_OUTPUTS["pmi"][0]
     return pictures if pictures.is_file() and is_valid_glb2(pictures) else None
+
+
+def _extra_files(result_dir: Path, operation: str) -> dict[str, Path]:
+    """The STEP file and drawing PDF of the edited part, if the worker made them."""
+    found = {}
+    for key, role, signature in (
+        ("step", "step", b"ISO-10303-21;"),
+        ("drawing_pdf", "drawing-pdf", b"%PDF-"),
+    ):
+        path = result_dir / EDIT_EXTRA_OUTPUTS[role][0]
+        if not path.is_file():
+            continue
+        with path.open("rb") as stream:
+            if stream.read(len(signature)) != signature:
+                raise RuntimeError(f"The CAD worker returned an invalid {role} file")
+        found[key] = path
+    if operation == "drawing.create" and "drawing_pdf" not in found:
+        raise RuntimeError("The CAD worker returned no PDF of the drawing")
+    return found
 
 
 def _workspace(session: CADSession) -> str:
@@ -333,6 +353,7 @@ def _execute(
         # and the GLB only when they could convert the geometry.
         glb_path, preview_path, diagnostics = _native_preview(result_dir)
     pmi_path = _annotation_pictures(result_dir) if glb_path else None
+    extra = _extra_files(result_dir, plan.operation)
     _, part_metadata = read_worker_metadata_sidecars(package)
     report = json.loads(report_path.read_text(encoding="utf-8"))
     validate_native_report(report, sha256_file(output))
@@ -373,6 +394,7 @@ def _execute(
             **(
                 {"pmi": str(pmi_path.relative_to(workspace)).replace("\\", "/")} if pmi_path else {}
             ),
+            **{key: path.relative_to(workspace).as_posix() for key, path in extra.items()},
             "preview": str(preview_path.relative_to(workspace)).replace("\\", "/"),
             "raw_metadata": str(
                 package.with_suffix(".cad-raw-metadata.json").relative_to(workspace)
@@ -385,6 +407,7 @@ def _execute(
             "native": sha256_file(output),
             **({"glb": sha256_file(glb_path)} if glb_path else {}),
             **({"pmi": sha256_file(pmi_path)} if pmi_path else {}),
+            **{key: sha256_file(path) for key, path in extra.items()},
             "preview": sha256_file(preview_path),
             "raw_metadata": sha256_file(package.with_suffix(".cad-raw-metadata.json")),
             "part_metadata": sha256_file(package.with_suffix(".part-metadata.json")),

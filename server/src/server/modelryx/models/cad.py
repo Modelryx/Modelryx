@@ -89,7 +89,8 @@ class CADOperationPlan(Base):
             "operation IN ('feature.parameter.set_value', 'sketch.constraint.set_value', "
             "'parameter.set_value', 'attribute.set_value', "
             "'material.set', 'sketch.create', 'feature.create_pad', "
-            "'feature.create_pocket', 'feature.create_hole', 'feature.create_fillet')",
+            "'feature.create_pocket', 'feature.create_hole', 'feature.create_fillet', "
+            "'drawing.create')",
             name="ck_cad_operation_plans_operation",
         ),
     )

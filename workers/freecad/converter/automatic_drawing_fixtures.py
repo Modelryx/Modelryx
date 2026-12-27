@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import math
 import os
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
@@ -240,5 +242,177 @@ def verify_automatic_drawings(
     try:
         views = {view.Type: view for view in document.getObject("AutomaticViews").Views}
         assert views["Top"].Y.Value < 0 and views["Right"].X.Value < 0
+    finally:
+        close_document_safely(document, FreeCAD)
+
+
+# A FreeCAD with its window opens the file and saves it, as a designer does.
+RESAVE_SCRIPT = """
+import os
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+import FreeCAD, FreeCADGui
+import sys
+FreeCADGui.showMainWindow()
+document = FreeCAD.openDocument(sys.argv[1])
+if sys.argv[2] == "show":
+    for obj in document.Objects:
+        obj.ViewObject.show()
+for obj in document.Objects:
+    print("SHOWN", obj.Name, obj.ViewObject.Visibility)
+document.recompute()
+document.save()
+sys.stdout.flush()
+os._exit(0)
+"""
+
+
+def _with_window(path: Path, mode: str) -> dict[str, bool]:
+    output = subprocess.run(
+        [sys.executable, "-c", RESAVE_SCRIPT, str(path), mode],
+        check=True, timeout=120, capture_output=True, text=True,
+    ).stdout
+    rows = [line.split() for line in output.splitlines() if line.startswith("SHOWN")]
+    return {
+        name: shown == "True" for _word, name, shown in rows
+        if name.startswith(("Automatic", "DimExtent", "ProjItem"))
+    }
+
+
+def _pocketed(document) -> None:
+    """A plate with two holes, 6 mm deep, and a configuration of its thickness."""
+    sheet = document.addObject("Spreadsheet::Sheet", "Table")
+    for cell, value in {"A2": "Thin", "B2": "10 mm", "A3": "Thick", "B3": "30 mm"}.items():
+        sheet.set(cell, value)
+    document.recompute()
+    sheet.setAlias("B1", "Thickness")
+    body = document.addObject("PartDesign::Body", "Body")
+    body.addProperty("App::PropertyEnumeration", "Size", "Configuration")
+    body.setExpression("Size.Enum", "Table.cells[<<A2:|>>]")
+    row = "str(hiddenref(Body.Size) + 2)"
+    sheet.setExpression(".cells.Bind.B1.ZZ1", f"tuple(.cells; <<B>> + {row}; <<ZZ>> + {row})")
+    document.recompute()
+    plate = body.newObject("PartDesign::AdditiveBox", "Plate")
+    plate.Length, plate.Width = 120, 80
+    plate.setExpression("Height", "Table.Thickness")
+    sketch = body.newObject("Sketcher::SketchObject", "Circles")
+    for x in (20, 100):
+        sketch.addGeometry(Part.Circle(FreeCAD.Vector(x, 40, 0), FreeCAD.Vector(0, 0, 1), 5), False)
+    pocket = body.newObject("PartDesign::Pocket", "Pocket")
+    pocket.Profile, pocket.Length, pocket.Reversed = sketch, 6, True
+
+
+def verify_redrawing(root: Path, save_document: Callable) -> None:
+    def edit(source: Path, name: str, *change) -> tuple[Path, dict]:
+        operation, target, parameter, expected, value = change
+        plan, output = root / f"redraw-{name}.json", root / f"redraw-{name}.FCStd"
+        report = root / f"redraw-{name}-report.json"
+        plan.write_text(json.dumps({
+            "operation": operation, "target_id": target, "parameter": parameter,
+            "expected_value": expected, "new_value": value, "source_sha256": sha256_file(source),
+        }))
+        execute(plan, source, output, report)
+        return output, json.loads(report.read_text())["drawing"]
+
+    def draw(source: Path, name: str) -> tuple[Path, dict]:
+        return edit(source, name, "drawing.create", "document", "drawing", {}, VALUES)
+
+    def change(source: Path, name: str, action: Callable) -> Path:
+        document, copy = FreeCAD.openDocument(str(source)), root / f"redraw-{name}.FCStd"
+        try:
+            action(document)
+            document.recompute()
+            document.saveAs(str(copy))
+        finally:
+            close_document_safely(document, FreeCAD)
+        return copy
+
+    def texts(drawing: dict) -> list[str]:
+        return sorted(dimension["text"] for dimension in drawing["dimensions"])
+
+    def drawing_objects(path: Path) -> list[str]:
+        document = FreeCAD.openDocument(str(path))
+        try:
+            return [obj.TypeId for obj in document.Objects if obj.TypeId.startswith("TechDraw::")]
+        finally:
+            close_document_safely(document, FreeCAD)
+
+    deeper = ("feature.parameter.set_value", "Pocket", "depth_mm", 6, 8)
+    source = root / "redraw-source.FCStd"
+    save_document(source, _pocketed)
+    _with_window(source, "show")
+    drawn, drawing = draw(source, "drawn")
+    assert drawing["status"] == "created"
+    assert texts(drawing) == ["10", "120", "2x ⌀10, 6 deep", "80"], drawing
+
+    # Opening and saving the file in FreeCAD is no change of the drawing.
+    shown = _with_window(drawn, "keep")
+    assert shown[PAGE_NAME] and all(shown.values()), shown
+    edited, drawing = edit(drawn, "deeper", *deeper)
+    assert drawing["status"] == "redrawn", drawing
+    assert texts(drawing) == ["10", "120", "2x ⌀10, 8 deep", "80"], drawing
+    # The new page takes the place of the old one, and FreeCAD shows all of it.
+    assert drawing_objects(edited).count("TechDraw::DrawPage") == 1
+    assert len(drawing_objects(edited)) == len(drawing_objects(drawn))
+    shown = _with_window(edited, "keep")
+    assert shown[PAGE_NAME] and all(shown.values()), shown
+
+    # The title block follows the material, also in an edit after an edit.
+    painted, drawing = edit(edited, "material", "material.set", "document", "material", None, "Brass")
+    assert drawing["status"] == "redrawn" and "2x ⌀10, 8 deep" in texts(drawing), drawing
+    document = FreeCAD.openDocument(str(painted))
+    try:
+        fields = document.getObject(PAGE_NAME).Template.EditableTexts
+        assert fields["part_material"] == "Brass" and fields["drawing_number"] == "PART-000123"
+    finally:
+        close_document_safely(document, FreeCAD)
+    again, drawing = draw(edited, "again")
+    assert drawing["status"] == "created"
+    assert drawing_objects(again).count("TechDraw::DrawPage") == 1
+
+    # What a designer changed on the drawing stays.
+    def approve(document) -> None:
+        template = document.getObject(PAGE_NAME).Template
+        template.EditableTexts = {**template.EditableTexts, "approval_person": "A Designer"}
+
+    def move(document) -> None:
+        document.getObject("AutomaticDiameter").Y = 33
+
+    def annotate(document) -> None:
+        note = document.addObject("TechDraw::DrawViewAnnotation", "OwnNote")
+        note.Text = ["Deburr"]
+        document.getObject(PAGE_NAME).addView(note)
+
+    for name, action in (("approved", approve), ("moved", move), ("noted", annotate)):
+        by_hand = change(drawn, name, action)
+        kept, drawing = edit(by_hand, f"{name}-edited", *deeper)
+        assert drawing["status"] == "kept" and "by hand" in drawing["message"], (name, drawing)
+        assert drawing_objects(kept) == drawing_objects(by_hand), name
+        try:
+            draw(by_hand, f"{name}-again")
+        except ValueError as error:
+            assert "changed by hand" in str(error)
+        else:
+            raise AssertionError("A drawing that was changed by hand was replaced")
+
+    # A drawing that cannot be made again does not stay with old values.
+    two = change(drawn, "two", lambda document: _solid(document, Part.makeBox(5, 5, 5), "Second"))
+    single, drawing = edit(two, "removed", *deeper)
+    assert drawing["status"] == "removed" and "this one has 2" in drawing["message"], drawing
+    assert not drawing_objects(single)
+
+    # Another configuration is shown with its own values.
+    chosen = root / "redraw-configuration.FCStd"
+    chosen.write_bytes(drawn.read_bytes())
+    subprocess.run(
+        [sys.executable, str(Path(__file__).with_name("apply_configuration.py")), str(chosen), "Thick"],
+        check=True, timeout=120, capture_output=True,
+    )
+    document = FreeCAD.openDocument(str(chosen))
+    try:
+        values = [
+            round(obj.getRawValue(), 3) for obj in document.Objects
+            if obj.TypeId == "TechDraw::DrawViewDimExtent"
+        ]
+        assert sorted(values) == [30, 80, 120], values
     finally:
         close_document_safely(document, FreeCAD)

@@ -70,6 +70,29 @@ Named sketch constraints show their name. Unnamed ones show their type and index
 important constraints in FreeCAD makes them easier to pick. Assemblies, and drawings other than
 AutoCAD DWG files, are not edited.
 
+## Drawing of a part
+
+The FreeCAD worker can add a drawing page to a part: three views, a 3D view, the overall size and the
+round holes. It is a draft to check and complete, not a drawing to manufacture from. The
+[worker README](../../workers/freecad/README.md#automatic-drawings) lists what it shows.
+So far it is only available through the API; the web page has no button for it yet.
+
+1. `POST /api/v1/cad-sessions/{session_id}/plans` with `{"operation": "drawing.create"}`, then confirm
+   the plan as for any edit. The server fills in the item number, name and material and the name of
+   the designer.
+2. `GET /api/v1/cad-sessions/{session_id}/result/drawing` returns the PDF to review.
+3. Save the result as a new version or revision. The page is stored in the FreeCAD file, and the PDF
+   is shown with the 3D preview.
+
+The title block has no revision, because the designer decides only after the review whether the result
+becomes a new one. "Approved by" stays empty too.
+
+A file that already has a drawing page is refused, unless Modelryx made the page and nobody changed it
+since. After every edit in Modelryx, the worker makes its own page again, so that the numbers and
+depths of the holes stay right. The edit report has the outcome under `drawing`: `created`, `redrawn`,
+`kept` (somebody changed the page, so check it) or `removed` (it could not be made again, with the
+reason).
+
 ## On the revision page
 
 1. Open a working FreeCAD part revision and choose **More > Edit CAD dimensions**.
@@ -131,6 +154,10 @@ Editing reuses the conversion job of the external worker contract:
 - `attribute.set_value` (AutoCAD) uses `target_id` `title-block`, the attribute tag as
   `parameter` and text values. AutoCAD `parameter.set_value` plans have no `unit`. Title block
   values come from `native.title_block`.
+- `drawing.create` (FreeCAD) uses `target_id` `document`, `parameter` `drawing`, an empty
+  `expected_value`, and the title block texts as `new_value`. The job must return `drawing-pdf`.
+- For a worker with a preview package, the server prefers `step` and `drawing-pdf` if the worker
+  offers them, so that an edited part keeps its STEP file and drawing.
 - The server checks the edit report (checksum, no feature errors, valid solid) before it
   offers the result. A report with `document_kind` `drawing` may have no solids (2D drawings).
 - The edited source is uploaded to the worker under the revision's own file name, so AutoCAD and

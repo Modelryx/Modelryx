@@ -13,6 +13,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from create_drawing import redraw, take_down_drawing
 from display_data import carry_display_data
 from document_health import check_document_object_limit
 from execute_cad_plan import broken_features_message, feature_errors, solid_bodies
@@ -29,8 +30,10 @@ def apply_configuration(path: Path, name: str) -> bool:
         check_document_object_limit(document)
         broken_before = {error["object"] for error in feature_errors(document)}
         bodies_before = solid_bodies(document)
+        names_before = {obj.Name for obj in document.Objects}
         if not apply_model_state(document, name):
             return False
+        drawing = take_down_drawing(document)
         document.recompute()
         if model_states(document)[1] != name:
             raise ValueError(f"FreeCAD did not keep the configuration '{name}'")
@@ -46,13 +49,23 @@ def apply_configuration(path: Path, name: str) -> bool:
                 f"The configuration '{name}' leaves these bodies without a solid: "
                 + ", ".join(emptied)
             )
+        shown = {}
+        if drawing is not None:
+            redraw(document, drawing)
+            shown = {
+                obj.Name: None for obj in document.Objects
+                if obj.TypeId.startswith("TechDraw::")
+                and (obj.Name in drawing.names or obj.Name not in names_before)
+            }
         with tempfile.TemporaryDirectory() as directory:
             original = Path(directory) / path.name
             shutil.copyfile(path, original)
             document.save()
             close_document_safely(document, FreeCAD)
             document = None
-            carry_display_data(original, path)
+            carry_display_data(
+                original, path, created=shown, removed=drawing.names if drawing else ()
+            )
         return True
     finally:
         if document is not None:
