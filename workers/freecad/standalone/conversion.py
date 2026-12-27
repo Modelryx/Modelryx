@@ -78,6 +78,12 @@ class Source(BaseModel):
         return value
 
 
+class Configuration(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=128)
+
+
 class ConversionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -87,7 +93,7 @@ class ConversionRequest(BaseModel):
     cadSystem: str
     documentKind: str
     source: Source
-    configuration: None = None
+    configuration: Configuration | None = None
     requiredOutputs: list[str] = Field(min_length=1)
     preferredOutputs: list[str] = Field(default_factory=list)
     expiresAt: datetime
@@ -109,6 +115,8 @@ class ConversionRequest(BaseModel):
         else:
             if self.documentKind != "part":
                 raise ValueError("Only part documents can be edited")
+            if self.configuration is not None:
+                raise ValueError("An edit cannot choose a configuration")
             if not set(EDIT_OUTPUTS).issubset(self.requiredOutputs):
                 raise ValueError("An edit job must require the edited source and its report")
             plan = self.editPlan

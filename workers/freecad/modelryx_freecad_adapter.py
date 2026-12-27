@@ -246,6 +246,20 @@ class FreeCADWorkerAdapter:
         _run_process(command, output, timeout_seconds=timeout_seconds,
                      cancellation_callback=cancellation_callback)
 
+    def apply_configuration(
+        self, source: Path, name: str, *, timeout_seconds: int,
+        cancellation_callback: Callable[[], None] | None,
+    ) -> None:
+        """Switch the private copy of the source to the named configuration."""
+        command = [
+            os.environ.get("MODELRYX_CONVERTER_PYTHON", "python"),
+            str(Path(__file__).resolve().parent / "converter/apply_configuration.py"),
+            str(source), name,
+        ]
+        _run_process(command, source.with_suffix(".configuration"),
+                     timeout_seconds=timeout_seconds,
+                     cancellation_callback=cancellation_callback)
+
     def export_step(
         self, source: Path, output: Path, *, timeout_seconds: int,
         cancellation_callback: Callable[[], None] | None,

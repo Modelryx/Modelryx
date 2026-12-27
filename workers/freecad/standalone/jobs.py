@@ -69,11 +69,11 @@ ACTIVE = {"Queued", "Reconstructing", "Extracting", "Validating"}
 _NATIVE_ERROR = re.compile(r"^(?:ValueError|RuntimeError): (.+)$", re.MULTILINE)
 
 
-def edit_failure_message(error: Exception) -> str:
-    """The reason FreeCAD gave for refusing the edit, without the traceback."""
+def native_failure_message(error: Exception, action: str) -> str:
+    """The reason that a FreeCAD script gave, without the traceback."""
     reasons = _NATIVE_ERROR.findall(str(error))
     reason = reasons[-1].strip() if reasons else "see the worker log"
-    return f"FreeCAD could not apply the edit: {reason}"[:500]
+    return f"FreeCAD could not {action}: {reason}"[:500]
 
 
 def may_have_drawing_pages(source: Path) -> bool:
@@ -389,6 +389,15 @@ class JobStore:
                 check_interrupted,
             )
             preview = workspace / "preview.pfg"
+            if request.configuration is not None:
+                # Everything below reads this copy, so all outputs show the same configuration.
+                report("configuring", 10, "")
+                self.adapter.apply_configuration(
+                    source,
+                    request.configuration.name,
+                    timeout_seconds=min(1800, max(1, seconds_left(request))),
+                    cancellation_callback=check_interrupted,
+                )
             if request.editPlan is not None:
                 source = self.edit(request, workspace, source, report, check_interrupted)
             report("extracting", 10, "")
@@ -507,11 +516,12 @@ class JobStore:
                     timed_out = isinstance(error, subprocess.TimeoutExpired)
                     invalid_package = record["state"] == "Reconstructing"
                     editing = record["stage"] == "editing"
+                    configuring = record["stage"] == "configuring"
                     message = "FreeCAD could not convert the document. See the worker log."
                     if invalid_package:
                         message = "The FreeCAD dependency package is invalid or exceeds its limits."
                     elif editing and not timed_out:
-                        message = edit_failure_message(error)
+                        message = native_failure_message(error, "apply the edit")
                     code = "TIMEOUT" if timed_out else "EDIT_FAILED" if editing else (
                         "CONVERSION_FAILED"
                     )
@@ -520,6 +530,9 @@ class JobStore:
                     elif source and not editing and not is_fcstd_document(source):
                         code = "INVALID_SOURCE"
                         message = f"{source.name} is not a FreeCAD document, or it is damaged."
+                    elif configuring:
+                        code = "CONFIGURATION_FAILED"
+                        message = native_failure_message(error, "use the configuration")
                     self.write(
                         record,
                         state="Failed",

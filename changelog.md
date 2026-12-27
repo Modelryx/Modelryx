@@ -13,6 +13,9 @@ summaries, not evidence of a shipped 1.0.0 release.
   CAD programs. It has what the preview shows, without hidden parts, and is listed under **Artifacts**.
   **Re-register the FreeCAD worker** after rebuilding it; until then Modelryx sends it no jobs.
   See [STEP files](workers/freecad/README.md#step-files).
+- **Configurations of FreeCAD parts and assemblies**: choose a row of a FreeCAD configuration table under
+  **Generate metadata & preview**. The preview, metadata, STEP file and drawing then show it. Rebuild and re-register
+  the FreeCAD worker. See [Configurations](workers/freecad/README.md#configurations).
 - **Drawings inside FreeCAD parts**: drawing pages in the file of a part or assembly are shown with its 3D preview.
   **Open CAD File** no longer takes such a file for a drawing, so an assembly with pages gets its components and parts
   list. Rebuild the worker and the FreeCAD preprocessor, and re-register the worker.

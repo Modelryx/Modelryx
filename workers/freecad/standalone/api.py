@@ -104,6 +104,9 @@ def create_app(*, adapter=None, root: Path | None = None, worker_key: str | None
             "sourceExtensions": [".fcstd"],
             **output_capabilities(),
             "dependencyAnalysis": True,
+            # Modelryx can ask for a configuration of the file (its name for it: model state).
+            "modelStateSelection": True,
+            "modelStateSourceExtensions": [".fcstd"],
             **editing_capabilities(store(request).adapter),
         }
 

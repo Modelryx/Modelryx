@@ -683,3 +683,78 @@ def test_pages_inside_a_model_file_are_exported(tmp_path, kind, pages, exports, 
     assert record["result"]["warnings"] == ([warning] if warning else [])
     roles = {output["role"] for output in record["result"]["outputs"]}
     assert ("drawing-pdf" in roles) is pages
+
+
+class Configurable(Editor):
+    def __init__(self, fail=None):
+        super().__init__()
+        self.fail = fail
+        self.chosen = []
+
+    def apply_configuration(self, source, name, **_kwargs):
+        self.chosen.append(name)
+        if self.fail:
+            raise RuntimeError(f"Traceback (most recent call last):\nValueError: {self.fail}\n")
+        source.write_bytes(source.read_bytes() + b"-" + name.encode())
+
+
+def configured_request(source, name="Large"):
+    return ConversionRequest.model_validate({
+        **edit_request(source).model_dump(mode="json"),
+        "editPlan": None,
+        "requiredOutputs": ["native-snapshot", "part-metadata", "model-preview"],
+        "configuration": {"name": name},
+    })
+
+
+def test_chosen_configuration_is_converted(tmp_path):
+    converter = Configurable()
+    app = create_app(adapter=converter, root=tmp_path, worker_key="test-key")
+    source = b"native-plate"
+    job = configured_request(source)
+    with TestClient(app) as client:
+        capabilities = client.get("/api/v1/capabilities", headers=KEY).json()
+        assert capabilities["modelStateSelection"] is True
+        assert set(capabilities["modelStateSourceExtensions"]) <= set(
+            capabilities["sourceExtensions"]
+        )
+        assert submit_edit(client, job, source).status_code == 202
+        record = wait_for_terminal(app.state.store, job.jobId)
+    assert record["state"] == "ReadyToPublish", record
+    assert converter.sources == [b"native-plate-Large"]
+    # The result repeats the request, which names the source as it was sent.
+    assert record["result"]["configuration"] == {"name": "Large"}
+    assert record["result"]["sourceSha256"] == hashlib.sha256(source).hexdigest()
+
+
+def test_unknown_configuration_is_explained(tmp_path):
+    converter = Configurable(fail="The file has no configuration 'Huge'. It has: Small, Large")
+    source = b"native-plate"
+    # A real document, so that the file itself is not to blame.
+    package = io.BytesIO()
+    with ZipFile(package, "w") as archive:
+        archive.writestr("Document.xml", "<Document/>")
+    source = package.getvalue()
+    job = configured_request(source, "Huge")
+    jobs = JobStore(tmp_path, converter)
+    jobs.submit(job, io.BytesIO(source), "application/octet-stream")
+    jobs.start()
+    try:
+        error = wait_for_terminal(jobs, job.jobId)["error"]
+    finally:
+        jobs.close()
+    assert error["code"] == "CONFIGURATION_FAILED" and error["retryable"] is False
+    assert error["message"] == (
+        "FreeCAD could not use the configuration: "
+        "The file has no configuration 'Huge'. It has: Small, Large"
+    )
+    assert converter.sources == []
+
+
+def test_edit_cannot_choose_a_configuration():
+    source = b"native-plate"
+    job = edit_request(source).model_copy(
+        update={"configuration": configured_request(source).configuration}
+    )
+    with pytest.raises(ValueError, match="cannot choose a configuration"):
+        job.check_profile()

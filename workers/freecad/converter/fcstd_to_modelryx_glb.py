@@ -64,6 +64,7 @@ from link_array_geometry import filtered_expanded_array_shape, filtered_face_app
 from freecad_material import material_density_kg_m3, material_name
 from feature_properties import normalized_feature_properties
 from material_extractor import MaterialExtractor
+from model_states import model_states
 from native_hierarchy import unique_hierarchy_children
 from reference_geometry_extractor import ReferenceGeometryExtractor
 from parameter_graph import (
@@ -1410,6 +1411,13 @@ class ModelryxExporter:
             worker_version=CONVERTER_VERSION
         ).normalize(self.raw_metadata_document)
 
+    def model_state_metadata(self) -> dict[str, Any]:
+        """The configurations to choose from, under the names that Modelryx reads."""
+        names, active = model_states(self.document)
+        if not names:
+            return {}
+        return {"available_model_states": names, "active_model_state": active}
+
     def traverse_document(self) -> tuple[list[Any], str]:
         roots = self.root_objects()
         root_id = stable_id(document_identity(self.document), "root")
@@ -2086,6 +2094,7 @@ class ModelryxExporter:
                 "parameter_graph": parameter_graph,
                 "parameter_extraction_skipped": parameter_result.evidence["skipped"],
                 "configurations": configurations,
+                **self.model_state_metadata(),
                 "spreadsheets": spreadsheets,
                 "sketches": sketches,
                 "assembly_joints": assembly_joints,

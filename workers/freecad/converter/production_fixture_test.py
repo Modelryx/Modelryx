@@ -314,6 +314,78 @@ def verify_step_export(root: Path) -> None:
     assert not export(mesh).exists()
 
 
+def configured_plate(document) -> None:
+    """A plate with FreeCAD's configuration table, as its dialog makes it."""
+    sheet = document.addObject("Spreadsheet::Sheet", "Table")
+    for cell, value in {
+        "A2": "Small", "B2": "100 mm", "C2": "5 mm",
+        "A3": "Large", "B3": "180 mm", "C3": "9 mm",
+        "A4": "Broken", "B4": "0 mm", "C4": "9 mm",
+    }.items():
+        sheet.set(cell, value)
+    document.recompute()
+    sheet.setAlias("B1", "Length")
+    sheet.setAlias("C1", "Thickness")
+    body = document.addObject("PartDesign::Body", "Body")
+    body.addProperty("App::PropertyEnumeration", "Size", "Configuration")
+    body.setExpression("Size.Enum", "Table.cells[<<A2:|>>]")
+    row = "str(hiddenref(Body.Size) + 2)"
+    sheet.setExpression(".cells.Bind.B1.ZZ1", f"tuple(.cells; <<B>> + {row}; <<ZZ>> + {row})")
+    document.recompute()
+    plate = body.newObject("PartDesign::AdditiveBox", "Plate")
+    plate.Width = 60
+    plate.setExpression("Length", "Table.Length")
+    plate.setExpression("Height", "Table.Thickness")
+    document.recompute()
+    page = document.addObject("TechDraw::DrawPage", "Page")
+    template = document.addObject("TechDraw::DrawSVGTemplate", "Template")
+    template.Template = str(
+        Path(FreeCAD.getResourceDir())
+        / "Mod/TechDraw/Templates/Default_Template_A4_Landscape.svg"
+    )
+    page.Template = template
+    view = document.addObject("TechDraw::DrawViewPart", "View")
+    view.Source = [body]
+    page.addView(view)
+
+
+def verify_configurations(root: Path) -> None:
+    source = root / "configured.FCStd"
+    save_document(source, configured_plate)
+    with zipfile.ZipFile(source, "a") as archive:
+        archive.writestr("GuiDocument.xml", "<Document><ViewProviderData/></Document>")
+    original = sha256_file(source)
+    script = Path(__file__).with_name("apply_configuration.py")
+
+    def choose(name: str) -> tuple[Path, subprocess.CompletedProcess]:
+        copy = root / f"configured-{name}.FCStd"
+        copy.write_bytes(source.read_bytes())
+        return copy, subprocess.run(
+            [sys.executable, str(script), str(copy), name],
+            check=False, timeout=120, capture_output=True, text=True,
+        )
+
+    for name, length, thickness in (("Small", 100, 5), ("Large", 180, 9)):
+        copy, result = choose(name)
+        assert result.returncode == 0, result.stderr
+        # Nothing to change: keep the file as it was sent.
+        assert (sha256_file(copy) == original) is (name == "Small")
+        metadata_path = root / f"configured-{name}.json"
+        extract_fcstd_part_metadata(str(copy), str(metadata_path))
+        metadata = json.loads(metadata_path.read_text())
+        validate_part_metadata(metadata)
+        assert metadata["native"]["available_model_states"] == ["Small", "Large", "Broken"]
+        assert metadata["native"]["active_model_state"] == name
+        volume = metadata["geometry"]["shape"]["volume_mm3"]
+        assert abs(volume - length * 60 * thickness) < 1e-6, (name, volume)
+        with zipfile.ZipFile(copy) as archive:
+            assert "GuiDocument.xml" in archive.namelist()
+    for name, reason in (("Broken", "fail to rebuild"), ("Huge", "It has: Small, Large, Broken")):
+        copy, result = choose(name)
+        assert result.returncode != 0 and reason in result.stderr, (name, result.stderr)
+        assert sha256_file(copy) == original
+
+
 def verify_reliability_fixtures(root: Path) -> None:
     source = root / "controlled-pad.FCStd"
     save_document(source, controlled_pad_fixture)
@@ -680,6 +752,7 @@ def main() -> int:
         verify_edits_keep_what_freecad_cannot_load(root)
         verify_edits_keep_display_settings(root)
         verify_step_export(root)
+        verify_configurations(root)
 
         edit_source = root / "sketch-edit.FCStd"
         save_document(edit_source, sketch_edit_fixture)

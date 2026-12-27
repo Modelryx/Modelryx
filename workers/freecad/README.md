@@ -250,9 +250,27 @@ structure and the positions. Modelryx stores it with the revision and lists it u
   only its URL is configured.
 
 Set `MODELRYX_FREECAD_STEP_ENABLED=false` to switch it off. **Re-register the worker** after updating
-from a version without STEP files or without drawings inside parts, and after changing this setting. Until then Modelryx sends it no
+from a version without STEP files, drawings inside parts or configurations, and after changing this setting. Until then Modelryx sends it no
 jobs, because its capabilities differ from the registration. Generate a preview again to get the STEP
 file of an existing revision.
+
+## Configurations
+
+A part or assembly with a FreeCAD configuration table can be shown in any of its configurations.
+On the revision, open **Generate metadata & preview** and choose one under **Model state**, which is
+the name that Modelryx uses for it. The 3D preview, metadata, STEP file and drawing PDF then all
+show that configuration. The stored CAD file is not changed.
+
+- The worker finds enumeration properties that a configuration table uses, whatever their name, and
+  enumerations called `Configuration`, `Variant`, `Config` or `ModelState`. They must be in the file
+  itself; tables in linked files are not offered.
+- With several tables in a file, a choice names one option of each, such as `Large / Steel`. More
+  than 200 combinations are not offered.
+- A revision shows one configuration at a time. Generate again to change it.
+- If a configuration does not rebuild, or does not exist, the job fails and gives the reason.
+- Edits always apply to the configuration that is saved in the file.
+
+The list appears after the metadata of a revision was generated with this version of the worker.
 
 ## Drawings inside a part or assembly
 
