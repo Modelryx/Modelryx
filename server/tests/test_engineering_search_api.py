@@ -465,10 +465,8 @@ def test_ai_search_material_absence_paraphrase_returns_known_match() -> None:
 
 
 def test_ai_search_hole_absence_excludes_present_and_unknown_feature_coverage() -> None:
-    # Results come in the order of their numbers, so items of other tests cannot push these
-    # off the first page.
     absent, present, unknown = (
-        _phase22_item(name, "", {}, hole_count=holes, part_number=f"0000-{uuid.uuid4().hex}")
+        _phase22_item(name, "", {}, hole_count=holes)
         for name, holes in (
             ("Phase22 Confirmed Hole Free", 0),
             ("Phase22 Has Holes", 2),
@@ -487,7 +485,14 @@ def test_ai_search_hole_absence_excludes_present_and_unknown_feature_coverage() 
     assert body["interpretation"]["filters"]["feature_filters"] == [
         {"feature": "hole", "presence": "absent"}
     ]
+    # Other tests can fill the first page. Follow the same interpreted query
+    # across all pages so both inclusion and exclusion checks cover every match.
+    query = body["interpretation"]
     ids = {row["item_id"] for row in body["results"]}
+    for offset in range(query["limit"], body["total"], query["limit"]):
+        page = client.post("/api/v1/search", headers=AUTH, json={**query, "offset": offset})
+        assert page.status_code == 200, page.text
+        ids.update(row["item_id"] for row in page.json()["results"])
     assert absent in ids
     assert present not in ids
     assert unknown not in ids
