@@ -318,3 +318,40 @@ it('says an online server has not reported its CAD version yet', () => {
   );
   expect(reported[0].cadVersion).toBe('Siemens NX 2406');
 });
+
+const backup = {
+  detail: '',
+  last_run_at: '2026-12-20T02:00:00Z',
+  last_success_at: '2026-12-19T02:00:00Z',
+  size_bytes: 1024 ** 3,
+  copied: 'encrypted',
+  last_drill_at: null,
+};
+const withBackup = (values: object) =>
+  setup(false, {
+    '/operations/status': {
+      status: 'attention',
+      workers: [],
+      checkout_notification_health: 'HEALTHY',
+      backup: { ...backup, ...values },
+    },
+  });
+
+it('says why the last backup failed', async () => {
+  withBackup({ health: 'FAILED', detail: 'The copy folder is missing.' });
+  const section = within(await screen.findByRole('region', { name: /Backups/ }));
+  expect(section.getByRole('alert')).toHaveTextContent(
+    'The last backup failed. The copy folder is missing.'
+  );
+  expect(section.getByText('1.0 GB')).toBeVisible();
+  expect(section.getByText('Encrypted')).toBeVisible();
+  expect(section.getByText('Never')).toBeVisible();
+  expect(screen.getByText('Backup failed')).toBeVisible();
+});
+
+it('explains how to set up backups when none are scheduled', async () => {
+  withBackup({ health: 'NOT_SET_UP' });
+  const section = within(await screen.findByRole('region', { name: /Backups/ }));
+  expect(section.getByText(/modelryx_backup.py schedule/)).toBeVisible();
+  expect(section.queryByRole('alert')).toBeNull();
+});

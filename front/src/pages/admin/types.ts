@@ -97,6 +97,15 @@ export type Status = {
   checkout_notification_last_success_at: string | null;
   checkout_notification_last_examined: number;
   checkout_notification_last_created: number;
+  backup: {
+    health: 'NOT_SET_UP' | 'HEALTHY' | 'FAILED' | 'OVERDUE';
+    detail: string;
+    last_run_at: string | null;
+    last_success_at: string | null;
+    size_bytes: number | null;
+    copied: 'encrypted' | 'plain' | null;
+    last_drill_at: string | null;
+  };
   workers: WorkerStatus[];
 };
 

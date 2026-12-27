@@ -86,7 +86,7 @@ Security guidelines and best practices.
 ### Deploying to Production?
 
 1. **Review deployment guide:** [operations/deployment.md](./operations/deployment.md)
-2. **Plan backups:** [operations/backup-and-restore.md](./operations/backup-and-restore.md); run a restore drill before relying on them.
+2. **Plan backups:** [operations/backup-and-restore.md](./operations/backup-and-restore.md#back-up-every-day); daily, with an encrypted copy on another computer.
 3. **Understand system requirements:** Hardware, ports, PostgreSQL setup
 4. **Secure CAD workers:** [security/worker-security.md](./security/worker-security.md)
 5. **Configure environment variables:** Secrets, CORS, TLS

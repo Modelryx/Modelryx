@@ -50,8 +50,76 @@ Pass `--project-name` before the command when the stack uses a Compose project n
 the one Compose resolves from `.env`, for example
 `python scripts/modelryx_backup.py --project-name modelryx-clone-test backup`.
 
-Copy finished backups off the host. A backup in `backups/` on the same disk does not survive the
-loss of that disk.
+A backup in `backups/` on the same disk does not survive the loss of that disk. The next section
+sets up backups that run every day and put an encrypted copy elsewhere.
+
+## Back up every day
+
+The `run` command does everything without anyone watching: it takes a backup, puts an encrypted copy
+into another folder, removes old backups, tests a restore once a month, and reports the result.
+
+1. **Choose a folder for the copies** that does not depend on this computer: a share of another computer
+   or NAS, a USB drive, or a folder that a cloud service synchronizes. It must exist. Another disk of
+   the same computer only helps when the first disk fails.
+2. **Install [age](https://age-encryption.org)**, which encrypts the copies: `winget install FiloSottile.age`,
+   or `apt install age`. Then open a new terminal.
+3. **Make a key pair**, not in the folder of the copies:
+
+   ```powershell
+   age-keygen -o modelryx-backup-key.txt
+   ```
+
+   It prints the public key. **Keep the file in a password manager or on paper in a safe place, then delete
+   it from this computer.** The server needs only the public key, so someone who takes over the server or the
+   copies cannot read them. Without this file, nobody can restore a copy.
+4. **Add the settings to `.env`:**
+
+   ```dotenv
+   MODELRYX_BACKUP_COPY_DIR=\\nas\modelryx-backups
+   MODELRYX_BACKUP_AGE_RECIPIENT=age1...
+   ```
+
+5. **Try it, then plan it.** The API stops for a moment, as with every backup. The first run also tests a restore.
+
+   ```powershell
+   docker compose up -d --build
+   python scripts/modelryx_backup.py run
+   python scripts/modelryx_backup.py schedule --time 02:00
+   ```
+
+6. **Test the key once:** restore a copy into a throwaway stack, as described under [Restore drill](#restore-drill).
+
+On Windows, `schedule` adds a task for your account to the Task Scheduler. It runs while you are signed in (the
+screen may be locked), because Docker Desktop runs only then. If the computer is off or asleep at that time, the task
+runs when it is available again. On Linux, `schedule` prints the line for `crontab -e`. Run `schedule` again to change
+the time, and `schedule --remove` to stop.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `MODELRYX_BACKUP_DIR` | `backups` | Folder of the backups on this computer. |
+| `MODELRYX_BACKUP_KEEP` | `7` | Scheduled backups kept there. |
+| `MODELRYX_BACKUP_COPY_DIR` | none | Folder for the second copy. The copies go into a subfolder with the name of the Compose project. |
+| `MODELRYX_BACKUP_COPY_KEEP` | `30` | Copies kept there. |
+| `MODELRYX_BACKUP_AGE_RECIPIENT` | none | Public key that encrypts the copies. Separate several with a comma; each private key can open the copies. |
+| `MODELRYX_BACKUP_COPY_UNENCRYPTED` | `false` | `true` allows copies without encryption, for example on an encrypted drive in a safe. |
+| `MODELRYX_BACKUP_DRILL_DAYS` | `30` | Days between restore tests; `0` turns them off. |
+| `MODELRYX_BACKUP_ALERT_WEBHOOK` | none | Address that gets a message when a run fails, as JSON with a `text` field (Slack, Mattermost and similar). |
+
+Old backups are removed only after a new one succeeded. Backups taken by hand with `backup` stay until you delete them.
+The backups in `MODELRYX_BACKUP_DIR` are not encrypted, like the database beside them.
+
+### See whether it works
+
+**Administrator > Operations** shows the last complete backup, its size, the second copy and the last restore test.
+Administrators get a notification when a run fails, and one each day when no run was reported for a day and a half.
+The messages of all runs are in `backup.log` in the backup folder. Modelryx cannot warn you while the server itself is
+off, so look at the page now and then.
+
+### What you can lose, and how long a recovery takes
+
+With one backup a day, a failure can cost the work of up to a day. For less, plan more runs in the Task Scheduler or
+crontab. A restore takes about as long as `restore_and_check_seconds` in the newest `restore-drill-<time>.json`, plus the
+time to set up a computer with Docker and to build the images.
 
 ## Restore
 
@@ -69,7 +137,13 @@ real recovery on a new host:
    python scripts/modelryx_backup.py restore backups\modelryx-backup-20261208T164707Z
    ```
 
-   The script checks both archives against the manifest before changing anything, starts only
+   For an encrypted copy, name the file and your private key:
+
+   ```powershell
+   python scripts/modelryx_backup.py restore modelryx-backup-20261208T164707Z.tar.age --identity modelryx-backup-key.txt
+   ```
+
+   It is unpacked into a temporary folder, which is deleted afterwards. The script checks both archives against the manifest before changing anything, starts only
    `db`, restores the database in a single transaction, compares every table's row count with the
    manifest, and then unpacks the object archive with the application's file ownership.
 4. Start the stack: `docker compose up -d`. As on every start, `initialize-db` runs
@@ -100,6 +174,7 @@ live stack:
 ```powershell
 python scripts/modelryx_backup.py drill                      # take a backup, then drill it
 python scripts/modelryx_backup.py drill --backup backups\modelryx-backup-20261208T164707Z
+python scripts/modelryx_backup.py drill --backup <copy>.tar.age --identity modelryx-backup-key.txt
 ```
 
 It restores into a separate Compose project, `modelryx-restore-drill`, that publishes no host ports
@@ -110,8 +185,8 @@ inspection, and remove it afterwards with
 `docker compose -p modelryx-restore-drill down -v`. The first drill builds images for the drill
 project, so it takes longer than later ones.
 
-Run a drill after the first backup on a new installation, after upgrades, and on a regular
-schedule. It needs enough free disk for a second copy of the data.
+Run a drill after the first backup on a new installation and after upgrades; scheduled backups
+do it every month. It needs enough free disk for a second copy of the data.
 
 ## Installations using S3
 

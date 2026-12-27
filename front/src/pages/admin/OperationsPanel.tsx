@@ -9,6 +9,7 @@ import {
   RefreshCw,
   Settings2,
   Bell,
+  DatabaseBackup,
 } from 'lucide-react';
 import { api } from '../../api';
 import { Button } from '../../components/Button';
@@ -202,6 +203,68 @@ function CheckoutNotifications({ status, refresh }: { status?: Status; refresh: 
   );
 }
 
+const BACKUP_COLORS = {
+  NOT_SET_UP: '',
+  HEALTHY: 'HEALTHY',
+  FAILED: 'DEGRADED',
+  OVERDUE: 'WARNING',
+};
+
+function Backups({ backup }: { backup: Status['backup'] }) {
+  const copied = { encrypted: 'Encrypted', plain: 'Not encrypted' };
+  const date = (value: string | null) => (value ? shortDate(value) : 'Never');
+  return (
+    <section className="admin-section checkout-notifications" aria-labelledby="backups-title">
+      <div className="admin-panel-heading">
+        <div>
+          <h2 id="backups-title">
+            <DatabaseBackup size={16} /> Backups{' '}
+            <span className="server-status" data-status={BACKUP_COLORS[backup.health]}>
+              {readable(backup.health)}
+            </span>
+          </h2>
+          <p>
+            {backup.health === 'NOT_SET_UP'
+              ? 'No scheduled backups are reported. Set them up on the server with scripts/modelryx_backup.py schedule.'
+              : 'Scheduled on the server. Administrators get a notification when a backup fails or is overdue.'}
+          </p>
+        </div>
+      </div>
+      {backup.health !== 'NOT_SET_UP' && (
+        <dl>
+          <div>
+            <dt>Last complete backup</dt>
+            <dd>{date(backup.last_success_at)}</dd>
+          </div>
+          <div>
+            <dt>Size</dt>
+            <dd>{bytes(backup.size_bytes)}</dd>
+          </div>
+          <div>
+            <dt>Second copy</dt>
+            <dd>{backup.copied ? copied[backup.copied] : 'None'}</dd>
+          </div>
+          <div>
+            <dt>Last restore test</dt>
+            <dd>{date(backup.last_drill_at)}</dd>
+          </div>
+        </dl>
+      )}
+      {backup.health === 'FAILED' && (
+        <p className="server-note" role="alert">
+          The last backup failed. {backup.detail}
+        </p>
+      )}
+      {backup.health === 'OVERDUE' && (
+        <p className="server-note" role="alert">
+          No backup has run since {date(backup.last_run_at)}. Check the scheduled task on the
+          server.
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function OperationsPanel() {
   const status = useResource<Status>('/operations/status');
   const config = useResource<CadWorkerSettings>('/admin/cad-workers');
@@ -273,6 +336,8 @@ export function OperationsPanel() {
     failedRevisions &&
       (failedRevisions === 1 ? '1 failed revision' : failedRevisions + ' failed revisions'),
     overdue && (overdue === 1 ? '1 overdue approval' : overdue + ' overdue approvals'),
+    status.data?.backup?.health === 'FAILED' && 'Backup failed',
+    status.data?.backup?.health === 'OVERDUE' && 'Backup overdue',
   ].filter(Boolean);
   return (
     <div className="admin-tab-panel operations-panel">
@@ -365,6 +430,7 @@ export function OperationsPanel() {
         </p>
       </section>
       {workload && <QueueOverview workload={workload} />}
+      {status.data?.backup && <Backups backup={status.data.backup} />}
       <CheckoutNotifications status={status.data} refresh={status.retry} />
       {action && (
         <ServerDialog

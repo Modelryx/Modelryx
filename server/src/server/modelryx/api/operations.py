@@ -25,6 +25,7 @@ from modelryx.models import (
     StagingSession,
     WorkerHeartbeat,
 )
+from modelryx.services.backup_status import BackupStatus, backup_status
 from modelryx.services.cad_routing import NATIVE_JOB_TYPES, NEUTRAL_JOB_TYPES
 from modelryx.services.cad_worker_settings import CAD_WORKER_KEY, configured_url, worker_default
 from modelryx.services.checkout_notifications import checkout_notification_health
@@ -127,6 +128,7 @@ class OperationalStatus(BaseModel):
     checkout_notification_last_success_at: datetime | None
     checkout_notification_last_examined: int
     checkout_notification_last_created: int
+    backup: BackupStatus
     pending_approval_requests: int
     overdue_approval_requests: int
     oldest_pending_approval_age_seconds: int
@@ -250,11 +252,13 @@ def operational_status(db: Db, principal: Actor, settings: Config) -> Operationa
         if oldest_requested_at
         else 0
     )
+    backup = backup_status(db, now)
     unhealthy = (
         jobs.get("FAILED", 0) > 0
         or revisions.get("FAILED", 0) > 0
         or notification_health.health != "HEALTHY"
         or overdue_approvals > 0
+        or backup.health in {"FAILED", "OVERDUE"}
     )
     return OperationalStatus(
         status="attention" if unhealthy else "ok",
@@ -273,6 +277,7 @@ def operational_status(db: Db, principal: Actor, settings: Config) -> Operationa
         checkout_notification_last_success_at=notification_health.last_success_at,
         checkout_notification_last_examined=notification_health.last_examined,
         checkout_notification_last_created=notification_health.last_created,
+        backup=backup,
         pending_approval_requests=pending_approvals,
         overdue_approval_requests=overdue_approvals,
         oldest_pending_approval_age_seconds=oldest_age,

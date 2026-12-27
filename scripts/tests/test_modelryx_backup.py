@@ -2,8 +2,11 @@
 
 import importlib.util
 import json
+import re
+import shutil
 import subprocess
 import tarfile
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -47,8 +50,9 @@ class FakeDocker:
         return [" ".join(call[call.index("compose") + 1:]) for call in self.calls]
 
     def __call__(self, command, cwd=None, stdin=None, stdout=None, stderr=None,
-                 capture_output=False, text=False, check=False):
+                 capture_output=False, text=False, check=False, env=None):
         self.calls.append(command)
+        self.env = env
         line = " ".join(command)
         if self.fail_on and self.fail_on in line:
             return subprocess.CompletedProcess(command, 1, "", "failed")
@@ -137,7 +141,7 @@ def test_restore_loads_database_then_objects_into_an_empty_stack(tmp_path, backu
     [
         ({"running": "db\napi\n"}, "Stop api"),
         ({"running": "db\n", "tables": "12"}, "already has tables"),
-        ({"running": "db\n", "objects": "/var/lib/modelryx/objects/parts\n"}, "not empty"),
+        ({"running": "db\n", "objects": "stored:parts\n"}, "not empty"),
     ],
 )
 def test_restore_refuses_a_stack_that_is_not_empty(
@@ -147,6 +151,12 @@ def test_restore_refuses_a_stack_that_is_not_empty(
     with pytest.raises(mb.BackupError, match=message):
         mb.restore(mb.Compose(runner=docker), backup_dir)
     assert not any("pg_restore" in verb for verb in docker.verbs())
+
+
+def test_messages_of_a_first_image_build_are_not_stored_files(tmp_path, backup_dir) -> None:
+    docker = FakeDocker(tmp_path, running="db\n", objects="#1 [internal] load build definition\n")
+    mb.restore(mb.Compose(runner=docker), backup_dir)
+    assert any("tar -xzf" in verb for verb in docker.verbs())
 
 
 def test_restore_rejects_a_changed_archive_before_touching_the_stack(tmp_path, backup_dir) -> None:
@@ -203,3 +213,187 @@ def test_explicit_local_backend_is_backed_up(tmp_path) -> None:
     docker = FakeDocker(tmp_path, storage_backend="local")
     target = mb.backup(mb.Compose(runner=docker), tmp_path / "backups")
     assert mb.read_manifest(target)["objects"]["files"] == 1
+
+
+def _plan(tmp_path, **values):
+    return mb.Plan(**{"directory": tmp_path / "backups", "drill_days": 0, **values})
+
+
+def _reports(docker) -> list[dict]:
+    return [json.loads(call[-1]) for call in docker.calls
+            if "modelryx.services.backup_status" in call]
+
+
+def _fake_backup(folder: Path, day: int, *, scheduled: bool = True) -> Path:
+    path = folder / f"modelryx-backup-202601{day:02}T020000Z"
+    path.mkdir(parents=True)
+    (path / mb.MANIFEST).write_text(json.dumps({"scheduled": scheduled}), encoding="utf-8")
+    return path
+
+
+def test_a_run_copies_cleans_up_and_reports(tmp_path) -> None:
+    plan = _plan(tmp_path, keep=2, copy_dir=tmp_path / "share", copy_keep=1, allow_plain_copy=True)
+    plan.copy_dir.mkdir()
+    by_hand = _fake_backup(plan.directory, 1, scheduled=False)
+    old = [_fake_backup(plan.directory, day) for day in (2, 3)]
+    project = plan.copy_dir / "modelryx-platform"
+    project.mkdir()
+    (project / "modelryx-backup-20260102T020000Z.tar").write_bytes(b"old")
+    (project / "notes.txt").write_text("mine")
+    docker = FakeDocker(tmp_path)
+
+    assert mb.run_plan(mb.Compose(runner=docker), plan) == []
+
+    assert by_hand.is_dir(), "a backup taken by hand is kept"
+    assert [folder.is_dir() for folder in old] == [False, True]
+    copy = [file.name for file in project.iterdir()]
+    assert "notes.txt" in copy and len(copy) == 2
+    [report] = _reports(docker)
+    assert report["outcome"] == "completed"
+    assert report["copied"] == "plain"
+    assert report["size_bytes"] > 0
+
+
+def test_a_copy_can_be_restored(tmp_path) -> None:
+    folder = mb.backup(mb.Compose(runner=FakeDocker(tmp_path)), tmp_path / "backups")
+    (tmp_path / "share").mkdir()
+    copy = mb.copy_backup(folder, "p", _plan(tmp_path, copy_dir=tmp_path / "share"))
+    with mb.opened_backup(copy, None) as opened:
+        assert mb.read_manifest(opened) == mb.read_manifest(folder)
+    assert not opened.exists()
+
+
+def test_a_missing_copy_folder_fails_the_run_but_keeps_the_backup(tmp_path, monkeypatch) -> None:
+    alerts = []
+    monkeypatch.setattr(mb, "send_alert", lambda webhook, text: alerts.append(text))
+    plan = _plan(tmp_path, copy_dir=tmp_path / "unplugged", allow_plain_copy=True,
+                 webhook="https://chat.example/secret")
+    docker = FakeDocker(tmp_path)
+
+    [problem] = mb.run_plan(mb.Compose(runner=docker), plan)
+
+    assert "not connected" in problem
+    assert not plan.copy_dir.exists()
+    assert len(mb.scheduled_backups(plan.directory)) == 1
+    assert _reports(docker)[0]["outcome"] == "failed"
+    assert "not connected" in alerts[0]
+
+
+def test_a_failed_backup_removes_nothing(tmp_path) -> None:
+    plan = _plan(tmp_path, keep=1)
+    old = [_fake_backup(plan.directory, day) for day in (2, 3)]
+    docker = FakeDocker(tmp_path, fail_on="pg_dump")
+    assert mb.run_plan(mb.Compose(runner=docker), plan)
+    assert all(folder.is_dir() for folder in old)
+    assert _reports(docker)[0]["outcome"] == "failed"
+
+
+def test_an_api_that_stays_down_is_a_problem(tmp_path) -> None:
+    docker = FakeDocker(tmp_path, fail_on="start api")
+    [problem] = mb.run_plan(mb.Compose(runner=docker), _plan(tmp_path))
+    assert "did not start again" in problem
+
+
+def test_a_restore_is_tested_when_the_last_test_is_old(tmp_path, monkeypatch) -> None:
+    drills = []
+
+    def drill(live, folder, *_):
+        drills.append(folder)
+        return {"passed": True, "drill_finished_at": datetime.now(UTC).isoformat()}
+
+    monkeypatch.setattr(mb, "drill", drill)
+    monkeypatch.setattr(mb, "backup", lambda compose, folder, scheduled: taken)
+    plan = _plan(tmp_path, drill_days=30)
+    taken = _fake_backup(plan.directory, 2)
+    for name in mb.BACKUP_FILES:
+        (taken / name).touch()
+    compose = mb.Compose(runner=FakeDocker(tmp_path))
+    mb.run_plan(compose, plan)
+    mb.run_plan(compose, plan)
+    assert drills == [taken]
+    old = (datetime.now(UTC) - timedelta(days=30)).isoformat()
+    (plan.directory / "schedule-state.json").write_text(json.dumps({"last_drill_at": old}))
+    mb.run_plan(compose, plan)
+    assert len(drills) == 2
+
+
+def test_only_one_backup_runs_at_a_time(tmp_path) -> None:
+    refused = pytest.raises(mb.BackupError, match="Another backup")
+    with mb.exclusive(tmp_path), refused, mb.exclusive(tmp_path):
+        pass
+    with mb.exclusive(tmp_path):
+        pass
+
+
+@pytest.mark.parametrize(
+    ("values", "message"),
+    [
+        ({"COPY_DIR": "x"}, "AGE_RECIPIENT"),
+        ({"AGE_RECIPIENT": "AGE-SECRET-KEY-1ABC"}, "public key"),
+        ({"KEEP": "0"}, "KEEP"),
+        ({"ALERT_WEBHOOK": "file:///etc/passwd"}, "http"),
+    ],
+)
+def test_unsafe_settings_are_refused(values, message) -> None:
+    with pytest.raises(mb.BackupError, match=message) as error:
+        mb.load_plan({f"MODELRYX_BACKUP_{name}": value for name, value in values.items()})
+    assert "SECRET-KEY" not in str(error.value)
+
+
+def test_settings_come_from_the_env_file(tmp_path) -> None:
+    file = tmp_path / ".env"
+    file.write_text('# MODELRYX_BACKUP_KEEP=1\r\nMODELRYX_BACKUP_KEEP=5\r\n'
+                    'MODELRYX_BACKUP_COPY_DIR="\\\\nas\\share"\r\n'
+                    "MODELRYX_BACKUP_AGE_RECIPIENT=age1one, age1two\r\n", encoding="utf-8")
+    plan = mb.load_plan(mb.read_env_file(file))
+    assert (plan.keep, plan.copy_dir) == (5, Path("\\\\nas\\share"))
+    assert plan.recipients == ("age1one", "age1two")
+
+
+def test_schedule_plans_and_removes_the_run_command(tmp_path, capsys) -> None:
+    docker = FakeDocker(tmp_path)
+    compose = mb.Compose("modelryx-platform", runner=docker)
+    mb.schedule(compose, _plan(tmp_path), "02:30", remove=False)
+    if mb.os.name == "nt":
+        assert "Register-ScheduledTask" in docker.calls[-1][-1]
+        assert docker.env["MXR_TIME"] == "02:30"
+        assert docker.env["MXR_ARGUMENTS"].endswith("--project-name modelryx-platform run")
+    else:
+        assert re.match(r"30 02 \* \* \* .* run$", capsys.readouterr().out.strip())
+    mb.schedule(compose, _plan(tmp_path), "02:30", remove=True)
+    assert _reports(docker) == [{"outcome": "stopped"}]
+    with pytest.raises(mb.BackupError, match="--time"):
+        mb.schedule(compose, _plan(tmp_path), "2 o'clock", remove=False)
+
+
+@pytest.mark.skipif(not shutil.which("age"), reason="age is not installed")
+def test_an_encrypted_copy_opens_only_with_its_key(tmp_path) -> None:
+    def key(name):
+        path = tmp_path / name
+        subprocess.run(["age-keygen", "-o", str(path)], check=True, capture_output=True)
+        return path, re.search(r"age1\w+", path.read_text())[0]
+
+    identity, recipient = key("key.txt")
+    other, _ = key("other.txt")
+    folder = mb.backup(mb.Compose(runner=FakeDocker(tmp_path)), tmp_path / "backups")
+    (tmp_path / "share").mkdir()
+    plan = _plan(tmp_path, copy_dir=tmp_path / "share", recipients=(recipient,))
+    copy = mb.copy_backup(folder, "p", plan)
+    assert copy.name.endswith(".tar.age")
+    assert b"modelryx-backup" not in copy.read_bytes()
+    with mb.opened_backup(copy, identity) as opened:
+        assert mb.read_manifest(opened) == mb.read_manifest(folder)
+
+    def refused(file, with_key, message):
+        with pytest.raises(mb.BackupError, match=message), mb.opened_backup(file, with_key):
+            pass
+
+    refused(copy, None, "--identity")
+    refused(copy, other, "could not be read")
+    damaged = tmp_path / "damaged.tar.age"
+    damaged.write_bytes(copy.read_bytes()[:-20])
+    refused(damaged, identity, "could not be read")
+    with pytest.raises(mb.BackupError, match="could not be written"):
+        mb.copy_backup(folder, "p", _plan(tmp_path, copy_dir=tmp_path / "share",
+                                          recipients=("age1wrong",)))
+    assert [file.name for file in copy.parent.iterdir()] == [copy.name]

@@ -137,6 +137,7 @@ def run_maintenance(db, settings: Settings) -> None:
     from modelryx.engineering_search.feedback import expire_feedback
     from modelryx.knowledge.refresh import reconcile_refreshes
     from modelryx.services.approval_escalations import create_overdue_approval_escalations
+    from modelryx.services.backup_status import notify_backup_problem
     from modelryx.services.checkout_notifications import (
         create_checkout_expiry_notifications,
         record_checkout_notification_run,
@@ -161,6 +162,7 @@ def run_maintenance(db, settings: Settings) -> None:
         )
         record_checkout_notification_run(db, result=notifications)
         approval_escalations = create_overdue_approval_escalations(db)
+        notify_backup_problem(db)
         db.commit()
         logger.info(
             "checkout_expiry_notification_run_completed created=%s examined=%s",

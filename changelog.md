@@ -9,6 +9,10 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- **Daily backups**: `scripts/modelryx_backup.py schedule` backs up Modelryx every day, puts an encrypted copy into a
+  folder on another computer, removes old backups and tests a restore every month. Administrators see the result under
+  Operations and get a notification when a backup fails or is overdue. See
+  [backup and restore](docs/operations/backup-and-restore.md#back-up-every-day).
 - **HTTPS for other computers**: `compose.https.yaml` adds a web server that serves the web app and the API together
   at one HTTPS address, with a certificate of its own or yours. It is off until you set it up; see
   [HTTPS](docs/operations/https.md).
@@ -295,6 +299,8 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- A **restore on a new computer** no longer stops with "The target object volume is not empty" the first time, when
+  Docker still has to build an image.
 - The overview image of a very detailed part needs much less memory. A part with more than 1.5 million triangles is
   simplified before it is drawn, and each process draws one image at a time.
 - Looking for a CAD worker that is offline no longer holds up all other requests to the server.

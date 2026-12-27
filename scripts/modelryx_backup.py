@@ -10,6 +10,13 @@ started again. A restore goes into an empty stack only and leaves schema upgrade
     python scripts/modelryx_backup.py verify [--project-name NAME]
     python scripts/modelryx_backup.py drill [--backup backups/modelryx-backup-<time>]
 
+Unattended, with the MODELRYX_BACKUP_* settings of .env: ``run`` takes a backup, puts an encrypted
+copy into another folder, removes old ones, tests a restore from time to time, and reports the
+result. ``schedule`` plans it for every day.
+
+    python scripts/modelryx_backup.py run
+    python scripts/modelryx_backup.py schedule [--time 02:00] [--remove]
+
 Only the local storage backend is supported: with MODELRYX_STORAGE_BACKEND=s3 the files are in a
 bucket this script cannot capture consistently, and it refuses to run backup or restore.
 
@@ -17,15 +24,25 @@ See docs/operations/backup-and-restore.md.
 """
 
 import argparse
+import contextlib
+import functools
 import hashlib
 import json
 import os
+import platform
+import re
+import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
-from datetime import UTC, datetime
+import urllib.request
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,6 +51,10 @@ FORMAT_VERSION = 1
 MANIFEST = "manifest.json"
 DATABASE_FILE = "database.dump"
 OBJECTS_FILE = "objects.tar.gz"
+BACKUP_FILES = (MANIFEST, DATABASE_FILE, OBJECTS_FILE)
+BACKUP_NAME = re.compile(r"modelryx-backup-\d{8}T\d{6}Z")
+# A scheduled run has no window; without this, each program that it starts would open one.
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.stderr is None else 0
 DB_SERVICE = "db"
 DB_USER = "modelryx"
 DB_NAME = "modelryx"
@@ -75,8 +96,15 @@ class BackupError(RuntimeError):
     pass
 
 
+# Set by the run command, which nobody watches.
+log_file = None
+
+
 def log(message: str) -> None:
-    print(message, file=sys.stderr, flush=True)
+    if sys.stderr is not None:
+        print(message, file=sys.stderr, flush=True)
+    if log_file is not None:
+        print(f"{datetime.now():%Y-%m-%d %H:%M:%S} {message}", file=log_file, flush=True)
 
 
 class Compose:
@@ -85,7 +113,7 @@ class Compose:
     def __init__(self, project: str | None = None, files: tuple[Path, ...] = (), runner=None):
         self.project = project
         self.files = files
-        self.runner = runner or subprocess.run
+        self.runner = runner or functools.partial(subprocess.run, creationflags=NO_WINDOW)
 
     def command(self, *args: str) -> list[str]:
         command = ["docker", "compose"]
@@ -97,7 +125,8 @@ class Compose:
 
     def run(self, *args: str, stdin=None, stdout=None, stderr=None, check: bool = True):
         result = self.runner(
-            self.command(*args), cwd=ROOT, stdin=stdin, stdout=stdout, stderr=stderr, check=False
+            self.command(*args), cwd=ROOT, stdin=stdin, stdout=stdout or log_file,
+            stderr=stderr or log_file, check=False,
         )
         if check and result.returncode != 0:
             raise BackupError(f"Command failed ({result.returncode}): {' '.join(result.args)}")
@@ -183,7 +212,7 @@ def require_local_storage(compose: Compose) -> None:
         )
 
 
-def backup(compose: Compose, output_dir: Path) -> Path:
+def backup(compose: Compose, output_dir: Path, scheduled: bool = False) -> Path:
     require_local_storage(compose)
     project = compose.project_name()
     running = compose.running()
@@ -219,14 +248,17 @@ def backup(compose: Compose, output_dir: Path) -> Path:
         quiesced_seconds = round(time.monotonic() - quiesced_at, 1)
         if writers:
             log(f"Starting {', '.join(writers)} again")
-            compose.run("start", *writers, check=False)
+            restarted = compose.run("start", *writers, check=False).returncode == 0
         if started_db:
             compose.run("stop", DB_SERVICE, check=False)
+    if writers and not restarted:
+        raise BackupError(f"{', '.join(writers)} did not start again; run docker compose up -d")
     manifest = {
         "format": FORMAT,
         "version": FORMAT_VERSION,
         "created_at": datetime.now(UTC).isoformat(),
         "compose_project": project,
+        "scheduled": scheduled,
         "schema_revision": revision,
         "quiesced_services": writers,
         "quiesced_seconds": quiesced_seconds,
@@ -281,9 +313,10 @@ def require_empty_target(compose: Compose) -> None:
         )
     leftover = compose.output(
         "run", "--rm", "--no-deps", "-T", STORAGE_SERVICE, "sh", "-c",
-        f"mkdir -p {OBJECT_ROOT} && find {OBJECT_ROOT} -mindepth 1 -print -quit",
+        f"mkdir -p {OBJECT_ROOT} && find {OBJECT_ROOT} -mindepth 1 -printf 'stored:%P\\n' -quit",
     )
-    if leftover.strip():
+    # On a new host, Compose first builds the image and writes its messages here too.
+    if any(line.startswith("stored:") for line in leftover.splitlines()):
         raise BackupError("The target object volume is not empty. Restore only into an empty stack.")
 
 
@@ -381,6 +414,448 @@ def drill(live: Compose, backup_dir: Path | None, output_dir: Path, project: str
     return report
 
 
+@dataclass(frozen=True)
+class Plan:
+    """The MODELRYX_BACKUP_* settings of unattended runs."""
+
+    directory: Path = ROOT / "backups"
+    keep: int = 7
+    copy_dir: Path | None = None
+    copy_keep: int = 30
+    recipients: tuple[str, ...] = ()
+    allow_plain_copy: bool = False
+    webhook: str = ""
+    drill_days: int = 30
+
+
+def read_env_file(path: Path) -> dict[str, str]:
+    values = {}
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            name, separator, value = line.strip().partition("=")
+            if separator and not name.startswith("#"):
+                values[name.strip()] = value.strip().strip("'\"")
+    return values
+
+
+def load_plan(values: Mapping[str, str]) -> Plan:
+    def text(name: str) -> str:
+        return values.get(f"MODELRYX_BACKUP_{name}", "").strip()
+
+    def number(name: str, default: int, minimum: int) -> int:
+        value = text(name) or str(default)
+        if not value.isdecimal() or int(value) < minimum:
+            raise BackupError(f"MODELRYX_BACKUP_{name} must be a whole number from {minimum}")
+        return int(value)
+
+    recipients = tuple(part for part in re.split(r"[\s,]+", text("AGE_RECIPIENT")) if part)
+    if any(not part.startswith("age1") for part in recipients):
+        # Without the value: someone may have entered the private key.
+        raise BackupError(
+            "MODELRYX_BACKUP_AGE_RECIPIENT must be the public key, which starts with age1"
+        )
+    plan = Plan(
+        directory=ROOT / (text("DIR") or "backups"),
+        keep=number("KEEP", 7, 1),
+        copy_dir=Path(text("COPY_DIR")) if text("COPY_DIR") else None,
+        copy_keep=number("COPY_KEEP", 30, 1),
+        recipients=recipients,
+        allow_plain_copy=text("COPY_UNENCRYPTED").lower() == "true",
+        webhook=text("ALERT_WEBHOOK"),
+        drill_days=number("DRILL_DAYS", 30, 0),
+    )
+    if plan.webhook and not plan.webhook.startswith(("https://", "http://")):
+        raise BackupError("MODELRYX_BACKUP_ALERT_WEBHOOK must be an http or https address")
+    if plan.copy_dir and not plan.recipients and not plan.allow_plain_copy:
+        raise BackupError(
+            "Copies hold all files and password hashes. Set MODELRYX_BACKUP_AGE_RECIPIENT to "
+            "encrypt them, or MODELRYX_BACKUP_COPY_UNENCRYPTED=true if the copy folder is safe"
+        )
+    return plan
+
+
+def find_age() -> str:
+    age = shutil.which("age")
+    if not age:
+        raise BackupError(
+            "The encryption tool age was not found. Install it (Windows: winget install "
+            "FiloSottile.age; Debian and Ubuntu: apt install age) and open a new terminal"
+        )
+    return age
+
+
+@contextlib.contextmanager
+def exclusive(directory: Path):
+    """Allow one backup at a time. The lock ends with the process, also after a crash."""
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / ".lock").open("a+b") as handle:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise BackupError(f"Another backup is running in {directory}") from exc
+        yield
+
+
+class HashingFile:
+    """Write a file and hash what was meant to be written."""
+
+    def __init__(self, handle):
+        self.handle = handle
+        self.digest = hashlib.sha256()
+
+    def write(self, data: bytes) -> int:
+        self.digest.update(data)
+        self.handle.write(data)
+        return len(data)
+
+
+def write_archive(backup_dir: Path, stream) -> None:
+    with tarfile.open(fileobj=stream, mode="w|", bufsize=1024 * 1024) as archive:
+        for name in BACKUP_FILES:
+            archive.add(backup_dir / name, arcname=name, recursive=False)
+
+
+def encrypt_archive(backup_dir: Path, output: HashingFile, recipients: tuple[str, ...]) -> None:
+    command = [find_age()]
+    for recipient in recipients:
+        command += ["-r", recipient]
+    process = subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        creationflags=NO_WINDOW,
+    )
+    problems: list[OSError] = []
+
+    def drain() -> None:
+        try:
+            while chunk := process.stdout.read(1024 * 1024):
+                output.write(chunk)
+        except OSError as exc:  # Reported by the main thread.
+            problems.append(exc)
+            process.kill()
+
+    reader = threading.Thread(target=drain)
+    reader.start()
+    try:
+        write_archive(backup_dir, process.stdin)
+        process.stdin.close()
+    except OSError as exc:  # age ended early, or the drain stopped it.
+        problems.append(exc)
+        process.kill()
+    reader.join()
+    message = process.stderr.read().decode(errors="replace").strip()
+    status = process.wait()
+    process.stdout.close()
+    process.stderr.close()
+    if problems or status != 0:
+        reason = message or (str(problems[0]) if problems else f"exit code {status}")
+        raise BackupError(f"The encrypted copy could not be written: {reason}")
+
+
+def copy_backup(backup_dir: Path, project: str, plan: Plan) -> Path:
+    """Put one file for the backup into the copy folder, and read it back."""
+    if not plan.copy_dir.is_dir():
+        # Not created: for a drive or share that is not connected, that would fill the local disk.
+        raise BackupError(f"The copy folder {plan.copy_dir} does not exist or is not connected")
+    folder = plan.copy_dir / project
+    folder.mkdir(exist_ok=True)
+    target = folder / f"{backup_dir.name}.tar{'.age' if plan.recipients else ''}"
+    partial = folder / f".{target.name}.partial"
+    log(f"Copying the backup to {target}")
+    try:
+        with partial.open("wb") as handle:
+            output = HashingFile(handle)
+            if plan.recipients:
+                encrypt_archive(backup_dir, output, plan.recipients)
+            else:
+                write_archive(backup_dir, output)
+        if sha256_file(partial) != output.digest.hexdigest():
+            raise BackupError(f"The copy {target} differs from what was written")
+        partial.replace(target)
+    except OSError as exc:
+        raise BackupError(f"The copy to {target} failed: {exc}") from exc
+    finally:
+        with contextlib.suppress(OSError):
+            partial.unlink(missing_ok=True)
+    return target
+
+
+@contextlib.contextmanager
+def opened_backup(source: Path, identity: Path | None):
+    """Give the folder of a backup. A copy is decrypted and unpacked for as long as it is used."""
+    if source.is_dir():
+        yield source
+        return
+    if not source.is_file():
+        raise BackupError(f"{source} does not exist")
+    process = None
+    if source.suffix == ".age":
+        if identity is None:
+            raise BackupError("This copy is encrypted: pass --identity with the private key file")
+        process = subprocess.Popen(
+            [find_age(), "-d", "-i", str(identity), str(source)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW,
+        )
+    with tempfile.TemporaryDirectory(prefix="modelryx-backup-") as temporary:
+        folder = Path(temporary)
+        log(f"Unpacking {source}")
+        failure = None
+        try:
+            with contextlib.ExitStack() as stack:
+                stream = process.stdout if process else stack.enter_context(source.open("rb"))
+                archive = stack.enter_context(tarfile.open(fileobj=stream, mode="r|"))
+                for member in archive:
+                    if member.name not in BACKUP_FILES or not member.isfile():
+                        raise BackupError(f"{source} contains an unexpected entry")
+                    with (folder / member.name).open("wb") as handle:
+                        shutil.copyfileobj(archive.extractfile(member), handle, 1024 * 1024)
+                # age reports a cut-off file only at its end.
+                while stream.read(1024 * 1024):
+                    pass
+        except (OSError, tarfile.TarError) as exc:
+            failure = str(exc)
+        except BackupError:
+            if process:
+                process.kill()
+                process.communicate()
+            raise
+        if process:
+            message = process.communicate()[1].decode(errors="replace").strip()
+            if process.returncode != 0:
+                failure = message or "age failed"
+        if failure:
+            raise BackupError(f"{source} could not be read: {failure}")
+        yield folder
+
+
+def scheduled_backups(directory: Path) -> list[Path]:
+    """Backups that a scheduled run made, oldest first. Others are never deleted."""
+    found = []
+    for folder in sorted(directory.glob("modelryx-backup-*")):
+        with contextlib.suppress(OSError, ValueError):
+            manifest = json.loads((folder / MANIFEST).read_text(encoding="utf-8"))
+            if manifest.get("scheduled") is True and BACKUP_NAME.fullmatch(folder.name):
+                found.append(folder)
+    return found
+
+
+def remove_old_backups(directory: Path, keep: int) -> None:
+    for folder in scheduled_backups(directory)[:-keep]:
+        log(f"Removing the old backup {folder.name}")
+        shutil.rmtree(folder)
+
+
+def remove_old_copies(folder: Path, keep: int) -> None:
+    copies = sorted(
+        file for file in folder.iterdir()
+        if BACKUP_NAME.fullmatch(file.name.removesuffix(".age").removesuffix(".tar"))
+        and file.name.endswith((".tar", ".tar.age"))
+    )
+    for file in copies[:-keep]:
+        log(f"Removing the old copy {file.name}")
+        file.unlink()
+
+
+def wait_for_docker(compose: Compose, timeout: float = 600) -> None:
+    """After a start of the computer, Docker needs some time."""
+    deadline = time.monotonic() + timeout
+    while compose.runner(["docker", "info"], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, check=False).returncode != 0:
+        if time.monotonic() > deadline:
+            raise BackupError("Docker is not running")
+        time.sleep(10)
+
+
+def require_space(plan: Plan) -> None:
+    previous = scheduled_backups(plan.directory)
+    if not previous:
+        return
+    size = sum(file.stat().st_size for file in previous[-1].iterdir() if file.is_file())
+    if shutil.disk_usage(plan.directory).free < size * 1.2:
+        raise BackupError(f"Too little free space in {plan.directory} for another backup")
+
+
+def report_run(compose: Compose, report: dict) -> bool:
+    """Tell the Modelryx server, which shows the result to administrators."""
+    result = compose.run(
+        "exec", "-T", "api", "python", "-m", "modelryx.services.backup_status",
+        json.dumps(report), check=False,
+    )
+    if result.returncode != 0:
+        log("warning: the result could not be reported to Modelryx. Is its API up to date?")
+    return result.returncode == 0
+
+
+def send_alert(webhook: str, text: str) -> None:
+    request = urllib.request.Request(
+        webhook, json.dumps({"text": text}).encode(), {"Content-Type": "application/json"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30):
+            pass
+    except (OSError, ValueError) as exc:
+        # Without the address: it usually contains a secret.
+        log(f"warning: the alert could not be sent: {type(exc).__name__}")
+
+
+def run_plan(compose: Compose, plan: Plan, drill_project: str = DRILL_PROJECT) -> list[str]:
+    """One unattended run. Later steps also run after a failed one; gives the problems."""
+    problems: list[str] = []
+    report: dict = {"interval_hours": 24}
+    state_file = plan.directory / "schedule-state.json"
+    try:
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {}
+
+    def step(name: str, action):
+        try:
+            return action()
+        except Exception as exc:  # noqa: BLE001 - nobody watches, so every error must be reported
+            reason = str(exc) or type(exc).__name__
+            log(f"error: {name}: {reason}")
+            problems.append(f"{name}: {reason}")
+
+    def capture() -> Path:
+        wait_for_docker(compose)
+        for leftover in plan.directory.glob(".modelryx-backup-*.partial"):
+            shutil.rmtree(leftover)
+        require_space(plan)
+        return backup(compose, plan.directory, scheduled=True)
+
+    def copy() -> None:
+        target = copy_backup(taken, compose.project_name(), plan)
+        report["copied"] = "encrypted" if plan.recipients else "plain"
+        remove_old_copies(target.parent, plan.copy_keep)
+
+    def restore_test() -> None:
+        result = drill(compose, taken, plan.directory, drill_project, 20, False)
+        if not result.get("passed"):
+            raise BackupError(f"the restored copy has errors; see the report in {taken}")
+        state["last_drill_at"] = result["drill_finished_at"]
+        state_file.write_text(json.dumps(state) + "\n", encoding="utf-8")
+
+    with exclusive(plan.directory):
+        taken = step("The backup failed", capture)
+        if taken:
+            report["backup"] = taken.name
+            report["size_bytes"] = sum(
+                (taken / name).stat().st_size for name in BACKUP_FILES
+            )
+            step("Old backups could not be removed",
+                 lambda: remove_old_backups(plan.directory, plan.keep))
+            if plan.copy_dir:
+                step("The second copy failed", copy)
+            last = state.get("last_drill_at")
+            if plan.drill_days and (
+                not last
+                or datetime.now(UTC) - datetime.fromisoformat(last)
+                > timedelta(days=plan.drill_days) - timedelta(hours=12)
+            ):
+                step("The restore test failed", restore_test)
+    detail = " ".join(f"{problem.rstrip('.')}." for problem in problems)
+    report.update(
+        outcome="failed" if problems else "completed", detail=detail[:1000],
+        last_drill_at=state.get("last_drill_at"),
+    )
+    report_run(compose, report)
+    if problems and plan.webhook:
+        send_alert(plan.webhook, f"Modelryx backup on {platform.node()}: {detail}")
+    return problems
+
+
+REGISTER_TASK = """\
+$ErrorActionPreference = 'Stop'
+$action = New-ScheduledTaskAction -Execute $env:MXR_PYTHON -Argument $env:MXR_ARGUMENTS `
+    -WorkingDirectory $env:MXR_ROOT
+$trigger = New-ScheduledTaskTrigger -Daily -At $env:MXR_TIME
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries `
+    -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew `
+    -ExecutionTimeLimit (New-TimeSpan -Hours 12)
+$user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+$principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive
+Register-ScheduledTask -TaskName $env:MXR_TASK -Action $action -Trigger $trigger `
+    -Settings $settings -Principal $principal -Force `
+    -Description 'Backs up Modelryx; see docs/operations/backup-and-restore.md' | Out-Null
+"""
+REMOVE_TASK = """\
+$ErrorActionPreference = 'Stop'
+if (Get-ScheduledTask -TaskName $env:MXR_TASK -ErrorAction SilentlyContinue) {
+    Unregister-ScheduledTask -TaskName $env:MXR_TASK -Confirm:$false
+}
+"""
+
+
+def schedule(compose: Compose, plan: Plan, at: str, remove: bool) -> None:
+    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at):
+        raise BackupError("--time must be a time such as 02:00")
+    project = compose.project_name()
+    arguments = [str(Path(__file__).resolve())]
+    if compose.project:
+        arguments += ["--project-name", compose.project]
+    arguments.append("run")
+    if not remove:
+        # Problems that would only show up at night.
+        require_local_storage(compose)
+        if plan.recipients:
+            find_age()
+        if plan.copy_dir and not plan.copy_dir.is_dir():
+            raise BackupError(f"The copy folder {plan.copy_dir} does not exist")
+    if os.name == "nt":
+        python = Path(sys.executable)
+        windowless = python.with_name("pythonw.exe")
+        environment = {
+            **os.environ,
+            "MXR_PYTHON": str(windowless if windowless.is_file() else python),
+            "MXR_ARGUMENTS": subprocess.list2cmdline(arguments),
+            "MXR_ROOT": str(ROOT),
+            "MXR_TIME": at,
+            "MXR_TASK": f"Modelryx backup ({project})",
+        }
+        result = compose.runner(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             REMOVE_TASK if remove else REGISTER_TASK],
+            env=environment, capture_output=True, text=True, check=False,
+        )
+        if result.returncode != 0:
+            raise BackupError(f"Windows refused the scheduled task: {result.stderr.strip()}")
+        log(f"{'Removed' if remove else 'Planned every day at ' + at + ':'} "
+            f"the task {environment['MXR_TASK']}")
+    else:
+        line = f"{at[3:]} {at[:2]} * * * {shlex.join([sys.executable, *arguments])}"
+        log("Remove this line from crontab -e:" if remove
+            else "Add this line with crontab -e, as a user who may run docker:")
+        print(line)
+    if remove:
+        report_run(compose, {"outcome": "stopped"})
+
+
+def run_logged(compose: Compose, plan: Plan) -> int:
+    global log_file
+    plan.directory.mkdir(parents=True, exist_ok=True)
+    path = plan.directory / "backup.log"
+    if path.is_file() and path.stat().st_size > 5 * 1024 * 1024:
+        path.replace(path.with_suffix(".old.log"))
+    with path.open("a", encoding="utf-8", errors="replace") as log_file:
+        try:
+            log("Backup run started")
+            problems = run_plan(compose, plan)
+            log("Backup run finished" + (" with problems" if problems else ""))
+            return 1 if problems else 0
+        except BackupError as exc:
+            log(f"error: {exc}")
+            return 1
+        finally:
+            log_file = None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--project-name", help="Compose project (default: as Compose resolves it)")
@@ -388,7 +863,7 @@ def main(argv: list[str] | None = None) -> int:
     backup_parser = commands.add_parser("backup", help="take a consistent backup")
     backup_parser.add_argument("--output-dir", type=Path, default=ROOT / "backups")
     restore_parser = commands.add_parser("restore", help="restore into an empty stack")
-    restore_parser.add_argument("backup", type=Path)
+    restore_parser.add_argument("backup", type=Path, help="backup folder, or a copy of one")
     verify_parser = commands.add_parser("verify", help="check a running restored stack")
     verify_parser.add_argument("--sample", type=int, default=20)
     drill_parser = commands.add_parser(
@@ -399,23 +874,45 @@ def main(argv: list[str] | None = None) -> int:
     drill_parser.add_argument("--drill-project", default=DRILL_PROJECT)
     drill_parser.add_argument("--sample", type=int, default=20)
     drill_parser.add_argument("--keep", action="store_true", help="leave the drill stack running")
+    for command_parser in (restore_parser, drill_parser):
+        command_parser.add_argument(
+            "--identity", type=Path, help="private age key file, for an encrypted copy"
+        )
+    commands.add_parser("run", help="unattended run with the MODELRYX_BACKUP_* settings")
+    schedule_parser = commands.add_parser("schedule", help="plan the run command for every day")
+    schedule_parser.add_argument("--time", default="02:00", help="local time (default 02:00)")
+    schedule_parser.add_argument("--remove", action="store_true", help="stop scheduled backups")
     args = parser.parse_args(argv)
 
     compose = Compose(args.project_name)
     try:
+        if args.command in {"run", "schedule"}:
+            plan = load_plan({**read_env_file(ROOT / ".env"), **os.environ})
+            if args.command == "run":
+                return run_logged(compose, plan)
+            schedule(compose, plan, args.time, args.remove)
+            return 0
         if args.command == "backup":
-            print(backup(compose, args.output_dir))
+            with exclusive(args.output_dir):
+                print(backup(compose, args.output_dir))
             return 0
         if args.command == "restore":
-            restore(compose, args.backup)
+            with opened_backup(args.backup, args.identity) as folder:
+                restore(compose, folder)
             log("Start the stack with `docker compose up -d`; start-up applies any pending "
                 "schema migrations. Then run the verify command.")
             return 0
         if args.command == "verify":
             report = verify(compose, args.sample)
         else:
-            report = drill(compose, args.backup, args.output_dir, args.drill_project,
-                           args.sample, args.keep)
+            with contextlib.ExitStack() as stack:
+                folder = args.backup
+                if folder is None:
+                    stack.enter_context(exclusive(args.output_dir))
+                else:
+                    folder = stack.enter_context(opened_backup(folder, args.identity))
+                report = drill(compose, folder, args.output_dir, args.drill_project,
+                               args.sample, args.keep)
     except BackupError as exc:
         log(f"error: {exc}")
         return 1
