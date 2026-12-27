@@ -56,7 +56,9 @@ def require_session_request(request: Request, settings: Settings) -> None:
     origin = request.headers.get("origin")
     if origin is None:
         return
-    own_origin = f"{request.url.scheme}://{request.url.netloc}"
+    # Behind a trusted HTTPS proxy, the API itself sees plain HTTP.
+    scheme = "https" if _request_is_https(request, settings) else request.url.scheme
+    own_origin = f"{scheme}://{request.url.netloc}"
     allowed = {value.rstrip("/") for value in settings.cors_origins} | {own_origin}
     if origin.rstrip("/") not in allowed:
         raise HTTPException(

@@ -7,6 +7,11 @@
 **/.env.*
 !**/.env.example
 
+# Certificates and private keys of the HTTPS address
+/certs/
+*.key
+/modelryx-root.crt
+
 # Python
 **/__pycache__/
 **/*.py[cod]

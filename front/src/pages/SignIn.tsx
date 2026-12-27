@@ -14,10 +14,14 @@ import { clearAccessToken } from '../auth-session';
 import { Button } from '../components/Button';
 import { getServerUrl } from '../config';
 
+// An HTTPS server also passes requests on to the API; the development setup has a port for each.
+const defaultServerUrl = () =>
+  location.protocol === 'https:'
+    ? location.origin
+    : `${location.protocol}//${location.hostname}:8000`;
+
 export function SignIn({ onSession }: { onSession: (session: Session) => void }) {
-  const [url, setUrl] = useState(
-    () => getServerUrl() || `${location.protocol}//${location.hostname}:8000`
-  );
+  const [url, setUrl] = useState(() => getServerUrl() || defaultServerUrl());
   const [username, setUsername] = useState(() => localStorage.getItem('modelryx-username') || '');
   const [showPassword, setShowPassword] = useState(false);
   const [password, setPassword] = useState('');

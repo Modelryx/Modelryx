@@ -6,11 +6,11 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 // A project of its own: its containers and volumes are never those of the application.
 const compose = [
   ...['compose', '-p', 'modelryx-e2e', '--env-file', 'e2e/stack.env'],
-  ...['-f', 'compose.yaml', '-f', 'e2e/compose.yaml'],
+  ...['-f', 'compose.yaml', '-f', 'compose.https.yaml', '-f', 'e2e/compose.yaml'],
 ];
 const actions = {
   // Builds missing images; "up --build" also brings the existing ones up to date.
-  up: ['up', '-d', ...process.argv.slice(3), 'api', 'general-worker', 'cad-worker'],
+  up: ['up', '-d', ...process.argv.slice(3), 'api', 'general-worker', 'cad-worker', 'web'],
   logs: ['logs', '--no-color', '--tail', '300'],
   down: ['down', '--volumes', '--remove-orphans'],
 };

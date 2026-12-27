@@ -114,6 +114,30 @@ def test_session_calls_reject_unknown_origins(account) -> None:
     assert response.status_code == 403
 
 
+@pytest.mark.parametrize(
+    ("peer", "origin", "accepted"),
+    [
+        ("10.213.47.2", "https://pdm.example", True),
+        ("10.213.47.2", "http://pdm.example", False),
+        ("10.213.47.2", "https://evil.example", False),
+        # Anyone else could send the header, so it does not count.
+        ("203.0.113.9", "https://pdm.example", False),
+    ],
+)
+def test_trusted_https_proxy_shares_its_origin_with_the_api(peer, origin, accepted) -> None:
+    settings = Settings(trusted_proxies=["10.213.47.2"], cors_origins=[ORIGIN])
+    app.dependency_overrides[get_settings] = lambda: settings
+    try:
+        response = TestClient(app, base_url="http://pdm.example", client=(peer, 50000)).post(
+            "/api/v1/auth/refresh",
+            headers={CSRF_HEADER: "1", "Origin": origin, "X-Forwarded-Proto": "https"},
+        )
+    finally:
+        app.dependency_overrides.pop(get_settings)
+    # Without a cookie, an accepted request only learns that there is no session.
+    assert response.status_code == (401 if accepted else 403)
+
+
 def test_refresh_rotates_cookie_and_returns_token(account) -> None:
     client = _client()
     first = _session_login(client, account).cookies[COOKIE_NAME]

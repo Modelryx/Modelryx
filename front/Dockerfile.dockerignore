@@ -1,0 +1,15 @@
+**
+!package.json
+!package-lock.json
+!index.html
+!LICENSE
+!tsconfig.json
+!vite.config.ts
+!deploy/
+!deploy/Caddyfile
+!licenses/
+!licenses/**
+!public/
+!public/**
+!src/
+!src/**

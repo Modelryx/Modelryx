@@ -1,0 +1,62 @@
+# Added to compose.yaml, serves the web app and the API together at one HTTPS address, so that
+# people can use Modelryx from other computers. Set in .env:
+#   COMPOSE_FILE=compose.yaml,compose.https.yaml
+#   COMPOSE_PATH_SEPARATOR=,
+#   MODELRYX_WEB_HOST=<the name or IP address that people open>
+# See docs/operations/https.md.
+services:
+  web:
+    build:
+      context: ./front
+    restart: unless-stopped
+    environment:
+      MODELRYX_WEB_HOST: "${MODELRYX_WEB_HOST:?Error: MODELRYX_WEB_HOST must be set in .env}"
+      MODELRYX_WEB_ORIGIN: "https://${MODELRYX_WEB_HOST}:${MODELRYX_WEB_HTTPS_PORT:-443}"
+      # "internal", or the certificate and key files in MODELRYX_WEB_CERT_DIR.
+      MODELRYX_WEB_TLS: ${MODELRYX_WEB_TLS:-internal}
+    ports:
+      - "${MODELRYX_WEB_BIND_ADDRESS:-0.0.0.0}:${MODELRYX_WEB_HTTPS_PORT:-443}:443"
+      - "${MODELRYX_WEB_BIND_ADDRESS:-0.0.0.0}:${MODELRYX_WEB_HTTP_PORT:-80}:80"
+    volumes:
+      # Holds the certificate authority that people's computers trust.
+      - web-data:/data
+      - ${MODELRYX_WEB_CERT_DIR:-./certs}:/certs:ro
+    networks:
+      default:
+      web:
+        ipv4_address: ${MODELRYX_WEB_NETWORK_PREFIX:-10.213.47}.2
+    depends_on:
+      api:
+        condition: service_healthy
+    read_only: true
+    tmpfs: [/config, /tmp]
+    cap_drop: [ALL]
+    # The second one reads a private key that only its owner on the host may open.
+    cap_add: [NET_BIND_SERVICE, DAC_READ_SEARCH]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/caddy-health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  api:
+    environment:
+      # Only the web server may say which computer a request came from, and that it used HTTPS.
+      MODELRYX_TRUSTED_PROXIES: '["${MODELRYX_WEB_NETWORK_PREFIX:-10.213.47}.2"]'
+    networks:
+      default:
+      web:
+        ipv4_address: ${MODELRYX_WEB_NETWORK_PREFIX:-10.213.47}.3
+        aliases: [api-internal]
+
+networks:
+  # Fixed addresses, so that the API can tell the web server from every other client.
+  web:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${MODELRYX_WEB_NETWORK_PREFIX:-10.213.47}.0/29
+
+volumes:
+  web-data:

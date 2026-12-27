@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 /** The addresses that the browser uses; see launchOptions in playwright.config.ts. */
 export const WEB_ORIGIN = 'http://modelryx.test:15173';
 export const SERVER_URL = 'http://modelryx.test:18000';
+/** Where the web server of compose.https.yaml serves the app and the API together. */
+export const HTTPS_ORIGIN = 'https://modelryx.test:15443';
 /** The same server for requests of the tests themselves. */
 const API = 'http://127.0.0.1:18000/api/v1';
 

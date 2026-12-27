@@ -28,7 +28,8 @@ npm run stack:down               # deletes the stack and its data
 | Web app, API, database, general worker, STEP worker | The real ones, as Compose project `modelryx-e2e` with its own ports and volumes |
 | Inventor worker | [`cad-worker/worker.py`](cad-worker/worker.py): follows the worker contract, but reads small JSON files instead of Inventor files |
 | Local CAD Agent | Answered inside the browser by [`support/cad.ts`](support/cad.ts). An agent on your computer is never contacted |
-| Address | `http://modelryx.test:15173`, known only to the test browser. Plain HTTP on another name than `localhost`, because browsers leave out some functions there |
+| HTTPS address | The real web server of `compose.https.yaml`, at `https://modelryx.test:15443`, for `tests/https.spec.ts` |
+| Address of the other tests | `http://modelryx.test:15173`, known only to the test browser. Plain HTTP on another name than `localhost`, because browsers leave out some functions there |
 
 So the tests do not cover Inventor itself, the file dialog of the agent, or answers of an AI model.
 

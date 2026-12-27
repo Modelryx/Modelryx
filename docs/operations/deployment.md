@@ -115,6 +115,10 @@ is requeued by recovery once it is older than `MODELRYX_PROCESSING_STALE_SECONDS
 
 ## Frontend and networking
 
+For people on other computers, the simplest setup is the web server in `compose.https.yaml`. It builds the
+web app and serves it together with the API at one HTTPS address; see [HTTPS for other computers](https.md).
+The rest of this section is for hosting the parts yourself.
+
 In `front/`, run `npm ci` and `npm run build`; serve `dist/` with SPA fallback to `index.html`.
 Vite port 5173 is the development server, not production hosting. Users enter the API URL in the
 login form. Configure the frontend's exact CORS origin and the Local CAD Agent's allowed origins.

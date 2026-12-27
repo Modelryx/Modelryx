@@ -174,7 +174,8 @@ API liveness is `/health/live`; database readiness is `/health/ready`.
 
 The frontend chooses its API in the sign-in form, not a required `VITE_API_URL` variable.
 For LAN use, enter the server's reachable address and add the exact frontend origin to
-`MODELRYX_CORS_ORIGINS`, e.g. `http://192.168.1.20:5173`. The Local CAD Agent separately checks
+`MODELRYX_CORS_ORIGINS`, e.g. `http://192.168.1.20:5173`. For daily use from other computers, set up
+[HTTPS](docs/operations/https.md) instead. The Local CAD Agent separately checks
 allowed browser origins; see its [guide](local_cad_agent/README.md).
 
 Do not use `docker compose down -v` as troubleshooting: it deletes persistent volumes.

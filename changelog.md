@@ -9,6 +9,9 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- **HTTPS for other computers**: `compose.https.yaml` adds a web server that serves the web app and the API together
+  at one HTTPS address, with a certificate of its own or yours. It is off until you set it up; see
+  [HTTPS](docs/operations/https.md).
 - **Import of standard parts**: **Import parts** on the Standard parts page adds the rows of an Excel or CSV list,
   such as one exported from the library of a CAD system. The list is checked first. A part that is already in the
   library is not added again, but keeps the name that each CAD system uses for it. Imported parts need no CAD file;

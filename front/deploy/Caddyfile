@@ -1,0 +1,66 @@
+# One HTTPS address for the web app and the API; used by front/Dockerfile and compose.https.yaml.
+# See docs/operations/https.md.
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+	# Browsers do not name the server when its address is an IP address.
+	default_sni {$MODELRYX_WEB_HOST}
+	pki {
+		ca local {
+			name "Modelryx Local CA"
+			root_cn "Modelryx Local CA - Root"
+		}
+	}
+	servers {
+		# HTTP/3 needs a UDP port, which Compose does not publish.
+		protocols h1 h2
+	}
+}
+
+https://{$MODELRYX_WEB_HOST} {
+	tls {$MODELRYX_WEB_TLS:internal}
+	header Strict-Transport-Security "max-age=31536000"
+
+	@api path /api/* /health /health/*
+	handle @api {
+		# This name exists only on the network that the web server shares with the API.
+		reverse_proxy api-internal:8000 {
+			# Ask Modelryx sends its answers piece by piece.
+			flush_interval -1
+		}
+	}
+
+	handle {
+		root * /srv
+		encode zstd gzip
+		header {
+			Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:47832; worker-src 'self' blob:; frame-src 'self' blob:; object-src blob:; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+			X-Content-Type-Options nosniff
+			X-Frame-Options DENY
+			Referrer-Policy no-referrer
+		}
+		# Files with a hash in their name never change.
+		handle /assets/* {
+			@found file
+			header @found Cache-Control "public, max-age=31536000, immutable"
+			file_server
+		}
+		# Unknown paths are pages of the app. Browsers check them again, so that new builds load.
+		handle {
+			header Cache-Control no-cache
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}
+
+# Plain HTTP only leads to the HTTPS address.
+http:// {
+	handle /caddy-health {
+		respond "ok"
+	}
+	handle {
+		redir {$MODELRYX_WEB_ORIGIN}{uri} temporary
+	}
+}

@@ -39,7 +39,8 @@ moves the old token from `localStorage` into memory and deletes it. When that to
 The cookie is `HttpOnly` and `SameSite=Strict` by default, and is only sent to `/api/v1/auth`.
 `/auth/refresh`, `/auth/logout` and session sign-ins also require the `X-Modelryx-Session`
 header (a page on another origin cannot add it without passing CORS) and, when the browser
-sends `Origin`, an origin listed in `MODELRYX_CORS_ORIGINS`.
+sends `Origin`, an origin listed in `MODELRYX_CORS_ORIGINS` or the address of the API itself.
+Behind a proxy in `MODELRYX_TRUSTED_PROXIES`, that is the HTTPS address the browser uses.
 
 ### Settings
 
@@ -68,7 +69,7 @@ sign-in form with the same host name the browser uses for the web app. If the tw
 on different sites, serve both over HTTPS and set `MODELRYX_SESSION_COOKIE_SAMESITE=none`.
 
 Over plain HTTP the cookie is not `Secure`; browsers accept that for `localhost` and for
-private-network testing, but production should use HTTPS.
+private-network testing, but production should use [HTTPS](../operations/https.md).
 
 ## Security headers
 
@@ -111,6 +112,6 @@ your API. Have the web server send these headers as well (browsers apply both po
 - `Referrer-Policy: no-referrer`
 - `Strict-Transport-Security: max-age=31536000` (HTTPS only)
 
-Ready-made examples: [`front/deploy/nginx.conf`](../../front/deploy/nginx.conf) and,
+The web server of [`compose.https.yaml`](../operations/https.md) already sends them. Examples for others: [`front/deploy/nginx.conf`](../../front/deploy/nginx.conf) and,
 for IIS on Windows, [`front/deploy/web.config`](../../front/deploy/web.config).
 `npm run preview` sends the same headers (with the wide `connect-src`) for local checks.
