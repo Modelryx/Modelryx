@@ -21,8 +21,9 @@ summaries, not evidence of a shipped 1.0.0 release.
   Ask Modelryx "Make a drawing of this part", with or without an AI provider.
   **Update the server first**, then rebuild and re-register the FreeCAD worker. See
   [Drawing of a part](docs/workers/cad-editing.md#drawing-of-a-part).
-- **New FreeCAD parts from a form** (API only; no page yet): Modelryx builds a plate, block, bracket, channel or disc
-  with holes, pockets and slots, and opens it as an upload for the normal check-in. **Update the server first**, with
+- **New FreeCAD parts from a description**: ask Ask Modelryx "Make a 100 x 60 x 10 mm plate with a 6 mm hole in every
+  corner". It asks for missing main sizes, marks small ones it assumed, and builds the part after **Confirm**. This
+  needs an AI provider. The API also takes a form, and opens the part as an upload for the normal check-in. **Update the server first**, with
   its general worker, then rebuild and re-register the FreeCAD worker. See
   [New parts from a form](docs/workers/cad-editing.md#new-parts-from-a-form).
 - **Edited FreeCAD parts keep their STEP file and drawing**: a version or revision that was saved from an edit had

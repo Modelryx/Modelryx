@@ -160,6 +160,12 @@ You can also ask for a drawing of a FreeCAD part: "Make a drawing of this part" 
 drawing** opens the panel where you wait for the drawing, review it and save it. The sheet always has the
 same content; add anything else in FreeCAD.
 
+With an AI provider you can also describe a new part: "Make a 100 x 60 x 10 mm plate with a 6 mm hole in every
+corner". Modelryx makes plates, blocks, L brackets, U channels and discs, with holes, threads, pockets and
+slots. It asks for main sizes that you did not give, and marks small ones that it chose as **assumed**. Check them
+all before **Confirm**, or say what to change: "No, make it 120 wide". When the part is built, you can download its
+CAD file. It is no Item yet.
+
 ## Reading an answer
 
 - **Progress.** While an answer is worked out, the panel says what Modelryx is doing ("Searching

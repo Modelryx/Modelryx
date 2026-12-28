@@ -294,6 +294,7 @@ class AssistantMessageResponse(StrictModel):
         "SIMILAR_SHAPE_SEARCH",
         "DRAWING_QUESTION",
         "MAKE_DRAWING",
+        "NEW_PART",
         "REVISION_INSIGHTS",
         "EXPORT_REQUEST",
         "ASSEMBLY_IMPACT",

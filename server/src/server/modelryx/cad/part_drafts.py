@@ -96,9 +96,12 @@ def create_part_draft(
     form: object,
     worker: dict,
     request_id: str,
+    draft_id: uuid.UUID | None = None,
+    audit_details: dict | None = None,
 ) -> PartDraft:
     """Check the form and queue the part. Raises ``FormError`` with everything that is wrong."""
     draft = PartDraft(
+        id=draft_id or uuid.uuid4(),
         owner_id=owner_id,
         worker_id=worker["id"],
         name=" ".join(name.split()),
@@ -116,7 +119,11 @@ def create_part_draft(
         entity_type="part_draft",
         entity_id=draft.id,
         request_id=request_id,
-        details={"worker_id": draft.worker_id, "shape": draft.form_json["shape"]},
+        details={
+            "worker_id": draft.worker_id,
+            "shape": draft.form_json["shape"],
+            **(audit_details or {}),
+        },
     )
     return draft
 

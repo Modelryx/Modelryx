@@ -131,6 +131,30 @@ class MakeDrawingArguments(BaseModel):
     revision_id: uuid.UUID
 
 
+class CreatePartArguments(BaseModel):
+    """Build a new part from a form through the CAD worker, to look at before the check-in."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=120)
+    form: dict[str, Any]
+    # Values that the user did not give, such as "corner_radius" or "BaseHole.positions".
+    assumed: list[Annotated[str, StringConstraints(max_length=80)]] = Field(
+        default_factory=list, max_length=100
+    )
+    # What they asked for that the form has no place for.
+    left_out: list[Annotated[str, StringConstraints(max_length=80)]] = Field(
+        default_factory=list, max_length=8
+    )
+
+    @field_validator("name")
+    @classmethod
+    def name_is_readable(cls, value: str) -> str:
+        value = " ".join(value.split())
+        if not value or not value.isprintable():
+            raise ValueError("the name must have characters that can be shown")
+        return value
+
+
 class ProposalCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tool_name: str = Field(min_length=1, max_length=100)

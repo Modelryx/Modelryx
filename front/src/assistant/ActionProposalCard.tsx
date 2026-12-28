@@ -4,6 +4,7 @@ import { api, type AssistantProposal } from '../api';
 import { Button } from '../components/Button';
 import { localDate } from '../local-date';
 import { randomUUID } from '../uuid';
+import { NewPartProgress, NewPartSizes } from './NewPartDetails';
 import type { AIActionExecution, AIActionProposal } from '../workflow-api';
 
 const FIELD_LABELS: Record<string, string> = {
@@ -105,7 +106,10 @@ export function ActionProposalCard({ proposal }: { proposal: AssistantProposal }
   };
 
   const makesDrawing = proposal.tool_name === 'make_drawing';
-  const result = outcome(status, execution, makesDrawing);
+  const isNewPart = proposal.tool_name === 'create_part';
+  // The part gets the ID of its proposal, so a reopened conversation finds it too.
+  const buildsPart = isNewPart && status === 'EXECUTED';
+  const result = buildsPart ? null : outcome(status, execution, makesDrawing);
   const followPath =
     execution?.status === 'SUCCEEDED'
       ? (execution.result as { follow_path?: string }).follow_path
@@ -139,6 +143,7 @@ export function ActionProposalCard({ proposal }: { proposal: AssistantProposal }
           </tbody>
         </table>
       )}
+      {preview.sizes && <NewPartSizes sizes={preview.sizes} leftOut={preview.left_out ?? []} />}
       {preview.reason && <p>Reason: {preview.reason}</p>}
       {(preview.affected?.length ?? 0) > 0 && (
         <ul>
@@ -182,6 +187,7 @@ export function ActionProposalCard({ proposal }: { proposal: AssistantProposal }
         </div>
       )}
       {result && <p role="status">{result}</p>}
+      {buildsPart && <NewPartProgress draftId={proposal.id} />}
       {followPath && (
         <p>
           <Link to={followPath}>

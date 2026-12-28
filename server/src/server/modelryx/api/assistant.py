@@ -44,7 +44,15 @@ from modelryx.assistant.models import (
     AssistantMessageResponse,
     AssistantStoredMessage,
 )
-from modelryx.assistant.progress import LOOKING_UP, READING_QUESTION
+from modelryx.assistant.part_requests import INTENT as NEW_PART_INTENT
+from modelryx.assistant.part_requests import (
+    answer_new_part,
+    asks_for_new_part,
+    continues,
+    without_numbers,
+)
+from modelryx.assistant.part_requests import unavailable_reason as new_part_unavailable_reason
+from modelryx.assistant.progress import FILLING_IN_FORM, LOOKING_UP, READING_QUESTION
 from modelryx.assistant.service import (
     COMPOUND_WHERE_USED,
     AssistantToolGateway,
@@ -229,12 +237,48 @@ def answer_assistant_message(
     )
     asked = payload.message
     drawing = parse_drawing_request(payload.message)
+    # Only the answer just before: "8 mm" after another question is not about the part.
+    continued = (
+        turns[0]
+        if drawing is None
+        and turns
+        and turns[0].new_part
+        and continues(payload.message, turns[0].new_part)
+        and named_item(db, principal, without_numbers(payload.message)) is None
+        else None
+    )
+    new_part = drawing is None and asks_for_new_part(payload.message)
+    if new_part:
+        continued = None  # Another part.
+    new_part = new_part or continued is not None
     follow_up = (
         resolve_follow_up(db, principal, payload.message, payload.context, turns)
-        if drawing is None
+        if drawing is None and not new_part
         else None
     )
     preset = None
+    new_part_state = None
+    if new_part:
+        reason = new_part_unavailable_reason(db, principal, settings, tools_enabled)
+        if reason is not None:
+            preset = (
+                "GUIDANCE",
+                "suggest_questions",
+                guidance_result(asked, payload.context, reason),
+            )
+        else:
+            if progress is not None:
+                progress.status(FILLING_IN_FORM)
+            result, new_part_state = answer_new_part(
+                db,
+                principal,
+                settings,
+                gateway.chat_adapter,
+                payload.message,
+                continued,
+                trace_id,
+            )
+            preset = (NEW_PART_INTENT, "create_part", result)
     if drawing is not None:
         # "Make a drawing of this part" is no question about the drawings that there are.
         reason = unavailable_reason(principal, settings)
@@ -532,6 +576,7 @@ def answer_assistant_message(
                         context=payload.context,
                         executions=executions,
                         references=response.references,
+                        new_part=new_part_state,
                     )
                 }
                 if intent != "GUIDANCE"

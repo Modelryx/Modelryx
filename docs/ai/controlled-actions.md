@@ -103,3 +103,24 @@ of PART-000123" leaves nothing to decide, so Modelryx prepares the proposal itse
 "with tolerances" or "of the bracket", go to the model, which has the tool `propose_drawing`. An item
 number that is not found is never replaced by the part that is open. The confirmation carries `local_date`,
 the day where the user is, for the title block.
+
+`create_part` builds a [new part from a form](../workers/cad-editing.md#new-parts-from-a-form), if a worker
+offers `part.create`. "Make a 100 x 60 x 10 mm plate with a 6 mm hole in every corner" (intent `NEW_PART`,
+`assistant/part_requests.py`) does not go through the question loop. It needs a provider, and works like this:
+
+1. The model gets the user's messages about this part and one tool, `fill_in_part_form`. It fills in the shape,
+   the sizes and where the holes are. It never writes program code or the text of the answer.
+2. Modelryx looks up every size in the user's own words, with units. **A main size that they did not write is
+   asked for, also if the model made one up**: the sizes of the shape, the diameter of a hole, and the size and
+   depth of a pocket (or the size of a slot). A small one is used but marked "assumed": positions, corner
+   radii, and clearance holes and counterbores for screws (ISO 273 medium, DIN 974-1).
+3. Modelryx works out holes in the corners and in rows, and checks the form as the worker does. The model can
+   correct its mistakes, in at most 3 calls. A problem that comes from the user's own sizes is shown to them.
+4. The proposal lists every size. The next message can answer the question or correct the part ("No, make it
+   120 wide"); a correction withdraws the proposal before it.
+
+After **Confirm**, the CAD worker builds the part as a part draft with the ID of the proposal. It is no Item until
+somebody checks it in. Requests are recognised in English only.
+
+`python -m modelryx.assistant.part_evaluation --cases tests/ai_eval/new_part_eval_v1.json` (from `server/`) measures
+the configured model with 30 descriptions. It makes about 35 paid calls and needs no database.

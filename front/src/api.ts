@@ -220,6 +220,9 @@ export type AssistantProposal = {
     };
     replaces?: string;
     persistent_change?: string;
+    /** A new part: its sizes, and what the form has no place for. */
+    sizes?: { label: string; value: string; assumed: boolean }[];
+    left_out?: string[];
   };
   expires_at: string;
 };

@@ -60,7 +60,8 @@ def visible_message(db, principal, message) -> bool:
         # Old/untraceable answers cannot establish which engineering sources they used.
         if not isinstance(references, list):
             return False
-        if not references and not (
+        # A new part has no engineering sources, only what this user wrote about it.
+        if not references and response.get("intent") != "NEW_PART" and not (
             response.get("surface") == "global_query"
             and provenance.get("available")
             and query_evidence is not None

@@ -102,6 +102,8 @@ class TurnState:
     subject: dict[str, str] | None = None
     tools: list[dict[str, Any]] = field(default_factory=list)
     evidence: list[dict[str, Any]] = field(default_factory=list)
+    # The part that is being described (part_requests.py): the messages about it and its form.
+    new_part: dict[str, Any] | None = None
 
     def for_model(self) -> dict[str, Any]:
         """Validated requests and evidence identifiers only; no question or answer text."""
@@ -146,6 +148,7 @@ def build_turn_state(
     context: AssistantContext,
     executions: list,
     references: list[AssistantReference],
+    new_part: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     search_request = None
     for execution in reversed(executions):
@@ -198,6 +201,7 @@ def build_turn_state(
         ),
         "tools": tools,
         "evidence": evidence,
+        **({"new_part": new_part} if new_part else {}),
     }
 
 
@@ -258,6 +262,7 @@ def recent_turns(
                     subject=raw.get("subject"),
                     tools=list(raw.get("tools") or []),
                     evidence=list(raw.get("evidence") or []),
+                    new_part=raw.get("new_part"),
                 )
             )
         except (KeyError, TypeError, ValueError):

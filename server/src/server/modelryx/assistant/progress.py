@@ -8,6 +8,7 @@ is still built and saved exactly as without streaming, and replaces any streamed
 from typing import Protocol
 
 # What each read-only tool is doing, in words a user understands.
+FILLING_IN_FORM = "Working out the sizes"
 TOOL_STATUS = {
     "search_items": "Searching parts",
     "get_item_revision": "Reading the revision",

@@ -195,6 +195,24 @@
   text-align: left;
   border-bottom: 1px solid var(--border);
 }
+/* In the narrow panel, long values wrap: the mark behind them must stay in view. */
+.assistant-proposal .assistant-new-part th,
+.assistant-proposal .assistant-new-part td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+.assistant-proposal .assistant-new-part th {
+  width: 40%;
+}
+.assistant-proposal-assumed {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 1px solid #965917;
+  border-radius: 8px;
+  font-size: 11px;
+  white-space: nowrap;
+}
 .assistant-proposal-review {
   display: grid;
   grid-template-columns: max-content 1fr;

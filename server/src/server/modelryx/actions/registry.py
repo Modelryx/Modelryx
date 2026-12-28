@@ -5,6 +5,7 @@ from pydantic import BaseModel
 
 from modelryx.actions.models import (
     CreateChangeRequestArguments,
+    CreatePartArguments,
     EditCADArguments,
     MakeDrawingArguments,
     RequestReviewArguments,
@@ -125,6 +126,21 @@ TOOL_REGISTRY: dict[str, ToolDefinition] = {
         requires_confirmation=True,
         required_permission=AUTHOR,
         input_model=MakeDrawingArguments,
+    ),
+    "create_part": ToolDefinition(
+        name="create_part",
+        version="1.0",
+        description=(
+            "Build a new part from a form with its shape, sizes, holes, pockets and slots. After "
+            "confirmation the CAD worker builds it. It becomes an Item only when the user checks "
+            "it in."
+        ),
+        category="cad",
+        mode="PROPOSE",
+        risk="LOW",
+        requires_confirmation=True,
+        required_permission=AUTHOR,
+        input_model=CreatePartArguments,
     ),
 }
 

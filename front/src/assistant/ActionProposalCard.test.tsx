@@ -1,7 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AssistantProposal } from '../api';
+import { setServerUrl } from '../config';
 import { ActionProposalCard } from './ActionProposalCard';
 
 const proposal: AssistantProposal = {
@@ -26,7 +27,10 @@ function json(body: unknown, status = 200) {
   });
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
 
 describe('Prepared change card', () => {
   it('shows before and after values and applies only on Confirm', async () => {
@@ -169,6 +173,74 @@ describe('Prepared change card', () => {
       'href',
       '/items/i1/revisions/r1?section=cad-drawing'
     );
+  });
+
+  const part: AssistantProposal = {
+    ...proposal,
+    tool_name: 'create_part',
+    preview: {
+      title: 'Make a new part: Motor plate',
+      sizes: [
+        { label: 'Width', value: '100 mm', assumed: false },
+        { label: 'Hole: position', value: '(9, 9)', assumed: true },
+      ],
+      left_out: ['1 mm chamfers'],
+    },
+  };
+  const ready = {
+    status: 'READY',
+    file_name: 'Motor plate.FCStd',
+    detail: null,
+    measured: { size_mm: [100, 60, 10.00000001] },
+    files: { source: { url: '/api/v1/part-drafts/p1/files/source' } },
+  };
+
+  it('marks the assumed sizes of a new part and follows it until it is built', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'POST')
+          return json({ status: 'SUCCEEDED', result: { part_draft_id: 'p1' }, error: {} });
+        return String(input).includes('/part-drafts/p1')
+          ? json(ready)
+          : json({ ...part, status: 'PENDING' });
+      })
+    );
+    setServerUrl('http://modelryx.test');
+    vi.stubGlobal(
+      'URL',
+      Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} })
+    );
+    render(<ActionProposalCard proposal={part} />);
+    expect(screen.getAllByText('assumed')).toHaveLength(1);
+    expect(screen.getByRole('row', { name: /Hole: position/ })).toHaveTextContent('assumed');
+    expect(screen.getByText(/Not included: 1 mm chamfers/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByText(/It measures 100 × 60 × 10 mm/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Download CAD file' }));
+    await waitFor(() =>
+      expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).toContainEqual(
+        expect.stringContaining('/api/v1/part-drafts/p1/files/source')
+      )
+    );
+    expect(screen.queryByText('Applied.')).toBeNull();
+  });
+
+  it('shows a part of a reopened conversation, also one that failed or is gone', async () => {
+    let draft: Response = json({ ...ready, status: 'FAILED', detail: 'No solid', files: {} });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input).includes('/part-drafts/p1') ? draft : json({ ...part, status: 'EXECUTED' })
+      )
+    );
+    const { unmount } = render(<ActionProposalCard proposal={part} />);
+    expect(await screen.findByText('The part could not be built: No solid')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Download CAD file' })).toBeNull();
+    unmount();
+    draft = json({ detail: 'Part draft not found' }, 404);
+    render(<ActionProposalCard proposal={part} />);
+    expect(await screen.findByText(/was deleted/)).toBeInTheDocument();
   });
 
   it('points to the revision after a confirmed CAD edit starts', async () => {

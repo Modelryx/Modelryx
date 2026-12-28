@@ -1,0 +1,558 @@
+{
+ "version": 1,
+ "cases": [
+  {
+   "id": "plate-corners",
+   "messages": [
+    "Make a 100 x 60 x 10 mm plate with a 6 mm hole in every corner"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "plate",
+    "sizes": {
+     "width": 100,
+     "depth": 60,
+     "thickness": 10
+    },
+    "holes": [
+     {
+      "count": 4,
+      "diameter": 6
+     }
+    ],
+    "assumed": [
+     "positions"
+    ]
+   }
+  },
+  {
+   "id": "plate-edge-distance",
+   "messages": [
+    "Create a plate 120x80x8 with four 9 mm holes, 12 mm from the edges"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "plate",
+    "sizes": {
+     "width": 120,
+     "depth": 80,
+     "thickness": 8
+    },
+    "holes": [
+     {
+      "count": 4,
+      "diameter": 9,
+      "first": [
+       12,
+       12
+      ]
+     }
+    ],
+    "not_assumed": [
+     "positions"
+    ]
+   }
+  },
+  {
+   "id": "plate-plain",
+   "messages": [
+    "make a steel plate 200 by 150, 5 thick"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "plate",
+    "sizes": {
+     "width": 200,
+     "depth": 150,
+     "thickness": 5
+    },
+    "material": true
+   }
+  },
+  {
+   "id": "plate-cm",
+   "messages": [
+    "Make a plate of 10 x 6 cm, 5 mm thick"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "plate",
+    "sizes": {
+     "width": 100,
+     "depth": 60,
+     "thickness": 5
+    }
+   }
+  },
+  {
+   "id": "plate-inch",
+   "messages": [
+    "Make a 4 x 2 x 1/4 inch plate"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "plate",
+    "sizes": {
+     "width": 101.6,
+     "depth": 50.8,
+     "thickness": 6.35
+    }
+   }
+  },
+  {
+   "id": "plate-rounded",
+   "messages": [
+    "Create a 90 x 90 x 6 mm plate with 10 mm corner radius and a 40 mm hole in the middle"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "plate",
+    "sizes": {
+     "width": 90,
+     "depth": 90,
+     "thickness": 6
+    },
+    "corner_radius": 10,
+    "holes": [
+     {
+      "count": 1,
+      "diameter": 40,
+      "first": [
+       45,
+       45
+      ]
+     }
+    ],
+    "not_assumed": [
+     "positions"
+    ]
+   }
+  },
+  {
+   "id": "plate-no-thickness",
+   "messages": [
+    "Make a 100 x 60 mm plate with 4 holes for M6 screws"
+   ],
+   "expect": {
+    "kind": "question",
+    "missing": [
+     "thickness"
+    ]
+   }
+  },
+  {
+   "id": "plate-no-diameter",
+   "messages": [
+    "Make a 100 x 60 x 10 mm plate with two holes"
+   ],
+   "expect": {
+    "kind": "question",
+    "missing": [
+     "diameter"
+    ]
+   }
+  },
+  {
+   "id": "plate-nothing",
+   "messages": [
+    "I want to make a mounting plate"
+   ],
+   "expect": {
+    "kind": "question",
+    "missing": [
+     "width",
+     "thickness"
+    ]
+   }
+  },
+  {
+   "id": "no-shape",
+   "messages": [
+    "Create a new part"
+   ],
+   "expect": {
+    "kind": "question",
+    "missing": [
+     "shape"
+    ]
+   }
+  },
+  {
+   "id": "plate-screws",
+   "messages": [
+    "Make a 100 x 60 x 10 mm plate with holes for M6 screws in the corners, heads flush"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "plate",
+    "sizes": {
+     "width": 100,
+     "depth": 60,
+     "thickness": 10
+    },
+    "holes": [
+     {
+      "count": 4,
+      "diameter": 6.6,
+      "counterbore": true
+     }
+    ],
+    "assumed": [
+     "counterbore"
+    ]
+   }
+  },
+  {
+   "id": "plate-tapped",
+   "messages": [
+    "Make a 80 x 40 x 12 plate with 3 tapped M5 holes in a row, 20 mm apart"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "plate",
+    "sizes": {
+     "width": 80,
+     "depth": 40,
+     "thickness": 12
+    },
+    "holes": [
+     {
+      "count": 3,
+      "thread": "M5",
+      "first": [
+       20,
+       20
+      ]
+     }
+    ],
+    "not_assumed": [
+     "thread",
+     "positions"
+    ]
+   }
+  },
+  {
+   "id": "plate-pocket",
+   "messages": [
+    "Create a 120 x 80 x 15 mm plate with a 60 x 40 mm pocket in the middle, 5 mm deep, corners R4"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "plate",
+    "sizes": {
+     "width": 120,
+     "depth": 80,
+     "thickness": 15
+    },
+    "pockets": 1
+   }
+  },
+  {
+   "id": "plate-cutout",
+   "messages": [
+    "Make a 150 x 100 x 4 mm plate with a 50 x 30 mm rectangular cutout in the centre"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "plate",
+    "sizes": {
+     "width": 150,
+     "depth": 100,
+     "thickness": 4
+    },
+    "pockets": 1
+   }
+  },
+  {
+   "id": "plate-slot",
+   "messages": [
+    "Make a 100 x 50 x 6 mm plate with a slot 8 mm wide and 40 mm long in the middle"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "plate",
+    "sizes": {
+     "width": 100,
+     "depth": 50,
+     "thickness": 6
+    },
+    "slots": 1
+   }
+  },
+  {
+   "id": "plate-place",
+   "messages": [
+    "Make a 100 x 100 x 10 mm plate with an 8 mm hole 20 mm from the left and 30 mm from the bottom"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "plate",
+    "sizes": {
+     "width": 100,
+     "depth": 100,
+     "thickness": 10
+    },
+    "holes": [
+     {
+      "count": 1,
+      "diameter": 8,
+      "first": [
+       20,
+       30
+      ]
+     }
+    ],
+    "not_assumed": [
+     "positions"
+    ]
+   }
+  },
+  {
+   "id": "plate-chamfer",
+   "messages": [
+    "Make a 100 x 60 x 10 mm plate with 1 mm chamfers on all edges"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "plate",
+    "sizes": {
+     "width": 100,
+     "depth": 60,
+     "thickness": 10
+    },
+    "left_out": true
+   }
+  },
+  {
+   "id": "cube",
+   "messages": [
+    "Make a 50 mm cube"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "block",
+    "sizes": {
+     "width": 50,
+     "depth": 50,
+     "height": 50
+    }
+   }
+  },
+  {
+   "id": "block-blind",
+   "messages": [
+    "Design a block 60 x 40 x 30 mm with an M8 thread in the top, 16 mm deep, in the middle"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "block",
+    "sizes": {
+     "width": 60,
+     "depth": 40,
+     "height": 30
+    },
+    "holes": [
+     {
+      "count": 1,
+      "thread": "M8",
+      "depth": 16
+     }
+    ]
+   }
+  },
+  {
+   "id": "bracket",
+   "messages": [
+    "Make an L bracket 60 x 50 mm, 40 mm long, 5 mm thick, with two 6.6 mm holes in each leg"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "l_bracket",
+    "sizes": {
+     "width": 60,
+     "height": 50,
+     "depth": 40,
+     "thickness": 5
+    },
+    "holes": [
+     {
+      "count": 2,
+      "diameter": 6.6
+     },
+     {
+      "count": 2,
+      "diameter": 6.6
+     }
+    ],
+    "assumed": [
+     "positions"
+    ]
+   }
+  },
+  {
+   "id": "angle",
+   "messages": [
+    "Create a 40x40x4 angle, 100 mm long"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "l_bracket",
+    "sizes": {
+     "width": 40,
+     "height": 40,
+     "depth": 100,
+     "thickness": 4
+    }
+   }
+  },
+  {
+   "id": "bracket-no-length",
+   "messages": [
+    "Make an L bracket 50 x 50 x 5 mm"
+   ],
+   "expect": {
+    "kind": "question",
+    "missing": [
+     "depth"
+    ]
+   }
+  },
+  {
+   "id": "channel",
+   "messages": [
+    "Make a U channel 60 mm wide, 40 mm high, 200 mm long, 4 mm thick"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "u_channel",
+    "sizes": {
+     "width": 60,
+     "height": 40,
+     "depth": 200,
+     "thickness": 4
+    }
+   }
+  },
+  {
+   "id": "flange",
+   "messages": [
+    "Design a flange, diameter 120 mm, 12 mm thick, 40 mm bore and 6 holes of 9 mm on a 90 mm bolt circle"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "disc",
+    "sizes": {
+     "diameter": 120,
+     "thickness": 12
+    },
+    "holes": [
+     {
+      "count": 1,
+      "diameter": 40
+     },
+     {
+      "count": 6,
+      "diameter": 9
+     }
+    ],
+    "any_order": true
+   }
+  },
+  {
+   "id": "washer",
+   "messages": [
+    "Make a washer 30 mm outside, 17 mm inside, 3 mm thick"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "disc",
+    "sizes": {
+     "diameter": 30,
+     "thickness": 3
+    },
+    "holes": [
+     {
+      "count": 1,
+      "diameter": 17
+     }
+    ]
+   }
+  },
+  {
+   "id": "rod-radius",
+   "messages": [
+    "Create a round bar with radius 10 mm and length 80 mm"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "disc",
+    "sizes": {
+     "diameter": 20,
+     "thickness": 80
+    }
+   }
+  },
+  {
+   "id": "gear",
+   "messages": [
+    "Make a gear with 20 teeth, module 2"
+   ],
+   "expect": {
+    "kind": "other"
+   }
+  },
+  {
+   "id": "outside",
+   "messages": [
+    "Make a 50 x 50 x 5 mm plate with a 6 mm hole at 80, 10"
+   ],
+   "expect": {
+    "kind": "impossible"
+   }
+  },
+  {
+   "id": "answer",
+   "messages": [
+    "Make a 100 x 60 mm plate with a 6 mm hole in every corner",
+    "8 mm thick"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "plate",
+    "sizes": {
+     "width": 100,
+     "depth": 60,
+     "thickness": 8
+    },
+    "holes": [
+     {
+      "count": 4,
+      "diameter": 6
+     }
+    ]
+   }
+  },
+  {
+   "id": "correction",
+   "messages": [
+    "Make a 100 x 60 x 10 mm plate with a 6 mm hole in every corner",
+    "No, make it 120 wide and use 8 mm holes"
+   ],
+   "expect": {
+    "kind": "ready",
+    "shape": "plate",
+    "sizes": {
+     "width": 120,
+     "depth": 60,
+     "thickness": 10
+    },
+    "holes": [
+     {
+      "count": 4,
+      "diameter": 8
+     }
+    ]
+   }
+  }
+ ]
+}

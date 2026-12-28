@@ -102,8 +102,9 @@ reason). The edit panel and the review page show it, and the review page of an e
 
 The FreeCAD worker can also build a new part: a plate, block, L bracket, U channel or disc with holes,
 threads, bolt circles, pockets and slots. The [worker README](../../workers/freecad/README.md#new-parts-from-a-form)
-describes the form. **There is no page for this yet**; it is available through the API, for people who
-may create Items:
+describes the form. People who may create Items can describe the part in
+[Ask Modelryx](../ai/controlled-actions.md), which fills in the form, or use the API. **There is no page for
+the check-in yet**:
 
 | Request | What it does |
 | --- | --- |

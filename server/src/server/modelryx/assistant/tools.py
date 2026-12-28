@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from modelryx.actions.models import (
     CreateChangeRequestArguments,
+    CreatePartArguments,
     EditCADArguments,
     MakeDrawingArguments,
     RequestReviewArguments,
@@ -595,6 +596,10 @@ class EngineeringToolRegistry:
                 MakeDrawingArguments,
                 self.propose_drawing,
             )
+
+    def propose_new_part(self, arguments: CreatePartArguments) -> EvidenceResult:
+        """For assistant/part_requests.py. The model of the question loop does not get this tool."""
+        return self._propose("create_part", arguments)
 
     def propose_drawing(self, arguments: MakeDrawingArguments) -> EvidenceResult:
         return self._propose("make_drawing", arguments)

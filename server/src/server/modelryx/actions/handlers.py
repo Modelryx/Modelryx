@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from modelryx.actions.models import (
     CreateChangeRequestArguments,
+    CreatePartArguments,
     EditCADArguments,
     MakeDrawingArguments,
     RequestReviewArguments,
@@ -657,6 +658,76 @@ class MakeDrawing(EditCADParameter):
         }
 
 
+class CreatePart:
+    """Build a new part from a form. It is no Item until the user checks it in."""
+
+    def load(self, ctx: ActionContext, args: CreatePartArguments) -> Target:
+        from modelryx_worker_sdk.part_form import FormError, read_form
+
+        from modelryx.cad.part_drafts import offering_worker
+
+        if not ctx.settings.cad_editing_enabled:
+            raise HTTPException(422, "CAD editing is turned off on this server")
+        try:
+            form = read_form(args.form)
+        except FormError as exc:
+            raise HTTPException(422, "; ".join(exc.problems)[:1000]) from exc
+        try:
+            worker = offering_worker(ctx.db, ctx.settings)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        # The part does not exist yet: the proposal id becomes its id.
+        return Target("part_draft", ctx.proposal_id, {"form": form, "worker": worker})
+
+    def fingerprint(self, ctx, target, args) -> str:
+        from modelryx_worker_sdk.part_form import form_values
+
+        return fingerprint(
+            {"form": form_values(target.value["form"]), "worker": target.value["worker"]["id"]}
+        )
+
+    def preview(self, ctx, target, args) -> dict[str, Any]:
+        from modelryx.assistant.part_forms import SHAPE_NAMES, describe
+
+        form = target.value["form"]
+        return {
+            "title": f"Make a new part: {args.name}",
+            "summary": f"A new {SHAPE_NAMES[form.shape]}. All sizes are in mm.",
+            "target": args.name,
+            "sizes": describe(form, args.assumed),
+            "left_out": args.left_out,
+            "persistent_change": (
+                "The CAD system builds the part in the background. It is no Item yet: only you see "
+                "it, and it is deleted after 7 days if you do not check it in."
+            ),
+            "confirmation_reason": "The CAD worker makes a new CAD file.",
+        }
+
+    def execute(self, ctx, target, args) -> dict[str, Any]:
+        from modelryx.cad.part_drafts import (
+            MAX_OPEN_DRAFTS,
+            create_part_draft,
+            open_draft_count,
+        )
+
+        if open_draft_count(ctx.db, ctx.user.id) >= MAX_OPEN_DRAFTS:
+            raise HTTPException(
+                409, f"You already have {MAX_OPEN_DRAFTS} new parts that are being built"
+            )
+        draft = create_part_draft(
+            ctx.db,
+            ctx.settings,
+            draft_id=target.id,
+            owner_id=ctx.user.id,
+            name=args.name,
+            form=args.form,
+            worker=target.value["worker"],
+            request_id=ctx.request_id,
+            audit_details={"ai_action_proposal_id": str(ctx.proposal_id)},
+        )
+        return {"part_draft_id": str(draft.id), "status": draft.status}
+
+
 HANDLERS: dict[str, ActionHandler] = {
     "request_validation": RequestValidation(),
     "update_item_properties": UpdateItemProperties(),
@@ -664,4 +735,5 @@ HANDLERS: dict[str, ActionHandler] = {
     "request_review": RequestReview(),
     "edit_cad_parameter": EditCADParameter(),
     "make_drawing": MakeDrawing(),
+    "create_part": CreatePart(),
 }
