@@ -173,6 +173,7 @@ class FreeCADWorkerAdapter:
                 "feature.create_hole",
                 "feature.create_fillet",
                 "drawing.create",
+                "part.create",
                 "document.recompute",
                 "document.save_as",
                 "export.glb",

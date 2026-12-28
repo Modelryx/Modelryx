@@ -47,6 +47,7 @@ EXPECTED_TABLES = {
     "knowledge_chunks",
     "part_class_attributes",
     "part_classes",
+    "part_drafts",
     "knowledge_index_jobs",
     "knowledge_relations",
     "knowledge_sources",

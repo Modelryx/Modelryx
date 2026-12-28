@@ -160,6 +160,8 @@ EDIT_OPERATIONS = frozenset(
         "feature.create_fillet",
         # A drawing page with the views and main dimensions of a part (FreeCAD).
         "drawing.create",
+        # A new part from a form (cad/part_drafts.py). It has no existing document to edit.
+        "part.create",
     }
 )
 

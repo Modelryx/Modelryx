@@ -402,6 +402,12 @@ component export and GLB as derived outputs with generator and source provenance
 identities, hierarchy, transforms, and units must survive conversion. The server remains responsible
 for associating validated results with the appropriate revision and publishing engineering records.
 
+## New parts
+
+`modelryx_worker_sdk.part_form` reads and checks the form of a new part (edit operation `part.create`).
+The server uses it before it queues a part, and the worker before it builds one, so both give the same
+answers. It has no dependencies.
+
 ## SDK development
 
 Run `python -m pytest` from this directory. To install the Python helpers locally, run

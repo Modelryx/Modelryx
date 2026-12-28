@@ -98,6 +98,28 @@ depths of the holes stay right. The edit report has the outcome under `drawing`:
 `kept` (somebody changed the page, so check it) or `removed` (it could not be made again, with the
 reason). The edit panel and the review page show it, and the review page of an edit also shows the PDF.
 
+## New parts from a form
+
+The FreeCAD worker can also build a new part: a plate, block, L bracket, U channel or disc with holes,
+threads, bolt circles, pockets and slots. The [worker README](../../workers/freecad/README.md#new-parts-from-a-form)
+describes the form. **There is no page for this yet**; it is available through the API, for people who
+may create Items:
+
+| Request | What it does |
+| --- | --- |
+| `POST /api/v1/part-drafts` with `name` and `form` | Checks the form and builds the part in the background. A wrong form gets status 422 with all its `problems`. |
+| `GET /api/v1/part-drafts/{id}` | `status`: `QUEUED`, `RUNNING`, `READY`, `FAILED` (see `detail`), `DISCARDED` or `CHECKED_IN`. When it is ready: the measured size and volume, and the `files`: `source`, `model` (GLB), `preview`, `metadata` and `step`. |
+| `GET /api/v1/part-drafts` | Your own new parts. |
+| `POST /api/v1/part-drafts/{id}/check-in` | Opens the finished file as an upload, with its duplicate check, and returns its `staging_id`. There the part gets its number and project like any other upload. |
+| `POST /api/v1/part-drafts/{id}/discard` | Stops building the part, or deletes the result. |
+
+A new part is no Item until it is checked in. Only the person who asked for it and administrators can
+see it, and it is deleted after 7 days. One person can have 5 parts
+waiting. If the CAD worker is busy or restarting, the general worker asks it again for about ten minutes.
+
+**Update the server first**, then rebuild and re-register the FreeCAD worker: an older server refuses a
+worker that offers `part.create`.
+
 ## On the revision page
 
 1. Open a working FreeCAD part revision and choose **More > Edit CAD dimensions**.
@@ -162,6 +184,10 @@ Editing reuses the conversion job of the external worker contract:
   values come from `native.title_block`.
 - `drawing.create` (FreeCAD) uses `target_id` `document`, `parameter` `drawing`, an empty
   `expected_value`, and the title block texts as `new_value`. The job must return `drawing-pdf`.
+- `part.create` (FreeCAD) has no document to edit. The uploaded source is the form as JSON, under the
+  file name of the new part. The plan has `target_id` `document`, `parameter` `part`, and empty values.
+  The server and the worker check the form with `modelryx_worker_sdk.part_form`. The report has the
+  measured size, volume and number of holes under `observed_after`.
 - For a worker with a preview package, the server prefers `step` and `drawing-pdf` if the worker
   offers them, so that an edited part keeps its STEP file and drawing.
 - The server checks the edit report (checksum, no feature errors, valid solid) before it

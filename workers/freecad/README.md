@@ -285,6 +285,38 @@ of the first. Copies made by a PartDesign pattern or mirror count too, unless th
 part or on a hole that is already there. Holes made with the Part workbench, such as a cut with a
 cylinder, are not recognised.
 
+## New parts from a form
+
+The worker can build a new part with the edit operation `part.create`. The source of the job is a form in
+JSON, not a FreeCAD file, so nobody can send it program code. Modelryx checks the form with the same code
+as the worker (`part_form.py` of the worker SDK):
+
+```json
+{"shape": "l_bracket", "sizes": {"width": 50, "height": 50, "depth": 40, "thickness": 5},
+ "material": "S235JR",
+ "holes": [{"name": "base", "face": "base", "diameter": 6.6, "positions": [[30, 10], [30, 30]]}]}
+```
+
+| Shape | Sizes | Faces |
+| --- | --- | --- |
+| `plate`, `block` | width, depth, thickness (`block`: height); optional `corner_radius` | top, front, right |
+| `l_bracket` | width, height, depth, thickness | base, wall |
+| `u_channel` | width, height, depth, thickness | base, left, right |
+| `disc` | diameter, thickness | top |
+
+- `holes` have a `diameter` or a `thread` (M2 to M30), an optional `depth` and `counterbore`, and `positions`
+  or a `bolt_circle` (diameter, count, start_angle, center). `pockets` have width, height, depth and
+  corner_radius, `slots` have width, length, angle and depth. Without a depth they go through.
+- Positions are measured from the left and bottom edge of the part, looking at the face, and on a disc from
+  its center. On a bracket or channel you look at the inside. Without a `center`, a pocket or slot is in the
+  middle of its face.
+- The form is checked first: all sizes, features that are not on their face, and features that cut into each
+  other. All problems are reported together.
+- Every size gets a name, such as `Width` or `BaseHoleDiameter`, and can be changed later. The thickness of a
+  bracket or channel is one size for all its walls.
+- The result is only handed over if no sketch has a loose size, and the solid has the size, the volume and
+  every hole of the form. The volume is not compared if a plate or block has features on several faces.
+
 ## Automatic drawings
 
 The worker can add a drawing page to a part: an ISO A3 sheet with the front, top and right view, a

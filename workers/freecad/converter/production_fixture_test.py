@@ -22,6 +22,7 @@ import trimesh
 from pypdf import PdfReader
 from automatic_drawing_fixtures import verify_automatic_drawings, verify_redrawing
 from metadata_contract import validate_part_metadata
+from new_part_fixtures import verify_new_parts
 from fcstd_to_modelryx_glb import convert_fcstd_to_modelryx_package, extract_fcstd_part_metadata
 from execute_cad_plan import execute, sha256_file
 from document_health import recompute_for_extraction
@@ -756,6 +757,7 @@ def main() -> int:
         verify_configurations(root)
         verify_automatic_drawings(root, save_document, extract_fcstd_part_metadata)
         verify_redrawing(root, save_document)
+        verify_new_parts(root, extract_fcstd_part_metadata)
 
         edit_source = root / "sketch-edit.FCStd"
         save_document(edit_source, sketch_edit_fixture)

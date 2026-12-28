@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select
 
+from modelryx.cad.part_drafts import draft_prefix
 from modelryx.core.config import get_settings
 from modelryx.core.db import SessionLocal
 from modelryx.models import (
@@ -12,6 +13,7 @@ from modelryx.models import (
     Artifact,
     ArtifactFile,
     ContentBlob,
+    PartDraft,
     StagingFile,
     StagingSession,
 )
@@ -92,6 +94,8 @@ def reconcile(*, delete: bool = False) -> ReconciliationResult:
                 storage.delete(blob.storage_key)
                 db.delete(blob)
             blobs = [blob for blob in blobs if blob.id in referenced_blob_ids]
+        # The files of a new part stay until its draft expires.
+        draft_prefixes = tuple(draft_prefix(row) + "/" for row in db.scalars(select(PartDraft.id)))
         db.commit()
     blob_digests = {(blob.sha256, blob.byte_size) for blob in blobs if blob.state == "VERIFIED"}
     known = {
@@ -125,7 +129,9 @@ def reconcile(*, delete: bool = False) -> ReconciliationResult:
     orphaned = [
         stored.key
         for stored in storage.iter_objects()
-        if stored.key not in known and stored.modified_at.timestamp() < cutoff
+        if stored.key not in known
+        and not stored.key.startswith(draft_prefixes)
+        and stored.modified_at.timestamp() < cutoff
     ]
     removed = 0
     if delete:

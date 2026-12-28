@@ -19,7 +19,13 @@ from modelryx.models.assistant import AiConversation, AiMessage, AiToolExecution
 from modelryx.models.attachments import AdditionalFileStage, Attachment, AttachmentCheckout
 from modelryx.models.audit import AuditLog
 from modelryx.models.bom import BomLine, BomViewRevision, RevisionRelationship
-from modelryx.models.cad import CADCommitPlan, CADExecution, CADOperationPlan, CADSession
+from modelryx.models.cad import (
+    CADCommitPlan,
+    CADExecution,
+    CADOperationPlan,
+    CADSession,
+    PartDraft,
+)
 from modelryx.models.clash_exceptions import ClashException
 from modelryx.models.classification import (
     ItemCadName,
@@ -156,6 +162,7 @@ __all__ = [
     "AIActionExecution",
     "AiCapacityReservation",
     "CADSession",
+    "PartDraft",
     "CADOperationPlan",
     "CADExecution",
     "CADCommitPlan",

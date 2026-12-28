@@ -2,9 +2,10 @@
 
 One process runs:
 
-* ``general_worker_concurrency`` job slots. Each slot claims staging commits first, then processing
-  jobs (STEP, external CAD, assembly bundles). Claims use ``SKIP LOCKED``, so slots and replicas
-  never take the same row, and jobs of one revision never run at the same time.
+* ``general_worker_concurrency`` job slots. Each slot claims staging commits first, then new
+  parts from a form, then processing jobs (STEP, external CAD, assembly bundles). Claims use
+  ``SKIP LOCKED``, so slots and replicas never take the same row, and jobs of one revision never run
+  at the same time.
 * ``general_worker_refresh_concurrency`` knowledge refresh slots, so a slow AI provider does not
   hold up processing.
 * One maintenance thread. Only the replica that holds a PostgreSQL advisory lock runs
@@ -44,10 +45,11 @@ class ClaimSnapshot:
     job_ids: list[uuid.UUID]
     staging_ids: list[uuid.UUID]
     refreshes: int
+    drafts: int = 0
 
     @property
     def busy(self) -> bool:
-        return bool(self.job_ids or self.staging_ids or self.refreshes)
+        return bool(self.job_ids or self.staging_ids or self.refreshes or self.drafts)
 
 
 class WorkerClaims:
@@ -57,6 +59,7 @@ class WorkerClaims:
         self._lock = threading.Lock()
         self._jobs: dict[uuid.UUID, None] = {}
         self._staging: dict[uuid.UUID, None] = {}
+        self._drafts: dict[uuid.UUID, None] = {}
         self._refreshes = 0
         self.changed = threading.Event()
 
@@ -68,6 +71,12 @@ class WorkerClaims:
     @contextmanager
     def staging(self, staging_id: uuid.UUID) -> Iterator[None]:
         with self._track(self._staging, staging_id):
+            yield
+
+    @contextmanager
+    def draft(self, draft_id: uuid.UUID) -> Iterator[None]:
+        """A new part. Its row has a lease of its own, so recovery does not need the heartbeat."""
+        with self._track(self._drafts, draft_id):
             yield
 
     @contextmanager
@@ -96,7 +105,9 @@ class WorkerClaims:
 
     def snapshot(self) -> ClaimSnapshot:
         with self._lock:
-            return ClaimSnapshot(list(self._jobs), list(self._staging), self._refreshes)
+            return ClaimSnapshot(
+                list(self._jobs), list(self._staging), self._refreshes, len(self._drafts)
+            )
 
 
 def report_heartbeat(claims: WorkerClaims, settings: Settings) -> None:
@@ -130,6 +141,21 @@ def heartbeat_loop(claims: WorkerClaims, settings: Settings, stop: threading.Eve
         claims.changed.wait(HEARTBEAT_SECONDS)
         # Coalesce bursts of claim changes into one report.
         stop.wait(0.2)
+
+
+def maintain_part_drafts(db, settings: Settings) -> None:
+    from modelryx.cad.part_drafts import expire_part_drafts, recover_part_drafts
+
+    try:
+        recovered = recover_part_drafts(db)
+        db.commit()
+        expired = expire_part_drafts(db, settings)
+        db.commit()
+        if recovered or expired:
+            logger.info("part_drafts_maintained recovered=%s expired=%s", recovered, expired)
+    except Exception:
+        db.rollback()
+        logger.exception("part_draft_maintenance_failed")
 
 
 def run_maintenance(db, settings: Settings) -> None:
@@ -245,6 +271,7 @@ def maintenance_loop(settings: Settings, stop: threading.Event) -> None:
                 if leader.acquire():
                     with SessionLocal() as db:
                         run_maintenance(db, settings)
+                        maintain_part_drafts(db, settings)
             except Exception:
                 logger.exception("general_worker_maintenance_failed")
             stop.wait(settings.maintenance_cleanup_seconds)
@@ -253,7 +280,13 @@ def maintenance_loop(settings: Settings, stop: threading.Event) -> None:
 
 
 def run_job_slot_once(claims: WorkerClaims, settings: Settings) -> bool:
-    """Claim and run one staging commit or processing job. Returns whether there was work."""
+    """Claim and run one staging commit, new part or processing job. Returns if there was work."""
+    from modelryx.cad.part_drafts import (
+        PartDraftStopped,
+        claim_part_draft,
+        fail_part_draft,
+        process_part_draft,
+    )
     from modelryx.services.processing import (
         ProcessingDeferred,
         claim_job,
@@ -280,6 +313,20 @@ def run_job_slot_once(claims: WorkerClaims, settings: Settings) -> bool:
                     db.rollback()
                     fail_staging_workflow(db, staging_id, exc)
                     logger.exception("staging_workflow_failed staging_id=%s", staging_id)
+            return True
+        draft = claim_part_draft(db)
+        if draft is not None:
+            draft_id, attempt = draft.id, draft.attempt_count
+            with claims.draft(draft_id):
+                try:
+                    process_part_draft(db, draft, settings)
+                except Exception as exc:
+                    db.rollback()
+                    if isinstance(exc, PartDraftStopped):
+                        logger.info("part_draft_stopped draft_id=%s", draft_id)
+                    else:
+                        logger.warning("part_draft_failed draft_id=%s", draft_id, exc_info=exc)
+                    fail_part_draft(db, draft_id, attempt, exc, settings)
             return True
         job = claim_job(db)
         if job is None:

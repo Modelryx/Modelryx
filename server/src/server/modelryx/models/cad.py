@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     String,
+    Text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -153,5 +154,42 @@ class CADCommitPlan(Base):
         CheckConstraint(
             "status IN ('PENDING', 'COMMITTED', 'CANCELLED', 'EXPIRED', 'STALE', 'FAILED')",
             name="ck_cad_commit_plans_status",
+        ),
+    )
+
+
+class PartDraft(Base):
+    """A new part that a CAD worker builds from a form, before it is an Item."""
+
+    __tablename__ = "part_drafts"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), index=True
+    )
+    worker_id: Mapped[str] = mapped_column(String(100))
+    name: Mapped[str] = mapped_column(String(255))
+    file_name: Mapped[str] = mapped_column(String(255))
+    form_json: Mapped[dict] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(String(32), default="QUEUED", index=True)
+    attempt_count: Mapped[int] = mapped_column(default=0)
+    # How often the general worker stopped while it built the part.
+    crash_count: Mapped[int] = mapped_column(default=0)
+    available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_detail: Mapped[str | None] = mapped_column(Text)
+    result_json: Mapped[dict] = mapped_column(JSONB, default=dict)
+    staging_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("staging_sessions.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('QUEUED', 'RUNNING', 'READY', 'FAILED', 'DISCARDED', 'CHECKED_IN')",
+            name="ck_part_drafts_status",
         ),
     )

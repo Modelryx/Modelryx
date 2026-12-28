@@ -230,6 +230,7 @@ EDIT_OPERATIONS = (
     "feature.create_hole",
     "feature.create_fillet",
     "drawing.create",
+    "part.create",
 )
 
 

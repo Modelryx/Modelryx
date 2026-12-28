@@ -158,6 +158,9 @@ filesystem paths from database values or from `settings.storage_root`.
 - CAD session workspaces are objects under `cad-sessions/<session>/`. The API copies the
   source there, the worker downloads it, runs the edit locally and publishes the verified
   results under the same prefix, and the API commits them from storage.
+- New parts from a form are objects under `part-drafts/<draft>/` until they expire. They have a queue of
+  their own (`part_drafts`), because a processing job always belongs to a revision. The check-in copies the
+  file to a staging upload.
 - Host-local scratch (resumable upload parts, the preview package cache) lives under the work
   root, `MODELRYX_WORK_ROOT`. It defaults to the hidden `.work` directory inside a local object
   store and is never listed as an object. Resumable upload parts are host-local, so several API

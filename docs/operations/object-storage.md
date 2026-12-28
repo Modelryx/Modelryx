@@ -119,7 +119,8 @@ The JSON report is attached to the run.
   need bucket credentials or presigned URLs.
 - Workers copy the objects they need into their own temporary directory, run the conversion
   locally and publish verified results back to the bucket. CAD editing sessions keep their
-  working copy in the bucket under `cad-sessions/<session>/`.
+  working copy in the bucket under `cad-sessions/<session>/`, and new parts that are not checked in
+  yet are under `part-drafts/<draft>/`.
 - `GET /api/v1/operations/status` reports `storage_free_bytes` as `null`, because a bucket has no
   fixed capacity.
 - `python -m modelryx.services.reconcile` lists the bucket prefix to find orphaned objects.

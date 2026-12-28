@@ -22,6 +22,7 @@ if source_shared.is_dir():
     sys.path.insert(0, str(source_shared))
 
 from create_drawing import create_drawing, redraw, take_down_drawing
+from create_part import create_part
 from freecad_material import material_name
 from document_integrity import (
     declared_content,
@@ -363,6 +364,32 @@ def creation_postconditions(
     return postconditions
 
 
+def write_new_part_report(output: Path, report_path: Path, measured: dict[str, Any]) -> None:
+    document = FreeCAD.openDocument(str(output))
+    try:
+        geometry, errors = shape_report(document), feature_errors(document)
+    finally:
+        close_document_safely(document, FreeCAD)
+    if errors or not geometry["all_shapes_valid"] or geometry["solid_count"] < 1:
+        raise ValueError("Saved new part postcondition failed")
+    report_path.write_text(
+        json.dumps(
+            {
+                "observed_before": None,
+                "observed_after": measured,
+                "geometry": geometry,
+                "geometry_before": None,
+                "requested_postconditions": measured,
+                "requested_postconditions_passed": True,
+                "feature_errors": errors,
+                "output_sha256": sha256_file(output),
+            },
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+
+
 def execute(plan_path: Path, source: Path, output: Path, report_path: Path) -> None:
     check_native_document_size(source)
     if source.resolve() in {output.resolve(), report_path.resolve()} or output.resolve() == report_path.resolve():
@@ -380,6 +407,13 @@ def execute(plan_path: Path, source: Path, output: Path, report_path: Path) -> N
         raise ValueError("Plan contains unsupported fields")
     if sha256_file(source) != plan["source_sha256"]:
         raise ValueError("Working source checksum does not match the confirmed plan")
+    if plan["operation"] == "part.create":
+        # The source is the form of the new part. There is no document to open yet.
+        if plan["expected_value"] != {} or plan["new_value"] != {}:
+            raise ValueError("The values of a new part belong in its form")
+        measured = create_part(source, output)
+        write_new_part_report(output, report_path, measured)
+        return
     declared = declared_content(source)
     require_supported_release(declared, ".".join(str(value) for value in FreeCAD.Version()[:3]))
     document = FreeCAD.open(str(source))

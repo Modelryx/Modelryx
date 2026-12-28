@@ -13,6 +13,8 @@ INPUTS = {
     "worker-sdk/LICENSE": "vendor/worker-sdk/LICENSE",
     "worker-sdk/src/modelryx_worker_sdk/__init__.py":
         "vendor/worker-sdk/src/modelryx_worker_sdk/__init__.py",
+    "worker-sdk/src/modelryx_worker_sdk/part_form.py":
+        "vendor/worker-sdk/src/modelryx_worker_sdk/part_form.py",
     "server/src/server/modelryx/metadata/schemas/part_metadata_v1.json":
         "contracts/part_metadata_v1.json",
 }

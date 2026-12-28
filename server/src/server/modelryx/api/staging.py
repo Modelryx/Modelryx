@@ -973,6 +973,15 @@ def create_staging(
 ) -> StagingResponse:
     require_engineer(principal)
     user = user_for_principal(db, principal)
+    staging = open_staging(db, payload, user, principal, request.state.request_id)
+    db.commit()
+    return _staging_response(db, staging)
+
+
+def open_staging(
+    db: Session, payload: StagingCreateRequest, user: User, principal: Principal, request_id: str
+) -> StagingSession:
+    """Add an upload with its files and exact duplicate check. The caller commits."""
     package_hash = canonical_package_sha256(
         (item.logical_path, item.sha256) for item in payload.files
     )
@@ -987,7 +996,7 @@ def create_staging(
             or existing.base_revision_id != payload.base_revision_id
         ):
             raise HTTPException(status_code=409, detail="Staging identity conflict")
-        return _staging_response(db, existing)
+        return existing
     staging = StagingSession(
         client_staging_id=payload.client_staging_id,
         operation=payload.operation,
@@ -1088,11 +1097,10 @@ def create_staging(
         action="staging.created",
         entity_type="staging",
         entity_id=staging.id,
-        request_id=request.state.request_id,
+        request_id=request_id,
         details={"files": len(payload.files), "package_sha256": package_hash},
     )
-    db.commit()
-    return _staging_response(db, staging)
+    return staging
 
 
 @router.post(
@@ -3288,14 +3296,9 @@ def add_staging_metadata(
                 status_code=409,
                 detail="Local metadata does not match the staged source file SHA-256",
             )
-    try:
-        validate_part_metadata(payload.metadata)
-        validate_engineering_metadata(payload.metadata)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if MetadataService.status_for(payload.metadata) == "INVALID":
-        raise HTTPException(status_code=422, detail="Complete geometry metadata is required")
-    staging.metadata_json = payload.metadata
+    record_staging_metadata(
+        db, settings, staging, payload.metadata, principal, request.state.request_id
+    )
     if payload.source_logical_path is not None:
         result = dict(staging.result_json or {})
         result["local_metadata"] = {
@@ -3304,6 +3307,27 @@ def add_staging_metadata(
             "analyzer": payload.analyzer,
         }
         staging.result_json = result
+    db.commit()
+    return _staging_response(db, staging)
+
+
+def record_staging_metadata(
+    db: Session,
+    settings: Settings,
+    staging: StagingSession,
+    metadata: dict[str, Any],
+    principal: Principal,
+    request_id: str,
+) -> None:
+    """Store the metadata of an upload and look for parts that match it. The caller commits."""
+    try:
+        validate_part_metadata(metadata)
+        validate_engineering_metadata(metadata)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if MetadataService.status_for(metadata) == "INVALID":
+        raise HTTPException(status_code=422, detail="Complete geometry metadata is required")
+    staging.metadata_json = metadata
     staging.status = "METADATA_READY"
     source_embedding = None
     from modelryx.knowledge.generations import generation_settings
@@ -3311,7 +3335,7 @@ def add_staging_metadata(
     gateway = AiGateway(generation_settings(db, settings))
     if gateway.embeddings_enabled:
         try:
-            source_embedding = gateway.embed([build_semantic_text(payload.metadata)])[0]
+            source_embedding = gateway.embed([build_semantic_text(metadata)])[0]
         except HTTPException:
             source_embedding = None
     check = build_duplicate_repository(db, settings).run_staging(
@@ -3333,15 +3357,13 @@ def add_staging_metadata(
         action="staging.metadata_added",
         entity_type="staging",
         entity_id=staging.id,
-        request_id=request.state.request_id,
+        request_id=request_id,
         details={
-            "schema_version": payload.metadata["schema_version"],
+            "schema_version": metadata["schema_version"],
             "duplicate_check_id": str(check.id),
             "review_required": bool(candidate_exists),
         },
     )
-    db.commit()
-    return _staging_response(db, staging)
 
 
 def _staging_upload_target(

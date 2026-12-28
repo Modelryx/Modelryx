@@ -1,12 +1,12 @@
 {
   "contractVersion": "1.0",
-  "sdkVersion": "0.1.0",
+  "sdkVersion": "0.2.0",
   "partMetadataVersion": "1.0",
   "files": [
     {
       "path": "vendor/worker-sdk/pyproject.toml",
       "source": "worker-sdk/pyproject.toml",
-      "sha256": "ddaea5aabfadaba8eb9e87aa0f4f37ba177b8454103fccb61b442f39a9dd7db2"
+      "sha256": "5ea06bef57c540ada1e6f9fb66a9726edcdda7784b950b89a3d767d920b4dbad"
     },
     {
       "path": "vendor/worker-sdk/LICENSE",
@@ -17,6 +17,11 @@
       "path": "vendor/worker-sdk/src/modelryx_worker_sdk/__init__.py",
       "source": "worker-sdk/src/modelryx_worker_sdk/__init__.py",
       "sha256": "4c973667bf81e24382a0c1f78420ff51850cef6a44712d1c24262cfcbc094ea9"
+    },
+    {
+      "path": "vendor/worker-sdk/src/modelryx_worker_sdk/part_form.py",
+      "source": "worker-sdk/src/modelryx_worker_sdk/part_form.py",
+      "sha256": "7d557e83b0f94eb297e049453069df40bede16973bf774a24e24c05688b6896a"
     },
     {
       "path": "contracts/part_metadata_v1.json",

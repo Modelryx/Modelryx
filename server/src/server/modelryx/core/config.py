@@ -228,6 +228,8 @@ class Settings(BaseSettings):
     # only for files a registered worker advertises editing for. False switches every route off.
     cad_editing_enabled: bool = True
     cad_session_expiry_seconds: int = 2 * 60 * 60
+    # New parts built from a form are deleted after this time if nobody checked them in.
+    part_draft_expiry_seconds: int = 7 * 24 * 60 * 60
     cad_session_max_bytes: int = 2 * 1024 * 1024 * 1024
     ai_gateway_base_url: str | None = None
     ai_gateway_api_key: str | None = None
