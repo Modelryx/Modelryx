@@ -1,20 +1,20 @@
-# Controlled CAD editing (FreeCAD, Inventor, AutoCAD, Solid Edge)
+# Controlled CAD editing (FreeCAD, Inventor, SolidWorks, AutoCAD, Solid Edge)
 
-Designers can change a dimension or the material of a FreeCAD, Inventor or Solid Edge part, or a
+Designers can change a dimension or the material of a FreeCAD, Inventor, SolidWorks or Solid Edge part, or a
 title block value or parameter of an AutoCAD drawing, from Modelryx,
 either on the revision page or by asking Ask Modelryx. The CAD worker applies the change to a
 working copy and checks that the part still rebuilds; the change reaches the item only after the
 designer reviews the result and saves it as a new version or revision.
 
-Editing is on by default, for Solid Edge only of `.par` parts. SolidWorks and NX workers convert
-files only.
+Editing is on by default for supported parts. Solid Edge enables only `.par` parts by default.
+NX supports conversion only.
 
 ## Settings
 
 | Where | Setting | Default |
 | --- | --- | --- |
 | FreeCAD worker | `MODELRYX_FREECAD_EDITING_ENABLED` | `true` |
-| Inventor worker (`.env`) | `Worker__Editing__Enabled` | `true` |
+| Inventor and SolidWorks workers (`.env`) | `Worker__Editing__Enabled` | `true` |
 | AutoCAD worker (`.env`) | `ContractWorker__Editing__Enabled` | `true` |
 | Solid Edge worker (`.env`) | `Worker__Editing__Enabled` and `Worker__Editing__Parts` | `true` |
 | Solid Edge worker (`.env`) | `Worker__Editing__SheetMetal` and `Worker__Editing__Drawings` | `false` |
@@ -50,6 +50,19 @@ For Inventor parts:
 
 Inventor parameters appear under **Parameters** in the edit panel. Giving important parameters
 a user parameter name (Manage > Parameters) makes them easier to find than `d12`.
+
+For SolidWorks, use a standalone `.SLDPRT` in its saved active configuration. Assemblies, drawings, packaged
+parts, parts with external references and design tables are excluded.
+
+| Kind | Example | Rule |
+| --- | --- | --- |
+| Driving dimension | `D1@Sketch1` | Use an editable dimension and a positive value in mm or degrees. Linked, driven and equation-controlled dimensions stay read-only. |
+| Global variable | `"Height" = 25mm` | A single-configuration part can expose a verified literal length or angle. Expressions, unitless values and variables with disabled equations stay read-only. |
+| Material | Alloy Steel | Use the exact material name in the default library or a name and library approved by the worker administrator. |
+
+The worker rebuilds and saves a copy, then reopens it in a fresh session to verify the change.
+Refresh the worker registration after upgrading and reprocess older parts to populate editable
+parameters.
 
 For AutoCAD drawings (DWG only, not DXF):
 
@@ -123,11 +136,11 @@ worker that offers `part.create`.
 
 ## On the revision page
 
-1. Open a working FreeCAD part revision and choose **More > Edit CAD dimensions**.
-2. Pick a dimension or **Material**, enter the new value and press **Check the change**. The
+1. Open a working revision of a supported file and choose **More > Edit CAD dimensions**.
+2. Pick an editable parameter, dimension, attribute or **Material**, enter the new value and press **Check the change**. The
    server checks the value against the current model and shows "Change Pad Length from 8 mm to
    12 mm". Nothing has run yet.
-3. Press **Apply in FreeCAD** (or **Apply in Inventor** / **Apply in autocad**; first confirmation). The worker opens a copy of the file, makes
+3. Confirm the change using the **Apply** button for your CAD system. The worker opens a copy of the file, makes
    the change, recomputes, saves and reopens it, and converts the result for the preview.
 4. When it finishes, the panel shows how volume and surface area changed. **Review and save**
    opens the review page; **Discard** drops the working copy.
@@ -173,11 +186,11 @@ Editing reuses the conversion job of the external worker contract:
 - The worker applies the plan, verifies the expected value before and the new value after, and
   converts the edited document. A failed edit ends the job with error code `EDIT_FAILED`.
 - A worker that returns a Modelryx preview package (`modelryx-preview`, FreeCAD) is asked for it
-  plus the edit outputs. A worker on the native contract (Inventor) is asked for
+  plus the edit outputs. A worker on the native contract (Inventor and SolidWorks) is asked for
   `native-snapshot`, `part-metadata`, `model-preview`, `edited-source` and `edit-report`, with
-  `glb` preferred; without a GLB the review shows metadata only. If the worker offers `pmi`, it is preferred too, so
+  `glb` preferred. Without a GLB the review shows metadata only. If the worker offers `pmi`, it is preferred too, so
   that the new version keeps the [dimensions and tolerances](../architecture/model-pmi.md) on the model.
-- `parameter.set_value` (Inventor) uses `target_id` `parameters`, the parameter name as
+- `parameter.set_value` (Inventor and SolidWorks) uses `target_id` `parameters`, the parameter name as
   `parameter`, and `unit` `mm` or `deg`. Workers list parameters in `native.parameters` with
   `edit_value`, `edit_unit` and `editable`.
 - `attribute.set_value` (AutoCAD) uses `target_id` `title-block`, the attribute tag as

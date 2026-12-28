@@ -34,6 +34,16 @@ from test_general_worker import make_revision_jobs, only_these_jobs_due
         ("NATIVE_TIMEOUT", True, "TIMEOUT"),
         ("INVENTOR_UNAVAILABLE", True, "WORKER_UNAVAILABLE"),
         ("INVENTOR_UNRESPONSIVE", True, "WORKER_UNAVAILABLE"),
+        ("SOLIDWORKS_UNAVAILABLE", True, "WORKER_UNAVAILABLE"),
+        ("SOLIDWORKS_UNRESPONSIVE", True, "WORKER_UNAVAILABLE"),
+        ("SOLIDWORKS_LICENSE_UNAVAILABLE", True, "WORKER_UNAVAILABLE"),
+        ("SOLIDWORKS_TERMINATION_UNCONFIRMED", False, "WORKER_UNAVAILABLE"),
+        ("STEP_CONFIGURATION", False, "WORKER_CONFIGURATION"),
+        ("STEP_UNAVAILABLE", True, "WORKER_UNAVAILABLE"),
+        ("STEP_TIMEOUT", True, "TIMEOUT"),
+        ("STEP_CONVERSION_FAILED", False, "PROCESSING_ERROR"),
+        ("INVALID_OUTPUT", False, "PROCESSING_ERROR"),
+        ("WORKER_STORAGE", True, "PROCESSING_ERROR"),
         ("PROCESSING_FAILED", False, "PROCESSING_ERROR"),
         ("INVALID_INPUT", False, "INVALID_DOCUMENT"),
         ("WORKER_STOPPED", True, "WORKER_UNAVAILABLE"),
@@ -46,6 +56,19 @@ def test_worker_retry_decision_is_honored(code, retryable, expected_code):
         )
     )
     assert (failure.code, failure.retryable) == (expected_code, retryable)
+
+
+def test_generated_output_errors_do_not_blame_the_uploaded_document():
+    error = ExternalWorkerJobFailed("Invalid GLB", "INVALID_OUTPUT", False)
+    assert classify_processing_failure(error).code == "PROCESSING_ERROR"
+    failure = classify_processing_failure(
+        ExternalWorkerJobFailed("host", "SOLIDWORKS_TERMINATION_UNCONFIRMED")
+    )
+    assert not failure.retryable
+    license_failure = classify_processing_failure(
+        ExternalWorkerJobFailed("host", "SOLIDWORKS_LICENSE_UNAVAILABLE")
+    )
+    assert "license" in license_failure.suggestion
 
 
 def test_worker_failure_without_a_retry_flag_keeps_message_classification():

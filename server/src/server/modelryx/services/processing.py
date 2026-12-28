@@ -132,6 +132,16 @@ EXTERNAL_WORKER_ERROR_CODES = {
     "NATIVE_TIMEOUT": "TIMEOUT",
     "INVENTOR_UNAVAILABLE": "WORKER_UNAVAILABLE",
     "INVENTOR_UNRESPONSIVE": "WORKER_UNAVAILABLE",
+    "SOLIDWORKS_UNAVAILABLE": "WORKER_UNAVAILABLE",
+    "SOLIDWORKS_UNRESPONSIVE": "WORKER_UNAVAILABLE",
+    "SOLIDWORKS_LICENSE_UNAVAILABLE": "WORKER_UNAVAILABLE",
+    "SOLIDWORKS_TERMINATION_UNCONFIRMED": "WORKER_UNAVAILABLE",
+    "STEP_UNAVAILABLE": "WORKER_UNAVAILABLE",
+    "STEP_CONFIGURATION": "WORKER_CONFIGURATION",
+    "STEP_TIMEOUT": "TIMEOUT",
+    "STEP_CONVERSION_FAILED": "PROCESSING_ERROR",
+    "INVALID_OUTPUT": "PROCESSING_ERROR",
+    "WORKER_STORAGE": "PROCESSING_ERROR",
     "WORKER_STOPPED": "WORKER_UNAVAILABLE",
     # The worker rejected the source itself (bad package, hash, unreadable file). A more specific
     # code from the message (a missing reference, a protected document) still wins (IV-13).
@@ -142,6 +152,11 @@ _WORKER_UNAVAILABLE = ProcessingFailure(
     "WORKER_UNAVAILABLE",
     True,
     "Confirm the required conversion service is running and reachable, then retry.",
+)
+_WORKER_CONFIGURATION = ProcessingFailure(
+    "WORKER_CONFIGURATION",
+    False,
+    "Correct the worker endpoint or authentication configuration, then retry the stage.",
 )
 _INVALID_DOCUMENT = ProcessingFailure(
     "INVALID_DOCUMENT",
@@ -169,8 +184,22 @@ def classify_processing_failure(error: Exception) -> ProcessingFailure:
         base = classify_processing_failure(
             TimeoutError(str(error)) if mapped == "TIMEOUT" else RuntimeError(str(error))
         )
-        if mapped == "WORKER_UNAVAILABLE":
+        if error.code == "SOLIDWORKS_TERMINATION_UNCONFIRMED":
+            base = ProcessingFailure(
+                "WORKER_UNAVAILABLE", False, "Inspect the SolidWorks host before restarting work."
+            )
+        elif error.code == "SOLIDWORKS_LICENSE_UNAVAILABLE":
+            base = ProcessingFailure(
+                "WORKER_UNAVAILABLE", True, "Check the SolidWorks license on the worker host."
+            )
+        elif mapped == "WORKER_UNAVAILABLE":
             base = _WORKER_UNAVAILABLE
+        elif mapped == "WORKER_CONFIGURATION":
+            base = _WORKER_CONFIGURATION
+        elif mapped == "PROCESSING_ERROR":
+            base = ProcessingFailure(
+                mapped, False, "Check the worker diagnostics and generated output before retrying."
+            )
         elif mapped == "INVALID_DOCUMENT" and base.code == "PROCESSING_ERROR":
             base = _INVALID_DOCUMENT
         retryable = error.retryable if isinstance(error.retryable, bool) else base.retryable
@@ -207,11 +236,7 @@ def classify_processing_failure(error: Exception) -> ProcessingFailure:
     if any(
         token in message for token in ("not configured", "authentication", "invalid worker key")
     ):
-        return ProcessingFailure(
-            "WORKER_CONFIGURATION",
-            False,
-            "Correct the worker endpoint or authentication configuration, then retry the stage.",
-        )
+        return _WORKER_CONFIGURATION
     if any(token in message for token in ("permission denied", "access is denied", "read-only")):
         return ProcessingFailure(
             "SOURCE_ACCESS_DENIED",
