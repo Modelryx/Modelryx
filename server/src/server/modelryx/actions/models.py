@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -123,6 +123,14 @@ class EditCADArguments(BaseModel):
         return self
 
 
+class MakeDrawingArguments(BaseModel):
+    """Add a drawing page to a part through the CAD worker, to review before it is saved."""
+
+    model_config = ConfigDict(extra="forbid")
+    item_id: uuid.UUID
+    revision_id: uuid.UUID
+
+
 class ProposalCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tool_name: str = Field(min_length=1, max_length=100)
@@ -135,6 +143,8 @@ class ProposalConfirm(BaseModel):
     idempotency_key: str = Field(
         min_length=8, max_length=255, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]*$"
     )
+    # Today where the user is, for a record that shows a date. The server only knows it in UTC.
+    local_date: date | None = None
 
 
 class ToolDescription(BaseModel):

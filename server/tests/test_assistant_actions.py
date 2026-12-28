@@ -224,8 +224,8 @@ def test_mcp_and_plain_registries_never_offer_proposal_tools():
         assert not PROPOSAL_TOOLS & set(plain.tools)
         offered = EngineeringToolRegistry(db, principal, get_settings())
         offered.enable_proposals("r")
-        # propose_cad_edit also needs controlled CAD editing (test_ai_cad_edit_action.py).
-        assert PROPOSAL_TOOLS - {"propose_cad_edit"} <= set(offered.tools)
+        # The CAD tools also need controlled CAD editing (test_ai_cad_edit_action.py).
+        assert PROPOSAL_TOOLS - {"propose_cad_edit", "propose_drawing"} <= set(offered.tools)
         reader = EngineeringToolRegistry(db, Principal("r", "r", ("reader",)), get_settings())
         reader.enable_proposals("r")
         assert not PROPOSAL_TOOLS & set(reader.tools)

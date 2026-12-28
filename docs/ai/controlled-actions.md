@@ -85,7 +85,8 @@ current state.
   `/api/v1/ai/actions` API stays available).
 - The [MCP server](mcp-server.md), evaluations and every other tool registry never offer
   proposal tools.
-- Without a provider the deterministic assistant answers edit requests read-only, as before.
+- Without a provider the deterministic assistant answers edit requests read-only, except a request
+  for a drawing (below).
 
 With controlled CAD editing on (`MODELRYX_CAD_EDITING_ENABLED`), Ask Modelryx can also prepare
 `edit_cad_parameter`: one dimension or the material of a FreeCAD part, or one parameter or the
@@ -94,3 +95,11 @@ material of an Inventor part, or one title block value or parameter of an AutoCA
 worker on a working copy; the designer then reviews the result and saves it as a new version or
 revision, a second confirmation. See [Controlled CAD editing](../workers/cad-editing.md). Solid
 Edge, SolidWorks and NX parts are not edited yet.
+
+`make_drawing` adds a [drawing page](../workers/cad-editing.md#drawing-of-a-part) to a FreeCAD part, if
+the worker offers `drawing.create`. "Make a drawing of this part", with the part open, or "Make a drawing
+of PART-000123" leaves nothing to decide, so Modelryx prepares the proposal itself
+(`assistant/drawing_requests.py`, intent `MAKE_DRAWING`), also without a provider. Other wordings, such as
+"with hole positions" or "of the bracket", go to the model, which has the tool `propose_drawing`. An item
+number that is not found is never replaced by the part that is open. The confirmation carries `local_date`,
+the day where the user is, for the title block.

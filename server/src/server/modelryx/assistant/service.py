@@ -67,6 +67,7 @@ from .models import (
     AssistantComparisonAction,
     AssistantContext,
     AssistantExportAction,
+    AssistantProposal,
     AssistantReference,
     AssistantSource,
     AssistantViewerAction,
@@ -166,6 +167,7 @@ class ToolResult:
     suggestions: list[str] = field(default_factory=list)
     assembly_impact: AssistantAssemblyImpact | None = None
     sources: list[AssistantSource] = field(default_factory=list)
+    proposals: list[AssistantProposal] = field(default_factory=list)
 
 
 class UnsupportedQuestion(HTTPException):

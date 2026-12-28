@@ -13,6 +13,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from modelryx.assistant.assembly_impact import lookup_assembly_impact_by_part_number
+from modelryx.assistant.drawing_requests import (
+    parse_drawing_request,
+    propose_drawing,
+    unavailable_reason,
+)
 from modelryx.assistant.feedback import (
     AssistantFeedbackRequest,
     create_assistant_candidate,
@@ -223,8 +228,36 @@ def answer_assistant_message(
         else []
     )
     asked = payload.message
-    follow_up = resolve_follow_up(db, principal, payload.message, payload.context, turns)
+    drawing = parse_drawing_request(payload.message)
+    follow_up = (
+        resolve_follow_up(db, principal, payload.message, payload.context, turns)
+        if drawing is None
+        else None
+    )
     preset = None
+    if drawing is not None:
+        # "Make a drawing of this part" is no question about the drawings that there are.
+        reason = unavailable_reason(principal, settings)
+        try:
+            if reason is not None:
+                raise HTTPException(422, reason)
+            preset = (
+                "MAKE_DRAWING",
+                "propose_drawing",
+                propose_drawing(
+                    db, principal, settings, payload.context, payload.message, drawing, trace_id
+                ),
+            )
+        except HTTPException as exc:
+            if exc.status_code not in GUIDANCE_STATUSES or not isinstance(exc.detail, str):
+                raise
+            # A model can find a part that is only described, or explain what cannot be drawn.
+            if reason is not None or drawing.plain or not tools_enabled:
+                preset = (
+                    "GUIDANCE",
+                    "suggest_questions",
+                    guidance_result(asked, payload.context, exc.detail),
+                )
     if follow_up is not None:
         if follow_up.unavailable:
             preset = (
@@ -259,7 +292,7 @@ def answer_assistant_message(
         and settings.ai_assistant_actions_enabled
         and principal.can(AUTHOR)
         and intent != "EXPORT_REQUEST"
-        and is_action_request(payload.message)
+        and (drawing is not None or is_action_request(payload.message))
     ):
         # L4: "Set the category of PRB-100 to Brackets", "Open a change request for ...":
         # the model reads the item and prepares a proposal the user confirms.

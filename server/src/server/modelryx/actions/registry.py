@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from modelryx.actions.models import (
     CreateChangeRequestArguments,
     EditCADArguments,
+    MakeDrawingArguments,
     RequestReviewArguments,
     RequestValidationArguments,
     ToolDescription,
@@ -109,6 +110,21 @@ TOOL_REGISTRY: dict[str, ToolDefinition] = {
         requires_confirmation=True,
         required_permission=AUTHOR,
         input_model=EditCADArguments,
+    ),
+    "make_drawing": ToolDefinition(
+        name="make_drawing",
+        version="1.0",
+        description=(
+            "Add a drawing page with views, overall size and holes to a native CAD part. After "
+            "confirmation the CAD worker makes it in a working copy; the user then reviews the "
+            "PDF and saves the result as a new version or revision."
+        ),
+        category="cad",
+        mode="PROPOSE",
+        risk="MEDIUM",
+        requires_confirmation=True,
+        required_permission=AUTHOR,
+        input_model=MakeDrawingArguments,
     ),
 }
 

@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from modelryx.actions.models import (
     CreateChangeRequestArguments,
     EditCADArguments,
+    MakeDrawingArguments,
     RequestReviewArguments,
     UpdateItemPropertiesArguments,
 )
@@ -288,6 +289,7 @@ PROPOSAL_TOOLS = frozenset(
         "propose_change_request",
         "propose_review_request",
         "propose_cad_edit",
+        "propose_drawing",
     }
 )
 
@@ -579,6 +581,22 @@ class EngineeringToolRegistry:
                 EditCADArguments,
                 lambda arguments: self._propose("edit_cad_parameter", arguments),
             )
+            self.tools["propose_drawing"] = RegisteredTool(
+                ToolDefinition(
+                    "propose_drawing",
+                    "Prepare (never make) a standard drawing page of a working CAD part revision, "
+                    "when the user explicitly asks to make, create or generate a drawing: an A3 "
+                    "sheet with three views, a 3D view, the overall size and the round holes. It "
+                    "has no options. After the user presses Confirm the CAD worker makes it in a "
+                    "working copy; the user then reviews the PDF and saves it.",
+                    MakeDrawingArguments.model_json_schema(),
+                ),
+                MakeDrawingArguments,
+                self.propose_drawing,
+            )
+
+    def propose_drawing(self, arguments: MakeDrawingArguments) -> EvidenceResult:
+        return self._propose("make_drawing", arguments)
 
     def enable_viewer(self, context: AssistantContext) -> dict | None:
         """Offer ``set_3d_view`` for a page with a 3D view, and say what the view is set to.
@@ -705,7 +723,7 @@ class EngineeringToolRegistry:
                 revision = self.db.get(Revision, item.current_revision_id)
                 if revision is not None:
                     references.append(self._reference(item, revision, "ITEM"))
-        elif tool_name in {"request_review", "edit_cad_parameter"}:
+        elif tool_name in {"request_review", "edit_cad_parameter", "make_drawing"}:
             revision = self.db.get(Revision, proposal.target_id)
             item = self.db.get(Item, revision.part_id) if revision is not None else None
             if item is not None:

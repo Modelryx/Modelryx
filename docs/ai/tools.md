@@ -263,7 +263,8 @@ it. The user confirms or cancels it in the panel. The MCP server and evaluations
 
 When [controlled CAD editing](../workers/cad-editing.md) is on (`MODELRYX_CAD_EDITING_ENABLED`),
 designers also get `get_cad_parameters` (the editable dimensions and material of a working part
-revision) and `propose_cad_edit` (prepares the `edit_cad_parameter` action).
+revision), `propose_cad_edit` (prepares the `edit_cad_parameter` action) and `propose_drawing` (prepares
+the `make_drawing` action).
 
 ## Extending the catalog
 

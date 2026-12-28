@@ -372,3 +372,31 @@ describe('Make drawing', () => {
     expect(screen.queryByRole('button', { name: 'Make drawing' })).not.toBeInTheDocument();
   });
 });
+
+describe('A change that was started in Ask Modelryx', () => {
+  const started = (final: object) => {
+    let polls = 0;
+    stubServer((url, init) => {
+      if (url.endsWith('/cad-sessions') && (init?.method ?? 'GET') === 'GET')
+        return json([{ id: 'session-1', status: 'EXECUTING', worker_id: 'freecad' }]);
+      if (url.endsWith('/cad-sessions/session-1'))
+        return json(++polls < 2 ? { id: 'session-1', status: 'VERIFYING' } : final);
+      return undefined;
+    });
+    renderPanel();
+  };
+
+  it('is followed until it can be reviewed', async () => {
+    started({ id: 'session-1', status: 'READY_TO_REVIEW' });
+    expect(await screen.findByText(/in progress/)).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Review and save' })).toHaveAttribute(
+      'href',
+      '/items/item-1/revisions/rev-1/cad-sessions/session-1'
+    );
+  });
+
+  it('shows the reason when it fails', async () => {
+    started({ id: 'session-1', status: 'FAILED', error: { message: 'this one has 2: A, B' } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('this one has 2: A, B');
+  });
+});

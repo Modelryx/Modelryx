@@ -14,7 +14,7 @@ import hashlib
 import json
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Protocol
 
 from fastapi import HTTPException
@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from modelryx.actions.models import (
     CreateChangeRequestArguments,
     EditCADArguments,
+    MakeDrawingArguments,
     RequestReviewArguments,
     RequestValidationArguments,
     UpdateItemPropertiesArguments,
@@ -43,6 +44,8 @@ class ActionContext:
     # Known before the proposal row exists, so an action that creates a record can give
     # that record a stable id (a retried confirmation can never create two).
     proposal_id: uuid.UUID
+    # The day where the user is, known when they confirm.
+    local_date: date | None = None
 
 
 @dataclass(frozen=True)
@@ -383,6 +386,8 @@ class EditCADParameter:
     saves it (second confirmation on the CAD review page).
     """
 
+    section = "cad-edit"
+
     @staticmethod
     def _change(args: EditCADArguments):
         from modelryx.cad.models import (
@@ -399,21 +404,12 @@ class EditCADParameter:
             target_id=args.target_id, parameter=args.parameter, value=args.value, unit=args.unit
         )
 
-    def load(self, ctx: ActionContext, args: EditCADArguments) -> Target:
-        from sqlalchemy import select
-
-        from modelryx.api.cad import _current_native_file, _revision_inspection
+    @staticmethod
+    def _editable(ctx: ActionContext, args: EditCADArguments | MakeDrawingArguments):
+        """The working revision, its CAD worker and its native file, or why there is none."""
+        from modelryx.api.cad import _current_native_file
         from modelryx.api.items import readable_item_revision
-        from modelryx.cad.models import CADAttributeChangeRequest, CADMaterialChangeRequest
-        from modelryx.cad.plans import (
-            describe_change,
-            parameter_label,
-            resolve_attribute_change,
-            resolve_parameter_change,
-        )
         from modelryx.cad.registry import editing_workers
-        from modelryx.cad.sessions import ACTIVE_SESSION_STATES
-        from modelryx.models import CADSession, Checkout
 
         if not ctx.settings.cad_editing_enabled:
             raise HTTPException(422, "CAD editing is turned off on this server")
@@ -433,6 +429,37 @@ class EditCADParameter:
         native = _current_native_file(ctx.db, revision)
         if native is None:
             raise HTTPException(409, "The revision has no verified native CAD file")
+        return revision, worker, native
+
+    @staticmethod
+    def _check_free(ctx: ActionContext, revision) -> None:
+        from sqlalchemy import select
+
+        from modelryx.cad.sessions import ACTIVE_SESSION_STATES
+        from modelryx.models import CADSession, Checkout
+
+        active = ctx.db.scalar(
+            select(CADSession).where(
+                CADSession.revision_id == revision.id,
+                CADSession.status.in_(ACTIVE_SESSION_STATES),
+            )
+        )
+        if active is not None:
+            raise HTTPException(409, "The revision already has an open CAD edit")
+        if ctx.db.scalar(select(Checkout).where(Checkout.revision_id == revision.id)):
+            raise HTTPException(409, "The revision is checked out")
+
+    def load(self, ctx: ActionContext, args: EditCADArguments) -> Target:
+        from modelryx.api.cad import _revision_inspection
+        from modelryx.cad.models import CADAttributeChangeRequest, CADMaterialChangeRequest
+        from modelryx.cad.plans import (
+            describe_change,
+            parameter_label,
+            resolve_attribute_change,
+            resolve_parameter_change,
+        )
+
+        revision, worker, native = self._editable(ctx, args)
         inspection = _revision_inspection(ctx.db, revision)
         change = self._change(args)
         if isinstance(change, CADMaterialChangeRequest):
@@ -458,16 +485,7 @@ class EditCADParameter:
             except ValueError as error:
                 raise HTTPException(422, str(error)) from None
             target_id, parameter, new_value = change.target_id, change.parameter, change.value
-        active = ctx.db.scalar(
-            select(CADSession).where(
-                CADSession.revision_id == revision.id,
-                CADSession.status.in_(ACTIVE_SESSION_STATES),
-            )
-        )
-        if active is not None:
-            raise HTTPException(409, "The revision already has an open CAD edit")
-        if ctx.db.scalar(select(Checkout).where(Checkout.revision_id == revision.id)):
-            raise HTTPException(409, "The revision is checked out")
+        self._check_free(ctx, revision)
         return Target(
             "revision",
             revision.id,
@@ -576,7 +594,66 @@ class EditCADParameter:
             "session_id": str(session.id),
             "execution_id": str(execution.id),
             "summary": value["summary"],
-            "follow_path": (f"/items/{revision.part_id}/revisions/{revision.id}?section=cad-edit"),
+            "follow_path": (
+                f"/items/{revision.part_id}/revisions/{revision.id}?section={self.section}"
+            ),
+        }
+
+
+class MakeDrawing(EditCADParameter):
+    """Add a drawing page to a CAD working copy. This is the first confirmation.
+
+    The user sees the PDF on the review page and saves it there (second confirmation).
+    """
+
+    section = "cad-drawing"
+
+    def load(self, ctx: ActionContext, args: MakeDrawingArguments) -> Target:
+        from modelryx.api.cad import _has_own_drawing, _revision_inspection
+        from modelryx.cad.models import CADDrawingCreateRequest
+
+        revision, worker, native = self._editable(ctx, args)
+        item = ctx.db.get(Item, revision.part_id)
+        if item.part_type != "PART":
+            raise HTTPException(422, "A drawing can only be made of a part, not of an assembly")
+        operations = (worker["capabilities"].get("editing") or {}).get("operations", ())
+        if "drawing.create" not in operations:
+            raise HTTPException(422, f"The {revision.cad_system} worker cannot make drawings")
+        if _has_own_drawing(ctx.db, revision):
+            raise HTTPException(422, "The file of this part already has a drawing page")
+        _revision_inspection(ctx.db, revision)  # Refuses a part whose CAD data was never read.
+        self._check_free(ctx, revision)
+        return Target(
+            "revision",
+            revision.id,
+            {
+                "revision": revision,
+                "worker_id": worker["id"],
+                "native_sha256": native.sha256,
+                "change": CADDrawingCreateRequest(operation="drawing.create", date=ctx.local_date),
+                "expected": {},
+                "summary": f"Make a drawing of {item.part_number}",
+            },
+        )
+
+    def preview(self, ctx, target, args) -> dict[str, Any]:
+        revision = target.value["revision"]
+        item = ctx.db.get(Item, revision.part_id)
+        label = f"{item.part_number} rev {revision.revision_code}"
+        return {
+            "title": f"Make a drawing of {label}",
+            "summary": (
+                f"An A3 sheet of {label} ({item.name}) with three views, a 3D view, the overall "
+                "size and the round holes. It is a draft to check and complete."
+            ),
+            "target": label,
+            "persistent_change": (
+                f"{revision.cad_system} makes the drawing in a working copy. A drawing that "
+                "Modelryx made before is replaced, unless somebody changed it. Nothing is saved "
+                "to the revision until you review the drawing and save it as a new version or "
+                "revision."
+            ),
+            "confirmation_reason": "The CAD worker adds a page to the CAD file.",
         }
 
 
@@ -586,4 +663,5 @@ HANDLERS: dict[str, ActionHandler] = {
     "create_change_request": CreateChangeRequest(),
     "request_review": RequestReview(),
     "edit_cad_parameter": EditCADParameter(),
+    "make_drawing": MakeDrawing(),
 }

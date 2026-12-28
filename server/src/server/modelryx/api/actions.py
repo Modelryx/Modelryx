@@ -1,4 +1,5 @@
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -186,7 +187,10 @@ def confirm_proposal(
                 status_code=409, detail="Idempotency key belongs to another proposal"
             )
         return execution_response(existing)
-    ctx = action_context(db, principal, settings, request, proposal.id)
+    ctx = replace(
+        action_context(db, principal, settings, request, proposal.id),
+        local_date=payload.local_date,
+    )
     try:
         handler, target, args = service.prepare_confirmation(proposal, ctx)
     except PermissionError as exc:

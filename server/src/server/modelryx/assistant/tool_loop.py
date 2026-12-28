@@ -132,6 +132,14 @@ and checks the rebuild; the user then reviews the result and saves it as a new v
 Never say the model was changed. Creating new features is not supported from Ask Modelryx.
 """
 
+DRAWING_ACTION_SYSTEM = """
+You may also prepare a drawing of a part with propose_drawing, when the user asks to make one. It
+always makes the same standard sheet: three views, a 3D view, the overall size and the round holes.
+If the user wants something else on it, such as hole positions, tolerances, sections or another
+paper size, prepare it and say plainly that they must add that in the CAD system. It is a draft, not
+a drawing to manufacture from. Never say that the drawing was made.
+"""
+
 # Added only when a page with a 3D view of the open item asks (Ask Modelryx).
 VIEWER_SYSTEM = """
 The user has a page with the 3D model of the open item, and set_3d_view changes its picture.
@@ -303,6 +311,8 @@ def run_tool_loop(
         system += VIEWER_SYSTEM
     if "propose_cad_edit" in registry.tools:
         system += CAD_ACTIONS_SYSTEM
+    if "propose_drawing" in registry.tools:
+        system += DRAWING_ACTION_SYSTEM
     if assembly_scope is not None:
         require_where_used = True
         prompt["assembly_scope"] = assembly_scope

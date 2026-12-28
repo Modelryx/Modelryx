@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../workflow-api';
+import { localDate } from '../local-date';
 import { randomUUID } from '../uuid';
 import { cadValue, factLabel, type DrawingOutcome } from './cad-format';
 import { DrawingOutcomeNote } from './DrawingOutcomeNote';
@@ -30,7 +31,12 @@ type CADWorker = {
   available: boolean;
   operations?: string[];
 };
-type CADSession = { id: string; status: string; worker_id: string };
+type CADSession = {
+  id: string;
+  status: string;
+  worker_id: string;
+  error?: { message?: string };
+};
 type CADPlan = {
   id: string;
   session_id: string;
@@ -106,12 +112,6 @@ export function editTargets(inspection: CADInspection): EditTarget[] {
 }
 
 const shown = cadValue;
-
-/** Today where the designer is, as 2026-12-27. The server only knows the day in UTC. */
-function localDate(now = new Date()) {
-  const twoDigits = (value: number) => String(value).padStart(2, '0');
-  return `${now.getFullYear()}-${twoDigits(now.getMonth() + 1)}-${twoDigits(now.getDate())}`;
-}
 
 function message(reason: unknown, fallback: string) {
   return reason instanceof Error ? reason.message : fallback;
@@ -305,6 +305,39 @@ export function CADEditPanel({
       setBusy(false);
     }
   };
+
+  // A change that was started elsewhere, such as in Ask Modelryx: follow it until it is ready.
+  const followedId =
+    step.kind === 'busy-session' && step.session.status !== 'READY_TO_REVIEW'
+      ? step.session.id
+      : undefined;
+  useEffect(() => {
+    if (!followedId) return;
+    let stopped = false;
+    const poll = async () => {
+      try {
+        const session = await api<CADSession>(`/cad-sessions/${followedId}`);
+        if (stopped) return;
+        if (session.status === 'READY_TO_REVIEW') {
+          setStep({ kind: 'busy-session', session });
+          return;
+        }
+        if (session.status === 'FAILED') {
+          setError(session.error?.message ?? 'The CAD worker could not apply the change.');
+          setStep({ kind: 'pick' });
+          return;
+        }
+      } catch {
+        // Try again; the Refresh button shows the reason if it stays away.
+      }
+      if (!stopped) timer = window.setTimeout(poll, pollMs);
+    };
+    let timer = window.setTimeout(poll, pollMs);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [followedId, pollMs]);
 
   const runningId = step.kind === 'running' ? step.executionId : undefined;
   const runningSession = step.kind === 'running' ? step.plan.session_id : undefined;

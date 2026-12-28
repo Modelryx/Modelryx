@@ -132,6 +132,45 @@ describe('Prepared change card', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('review was requested');
   });
 
+  it('starts a drawing with the date of the user and points to its panel', async () => {
+    const bodies: unknown[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method !== 'POST') return json({ ...proposal, status: 'PENDING' });
+        bodies.push(JSON.parse(String(init.body)));
+        return json({
+          status: 'SUCCEEDED',
+          result: { status: 'APPLYING', follow_path: '/items/i1/revisions/r1?section=cad-drawing' },
+          error: {},
+        });
+      })
+    );
+    render(
+      <MemoryRouter>
+        <ActionProposalCard
+          proposal={{
+            ...proposal,
+            tool_name: 'make_drawing',
+            preview: { title: 'Make a drawing of PLATE-1 rev A', summary: 'An A3 sheet.' },
+          }}
+        />
+      </MemoryRouter>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('is making the drawing');
+    expect(bodies).toEqual([
+      expect.objectContaining({
+        confirmed: true,
+        local_date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      }),
+    ]);
+    expect(screen.getByRole('link', { name: 'Follow the drawing' })).toHaveAttribute(
+      'href',
+      '/items/i1/revisions/r1?section=cad-drawing'
+    );
+  });
+
   it('points to the revision after a confirmed CAD edit starts', async () => {
     vi.stubGlobal(
       'fetch',

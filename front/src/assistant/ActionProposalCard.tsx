@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, type AssistantProposal } from '../api';
 import { Button } from '../components/Button';
+import { localDate } from '../local-date';
 import { randomUUID } from '../uuid';
 import type { AIActionExecution, AIActionProposal } from '../workflow-api';
 
@@ -15,7 +16,11 @@ function shown(value: unknown): string {
   return value === null || value === undefined || value === '' ? '(empty)' : String(value);
 }
 
-function outcome(status: string, execution: AIActionExecution | null): string | null {
+function outcome(
+  status: string,
+  execution: AIActionExecution | null,
+  makesDrawing: boolean
+): string | null {
   if (execution?.status === 'SUCCEEDED') {
     const result = execution.result as {
       number?: string;
@@ -23,6 +28,8 @@ function outcome(status: string, execution: AIActionExecution | null): string | 
       follow_path?: string;
     };
     if (result.number) return `Applied. Draft change ${result.number} was created.`;
+    if (result.follow_path && makesDrawing)
+      return 'The CAD system is making the drawing. Review it and save it from the revision page.';
     if (result.follow_path)
       return 'The CAD system is applying the change to a working copy. Review the result and save it from the revision page.';
     if (result.approval_id) return 'Applied. The review was requested and reviewers notified.';
@@ -76,7 +83,7 @@ export function ActionProposalCard({ proposal }: { proposal: AssistantProposal }
         const result = await api<AIActionExecution>(
           `/ai/actions/proposals/${proposal.id}/confirm`,
           'POST',
-          { confirmed: true, idempotency_key: randomUUID() }
+          { confirmed: true, idempotency_key: randomUUID(), local_date: localDate() }
         );
         setExecution(result);
         setStatus(result.status === 'SUCCEEDED' ? 'EXECUTED' : 'FAILED');
@@ -97,7 +104,8 @@ export function ActionProposalCard({ proposal }: { proposal: AssistantProposal }
     }
   };
 
-  const result = outcome(status, execution);
+  const makesDrawing = proposal.tool_name === 'make_drawing';
+  const result = outcome(status, execution, makesDrawing);
   const followPath =
     execution?.status === 'SUCCEEDED'
       ? (execution.result as { follow_path?: string }).follow_path
@@ -176,7 +184,9 @@ export function ActionProposalCard({ proposal }: { proposal: AssistantProposal }
       {result && <p role="status">{result}</p>}
       {followPath && (
         <p>
-          <Link to={followPath}>Follow the CAD change</Link>
+          <Link to={followPath}>
+            {makesDrawing ? 'Follow the drawing' : 'Follow the CAD change'}
+          </Link>
         </p>
       )}
       {error && <p className="assistant-error">{error}</p>}

@@ -155,6 +155,11 @@ you can also ask for a FreeCAD part change with the part open: "Change the pad l
 working copy; **Follow the CAD change** opens the revision's edit panel, where you review the
 result and save it as a new version or revision.
 
+You can also ask for a drawing of a FreeCAD part: "Make a drawing of this part" with the part open, or
+"Make a drawing of PART-000123". This works without an AI provider too. After **Confirm**, **Follow the
+drawing** opens the panel where you wait for the drawing, review it and save it. The sheet always has the
+same content; add anything else in FreeCAD.
+
 ## Reading an answer
 
 - **Progress.** While an answer is worked out, the panel says what Modelryx is doing ("Searching

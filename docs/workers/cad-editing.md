@@ -82,6 +82,8 @@ round holes. It is a draft to check and complete, not a drawing to manufacture f
 3. Choose **Save as new version or revision…** and confirm, or **Discard** it. The page is stored in the
    FreeCAD file, and the PDF is shown with the 3D preview.
 
+You can also ask Ask Modelryx: "Make a drawing of this part". It works without an AI provider.
+
 The menu entry is missing if the worker does not offer `drawing.create`; update and re-register it.
 Through the API, the plan is `{"operation": "drawing.create"}`, optionally with the
 `date` for the title block, and
@@ -122,13 +124,14 @@ revision edit waits until it is saved or discarded.
 
 ## From Ask Modelryx
 
-With editing on, Ask Modelryx (designers, `MODELRYX_AI_ASSISTANT_ACTIONS_ENABLED=true`) has two
+With editing on, Ask Modelryx (designers, `MODELRYX_AI_ASSISTANT_ACTIONS_ENABLED=true`) has three
 more tools:
 
 - `get_cad_parameters` lists the editable values of a working part revision.
 - `propose_cad_edit` prepares the `edit_cad_parameter` action. The card shows the change with
   **Confirm** and **Cancel**. Confirm starts the worker (first confirmation) and links to the
   revision's edit panel, where the designer reviews and saves the result (second confirmation).
+- `propose_drawing` prepares the `make_drawing` action in the same way.
 
 Ask "Change the pad length of this plate to 12 mm" with the part open. See
 [Controlled actions](../ai/controlled-actions.md).
