@@ -171,7 +171,9 @@ def stored_files(revision_id: str) -> list[tuple[str, str]]:
 def test_drawing_is_reviewed_and_then_saved_with_the_part(editing, monkeypatch, operation):
     number, revision_id = new_part()
     session_id = open_session(revision_id)
-    plan = propose(session_id, {"operation": "drawing.create"})
+    refused = propose(session_id, {"operation": "drawing.create", "date": "yesterday"})
+    assert refused.status_code == 422
+    plan = propose(session_id, {"operation": "drawing.create", "date": "2026-12-27"})
     assert plan.status_code == 201, plan.text
     assert plan.json()["preview"]["summary"] == f"Make a drawing of {number}"
     # Nothing to look at yet.
@@ -195,6 +197,7 @@ def test_drawing_is_reviewed_and_then_saved_with_the_part(editing, monkeypatch, 
     )
     assert sent["new_value"]["number"] == number
     assert sent["new_value"]["title"] == "Base plate"
+    assert sent["new_value"]["date"] == "2026-12-27"
     # Whether this becomes a new revision is decided only after the review.
     assert "revision" not in sent["new_value"]
 
@@ -265,13 +268,35 @@ def test_a_worker_without_drawings_is_not_asked(editing, monkeypatch):
     assert plan.status_code == 409 and "cannot perform" in plan.text
 
 
-def test_title_block_of_a_freecad_drawing_is_not_offered_for_editing():
+@pytest.mark.parametrize(
+    "operation, offered", [("material.set", False), ("attribute.set_value", True)]
+)
+def test_assistant_offers_the_title_block_only_if_the_worker_can_change_it(
+    editing, monkeypatch, operation, offered
+):
+    from modelryx.api import cad
+    from modelryx.assistant.tools import EngineeringToolRegistry, RevisionArguments
+    from modelryx.core.auth import Principal
+
+    monkeypatch.setitem(WORKER["capabilities"]["editing"], "operations", [operation])
     metadata = plate_metadata()
     metadata["native"] = {**metadata.get("native", {}), "title_block": {"title": "Plate"}}
-    for system, offered in (("FreeCAD", False), ("autocad", True)):
-        metadata["source"] = {"system": system}
-        inspection = inspect_metadata_snapshot(metadata, revision_id="1", source_sha256="a" * 64)
-        assert any(item.type == "TITLE_BLOCK" for item in inspection.features) is offered
+    monkeypatch.setattr(
+        cad,
+        "_revision_inspection",
+        lambda db, revision: inspect_metadata_snapshot(
+            metadata, revision_id=str(revision.id), source_sha256="a" * 64
+        ),
+    )
+    _number, revision_id = new_part()
+    with SessionLocal() as db:
+        revision = db.get(Revision, uuid.UUID(revision_id))
+        tools = EngineeringToolRegistry(db, Principal("s", "s", ("administrator",)), get_settings())
+        result = tools.get_cad_parameters(
+            RevisionArguments(item_id=revision.part_id, revision_id=revision.id)
+        )
+    assert ("title_block" in result.data) is offered
+    assert result.data["editing_worker_available"] is True
 
 
 def test_title_block_values_are_single_lines_and_leave_out_what_is_unknown():

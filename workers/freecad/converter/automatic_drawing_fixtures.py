@@ -363,6 +363,7 @@ def verify_redrawing(root: Path, save_document: Callable) -> None:
     try:
         fields = document.getObject(PAGE_NAME).Template.EditableTexts
         assert fields["part_material"] == "Brass" and fields["drawing_number"] == "PART-000123"
+        assert fields["date_of_issue"] == "2026-12-27"
     finally:
         close_document_safely(document, FreeCAD)
     again, drawing = draw(edited, "again")

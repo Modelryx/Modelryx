@@ -1090,6 +1090,7 @@ def revision_action_availability(
                 "message": exc.detail,
                 "change_id": exc.change_id if isinstance(exc, ChangeOrderRequired) else None,
             }
+    edit_operations = _cad_edit_operations(db, settings, revision, principal)
     return {
         "is_creator": revision.created_by == actor.id,
         "is_assigned_reviewer": assigned,
@@ -1100,23 +1101,31 @@ def revision_action_availability(
         and principal.can("item.author"),
         "worker_configured": worker_configured,
         "model_state_selection": model_state_selection,
-        "can_edit_cad": _can_edit_cad(db, settings, revision, principal),
+        "can_edit_cad": edit_operations is not None,
+        "can_make_drawing": "drawing.create" in (edit_operations or ())
+        and db.get(Item, item_id).part_type == "PART",
     }
 
 
-def _can_edit_cad(db, settings, revision, principal) -> bool:
-    """Controlled CAD editing is on and a worker for this revision's CAD system offers it."""
+def _cad_edit_operations(db, settings, revision, principal) -> set[str] | None:
+    """What a worker can edit in this revision, or None if controlled CAD editing is not offered."""
     if (
         not settings.cad_editing_enabled
         or revision.lifecycle_state != "WORKING"
         or not principal.can("item.author")
     ):
-        return False
+        return None
     from modelryx.cad.registry import editing_workers
 
-    return any(
-        worker["capabilities"]["cadSystem"].casefold() == str(revision.cad_system).casefold()
-        for worker in editing_workers(db, settings)
+    # The first one, which is also the worker that the edit panel uses.
+    return next(
+        (
+            set((worker["capabilities"].get("editing") or {}).get("operations", ()))
+            for worker in editing_workers(db, settings)
+            if worker["capabilities"]["cadSystem"].casefold()
+            == str(revision.cad_system).casefold()
+        ),
+        None,
     )
 
 

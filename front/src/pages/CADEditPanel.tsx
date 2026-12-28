@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../workflow-api';
 import { randomUUID } from '../uuid';
-import { cadValue, factLabel } from './cad-format';
+import { cadValue, factLabel, type DrawingOutcome } from './cad-format';
+import { DrawingOutcomeNote } from './DrawingOutcomeNote';
 import './CADEditPanel.css';
 
 export type CADParameter = {
@@ -42,7 +43,10 @@ type CADExecution = {
   id: string;
   status: string;
   error: { message?: string };
-  result: { comparison?: { changed?: Record<string, { before?: unknown; after?: unknown }> } };
+  result: {
+    comparison?: { changed?: Record<string, { before?: unknown; after?: unknown }> };
+    postconditions?: { drawing?: DrawingOutcome };
+  };
 };
 
 /**
@@ -103,6 +107,12 @@ export function editTargets(inspection: CADInspection): EditTarget[] {
 
 const shown = cadValue;
 
+/** Today where the designer is, as 2026-12-27. The server only knows the day in UTC. */
+function localDate(now = new Date()) {
+  const twoDigits = (value: number) => String(value).padStart(2, '0');
+  return `${now.getFullYear()}-${twoDigits(now.getMonth() + 1)}-${twoDigits(now.getDate())}`;
+}
+
 function message(reason: unknown, fallback: string) {
   return reason instanceof Error ? reason.message : fallback;
 }
@@ -119,28 +129,33 @@ type Step =
 /**
  * Change a dimension or the material of a native CAD part. The change is applied by the CAD
  * worker to a working copy only after the user confirms the plan, and becomes a version or
- * revision only after a second confirmation on the review page.
+ * revision only after a second confirmation on the review page. The task ``drawing`` adds a drawing
+ * page to the part in the same way.
  */
 export function CADEditPanel({
   itemId,
   revisionId,
   cadSystem,
+  task = 'edit',
   pollMs = POLL_MS,
 }: {
   itemId: string;
   revisionId: string;
   cadSystem: string;
+  task?: 'edit' | 'drawing';
   pollMs?: number;
 }) {
   const [step, setStep] = useState<Step>({ kind: 'loading' });
   const [inspection, setInspection] = useState<CADInspection>();
   const [workerId, setWorkerId] = useState<string>();
   const [offersMaterial, setOffersMaterial] = useState(true);
+  const [offersTitleBlock, setOffersTitleBlock] = useState(true);
   const [selected, setSelected] = useState('');
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const sessionRef = useRef<CADSession>();
+  const makingDrawing = task === 'drawing';
   const revisionPath = `/items/${encodeURIComponent(itemId)}/revisions/${encodeURIComponent(
     revisionId
   )}`;
@@ -161,8 +176,14 @@ export function CADEditPanel({
       setWorkerId(worker?.worker_id);
       // Older servers do not list operations; then material stays on offer as before.
       setOffersMaterial(!worker?.operations || worker.operations.includes('material.set'));
+      // A worker can read the title block of a drawing without being able to change it.
+      setOffersTitleBlock(!worker?.operations || worker.operations.includes('attribute.set_value'));
       if (!worker) {
         setStep({ kind: 'unavailable', reason: `No ${cadSystem} editing worker is available.` });
+        return;
+      }
+      if (makingDrawing && !worker.operations?.includes('drawing.create')) {
+        setStep({ kind: 'unavailable', reason: `The ${cadSystem} worker cannot make drawings.` });
         return;
       }
       const open = sessions.find((row) =>
@@ -179,13 +200,15 @@ export function CADEditPanel({
     } catch (reason) {
       setStep({ kind: 'unavailable', reason: message(reason, 'CAD editing is unavailable.') });
     }
-  }, [cadSystem, revisionId]);
+  }, [cadSystem, revisionId, makingDrawing]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const targets = inspection ? editTargets(inspection) : [];
+  const targets = (inspection ? editTargets(inspection) : []).filter(
+    (row) => !row.text || offersTitleBlock
+  );
   const target = targets.find((row) => row.key === selected);
   const editingMaterial = selected === MATERIAL_KEY;
 
@@ -196,6 +219,37 @@ export function CADEditPanel({
       // A session that already closed needs no discard.
     }
     if (sessionRef.current?.id === sessionId) sessionRef.current = undefined;
+  };
+
+  /** Open a working copy, unless there is one, and prepare the change in it. */
+  const propose = async (body: unknown): Promise<CADPlan> => {
+    if (!sessionRef.current) {
+      sessionRef.current = await api<CADSession>(
+        `/item-revisions/${encodeURIComponent(revisionId)}/cad-sessions`,
+        'POST',
+        { worker_id: workerId }
+      );
+      if (sessionRef.current.status !== 'READY') {
+        throw new Error('The CAD working copy could not be prepared.');
+      }
+    }
+    return api<CADPlan>(`/cad-sessions/${sessionRef.current.id}/plans`, 'POST', body);
+  };
+
+  const makeDrawing = async () => {
+    if (!workerId) return;
+    setBusy(true);
+    setError('');
+    try {
+      // There is nothing to choose, so the button is also the confirmation.
+      await start(await propose({ operation: 'drawing.create', date: localDate() }));
+    } catch (reason) {
+      setError(message(reason, 'Unable to make the drawing'));
+      // Do not keep the revision checked out for a drawing that cannot be made.
+      if (sessionRef.current) await discard(sessionRef.current.id);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const review = async () => {
@@ -213,18 +267,7 @@ export function CADEditPanel({
     setBusy(true);
     setError('');
     try {
-      if (!sessionRef.current) {
-        sessionRef.current = await api<CADSession>(
-          `/item-revisions/${encodeURIComponent(revisionId)}/cad-sessions`,
-          'POST',
-          { worker_id: workerId }
-        );
-        if (sessionRef.current.status !== 'READY') {
-          throw new Error('The CAD working copy could not be prepared.');
-        }
-      }
-      const plan = await api<CADPlan>(`/cad-sessions/${sessionRef.current.id}/plans`, 'POST', body);
-      setStep({ kind: 'review', plan });
+      setStep({ kind: 'review', plan: await propose(body) });
     } catch (reason) {
       setError(message(reason, 'Unable to prepare the change'));
     } finally {
@@ -243,15 +286,19 @@ export function CADEditPanel({
     }
   };
 
+  const start = async (plan: CADPlan) => {
+    const execution = await api<CADExecution>(`/cad-plans/${plan.id}/confirm`, 'POST', {
+      confirmed: true,
+      idempotency_key: `cad-edit-${randomUUID()}`,
+    });
+    setStep({ kind: 'running', plan, executionId: execution.id });
+  };
+
   const apply = async (plan: CADPlan) => {
     setBusy(true);
     setError('');
     try {
-      const execution = await api<CADExecution>(`/cad-plans/${plan.id}/confirm`, 'POST', {
-        confirmed: true,
-        idempotency_key: `cad-edit-${randomUUID()}`,
-      });
-      setStep({ kind: 'running', plan, executionId: execution.id });
+      await start(plan);
     } catch (reason) {
       setError(message(reason, 'Unable to start the change'));
     } finally {
@@ -338,6 +385,18 @@ export function CADEditPanel({
       </div>
     );
 
+  if (makingDrawing && step.kind === 'running')
+    return (
+      <div className="cad-edit">
+        <p role="status">{cadSystem} is making the drawing. This can take a minute…</p>
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    );
+
   if (step.kind === 'review' || step.kind === 'running') {
     const plan = step.plan;
     return (
@@ -396,7 +455,12 @@ export function CADEditPanel({
     const changed = step.execution.result.comparison?.changed ?? {};
     return (
       <div className="cad-edit">
-        <p role="status">The change worked and {cadSystem} saved it cleanly.</p>
+        <p role="status">
+          {makingDrawing
+            ? 'The drawing is ready for your review.'
+            : `The change worked and ${cadSystem} saved it cleanly.`}
+        </p>
+        <DrawingOutcomeNote outcome={step.execution.result.postconditions?.drawing} />
         {Object.keys(changed).length > 0 && (
           <dl className="revision-properties">
             {Object.entries(changed).map(([name, fact]) => (
@@ -430,6 +494,37 @@ export function CADEditPanel({
       </div>
     );
   }
+
+  if (makingDrawing)
+    return (
+      <div className="cad-edit">
+        <h2>Make drawing</h2>
+        <p>
+          {cadSystem} adds an A3 drawing page to a working copy of this part: three views, a 3D
+          view, the overall size and the round holes.
+        </p>
+        <p className="muted">
+          It is a draft to check and complete, not a drawing to manufacture from. A drawing that
+          Modelryx made before is replaced, unless somebody changed it. Nothing is saved until you
+          have reviewed the drawing.
+        </p>
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="cad-edit-actions">
+          <button
+            type="button"
+            className="button button--primary"
+            disabled={busy}
+            onClick={makeDrawing}
+          >
+            {busy ? 'Starting…' : 'Make drawing'}
+          </button>
+        </div>
+      </div>
+    );
 
   const numeric = Number(value);
   const ready = editingMaterial

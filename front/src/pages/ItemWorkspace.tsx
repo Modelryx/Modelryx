@@ -31,6 +31,7 @@ import { ClassificationSection } from './classification/ClassificationSection';
 import { STANDARD_STATUS_LABELS, type StandardStatus } from './classification/types';
 import { VersionHistory } from './VersionHistory';
 import {
+  REVISION_PANEL_TASKS,
   REVISION_TASKS,
   revisionViewPath,
   RevisionStatusAndActions,
@@ -621,6 +622,7 @@ type RevisionActionAvailability = {
   can_generate: boolean;
   worker_configured: boolean;
   can_edit_cad?: boolean;
+  can_make_drawing?: boolean;
 };
 export function ItemWorkspace({
   canEdit,
@@ -706,6 +708,7 @@ export function ItemWorkspace({
         { id: 'compare', label: 'Compare revisions', group: 'Actions' },
         { id: 'edit', label: 'Edit revision', group: 'Actions' },
         { id: 'cad-edit', label: 'Edit CAD dimensions', group: 'Actions' },
+        { id: 'cad-drawing', label: 'Make drawing', group: 'Actions' },
         { id: 'generate', label: 'Generate metadata & preview', group: 'Actions' },
         { id: 'review', label: 'Review', group: 'Actions' },
         { id: 'approval', label: 'Request approval', group: 'Actions' },
@@ -729,9 +732,7 @@ export function ItemWorkspace({
   }, [revisionId, historicalSnapshotId, viewerSteps]);
   // Longer tasks open in a side panel over the Overview instead of replacing the page.
   const panelTask =
-    revisionId && (['edit', 'cad-edit', 'generate', 'compare'] as string[]).includes(activeSection)
-      ? activeSection
-      : undefined;
+    revisionId && REVISION_PANEL_TASKS.includes(activeSection) ? activeSection : undefined;
   const pageSection = panelTask ? 'overview' : activeSection;
   const closePanel = () =>
     navigate(revisionViewPath(basePath, 'overview', requestedVersionId ?? undefined));
@@ -954,21 +955,25 @@ export function ItemWorkspace({
                     </p>
                   )
                 ))}
-              {activeSection === 'cad-edit' &&
-                (actionAvailability.data?.can_edit_cad &&
+              {(activeSection === 'cad-edit' || activeSection === 'cad-drawing') &&
+                ((activeSection === 'cad-edit'
+                  ? actionAvailability.data?.can_edit_cad
+                  : actionAvailability.data?.can_make_drawing) &&
                 revision.data.checkout_status !== 'CHECKED_OUT_BY_OTHER' ? (
                   <Suspense fallback={<p role="status">Loading CAD editing…</p>}>
                     <CADEditPanel
-                      key={revisionId}
+                      key={`${revisionId}:${activeSection}`}
                       itemId={itemId}
                       revisionId={revisionId}
                       cadSystem={revision.data.cad_system}
+                      task={activeSection === 'cad-drawing' ? 'drawing' : 'edit'}
                     />
                   </Suspense>
                 ) : (
                   !actionAvailability.loading && (
                     <p className="empty-panel">
-                      CAD editing is unavailable for this revision, your role, or this CAD system.
+                      {activeSection === 'cad-drawing' ? 'Making a drawing' : 'CAD editing'} is
+                      unavailable for this revision, your role, or this CAD system.
                     </p>
                   )
                 ))}

@@ -737,7 +737,9 @@ def build_cad_plan(
         parameter = "drawing"
         feature_type = "DRAWING"
         expected = {}
-        new_value = drawing_values(item, inspection.material, user_for_principal(db, principal))
+        new_value = drawing_values(
+            item, inspection.material, user_for_principal(db, principal), payload.date
+        )
         unit = None
         operation = payload.operation
     elif isinstance(payload, CADParameterChangeRequest):

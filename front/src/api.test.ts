@@ -81,6 +81,19 @@ describe('fetchPreviewBlob', () => {
     );
   });
 
+  it('loads the drawing of a CAD result, and nothing else of its session', async () => {
+    signIn();
+    const fetchMock = mockFetch(200, {});
+    const { signal } = new AbortController();
+    await fetchPreviewBlob('/cad-sessions/s1/result/drawing', signal);
+    expect(String(fetchMock.mock.calls[0][0])).toBe(
+      'https://api.example/api/v1/cad-sessions/s1/result/drawing'
+    );
+    for (const path of ['/cad-sessions/s1/result', '/cad-sessions/s1/../../auth/me'])
+      await expect(fetchPreviewBlob(path, signal)).rejects.toThrow('unsupported preview address');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('reports the server error detail', async () => {
     signIn();
     mockFetch(404, { detail: 'Preview not generated yet' });

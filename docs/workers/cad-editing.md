@@ -75,14 +75,17 @@ AutoCAD DWG files, are not edited.
 The FreeCAD worker can add a drawing page to a part: three views, a 3D view, the overall size and the
 round holes. It is a draft to check and complete, not a drawing to manufacture from. The
 [worker README](../../workers/freecad/README.md#automatic-drawings) lists what it shows.
-So far it is only available through the API; the web page has no button for it yet.
 
-1. `POST /api/v1/cad-sessions/{session_id}/plans` with `{"operation": "drawing.create"}`, then confirm
-   the plan as for any edit. The server fills in the item number, name and material and the name of
-   the designer.
-2. `GET /api/v1/cad-sessions/{session_id}/result/drawing` returns the PDF to review.
-3. Save the result as a new version or revision. The page is stored in the FreeCAD file, and the PDF
-   is shown with the 3D preview.
+1. Open a working FreeCAD part revision and choose **More > Make drawing**, then press **Make drawing**.
+   The item number, name and material and your name go into the title block.
+2. When the drawing is ready, press **Review and save** and check it on the review page.
+3. Choose **Save as new version or revision…** and confirm, or **Discard** it. The page is stored in the
+   FreeCAD file, and the PDF is shown with the 3D preview.
+
+The menu entry is missing if the worker does not offer `drawing.create`; update and re-register it.
+Through the API, the plan is `{"operation": "drawing.create"}`, optionally with the
+`date` for the title block, and
+`GET /api/v1/cad-sessions/{session_id}/result/drawing` returns the PDF to review.
 
 The title block has no revision, because the designer decides only after the review whether the result
 becomes a new one. "Approved by" stays empty too.
@@ -91,7 +94,7 @@ A file that already has a drawing page is refused, unless Modelryx made the page
 since. After every edit in Modelryx, the worker makes its own page again, so that the numbers and
 depths of the holes stay right. The edit report has the outcome under `drawing`: `created`, `redrawn`,
 `kept` (somebody changed the page, so check it) or `removed` (it could not be made again, with the
-reason).
+reason). The edit panel and the review page show it, and the review page of an edit also shows the PDF.
 
 ## On the revision page
 

@@ -3,7 +3,11 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import type { Revision } from '../api';
-import { RevisionStatusAndActions } from './RevisionNavigation';
+import {
+  REVISION_PANEL_TASKS,
+  REVISION_TASKS,
+  RevisionStatusAndActions,
+} from './RevisionNavigation';
 
 const revision = {
   id: 'r1',
@@ -68,6 +72,44 @@ describe('Revision actions', () => {
     await userEvent.click(screen.getByRole('menuitem', { name: 'Release revision' }));
     expect(onLifecycleAction).toHaveBeenLastCalledWith('release');
     expect(screen.queryByRole('link', { name: 'Release revision' })).not.toBeInTheDocument();
+  });
+
+  it('offers Make drawing only when the CAD worker can make one', async () => {
+    stubLifecycleFetch();
+    const view = (canMakeDrawing: boolean) => (
+      <MemoryRouter>
+        <RevisionStatusAndActions
+          itemId="i1"
+          revision={{ ...revision, cad_system: 'FreeCAD' }}
+          basePath="/items/i1/revisions/r1"
+          availability={{
+            is_creator: false,
+            can_review: false,
+            can_release: false,
+            release_blocker: null,
+            can_generate: false,
+            worker_configured: false,
+            can_edit_cad: true,
+            can_make_drawing: canMakeDrawing,
+          }}
+          canEdit
+          canReview={false}
+          activeSection="overview"
+        />
+      </MemoryRouter>
+    );
+    const { rerender } = render(view(true));
+    await userEvent.click(await screen.findByRole('button', { name: /More/ }));
+    expect(screen.getByRole('menuitem', { name: 'Make drawing' })).toHaveAttribute(
+      'href',
+      '/items/i1/revisions/r1?section=cad-drawing'
+    );
+    // Without this, the link opens an empty page.
+    expect(REVISION_PANEL_TASKS).toContain('cad-drawing');
+    expect(REVISION_PANEL_TASKS.every((task) => task in REVISION_TASKS)).toBe(true);
+    rerender(view(false));
+    expect(screen.queryByRole('menuitem', { name: 'Make drawing' })).not.toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Edit CAD dimensions' })).toBeInTheDocument();
   });
 
   it('offers Edit CAD dimensions only when CAD editing is available', async () => {

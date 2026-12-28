@@ -3,6 +3,8 @@
 from fastapi.testclient import TestClient
 from modelryx.api.main import app
 from modelryx.core.config import get_settings
+from modelryx.core.db import SessionLocal
+from modelryx.models import Item
 
 
 def test_controlled_cad_editing_routes_are_not_published():
@@ -91,7 +93,14 @@ def test_revision_offers_cad_editing_only_with_a_matching_editing_worker(monkeyp
         app.dependency_overrides[get_settings] = lambda: base.model_copy(
             update={"cad_editing_enabled": True}
         )
-        assert client.get(path, headers=AUTH).json()["can_edit_cad"] is True
+        offered = client.get(path, headers=AUTH).json()
+        assert (offered["can_edit_cad"], offered["can_make_drawing"]) == (True, False)
+        freecad["capabilities"]["editing"] = {"operations": ["drawing.create"]}
+        assert client.get(path, headers=AUTH).json()["can_make_drawing"] is True
+        with SessionLocal() as db:
+            db.get(Item, uuid.UUID(item["item_id"])).part_type = "ASSEMBLY"
+            db.commit()
+        assert client.get(path, headers=AUTH).json()["can_make_drawing"] is False
         monkeypatch.setattr(registry, "editing_workers", lambda *_: [])
         assert client.get(path, headers=AUTH).json()["can_edit_cad"] is False
     finally:

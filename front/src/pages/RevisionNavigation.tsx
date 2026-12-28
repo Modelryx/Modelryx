@@ -46,12 +46,16 @@ export const REVISION_TASKS: Record<string, string> = {
   compare: 'Compare revisions',
   edit: 'Edit revision',
   'cad-edit': 'Edit CAD dimensions',
+  'cad-drawing': 'Make drawing',
   generate: 'Generate metadata & preview',
   review: 'Review',
   approval: 'Request approval',
   release: 'Release revision',
   withdraw: 'Withdraw review request',
 };
+
+/** The tasks that open in a panel beside the revision. The others open as a page. */
+export const REVISION_PANEL_TASKS = ['edit', 'cad-edit', 'cad-drawing', 'generate', 'compare'];
 
 export const snapshotViews = ['overview', 'versions', 'preview', 'structure', 'revision-files'];
 
@@ -145,6 +149,7 @@ type Availability = {
   can_generate: boolean;
   worker_configured: boolean;
   can_edit_cad?: boolean;
+  can_make_drawing?: boolean;
 };
 
 type MenuEntry = { label: string; to?: string; onSelect?: () => void; disabledReason?: string };
@@ -203,6 +208,8 @@ export function RevisionStatusAndActions({
     more.push({ label: 'Edit revision', to: task('edit') });
   if (availability?.can_edit_cad && revision.checkout_status !== 'CHECKED_OUT_BY_OTHER')
     more.push({ label: 'Edit CAD dimensions', to: task('cad-edit') });
+  if (availability?.can_make_drawing && revision.checkout_status !== 'CHECKED_OUT_BY_OTHER')
+    more.push({ label: 'Make drawing', to: task('cad-drawing') });
   if (availability?.can_generate)
     more.push(
       availability.worker_configured

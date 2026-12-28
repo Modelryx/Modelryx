@@ -1,4 +1,5 @@
 import uuid
+from datetime import date as calendar_date
 from datetime import datetime
 from typing import Any, Literal
 
@@ -191,6 +192,8 @@ class CADDrawingCreateRequest(StrictModel):
     """Add a drawing page to a part. The server fills in the title block from the item."""
 
     operation: Literal["drawing.create"]
+    # The day where the designer is. The server and the worker only know the day in UTC.
+    date: calendar_date | None = None
 
 
 CADFeatureCreateRequest = (

@@ -1118,10 +1118,19 @@ class EngineeringToolRegistry:
             self.db, arguments.item_id, arguments.revision_id, self.principal
         )
         item = self.db.get(Item, arguments.item_id)
-        worker = any(
-            w["capabilities"]["cadSystem"].casefold() == str(revision.cad_system).casefold()
-            for w in editing_workers(self.db, self.settings)
+        worker = next(
+            (
+                w
+                for w in editing_workers(self.db, self.settings)
+                if w["capabilities"]["cadSystem"].casefold() == str(revision.cad_system).casefold()
+            ),
+            None,
         )
+        # A worker can read the title block of a drawing without being able to change it.
+        operations = ((worker or {"capabilities": {}})["capabilities"].get("editing") or {}).get(
+            "operations"
+        )
+        offers_title_block = operations is None or "attribute.set_value" in operations
         parameters = []
         title_block = []
         material = None
@@ -1131,6 +1140,8 @@ class EngineeringToolRegistry:
             for feature in inspection.features:
                 for parameter in feature.parameters:
                     if feature.type == "TITLE_BLOCK" and parameter.editable:
+                        if not offers_title_block:
+                            continue
                         title_block.append(
                             {
                                 "target_id": feature.id,
@@ -1154,7 +1165,7 @@ class EngineeringToolRegistry:
             "revision_code": revision.revision_code,
             "cad_system": revision.cad_system,
             "lifecycle_state": revision.lifecycle_state,
-            "editing_worker_available": worker,
+            "editing_worker_available": worker is not None,
             "editable_parameters": parameters[:200],
             "material": material,
         }

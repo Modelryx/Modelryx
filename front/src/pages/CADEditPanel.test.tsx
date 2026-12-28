@@ -72,10 +72,16 @@ function stubServer(
   return calls;
 }
 
-function renderPanel(cadSystem = 'FreeCAD') {
+function renderPanel(cadSystem = 'FreeCAD', task: 'edit' | 'drawing' = 'edit') {
   render(
     <MemoryRouter>
-      <CADEditPanel itemId="item-1" revisionId="rev-1" cadSystem={cadSystem} pollMs={5} />
+      <CADEditPanel
+        itemId="item-1"
+        revisionId="rev-1"
+        cadSystem={cadSystem}
+        task={task}
+        pollMs={5}
+      />
     </MemoryRouter>
   );
 }
@@ -219,11 +225,150 @@ describe('Edit CAD dimensions', () => {
     );
   });
 
+  it('says what happened to the drawing of an edited part', async () => {
+    stubServer((url) =>
+      url.endsWith('/cad-executions/exec-1')
+        ? json({
+            id: 'exec-1',
+            status: 'SUCCEEDED',
+            error: {},
+            result: {
+              postconditions: {
+                drawing: { status: 'kept', message: 'The drawing was changed by hand.' },
+              },
+            },
+          })
+        : undefined
+    );
+    renderPanel();
+    fireEvent.click(await screen.findByLabelText(/Pad · Length/));
+    fireEvent.change(screen.getByLabelText(/New Length/), { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check the change' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply in FreeCAD' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The drawing was changed by hand.');
+  });
+
+  it('does not offer a title block that the worker can only read', async () => {
+    const withDrawing = {
+      ...inspection,
+      features: [
+        ...inspection.features,
+        {
+          id: 'title-block',
+          name: 'Title block',
+          type: 'TITLE_BLOCK',
+          parameters: [{ name: 'title', label: 'title', value: 'Plate', editable: true }],
+        },
+      ],
+    };
+    stubServer(
+      (url) => (url.endsWith('/cad-inspection') ? json(withDrawing) : undefined),
+      [
+        {
+          worker_id: 'freecad',
+          cad_system: 'FreeCAD',
+          available: true,
+          operations: ['feature.parameter.set_value', 'material.set'],
+        } as never,
+      ]
+    );
+    renderPanel();
+    expect(await screen.findByLabelText(/Pad · Length/)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Title block/)).not.toBeInTheDocument();
+  });
+
   it('says so when no editing worker serves this CAD system', async () => {
     stubServer(() => undefined, []);
     renderPanel();
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'No FreeCAD editing worker is available.'
     );
+  });
+});
+
+describe('Make drawing', () => {
+  const drawingWorker = [
+    {
+      worker_id: 'freecad',
+      cad_system: 'FreeCAD',
+      available: true,
+      operations: ['drawing.create', 'material.set'],
+    },
+  ];
+  const finished = (status: string, extra: object = {}) =>
+    json({ id: 'exec-1', status, error: {}, result: {}, ...extra });
+
+  it('makes the drawing with one click and links to the review', async () => {
+    // Late in the evening in America it is already the next day in UTC.
+    vi.spyOn(Date.prototype, 'getFullYear').mockReturnValue(2026);
+    vi.spyOn(Date.prototype, 'getMonth').mockReturnValue(11);
+    vi.spyOn(Date.prototype, 'getDate').mockReturnValue(7);
+    const calls = stubServer(
+      (url) =>
+        url.endsWith('/cad-executions/exec-1')
+          ? finished('SUCCEEDED', {
+              result: {
+                postconditions: {
+                  drawing: {
+                    status: 'created',
+                    not_dimensioned: ['the countersink of 1 hole'],
+                  },
+                },
+              },
+            })
+          : undefined,
+      drawingWorker
+    );
+    renderPanel('FreeCAD', 'drawing');
+    fireEvent.click(await screen.findByRole('button', { name: 'Make drawing' }));
+    expect(await screen.findByText('The drawing is ready for your review.')).toBeInTheDocument();
+    expect(
+      screen.getByText(/Without a dimension: the countersink of 1 hole\./)
+    ).toBeInTheDocument();
+    expect(calls.find((call) => call.url.endsWith('/plans'))?.body).toEqual({
+      operation: 'drawing.create',
+      date: '2026-12-07',
+    });
+    vi.restoreAllMocks();
+    expect(calls.filter((call) => call.url.endsWith('/plan-1/confirm'))).toHaveLength(1);
+    expect(screen.getByRole('link', { name: 'Review and save' })).toHaveAttribute(
+      'href',
+      '/items/item-1/revisions/rev-1/cad-sessions/session-1'
+    );
+  });
+
+  it('gives the reason and frees the revision when the drawing is refused', async () => {
+    const calls = stubServer(
+      (url) =>
+        url.endsWith('/session-1/plans')
+          ? json({ detail: 'The file of this part already has a drawing page' }, 422)
+          : undefined,
+      drawingWorker
+    );
+    renderPanel('FreeCAD', 'drawing');
+    fireEvent.click(await screen.findByRole('button', { name: 'Make drawing' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('already has a drawing page');
+    expect(calls.some((call) => call.url.endsWith('/session-1/discard'))).toBe(true);
+    expect(await screen.findByRole('button', { name: 'Make drawing' })).toBeEnabled();
+  });
+
+  it('shows why FreeCAD could not make the drawing', async () => {
+    stubServer(
+      (url) =>
+        url.endsWith('/cad-executions/exec-1')
+          ? finished('FAILED', { error: { message: 'this one has 2: Plate, Pin' } })
+          : undefined,
+      drawingWorker
+    );
+    renderPanel('FreeCAD', 'drawing');
+    fireEvent.click(await screen.findByRole('button', { name: 'Make drawing' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('this one has 2: Plate, Pin');
+  });
+
+  it('is not offered by a worker from before drawings', async () => {
+    stubServer(() => undefined);
+    renderPanel('FreeCAD', 'drawing');
+    expect(await screen.findByRole('alert')).toHaveTextContent('cannot make drawings');
+    expect(screen.queryByRole('button', { name: 'Make drawing' })).not.toBeInTheDocument();
   });
 });

@@ -2,6 +2,7 @@ import hashlib
 import json
 import re
 from datetime import UTC, datetime
+from datetime import date as calendar_date
 
 from modelryx.cad.inspection import EDITABLE_PARAMETERS, edit_key
 from modelryx.cad.models import (
@@ -120,7 +121,9 @@ def _one_line(value: str | None) -> str:
     return " ".join(text.split())[:255]
 
 
-def drawing_values(item: Item, material: str | None, user: User) -> dict[str, str]:
+def drawing_values(
+    item: Item, material: str | None, user: User, date: calendar_date | None = None
+) -> dict[str, str]:
     """What the title block says about the part.
 
     It has no revision: the designer chooses only after the review whether the result becomes a new
@@ -131,6 +134,7 @@ def drawing_values(item: Item, material: str | None, user: User) -> dict[str, st
         "title": item.name,
         "material": material,
         "created_by": user.display_name,
+        "date": date.isoformat() if date else None,
     }
     return {key: text for key, value in values.items() if (text := _one_line(value))}
 

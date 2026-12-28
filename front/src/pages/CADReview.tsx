@@ -3,7 +3,10 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../workflow-api';
 import { randomUUID } from '../uuid';
 import { PageHeader } from '../components/PageHeader';
-import { cadValue, factLabel } from './cad-format';
+import { cadValue, factLabel, type DrawingOutcome } from './cad-format';
+import { DrawingOutcomeNote } from './DrawingOutcomeNote';
+import { RepresentationViewer } from './RepresentationViewer';
+import './Preview.css';
 import './CADEditPanel.css';
 
 type CADSession = {
@@ -29,6 +32,8 @@ type CADExecution = {
     comparison?: { changed?: Record<string, { before?: unknown; after?: unknown }> };
     validation?: { engine?: string; passed?: boolean; checks?: string[] };
     diagnostics?: { warnings?: string[] };
+    artifacts?: { drawing_pdf?: string };
+    postconditions?: { drawing?: DrawingOutcome };
   };
 };
 
@@ -133,14 +138,20 @@ export function CADReviewPage() {
     );
   const changed = result?.execution.result.comparison?.changed ?? {};
   const plan = result?.plan;
+  const makingDrawing = plan?.operation === 'drawing.create';
+  const hasDrawing = !!result?.execution.result.artifacts?.drawing_pdf;
   return (
     <section className="page cad-review">
       <p>
         <Link to={`/items/${itemId}/revisions/${revisionId}`}>← Back to the revision</Link>
       </p>
       <PageHeader
-        title="Review CAD change"
-        description="The CAD system applied the change to a working copy and checked that the part rebuilds. Nothing is saved until you confirm below."
+        title={makingDrawing ? 'Review drawing' : 'Review CAD change'}
+        description={
+          makingDrawing
+            ? 'The CAD system added the drawing to a working copy of the part. Nothing is saved until you confirm below.'
+            : 'The CAD system applied the change to a working copy and checked that the part rebuilds. Nothing is saved until you confirm below.'
+        }
       />
       {error && (
         <p className="error" role="alert">
@@ -151,29 +162,32 @@ export function CADReviewPage() {
         <>
           <section className="item-revision-panel">
             <h2>{plan.preview?.summary ?? 'Requested change'}</h2>
-            <table className="cad-review-table">
-              <thead>
-                <tr>
-                  <th scope="col">What</th>
-                  <th scope="col">Before</th>
-                  <th scope="col">After</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <th scope="row">Requested value</th>
-                  <td>{cadValue(plan.expected_value, plan.unit)}</td>
-                  <td>{cadValue(plan.new_value, plan.unit)}</td>
-                </tr>
-                {Object.entries(changed).map(([name, value]) => (
-                  <tr key={name}>
-                    <th scope="row">{factLabel(name)}</th>
-                    <td>{cadValue(value.before)}</td>
-                    <td>{cadValue(value.after)}</td>
+            <DrawingOutcomeNote outcome={result.execution.result.postconditions?.drawing} />
+            {!makingDrawing && (
+              <table className="cad-review-table">
+                <thead>
+                  <tr>
+                    <th scope="col">What</th>
+                    <th scope="col">Before</th>
+                    <th scope="col">After</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">Requested value</th>
+                    <td>{cadValue(plan.expected_value, plan.unit)}</td>
+                    <td>{cadValue(plan.new_value, plan.unit)}</td>
+                  </tr>
+                  {Object.entries(changed).map(([name, value]) => (
+                    <tr key={name}>
+                      <th scope="row">{factLabel(name)}</th>
+                      <td>{cadValue(value.before)}</td>
+                      <td>{cadValue(value.after)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
             <p className="muted">
               Rebuild check:{' '}
               {result.execution.result.validation?.passed ? 'passed' : 'did not pass'}.
@@ -198,6 +212,22 @@ export function CADReviewPage() {
               </dl>
             </details>
           </section>
+          {hasDrawing && (
+            <section className="item-revision-panel">
+              <h2>Drawing</h2>
+              <div className="preview-frame cad-drawing">
+                <RepresentationViewer
+                  representation={{
+                    id: result.session.id,
+                    kind: '2D',
+                    filename: 'drawing.pdf',
+                    media_type: 'application/pdf',
+                    preview_url: `/cad-sessions/${result.session.id}/result/drawing`,
+                  }}
+                />
+              </div>
+            </section>
+          )}
           {commitPlan && (
             <section className="item-revision-panel">
               <h2>Publish CAD result</h2>

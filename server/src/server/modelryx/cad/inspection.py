@@ -265,9 +265,7 @@ def inspect_metadata_snapshot(
     named = _named_parameters(native)
     if named is not None and not any(feature.id == PARAMETERS_TARGET for feature in features):
         features.append(named)
-    # The FreeCAD worker reads the title block of a drawing page but cannot change it.
-    is_freecad = str(source.get("system") or "").casefold() == "freecad"
-    title_block = None if is_freecad else _title_block(native)
+    title_block = _title_block(native)
     if title_block is not None and not any(
         feature.id == TITLE_BLOCK_TARGET for feature in features
     ):

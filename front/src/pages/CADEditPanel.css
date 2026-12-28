@@ -22,6 +22,17 @@
   display: flex;
   gap: 0.75rem;
 }
+.cad-drawing-warning {
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--warning);
+  border-radius: 6px;
+}
+/* The viewer fills its frame, so the frame needs a height on this scrolling page. */
+.cad-review .cad-drawing {
+  height: min(75vh, 900px);
+  margin: 0.75rem 0 1rem;
+}
 .cad-review-table {
   border-collapse: collapse;
   margin: 0.5rem 0 0.75rem;

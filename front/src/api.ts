@@ -430,7 +430,13 @@ export async function fetchPreviewBlob(
   const base = new URL(getServerUrl());
   const apiPath = path.startsWith('/api/v1/') ? path : `/api/v1${path}`;
   const url = new URL(apiPath, base);
-  if (url.origin !== base.origin || !url.pathname.startsWith('/api/v1/revisions/')) {
+  if (
+    url.origin !== base.origin ||
+    !(
+      url.pathname.startsWith('/api/v1/revisions/') ||
+      /^\/api\/v1\/cad-sessions\/[^/]+\/result\/drawing$/.test(url.pathname)
+    )
+  ) {
     throw new Error('The server returned an unsupported preview address.');
   }
   const response = await authorizedFetch(url, { signal });

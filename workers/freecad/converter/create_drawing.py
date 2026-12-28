@@ -785,9 +785,8 @@ def redraw(document: Any, drawing: AutomaticDrawing, **changed: Any) -> dict[str
             "Check its hole numbers and depths.",
         }
     before = {obj.Name for obj in document.Objects}
-    values = {key: value for key, value in drawing.values.items() if key != "date"}
     try:
-        return {"status": "redrawn", **create_drawing(document, {**values, **changed})}
+        return {"status": "redrawn", **create_drawing(document, {**drawing.values, **changed})}
     except ValueError as error:
         # An outdated drawing is worse than none.
         added = [obj.Name for obj in document.Objects if obj.Name not in before]
