@@ -63,12 +63,15 @@ def confirm(proposal_id, **extra):
         ("I need a drawing of this part", DrawingRequest(True)),
         ("Draw me a new drawing of the part please", DrawingRequest(True)),
         ("Make the drawing again", DrawingRequest(True)),
+        ("Make a drawing of this part with hole positions", DrawingRequest(True)),
+        ("Make a drawing with all dimensions please", DrawingRequest(True)),
         ("Make a drawing PDF of this revision", DrawingRequest(True)),
         ("Make a drawing of PART-000123", DrawingRequest(True, "PART-000123")),
         ("Create a drawing of part KST-1001.", DrawingRequest(True, "KST-1001")),
         # Something that Modelryx has to understand or cannot do.
         ("Make a drawing of the bracket", DrawingRequest(False)),
-        ("Make a drawing of this part with hole positions", DrawingRequest(False)),
+        ("Make a drawing of this part with tolerances", DrawingRequest(False)),
+        ("Make a drawing with hole positions and a section", DrawingRequest(False)),
         ("Make a drawing of PART-1 rev B", DrawingRequest(False)),
         ("Create a drawing in A4", DrawingRequest(False)),
         # Questions, and other things that have a drawing in their name.
@@ -167,11 +170,11 @@ def test_model_prepares_a_drawing_that_needs_more_understanding(drawings, model)
     ids = context(part)["item"]
     adapter = model(
         [("propose_drawing", ids)],
-        "The drawing is prepared [T1]; add the hole positions in FreeCAD.",
+        "The drawing is prepared [T1]; add the tolerances in FreeCAD.",
         cad_editing_enabled=True,
         ai_assistant_actions_enabled=True,
     )
-    body = ask("Make a drawing of this part with hole positions", context=context(part))
+    body = ask("Make a drawing of this part with tolerances", context=context(part))
     assert body["intent"] == "TOOL_ASSISTED"
     assert "propose_drawing" in adapter.tools[0]
     assert "they must add that in the CAD system" in adapter.systems[0]

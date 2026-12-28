@@ -15,8 +15,9 @@ SCALES = (
     100.0, 50.0, 20.0, 10.0, 5.0, 2.0, 1.0,
     1 / 2, 1 / 5, 1 / 10, 1 / 20, 1 / 50, 1 / 100, 1 / 200, 1 / 500, 1 / 1000,
 )  # ISO 5455
-DIMENSION_OFFSET = 12.0  # From a view to its overall dimension.
-DIMENSION_SPACE = 20.0  # The same with the number.
+DIMENSION_OFFSET = 11.0  # From a view to its first dimension.
+DIMENSION_PITCH = 9.0  # To the next one.
+NUMBER_SPACE = 8.0
 VIEW_GAP = 16.0
 LABEL_GAP = 10.0
 LABEL_PITCH = 10.0
@@ -37,6 +38,32 @@ class Layout:
 
 def label_width(text: str) -> float:
     return len(text) * CHARACTER_WIDTH
+
+
+def dimension_offset(row: int) -> float:
+    """How far from its view a dimension is. The first row is 0."""
+    return DIMENSION_OFFSET + DIMENSION_PITCH * row
+
+
+def dimension_space(rows: int) -> float:
+    return dimension_offset(rows - 1) + NUMBER_SPACE if rows else 0.0
+
+
+def text_place(start: float, end: float, text: str, crossing: Sequence[float] = ()) -> float:
+    """Where the number goes along its dimension line: in the middle, or beside a short line.
+
+    ``crossing`` are the places where lines of other dimensions pass. Keep the number off them.
+    """
+    length, half = abs(end - start), label_width(text) / 2
+    if length >= 2 * half + 6:
+        middle = (start + end) / 2
+        room = length / 2 - half - 3
+        for step in range(21):
+            for move in (step * room / 20, -step * room / 20):
+                if all(abs(place - middle - move) > half + 1 for place in crossing):
+                    return middle + move
+        return middle
+    return end + (1 if end >= start else -1) * (label_width(text) / 2 + 6)
 
 
 def scale_text(scale: float) -> str:
@@ -63,18 +90,29 @@ def arrange(
     iso_size: tuple[float, float],
     labels: dict[str, Sequence[str]],
     third_angle: bool,
+    rows: dict[str, tuple[int, int]] | None = None,
 ) -> Layout:
     """Place the views at the largest standard scale that fits.
 
     ``size`` is the width, height and depth of the part as the front view shows it, and ``labels``
-    has the hole labels of each view, which go to its right.
+    has the hole labels of each view, which go to its right. ``rows`` has how many dimensions each
+    view has below it (the top view: on its outer side) and to its left.
     """
+    rows = rows or {"front": (1, 1), "right": (1, 0)}
     width, height, depth = size
     left, bottom, right_edge, top_edge = AREA
 
     def beside(view: str) -> float:
         texts = labels.get(view, ())
-        return LABEL_GAP + max(map(label_width, texts)) if texts else 0.0
+        # The number of a short dimension can stand beside the view.
+        return LABEL_GAP + max(map(label_width, texts)) if texts else 12.0
+
+    def below(view: str) -> float:
+        return dimension_space(rows.get(view, (0, 0))[0])
+
+    def before(view: str) -> float:
+        # The line of a diameter goes on a little on the other side of its circle.
+        return dimension_space(rows.get(view, (0, 0))[1]) or (8.0 if labels.get(view) else 0.0)
 
     def tall(view: str, extent: float) -> float:
         """Many labels can need more height than their view."""
@@ -87,26 +125,31 @@ def arrange(
         top_row = tall("top", d)
         middle = max(beside("front"), beside("top"))
         if third_angle:
-            front_x = left + DIMENSION_SPACE + w / 2
+            front_x = left + max(before("front"), before("top")) + w / 2
             front_right = front_x + w / 2 + middle
-            right_x = front_right + VIEW_GAP + d / 2
+            right_x = front_right + VIEW_GAP + before("right") + d / 2
             used_right = right_x + d / 2 + beside("right")
-            front_y = bottom + DIMENSION_SPACE + front_row / 2
+            front_y = bottom + max(below("front"), below("right")) + front_row / 2
             front_top = front_y + front_row / 2
             top_y = front_top + VIEW_GAP + top_row / 2
-            used_top = top_y + top_row / 2
+            used_top = top_y + top_row / 2 + below("top")
             cells = [
                 (front_right + VIEW_GAP, front_top + VIEW_GAP, right_edge, top_edge),
                 (left, used_top + VIEW_GAP, right_edge, top_edge),
                 (used_right + VIEW_GAP, bottom, right_edge, top_edge),
             ]
         else:
-            right_x = left + d / 2
-            front_x = right_x + d / 2 + beside("right") + VIEW_GAP + DIMENSION_SPACE + w / 2
+            right_x = left + before("right") + d / 2
+            front_x = (
+                right_x + d / 2 + beside("right") + VIEW_GAP
+                + max(before("front"), before("top")) + w / 2
+            )
             used_right = front_x + w / 2 + middle
-            top_y = bottom + top_row / 2
+            top_y = bottom + below("top") + top_row / 2
             top_top = top_y + top_row / 2
-            front_y = top_top + VIEW_GAP + DIMENSION_SPACE + front_row / 2
+            front_y = (
+                top_top + VIEW_GAP + max(below("front"), below("right")) + front_row / 2
+            )
             used_top = front_y + front_row / 2
             cells = [
                 (used_right + VIEW_GAP, bottom, right_edge, top_edge),
@@ -160,9 +203,14 @@ def place_labels(
     circles = [circle for _text, group in groups for circle in group]
     text_x = half_width + LABEL_GAP
 
-    def crossings(circle: tuple[float, float, float], end_y: float, text: str) -> int:
+    def height(circle: tuple[float, float, float], level: float, x: float) -> float:
+        """How high the line of a circle is at ``x``, if it is at ``level`` where its text starts."""
+        return circle[1] + (level - circle[1]) * (x - circle[0]) / (text_x - circle[0])
+
+    def crossings(circle: tuple[float, float, float], level: float, text: str) -> int:
         x, y, radius = circle
         end_x = text_x + label_width(text)  # The line goes on below the text.
+        end_y = height(circle, level, end_x)
         return sum(
             1
             for other in circles
@@ -201,5 +249,7 @@ def place_labels(
     result = {}
     for (_y, _radius, index, hole), level in zip(order, levels, strict=True):
         x = text_x + label_width(groups[index][0]) / 2
-        result[index] = Label(hole, x, level + move + TEXT_ABOVE_LINE)
+        # The text is turned with its line. Its start is where the labels are closest together.
+        middle = height(groups[index][1][hole], level + move, x)
+        result[index] = Label(hole, x, middle + TEXT_ABOVE_LINE)
     return [result[index] for index in range(len(groups))]

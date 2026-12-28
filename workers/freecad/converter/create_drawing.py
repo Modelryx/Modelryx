@@ -20,7 +20,8 @@ from typing import Any
 
 import FreeCAD  # type: ignore
 import Part  # type: ignore
-from drawing_layout import DIMENSION_OFFSET, arrange, place_labels, scale_text
+from drawing_layout import arrange, dimension_offset, place_labels, scale_text, text_place
+from hole_positions import Position, bolt_circle, from_first_hole, plan_positions, unique
 from modelryx_freecad_shared import settle_techdraw_views
 from profile_holes import PATTERNS
 
@@ -339,18 +340,22 @@ class _Group:
     suffix: str
     thread: str | None
     members: list[Cylinder] = field(default_factory=list)
+    bolt_circle: float | None = None
+
+    def _label(self, diameter: str) -> str:
+        count = f"{len(self.members)}x " if len(self.members) > 1 else ""
+        circle = f" on ⌀{_number(self.bolt_circle)} circle" if self.bolt_circle else ""
+        return count + (self.thread or f"⌀{diameter}{self.suffix}") + circle
 
     @property
     def text(self) -> str:
         """The label as it looks on the drawing."""
-        count = f"{len(self.members)}x " if len(self.members) > 1 else ""
-        return count + (self.thread or f"⌀{_number(self.diameter)}{self.suffix}")
+        return self._label(_number(self.diameter))
 
     @property
     def format(self) -> str:
         """The label for FreeCAD, which puts in the measured diameter."""
-        count = f"{len(self.members)}x " if len(self.members) > 1 else ""
-        return count + (self.thread or f"⌀%.3w{self.suffix}")
+        return self._label("%.3w")
 
 
 def _groups(cylinders: Iterable[Cylinder]) -> list[_Group]:
@@ -473,6 +478,78 @@ def _circle_edges(view: Any) -> list[tuple[int, float, float, float]]:
     return found
 
 
+@dataclass
+class _ViewPlan:
+    """What a view shows of the part, in mm of the part from its center."""
+
+    direction: Any
+    right: Any
+    width: float
+    height: float
+    middle: Any
+    # A round part, whose diameter says the same as its width and height.
+    is_round: bool = False
+    positions: list[Position] = field(default_factory=list)
+
+    def point(self, cylinder: Cylinder) -> tuple[float, float]:
+        offset = cylinder.center - self.middle
+        return offset.dot(self.right), offset.dot(self.direction.cross(self.right))
+
+    def add_cylinders(self, name: str, cylinders: list[Cylinder], groups: list[_Group]) -> str | None:
+        """Decide how to say where the cylinders are. Return what cannot be said."""
+        points = unique([self.point(item) for item in cylinders])
+        self.is_round = any(
+            not item.hole
+            and abs(item.diameter - self.width) < TOLERANCE
+            and abs(item.diameter - self.height) < TOLERANCE
+            for item in cylinders
+        )
+        on_circles: list[tuple[float, float]] = []
+        others: list[tuple[float, float]] = []
+        for group in groups:
+            members = [self.point(item) for item in group.members]
+            group.bolt_circle = bolt_circle(members, points, self.is_round)
+            (others if group.bolt_circle is None else on_circles).extend(members)
+        # Holes on a bolt circle can have a counterbore in another group.
+        positions = plan_positions(others, (self.width / 2, self.height / 2), self.is_round)
+        if positions is None:
+            return f"the positions of the holes in the {name} view"
+        self.positions = positions
+        return None
+
+
+def _vertices(view: Any) -> list[tuple[str, float, float]]:
+    """The points of a view that a dimension can follow, also the centers of its circles."""
+    count = len(view.getVisibleVertexes()) + len(view.getHiddenVertexes())
+    points = [(index, view.getVertexByIndex(index).Point) for index in range(count)]
+    return [(f"Vertex{index}", point.x, point.y) for index, point in points]
+
+
+def _vertex_at(vertices: list[tuple[str, float, float]], point: tuple[float, float]) -> str | None:
+    return next(
+        (
+            name for name, x, y in vertices
+            if abs(x - point[0]) < 1e-3 and abs(y - point[1]) < 1e-3
+        ),
+        None,
+    )
+
+
+def _datum(
+    plan: _ViewPlan, horizontal: bool, vertices: list[tuple[str, float, float]]
+) -> str | None:
+    """The point that positions are measured from: a corner, or the center of a round part."""
+    if plan.is_round:
+        return _vertex_at(vertices, (0.0, 0.0))
+    edge = -(plan.width if horizontal else plan.height) / 2
+    corners = [
+        ((y, x) if horizontal else (x, y), name)
+        for name, x, y in vertices
+        if abs((x if horizontal else y) - edge) < 1e-3
+    ]
+    return min(corners)[1] if corners else None
+
+
 def create_drawing(document: Any, values: Any) -> dict[str, Any]:
     """Add the drawing page, and return what it shows and what it leaves out."""
     import TechDraw  # type: ignore
@@ -498,11 +575,19 @@ def create_drawing(document: Any, values: Any) -> dict[str, Any]:
     extents = (_along(size, right), _along(size, above), _along(size, front_direction))
 
     groups: dict[str, list[_Group]] = {}
+    plans: dict[str, _ViewPlan] = {}
     placed = 0
     for name, direction in directions.items():
+        view_right = front_direction * -1 if name == "right" else right
+        plans[name] = plan = _ViewPlan(
+            direction, view_right, _along(size, view_right),
+            _along(size, direction.cross(view_right)), box.Center,
+        )
         in_view = [item for item in cylinders if abs(item.axis.dot(direction)) > 1 - 1e-9]
         placed += len(in_view)
         found = sorted(_groups(in_view), key=lambda group: -group.diameter)
+        if unclear := plan.add_cylinders(name, in_view, found):
+            left_out.append(unclear)
         if len(found) > MAX_LABELS:
             left_out.append(f"{len(found) - MAX_LABELS} hole sizes in the {name} view")
             found = found[:MAX_LABELS]
@@ -511,12 +596,34 @@ def create_drawing(document: Any, values: Any) -> dict[str, Any]:
         count = len(cylinders) - placed
         left_out.append(f"{count} hole{'s' if count > 1 else ''} or cylinder at an angle to the views")
 
+    # The diameter of a round part says the same as its width and height.
+    round_directions = [plan.direction for plan in plans.values() if plan.is_round]
+
+    def is_shown(measured: Any) -> bool:
+        return all(abs(direction.dot(measured)) > 1e-9 for direction in round_directions)
+
+    overall = {
+        ("front", True): (right, extents[0]),
+        ("front", False): (above, extents[1]),
+        ("right", True): (front_direction, extents[2]),
+    }
+    overall = {key: value for key, value in overall.items() if is_shown(value[0])}
+    rows = {
+        name: tuple(
+            sum(position.horizontal == horizontal for position in plan.positions)
+            + ((name, horizontal) in overall)
+            for horizontal in (True, False)
+        )
+        for name, plan in plans.items()
+    }
+
     iso_direction, iso_right = _iso_directions(front_direction, right)
     layout = arrange(
         extents,
         _projected_size(size, iso_direction, iso_right),
         {name: [group.text for group in found] for name, found in groups.items()},
         is_third,
+        rows,
     )
     scale = layout.scale
 
@@ -558,51 +665,87 @@ def create_drawing(document: Any, values: Any) -> dict[str, Any]:
     document.recompute()
     settle_techdraw_views(document)
     for name, view in views.items():
-        if (view.Direction - directions[name]).Length > 1e-6 or not view.getVisibleEdges():
+        if (
+            (view.Direction - directions[name]).Length > 1e-6
+            or (view.XDirection - plans[name].right).Length > 1e-6
+            or not view.getVisibleEdges()
+        ):
             raise ValueError(f"FreeCAD could not draw the {name} view")
 
-    expected: list[tuple[Any, float, str, str]] = []
-    # The diameter of a round part says the same as its width and height.
-    round_axes = [
-        cylinder.axis for cylinder in cylinders
-        if not cylinder.hole and any(
-            abs(cylinder.axis.dot(direction)) > 1 - 1e-9
-            and all(
-                abs(_along(size, other) - cylinder.diameter) < TOLERANCE
-                for other in directions.values() if other is not direction
+    # Dimension, value, view, text, and whether it says where a hole is.
+    expected: list[tuple[Any, float, str, str, bool]] = []
+
+    def place(
+        name: str, horizontal: bool, rows: list[tuple[Any, float, float, str]]
+    ) -> None:
+        """Put dimensions below or to the left of their view, the later ones further away."""
+        plan = plans[name]
+        # Below the top view of a third angle drawing is the front view.
+        side = 1 if name == "top" and horizontal and is_third else -1
+        for row, (dimension, start, end, text) in enumerate(rows):
+            # The lines of the dimensions further away pass here, and those of the one before end.
+            crossing = [
+                place * scale for other, (_dimension, *places, _text) in enumerate(rows)
+                if other == row - 1 or other > row for place in places
+            ]
+            along = text_place(start * scale, end * scale, text, crossing)
+            away = (plan.height if horizontal else plan.width) * scale / 2 + dimension_offset(row)
+            dimension.X, dimension.Y = (along, side * away) if horizontal else (side * away, along)
+
+    for name, plan in plans.items():
+        view = views[name]
+        vertices = _vertices(view) if plan.positions else []
+        stacks: dict[bool, list[tuple[Any, float, float, str]]] = {True: [], False: []}
+        # Points of the part, not of the sheet: FreeCAD moves the dimension with the hole.
+        datums = {horizontal: _datum(plan, horizontal, vertices) for horizontal in (True, False)}
+        wanted = []
+        for horizontal, datum in datums.items():
+            along = [item for item in plan.positions if item.horizontal == horizontal]
+            if datum is None and any(item.start is None for item in along):
+                side = "left" if horizontal else "bottom"
+                left_out.append(f"how far the holes in the {name} view are from the {side} edge")
+                along = from_first_hole(along)
+            wanted.extend(along)
+        for position in sorted(wanted, key=lambda item: item.value):
+            text = position.prefix + _number(position.value)
+            start = (
+                datums[position.horizontal] if position.start is None
+                else _vertex_at(vertices, position.start)
             )
-            for direction in directions.values()
-        )
-    ]
-    for view_name, measured, value, horizontal in (
-        ("front", right, extents[0], True),
-        ("front", above, extents[1], False),
-        ("right", front_direction, extents[2], True),
-    ):
-        if any(abs(axis.dot(measured)) < 1e-9 for axis in round_axes):
-            continue
-        view = views[view_name]
-        dimension = TechDraw.makeExtentDim(view, [], 0 if horizontal else 1)
-        dimension.FormatSpec = "%.3w"
-        half_width = (extents[0] if view_name == "front" else extents[2]) * scale / 2
-        half_height = extents[1] * scale / 2
-        dimension.X = 0 if horizontal else -(half_width + DIMENSION_OFFSET)
-        dimension.Y = -(half_height + DIMENSION_OFFSET) if horizontal else 0
-        expected.append((dimension, value, view_name, _number(value)))
+            end = _vertex_at(vertices, position.end)
+            if start is None or end is None:
+                left_out.append(f"the hole position {text} in the {name} view")
+                continue
+            dimension = document.addObject("TechDraw::DrawViewDimension", "AutomaticPosition")
+            page.addView(dimension)
+            dimension.Type = "DistanceX" if position.horizontal else "DistanceY"
+            dimension.References2D = [(view, start), (view, end)]
+            dimension.FormatSpec = f"{position.prefix}%.3w"
+            axis = 0 if position.horizontal else 1
+            edge = 0.0 if plan.is_round else -(plan.width, plan.height)[axis] / 2
+            stacks[position.horizontal].append((
+                dimension, edge if position.start is None else position.start[axis],
+                position.end[axis], text,
+            ))
+            expected.append((dimension, position.value, name, text, True))
+        for horizontal, stack in stacks.items():
+            if (name, horizontal) in overall:
+                value = overall[name, horizontal][1]
+                dimension = TechDraw.makeExtentDim(view, [], 0 if horizontal else 1)
+                dimension.FormatSpec = "%.3w"
+                stack.append((dimension, -value / 2, value / 2, _number(value)))
+                expected.append((dimension, value, name, _number(value), False))
+            place(name, horizontal, stack)
 
     marks = 0
     for name, found in groups.items():
         view = views[name]
-        x_direction = view.XDirection
-        y_direction = view.Direction.cross(x_direction)
-        middle = box.Center
         edges = _circle_edges(view)
         labelled = []
         for item in found:
             circles = []
             for member in item.members:
-                offset = member.center - middle
-                x, y = offset.dot(x_direction), offset.dot(y_direction)
+                x, y = plans[name].point(member)
                 edge = next(
                     (
                         index for index, edge_x, edge_y, radius in edges
@@ -617,7 +760,7 @@ def create_drawing(document: Any, values: Any) -> dict[str, Any]:
                 labelled.append((item, circles))
             else:
                 left_out.append(f"{item.text} in the {name} view")
-        half_width = (extents[2] if name == "right" else extents[0]) * scale / 2
+        half_width = plans[name].width * scale / 2
         positions = place_labels(
             [
                 (item.text, [(x * scale, y * scale, r * scale) for x, y, r, _edge in circles])
@@ -635,7 +778,7 @@ def create_drawing(document: Any, values: Any) -> dict[str, Any]:
             # A thread has its own size, not the diameter of the drilled hole.
             dimension.Arbitrary = item.thread is not None
             dimension.X, dimension.Y = position.x, position.y
-            expected.append((dimension, item.diameter, name, item.text))
+            expected.append((dimension, item.diameter, name, item.text, False))
             centers.update((round(x, 6), round(y, 6), r) for x, y, r, _edge in circles)
         largest: dict[tuple[float, float], float] = {}
         for x, y, radius in centers:
@@ -654,7 +797,7 @@ def create_drawing(document: Any, values: Any) -> dict[str, Any]:
     settle_techdraw_views(document)
 
     shown = []
-    for dimension, value, view_name, text in expected:
+    for dimension, value, view_name, text, is_position in expected:
         try:
             measured_value = float(dimension.getRawValue())
         except (RuntimeError, ValueError):
@@ -663,7 +806,10 @@ def create_drawing(document: Any, values: Any) -> dict[str, Any]:
             left_out.append(f"{text} in the {view_name} view")
             document.removeObject(dimension.Name)
             continue
-        shown.append({"view": view_name, "text": text, "value_mm": round(value, 6)})
+        shown.append({
+            "view": view_name, "text": text, "value_mm": round(value, 6),
+            **({"position": True} if is_position else {}),
+        })
     if not shown:
         raise ValueError("FreeCAD could not measure the views")
 

@@ -100,6 +100,6 @@ Edge, SolidWorks and NX parts are not edited yet.
 the worker offers `drawing.create`. "Make a drawing of this part", with the part open, or "Make a drawing
 of PART-000123" leaves nothing to decide, so Modelryx prepares the proposal itself
 (`assistant/drawing_requests.py`, intent `MAKE_DRAWING`), also without a provider. Other wordings, such as
-"with hole positions" or "of the bracket", go to the model, which has the tool `propose_drawing`. An item
+"with tolerances" or "of the bracket", go to the model, which has the tool `propose_drawing`. An item
 number that is not found is never replaced by the part that is open. The confirmation carries `local_date`,
 the day where the user is, for the title block.

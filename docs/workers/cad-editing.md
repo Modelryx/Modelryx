@@ -73,7 +73,7 @@ AutoCAD DWG files, are not edited.
 ## Drawing of a part
 
 The FreeCAD worker can add a drawing page to a part: three views, a 3D view, the overall size and the
-round holes. It is a draft to check and complete, not a drawing to manufacture from. The
+round holes with their positions. It is a draft to check and complete, not a drawing to manufacture from. The
 [worker README](../../workers/freecad/README.md#automatic-drawings) lists what it shows.
 
 1. Open a working FreeCAD part revision and choose **More > Make drawing**, then press **Make drawing**.

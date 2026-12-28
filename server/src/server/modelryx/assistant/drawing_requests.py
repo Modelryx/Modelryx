@@ -29,6 +29,8 @@ _PLAIN = re.compile(
     r"^(?:\s+(?:again|now))?(?:\s+(?:of|for|from)\s+(?:it|(?:(?:this|the|that|my)\s+)?"
     r"(?:(?:open|current)\s+)?(?:(?:part|item|model|revision)(?![\w.\-])\s*)?"
     r"(?P<number>(?=[\w.\-]*\d)[\w.\-]*\w)?))?"
+    # What every drawing has.
+    r"(?:\s+with\s+(?:the\s+|all\s+)?(?:(?:hole\s+)?(?:positions|dimensions)|holes))?"
     r"(?:\s+(?:again|now|please))*\s*[.!?]*\s*$",
     re.I,
 )

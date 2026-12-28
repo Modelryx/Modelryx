@@ -134,9 +134,67 @@ def _drawing_only(document) -> None:
     _solid(document, Part.makeBox(10, 10, 10))
 
 
+def _flange(document) -> None:
+    shape = _cylinder(50, 15).cut(_cylinder(15, 15))
+    for x in (30, -30):
+        shape = shape.cut(_cylinder(3, 15, x))
+    for index in range(6):
+        angle = math.pi / 6 + index * math.pi / 3
+        shape = shape.cut(_cylinder(4, 15, 40 * math.cos(angle), 40 * math.sin(angle)))
+    _solid(document, shape)
+
+
+def _grid(document) -> None:
+    holes = [_cylinder(4, 10, 15 + 30 * x, 20 + 40 * y) for x in range(5) for y in range(4)]
+    _solid(document, Part.makeBox(150, 160, 10).cut(Part.makeCompound(holes)))
+
+
+def _rounded_ends(document) -> None:
+    """It has no point at its left end to measure from."""
+    shape = Part.makeBox(80, 40, 8)
+    for x in (0, 80):
+        shape = shape.fuse(_cylinder(20, 8, x, 20))
+    shape = shape.removeSplitter()
+    for x in (0, 80):
+        shape = shape.cut(_cylinder(6, 8, x, 20))
+    _solid(document, shape)
+
+
+def _scattered(document) -> None:
+    holes = [_cylinder(3, 12, 12 + 15.3 * index, 10 + (37 * index) % 130) for index in range(12)]
+    _solid(document, Part.makeBox(200, 150, 12).cut(Part.makeCompound(holes)))
+
+
+# Where the holes are: the text of these dimensions per view, first the horizontal ones.
+POSITIONS = {
+    "plate": {"front": ["60", "40"]},
+    "drilled": {"front": ["20", "50", "80", "15"], "right": ["20", "45"]},
+    "below": {"front": ["20", "80", "20"]},
+    "turned": {"front": ["20", "20"]},
+    "tapped": {"front": ["15", "40", "45", "75", "80", "105", "15", "55"]},
+    "flange": {"front": ["60"]},
+    "grid": {"front": ["3x 40 = 120", "4x 30 = 120", "20", "15"]},
+    "rounded": {"front": ["80", "20"]},
+}
+
 CASES = [
     # name, builder, the text of the dimensions per view, what is missing
-    ("plate", _plate, {"front": ["120", "80", "⌀16 through", "6x ⌀5.5 through"], "right": ["10"]}, 0),
+    (
+        "plate", _plate,
+        {"front": ["120", "80", "⌀16 through", "6x ⌀5.5 through on ⌀40 circle"], "right": ["10"]},
+        0,
+    ),
+    (
+        "flange", _flange,
+        {
+            "front": ["⌀100", "⌀30 through", "6x ⌀8 through on ⌀80 circle", "2x ⌀6 through"],
+            "right": ["15"],
+        },
+        0,
+    ),
+    ("grid", _grid, {"front": ["160", "150", "20x ⌀8 through"], "right": ["10"]}, 0),
+    ("rounded", _rounded_ends, {"front": ["120", "40", "2x ⌀12 through"], "right": ["8"]}, 1),
+    ("scattered", _scattered, {"front": ["200", "150", "12x ⌀6 through"], "right": ["12"]}, 1),
     (
         "drilled", _drilled,
         {
@@ -180,8 +238,13 @@ def verify_automatic_drawings(
         output, report = draw(name, VALUES)
         drawing = report["requested_postconditions"]
         shown: dict[str, list[str]] = {}
+        positions: dict[str, list[str]] = {}
         for dimension in drawing["dimensions"]:
-            shown.setdefault(dimension["view"], []).append(dimension["text"])
+            found = positions if dimension.get("position") else shown
+            found.setdefault(dimension["view"], []).append(dimension["text"])
+        assert {view: sorted(texts) for view, texts in positions.items()} == {
+            view: sorted(texts) for view, texts in POSITIONS.get(name, {}).items()
+        }, (name, positions)
         assert {view: sorted(texts) for view, texts in shown.items()} == {
             view: sorted(texts) for view, texts in expected.items()
         }, (name, shown)
@@ -214,7 +277,8 @@ def verify_automatic_drawings(
         if entity["type"] == "DIMENSION"
     )
     assert values == [
-        ("diameter", 5.5), ("diameter", 16), ("linear", 10), ("linear", 80), ("linear", 120),
+        ("diameter", 5.5), ("diameter", 16), ("linear", 10), ("linear", 40), ("linear", 60),
+        ("linear", 80), ("linear", 120),
     ], values
 
     # A second drawing, and files that are not one part.
@@ -327,7 +391,9 @@ def verify_redrawing(root: Path, save_document: Callable) -> None:
         return copy
 
     def texts(drawing: dict) -> list[str]:
-        return sorted(dimension["text"] for dimension in drawing["dimensions"])
+        return sorted(
+            dimension["text"] for dimension in drawing["dimensions"] if not dimension.get("position")
+        )
 
     def drawing_objects(path: Path) -> list[str]:
         document = FreeCAD.openDocument(str(path))
@@ -355,6 +421,28 @@ def verify_redrawing(root: Path, save_document: Callable) -> None:
     assert len(drawing_objects(edited)) == len(drawing_objects(drawn))
     shown = _with_window(edited, "keep")
     assert shown[PAGE_NAME] and all(shown.values()), shown
+
+    # FreeCAD itself moves a position with its hole, also when the part gets another one.
+    def move_hole(document) -> None:
+        sketch = document.getObject("Circles")
+        # Newer versions of FreeCAD have another name for it.
+        move = getattr(sketch, "moveGeometry", None) or sketch.movePoint
+        move(0, 3, FreeCAD.Vector(30, 40, 0))
+        sketch.addGeometry(Part.Circle(FreeCAD.Vector(60, 60, 0), FreeCAD.Vector(0, 0, 1), 3), False)
+
+    def positions(path: Path) -> list[float]:
+        document = FreeCAD.openDocument(str(path))
+        try:
+            return sorted(
+                round(obj.getRawValue(), 3) for obj in document.Objects
+                if obj.Name.startswith("AutomaticPosition")
+            )
+        finally:
+            close_document_safely(document, FreeCAD)
+
+    assert positions(drawn) == [20, 40, 100]
+    # The holes open at the bottom, so the front view shows the plate from there.
+    assert positions(change(drawn, "hole-moved", move_hole)) == [20, 40, 90]
 
     # The title block follows the material, also in an edit after an edit.
     painted, drawing = edit(edited, "material", "material.set", "document", "material", None, "Brass")

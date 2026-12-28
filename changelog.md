@@ -16,7 +16,7 @@ summaries, not evidence of a shipped 1.0.0 release.
 - **Holes of FreeCAD parts**: circles in the sketch of a pad or pocket are listed as holes, with diameter, count and
   depth, so that a search finds them. Copies made by a pattern or mirror count too. Before, only a pocket with one circle counted. Rebuild the FreeCAD worker and
   generate the metadata of existing parts again.
-- **Drawing of a FreeCAD part**: **More > Make drawing** adds an A3 sheet with views, overall size and holes, to review
+- **Drawing of a FreeCAD part**: **More > Make drawing** adds an A3 sheet with views, overall size, holes and their positions, to review
   before it is saved. Later edits in Modelryx make it again, and their review page shows it. You can also ask
   Ask Modelryx "Make a drawing of this part", with or without an AI provider.
   **Update the server first**, then rebuild and re-register the FreeCAD worker. See
