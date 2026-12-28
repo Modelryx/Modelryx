@@ -534,7 +534,7 @@ export function CADEditPanel({
         <h2>Make drawing</h2>
         <p>
           {cadSystem} adds an A3 drawing page to a working copy of this part: three views, a 3D
-          view, the overall size and the round holes.
+          view, the overall size, holes, slots, pockets and radii.
         </p>
         <p className="muted">
           It is a draft to check and complete, not a drawing to manufacture from. A drawing that

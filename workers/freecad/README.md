@@ -288,7 +288,8 @@ cylinder, are not recognised.
 ## Automatic drawings
 
 The worker can add a drawing page to a part: an ISO A3 sheet with the front, top and right view, a
-3D view, the overall size, and the diameter, number, depth, thread and position of the holes.
+3D view, the overall size, and the size and position of holes, slots and rectangular pockets, with
+threads, depths and radii.
 It is the edit operation `drawing.create`; see [Controlled CAD editing](../../docs/workers/cad-editing.md#drawing-of-a-part).
 Its `new_value` can have `number`, `revision`, `title`, `material`, `created_by`, `owner` and `date`
 for the title block.
@@ -302,11 +303,14 @@ before this operation refuses the registration.
   its center. Holes that are evenly spaced around another hole say so in their label, such as
   "6x ⌀5.5 through on ⌀40 circle", and rows with equal steps get one dimension, such as "9x 30 = 270".
   With more than eight positions in one direction, the view gets none.
-- Nothing else gets a dimension: no pockets, slots, radii, countersinks, tolerances or
-  holes at an angle. The drawing is marked as a draft, and "Approved by" stays empty.
+- A slot has one label, such as "2x slot 8 x 28, 10 deep" (width and overall length). A rectangular
+  pocket has the distance between its walls, and its depth inside it.
+- Nothing else gets a dimension: no other shapes of pockets, no steps and cutouts at the edge of the
+  part, raised shapes, countersinks, chamfers, tolerances or holes at an angle. Closed pockets of
+  another shape, raised shapes and unclear depths are named on the sheet as missing. The drawing is marked as a draft, and "Approved by" stays empty.
 - The file must have one solid and no drawing page yet. Assemblies and links are refused. The shape
   of the part does not change.
-- The number of holes, their depth, bolt circles and equal steps are text, so the worker makes the page again after each edit
+- The number of holes, depths, slots, bolt circles and equal steps are text, so the worker makes the page again after each edit
   in Modelryx and for another configuration. It leaves a page alone that somebody changed in FreeCAD.
   If the drawing cannot be made again, it is removed. The edit report says what happened.
 - After a change of the part in FreeCAD itself, the diameters, the overall size and the positions

@@ -586,7 +586,8 @@ class EngineeringToolRegistry:
                     "propose_drawing",
                     "Prepare (never make) a standard drawing page of a working CAD part revision, "
                     "when the user explicitly asks to make, create or generate a drawing: an A3 "
-                    "sheet with three views, a 3D view, the overall size and the round holes. It "
+                    "sheet with three views, a 3D view, the overall size, holes, slots, "
+                    "rectangular pockets and radii. It "
                     "has no options. After the user presses Confirm the CAD worker makes it in a "
                     "working copy; the user then reviews the PDF and saves it.",
                     MakeDrawingArguments.model_json_schema(),

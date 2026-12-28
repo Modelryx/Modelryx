@@ -10,6 +10,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from itertools import pairwise
 
+from pocket_outlines import Rectangle
+
 Point = tuple[float, float]
 TOLERANCE = 1e-4  # mm
 MAX_PER_DIRECTION = 8
@@ -128,8 +130,59 @@ def _from_center(points: Sequence[Point], axis: int) -> list[Position]:
     return found
 
 
+def _pockets(
+    rectangles: Sequence[Rectangle], axis: int, edge: float, round_part: bool
+) -> list[Position]:
+    """Where rectangular pockets begin in one direction, and how large they are."""
+    horizontal = axis == 0
+    found: list[Position] = []
+    sizes: dict[tuple[float, float], list[Rectangle]] = {}
+    for rectangle in rectangles:
+        size = rectangle.size
+        key = next((key for key in sizes if _near(key, size)), size)
+        sizes.setdefault(key, []).append(rectangle)
+
+    def walls(rectangle: Rectangle) -> tuple[Point, Point]:
+        """The ends of the straight walls that are closest to the dimension."""
+        inner = (rectangle.left + rectangle.radius, rectangle.bottom + rectangle.radius)
+        if horizontal:
+            return (rectangle.left, inner[1]), (rectangle.right, inner[1])
+        return (inner[0], rectangle.bottom), (inner[0], rectangle.top)
+
+    for equal in sizes.values():
+        for rectangle in equal:
+            first, last = walls(rectangle)
+            centered = round_part and _same(first[axis], -last[axis])
+            if not centered:
+                start = first[axis] - (0.0 if round_part else edge)
+                if abs(start) > TOLERANCE:
+                    found.append(Position(horizontal, None, first, abs(start)))
+        first, last = walls(min(equal, key=lambda item: (item.bottom, item.left)))
+        count = f"{len(equal)}x " if len(equal) > 1 else ""
+        found.append(Position(horizontal, first, last, last[axis] - first[axis], count))
+    return found
+
+
+def _without_repeats(positions: Sequence[Position]) -> list[Position]:
+    """A pocket and a hole can be at the same distance from the edge."""
+    found: list[Position] = []
+    for position in positions:
+        if position.start is None and any(
+            other.start is None and other.horizontal == position.horizontal
+            and _same(other.end[0 if position.horizontal else 1],
+                      position.end[0 if position.horizontal else 1])
+            for other in found
+        ):
+            continue
+        found.append(position)
+    return found
+
+
 def plan_positions(
-    points: Sequence[Point], half_size: Point, round_part: bool
+    points: Sequence[Point],
+    half_size: Point,
+    round_part: bool,
+    rectangles: Sequence[Rectangle] = (),
 ) -> list[Position] | None:
     """The dimensions of a view, the shortest first, or None if they are too many to read."""
     points = unique(points)
@@ -138,6 +191,9 @@ def plan_positions(
         dimensions = (
             _from_center(points, axis) if round_part else _along(points, axis, -half_size[axis])
         )
+        dimensions = _without_repeats([
+            *dimensions, *_pockets(rectangles, axis, -half_size[axis], round_part),
+        ])
         if len(dimensions) > MAX_PER_DIRECTION:
             return None
         found.extend(dimensions)

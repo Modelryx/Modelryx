@@ -23,6 +23,7 @@ import Part  # type: ignore
 from drawing_layout import arrange, dimension_offset, place_labels, scale_text, text_place
 from hole_positions import Position, bolt_circle, from_first_hole, plan_positions, unique
 from modelryx_freecad_shared import settle_techdraw_views
+from pocket_outlines import Rectangle, Slot, classify, free_place, is_round
 from profile_holes import PATTERNS
 
 PAGE_NAME = "AutomaticDrawing"
@@ -44,9 +45,12 @@ TOLERANCE = 1e-4  # mm
 MAX_CYLINDERS = 5000
 MAX_LABELS = 12  # Per view.
 MAX_CENTER_MARKS = 200
+NOTE_SIZE = 3.5  # mm, of texts without a line.
+SMALL_NOTE_SIZE = 2.5
+MAX_MISSING_LINES = 4
 DRAFT_NOTES = (
     "Created automatically - check before use.",
-    "Only the overall size and round holes have dimensions.",
+    "Only the overall size, holes, slots, closed pockets and radii have dimensions.",
 )
 
 
@@ -109,6 +113,38 @@ class Cylinder:
     thread: str | None = None
 
 
+@dataclass
+class Rounding:
+    """A part of a cylinder: a rounded edge or corner, or a hole that something cuts open."""
+
+    radius: float
+    center: Any
+    axis: Any
+    hole: bool
+    # More than half of a circle, which has a diameter instead of a radius.
+    mostly_round: bool
+
+
+@dataclass
+class Opening:
+    """The edge of a pocket, slot or cutout in a flat face, or the foot of a raised shape."""
+
+    normal: Any
+    lines: list[tuple[Any, Any]]
+    arcs: list[tuple[Any, float, float]]
+    # Other curves, whose shape has no simple name.
+    other_curves: bool
+    raised: bool = False
+    through: bool = False
+    depth: float | None = None
+
+    @property
+    def suffix(self) -> str:
+        if self.through:
+            return " through"
+        return f", {_number(self.depth)} deep" if self.depth is not None else ""
+
+
 def _direction(axis: Any) -> Any:
     """The same vector for both directions of a line."""
     first = next(value for value in (axis.x, axis.y, axis.z) if abs(value) > 1e-6)
@@ -119,6 +155,82 @@ class _Solid:
     def __init__(self, shape: Any):
         self.shape = shape
         self.faces = [(face, face.BoundBox) for face in shape.Faces]
+        self.roundings: list[Rounding] = []
+
+    def openings(self) -> list[Opening]:
+        """What goes into the flat faces that a view shows, except round holes."""
+        found = []
+        for face, _box in self.faces:
+            if not isinstance(face.Surface, Part.Plane) or len(face.Wires) < 2:
+                continue
+            normal = face.normalAt(0, 0)
+            if max(abs(value) for value in normal) < 1 - 1e-9:
+                continue  # Not parallel to a view.
+            outer = face.OuterWire
+            for wire in face.Wires:
+                if wire.isSame(outer):
+                    continue
+                if all(isinstance(edge.Curve, Part.Ellipse) for edge in wire.Edges):
+                    continue  # A round hole at an angle, which is no pocket.
+                opening = Opening(normal, [], [], False)
+                for edge in wire.Edges:
+                    if isinstance(edge.Curve, (Part.Line, Part.LineSegment)):
+                        opening.lines.append((edge.Vertexes[0].Point, edge.Vertexes[-1].Point))
+                    elif isinstance(edge.Curve, Part.Circle):
+                        curve = edge.Curve
+                        opening.arcs.append((curve.Center, float(curve.Radius), float(edge.Length)))
+                    else:
+                        opening.other_curves = True
+                if opening.lines or opening.other_curves or len({
+                    tuple(round(value, 4) for value in center) for center, *_rest in opening.arcs
+                }) > 1:
+                    self._look_into(opening, wire)
+                    found.append(opening)
+        return found
+
+    def _look_into(self, opening: Opening, wire: Any) -> None:
+        """Measure how deep it is, at several places inside its outline."""
+        try:
+            inside = Part.Face(wire)
+        except Part.OCCError:
+            return
+        box, center = inside.BoundBox, inside.CenterOfMass
+        corners = [
+            FreeCAD.Vector(x, y, z)
+            for x in (box.XMin, box.XMax) for y in (box.YMin, box.YMax) for z in (box.ZMin, box.ZMax)
+        ]
+        places = [center, *(center + (corner - center) * 0.6 for corner in corners)]
+        places = [place for place in places if inside.isInside(place, 1e-5, False)]
+        length = self.shape.BoundBox.DiagonalLength + 1
+        depths = []
+        for place in places:
+            line = Part.makeLine(place - opening.normal * 1e-3, place - opening.normal * length)
+            material = [
+                (place - vertex.Point).dot(opening.normal)
+                for edge in line.common(self.shape).Edges for vertex in edge.Vertexes
+            ]
+            depths.append(min(material) if material else None)
+        if not depths:
+            return
+        if all(depth is not None and depth < 2e-3 for depth in depths):
+            opening.raised = True
+        elif all(depth is None for depth in depths):
+            opening.through = True
+        else:
+            floor = min(depth for depth in depths if depth is not None)
+            level = (center - opening.normal * floor).dot(opening.normal)
+            # Holes in the floor are deeper, but a step in it would make the depth unclear.
+            if floor > 2e-3 and (
+                all(depth is not None and abs(depth - floor) < TOLERANCE for depth in depths)
+                or any(
+                    isinstance(face.Surface, Part.Plane)
+                    and face.normalAt(0, 0).dot(opening.normal) > 1 - 1e-9
+                    and abs(face.valueAt(0, 0).dot(opening.normal) - level) < TOLERANCE
+                    and abs(Part.Face(face.OuterWire).Area - inside.Area) < 1e-3 * inside.Area
+                    for face, _box in self.faces
+                )
+            ):
+                opening.depth = floor
 
     def _behind(self, end: Any, outwards: Any, side: Any, radius: float) -> bool:
         """Whether there is material behind the end of a hole, close to its wall.
@@ -187,8 +299,10 @@ class _Solid:
                 else:
                     pieces.append([start, end, angle])
             # Fillets, slots and notches do not go all the way around.
+            widest = max(piece[2] for piece in pieces)
             pieces = [piece for piece in pieces if piece[2] >= 2 * math.pi - 1e-3]
             if not pieces:
+                self.roundings.append(Rounding(radius, foot, axis, hole, widest > math.pi + 1e-3))
                 continue
             cylinder = Cylinder(radius * 2, foot, axis, hole)
             if hole:
@@ -373,10 +487,10 @@ def _groups(cylinders: Iterable[Cylinder]) -> list[_Group]:
     return list(groups.values())
 
 
-def _front(size: Any, cylinders: list[Cylinder]) -> tuple[Any, Any]:
+def _front(size: Any, opens_to: list[Any]) -> tuple[Any, Any]:
     """The direction of the front view and what is to its right.
 
-    It shows the largest outline, from the side where the blind holes open.
+    It shows the largest outline, from the side where the blind holes and pockets open.
     """
     vector = FreeCAD.Vector
     areas = {
@@ -386,7 +500,7 @@ def _front(size: Any, cylinders: list[Cylinder]) -> tuple[Any, Any]:
     }
     largest = max(area for area, _direction_ in areas.values())
     front = next(direction for area, direction in areas.values() if area >= largest * 0.99)
-    openings = [cylinder.opens_to.dot(front) for cylinder in cylinders if cylinder.opens_to]
+    openings = [direction.dot(front) for direction in opens_to]
     if sum(value > 0.999 for value in openings) < sum(value < -0.999 for value in openings):
         front = front * -1
     up = vector(0, 1, 0) if abs(front.z) > 0.5 else vector(0, 0, 1)
@@ -479,6 +593,21 @@ def _circle_edges(view: Any) -> list[tuple[int, float, float, float]]:
 
 
 @dataclass
+class _Label:
+    """A text beside a view, with a line to one of the circles or arcs that it is about."""
+
+    text: str
+    # The text for FreeCAD, which puts in the measured value, unless it is ``fixed``.
+    format: str
+    kind: str  # Diameter or Radius.
+    value: float
+    targets: list[tuple[float, float, float]]
+    fixed: bool = False
+    # Whether the drawing marks the centers.
+    centers: bool = True
+
+
+@dataclass
 class _ViewPlan:
     """What a view shows of the part, in mm of the part from its center."""
 
@@ -490,10 +619,101 @@ class _ViewPlan:
     # A round part, whose diameter says the same as its width and height.
     is_round: bool = False
     positions: list[Position] = field(default_factory=list)
+    labels: list[_Label] = field(default_factory=list)
+    slots: list[tuple[Slot, Opening]] = field(default_factory=list)
+    pockets: list[tuple[Rectangle, Opening]] = field(default_factory=list)
+    roundings: list[tuple[tuple[float, float], Rounding]] = field(default_factory=list)
+
+    def flat(self, point: Any) -> tuple[float, float]:
+        offset = point - self.middle
+        return offset.dot(self.right), offset.dot(self.direction.cross(self.right))
 
     def point(self, cylinder: Cylinder) -> tuple[float, float]:
-        offset = cylinder.center - self.middle
-        return offset.dot(self.right), offset.dot(self.direction.cross(self.right))
+        return self.flat(cylinder.center)
+
+    def add_openings(self, name: str, openings: list[Opening]) -> list[str]:
+        """Sort the openings by their shape. Return what the drawing cannot describe."""
+        seen, unknown, raised, unclear = set(), 0, 0, 0
+        for opening in openings:
+            if opening.raised:
+                raised += 1
+                continue
+            lines = [(self.flat(start), self.flat(end)) for start, end in opening.lines]
+            arcs = [(self.flat(center), *rest) for center, *rest in opening.arcs]
+            if not opening.other_curves and is_round(lines, arcs):
+                continue
+            shape = None if opening.other_curves else classify(lines, arcs)
+            if shape is None:
+                # Its other end can be the same outline, so count it once.
+                key = tuple(sorted((round(x, 3), round(y, 3)) for line in lines for x, y in line))
+                if not opening.through or key not in seen:
+                    unknown += 1
+                    seen.add(key)
+                continue
+            key = (type(shape), *(round(value, 3) for value in (
+                (*shape.start, *shape.end) if isinstance(shape, Slot)
+                else (shape.left, shape.bottom, shape.right, shape.top)
+            )))
+            if opening.through and key in seen:
+                continue  # The other end of the same cutout.
+            seen.add(key)
+            unclear += not opening.through and opening.depth is None
+            (self.slots if isinstance(shape, Slot) else self.pockets).append((shape, opening))
+        return [
+            f"{text.format(count, 's' if count > 1 else '')} in the {name} view"
+            for count, text in (
+                (unknown, "the shape of {} pocket{}"),
+                (unclear, "the depth of {} pocket{}"),
+                (raised, "the size of {} raised shape{}"),
+            ) if count
+        ]
+
+    def add_roundings(self, roundings: list[Rounding]) -> None:
+        ends = [(point, slot.radius) for slot, _opening in self.slots for point in (slot.start, slot.end)]
+        for rounding in roundings:
+            point = self.flat(rounding.center)
+            if not any(
+                math.dist(point, end) < 1e-3 and abs(rounding.radius - radius) < TOLERANCE
+                for end, radius in ends
+            ):
+                self.roundings.append((point, rounding))
+
+    def add_labels(self, groups: list[_Group]) -> None:
+        """Holes first, then slots and radii: the last ones are left out if they are too many."""
+        for group in groups:
+            self.labels.append(_Label(
+                group.text, group.format, "Diameter", group.diameter,
+                [(*self.point(member), member.diameter / 2) for member in group.members],
+                # A thread has its own size, not the diameter of the drilled hole.
+                fixed=group.thread is not None,
+            ))
+        slots: dict[tuple[float, float, str], list[Slot]] = {}
+        for slot, opening in self.slots:
+            key = (round(slot.radius, 4), round(slot.length, 4), opening.suffix)
+            slots.setdefault(key, []).append(slot)
+        for (radius, length, suffix), equal in slots.items():
+            count = f"{len(equal)}x " if len(equal) > 1 else ""
+            text = f"{count}slot {_number(radius * 2)} x {_number(length)}{suffix}"
+            self.labels.append(_Label(
+                text, text, "Radius", equal[0].radius,
+                [(*point, slot.radius) for slot in equal for point in (slot.start, slot.end)],
+                fixed=True,
+            ))
+        radii: dict[tuple[bool, float], list[tuple[tuple[float, float], Rounding]]] = {}
+        for point, rounding in self.roundings:
+            radii.setdefault(
+                (not rounding.mostly_round, -round(rounding.radius, 4)), []
+            ).append((point, rounding))
+        for (is_radius, _size), equal in sorted(radii.items(), key=lambda item: item[0]):
+            count = f"{len(equal)}x " if len(equal) > 1 else ""
+            value = equal[0][1].radius * (1 if is_radius else 2)
+            sign = "R" if is_radius else "⌀"
+            self.labels.append(_Label(
+                f"{count}{sign}{_number(value)}", f"{count}{sign}%.3w",
+                "Radius" if is_radius else "Diameter", value,
+                [(*point, rounding.radius) for point, rounding in equal],
+                centers=not is_radius,
+            ))
 
     def add_cylinders(self, name: str, cylinders: list[Cylinder], groups: list[_Group]) -> str | None:
         """Decide how to say where the cylinders are. Return what cannot be said."""
@@ -510,12 +730,61 @@ class _ViewPlan:
             members = [self.point(item) for item in group.members]
             group.bolt_circle = bolt_circle(members, points, self.is_round)
             (others if group.bolt_circle is None else on_circles).extend(members)
+        others.extend(point for point, rounding in self.roundings if rounding.mostly_round)
+        for slot, _opening in self.slots:
+            others.append(slot.start)
+            if all(abs(a - b) > TOLERANCE for a, b in zip(slot.start, slot.end, strict=True)):
+                others.append(slot.end)  # It says in which direction the slot goes.
         # Holes on a bolt circle can have a counterbore in another group.
-        positions = plan_positions(others, (self.width / 2, self.height / 2), self.is_round)
+        positions = plan_positions(
+            others, (self.width / 2, self.height / 2), self.is_round,
+            [rectangle for rectangle, _opening in self.pockets],
+        )
         if positions is None:
-            return f"the positions of the holes in the {name} view"
+            return f"the positions of the holes and pockets in the {name} view"
         self.positions = positions
         return None
+
+
+def _pocket_notes(
+    plan: _ViewPlan, scale: float
+) -> Iterable[tuple[str, float | None, float, tuple[float, float] | None]]:
+    """Text, depth and text size for each rectangular pocket, and where it fits inside."""
+
+    def grown(left: float, bottom: float, right: float, top: float, by: float = 1.0):
+        return left * scale - by, bottom * scale - by, right * scale + by, top * scale + by
+
+    taken = [
+        grown(x - radius, y - radius, x + radius, y + radius, 3)
+        for label in plan.labels if label.centers for x, y, radius in label.targets
+    ]
+    for position in plan.positions:  # Their lines go down or to the left.
+        for point in (position.start, position.end):
+            if point is not None:
+                x, y = point
+                taken.append(
+                    grown(x, -plan.height / 2, x, y) if position.horizontal
+                    else grown(-plan.width / 2, y, x, y)
+                )
+    for rectangle, opening in plan.pockets:
+        text = opening.suffix.strip(", ")
+        if not text:
+            continue
+        inside = [
+            grown(other.left, other.bottom, other.right, other.top)
+            for other, _opening in plan.pockets
+            if other is not rectangle and other.left >= rectangle.left - TOLERANCE
+            and other.right <= rectangle.right + TOLERANCE
+            and other.bottom >= rectangle.bottom - TOLERANCE
+            and other.top <= rectangle.top + TOLERANCE
+        ]
+        area = grown(rectangle.left, rectangle.bottom, rectangle.right, rectangle.top, -0.5)
+        for text_size in (NOTE_SIZE, SMALL_NOTE_SIZE):
+            space = (len(text) * text_size * 0.66 + 1, text_size + 1.5)
+            place = free_place(area, space, [*taken, *inside])
+            if place is not None:
+                break
+        yield text, opening.depth, text_size, place
 
 
 def _vertices(view: Any) -> list[tuple[str, float, float]]:
@@ -569,12 +838,15 @@ def create_drawing(document: Any, values: Any) -> dict[str, Any]:
     if sunk := solid.countersinks(holes):
         left_out.append(f"the countersink of {sunk} hole{'s' if sunk > 1 else ''}")
 
-    front_direction, right = _front(size, cylinders)
+    openings = solid.openings()
+    front_direction, right = _front(size, [
+        *(cylinder.opens_to for cylinder in cylinders if cylinder.opens_to),
+        *(opening.normal for opening in openings if opening.depth is not None),
+    ])
     above = front_direction.cross(right)
     directions = {"front": front_direction, "top": above, "right": right}
     extents = (_along(size, right), _along(size, above), _along(size, front_direction))
 
-    groups: dict[str, list[_Group]] = {}
     plans: dict[str, _ViewPlan] = {}
     placed = 0
     for name, direction in directions.items():
@@ -585,13 +857,19 @@ def create_drawing(document: Any, values: Any) -> dict[str, Any]:
         )
         in_view = [item for item in cylinders if abs(item.axis.dot(direction)) > 1 - 1e-9]
         placed += len(in_view)
+        left_out.extend(plan.add_openings(
+            name, [item for item in openings if abs(item.normal.dot(direction)) > 1 - 1e-9]
+        ))
+        plan.add_roundings(
+            [item for item in solid.roundings if abs(item.axis.dot(direction)) > 1 - 1e-9]
+        )
         found = sorted(_groups(in_view), key=lambda group: -group.diameter)
         if unclear := plan.add_cylinders(name, in_view, found):
             left_out.append(unclear)
-        if len(found) > MAX_LABELS:
-            left_out.append(f"{len(found) - MAX_LABELS} hole sizes in the {name} view")
-            found = found[:MAX_LABELS]
-        groups[name] = found
+        plan.add_labels(found)
+        if len(plan.labels) > MAX_LABELS:
+            left_out.append(f"{len(plan.labels) - MAX_LABELS} sizes of holes or radii in the {name} view")
+            del plan.labels[MAX_LABELS:]
     if placed < len(cylinders):
         count = len(cylinders) - placed
         left_out.append(f"{count} hole{'s' if count > 1 else ''} or cylinder at an angle to the views")
@@ -621,7 +899,7 @@ def create_drawing(document: Any, values: Any) -> dict[str, Any]:
     layout = arrange(
         extents,
         _projected_size(size, iso_direction, iso_right),
-        {name: [group.text for group in found] for name, found in groups.items()},
+        {name: [label.text for label in plan.labels] for name, plan in plans.items()},
         is_third,
         rows,
     )
@@ -702,8 +980,17 @@ def create_drawing(document: Any, values: Any) -> dict[str, Any]:
         for horizontal, datum in datums.items():
             along = [item for item in plan.positions if item.horizontal == horizontal]
             if datum is None and any(item.start is None for item in along):
-                side = "left" if horizontal else "bottom"
-                left_out.append(f"how far the holes in the {name} view are from the {side} edge")
+                first = min(
+                    (item for item in along if item.start is None), key=lambda item: item.value
+                )
+                # In the middle of a rounded end, the radius says how far it is.
+                if not any(
+                    math.dist(point, first.end) < 1e-3
+                    and abs(rounding.radius - first.value) < TOLERANCE
+                    for point, rounding in plan.roundings
+                ):
+                    side = "left" if horizontal else "bottom"
+                    left_out.append(f"how far the {side} edge is from the holes in the {name} view")
                 along = from_first_hole(along)
             wanted.extend(along)
         for position in sorted(wanted, key=lambda item: item.value):
@@ -714,7 +1001,7 @@ def create_drawing(document: Any, values: Any) -> dict[str, Any]:
             )
             end = _vertex_at(vertices, position.end)
             if start is None or end is None:
-                left_out.append(f"the hole position {text} in the {name} view")
+                left_out.append(f"the position {text} in the {name} view")
                 continue
             dimension = document.addObject("TechDraw::DrawViewDimension", "AutomaticPosition")
             page.addView(dimension)
@@ -738,48 +1025,51 @@ def create_drawing(document: Any, values: Any) -> dict[str, Any]:
             place(name, horizontal, stack)
 
     marks = 0
-    for name, found in groups.items():
+    for name, plan in plans.items():
         view = views[name]
         edges = _circle_edges(view)
         labelled = []
-        for item in found:
+        for item in plan.labels:
             circles = []
-            for member in item.members:
-                x, y = plans[name].point(member)
+            for x, y, target_radius in item.targets:
                 edge = next(
                     (
                         index for index, edge_x, edge_y, radius in edges
                         if abs(edge_x - x) + abs(edge_y - y) < 1e-3
-                        and abs(radius - member.diameter / 2) < TOLERANCE
+                        and abs(radius - target_radius) < TOLERANCE
                     ),
                     None,
                 )
                 if edge is not None:
-                    circles.append((x, y, member.diameter / 2, edge))
+                    circles.append((x, y, target_radius, edge))
             if circles:
                 labelled.append((item, circles))
             else:
                 left_out.append(f"{item.text} in the {name} view")
-        half_width = plans[name].width * scale / 2
         positions = place_labels(
             [
-                (item.text, [(x * scale, y * scale, r * scale) for x, y, r, _edge in circles])
+                (
+                    item.text,
+                    # The circle of a rounded corner is not there, so nothing has to avoid it.
+                    [(x * scale, y * scale, r * scale if item.centers else 0.0)
+                     for x, y, r, _edge in circles],
+                )
                 for item, circles in labelled
             ],
-            half_width,
+            plan.width * scale / 2,
         )
         centers = set()
         for (item, circles), position in zip(labelled, positions, strict=True):
-            dimension = document.addObject("TechDraw::DrawViewDimension", "AutomaticDiameter")
+            dimension = document.addObject("TechDraw::DrawViewDimension", f"Automatic{item.kind}")
             page.addView(dimension)
-            dimension.Type = "Diameter"
+            dimension.Type = item.kind
             dimension.References2D = [(view, [f"Edge{circles[position.hole][3]}"])]
             dimension.FormatSpec = item.format
-            # A thread has its own size, not the diameter of the drilled hole.
-            dimension.Arbitrary = item.thread is not None
+            dimension.Arbitrary = item.fixed
             dimension.X, dimension.Y = position.x, position.y
-            expected.append((dimension, item.diameter, name, item.text, False))
-            centers.update((round(x, 6), round(y, 6), r) for x, y, r, _edge in circles)
+            expected.append((dimension, item.value, name, item.text, False))
+            if item.centers:
+                centers.update((round(x, 6), round(y, 6), r) for x, y, r, _edge in circles)
         largest: dict[tuple[float, float], float] = {}
         for x, y, radius in centers:
             largest[x, y] = max(radius, largest.get((x, y), 0))
@@ -797,9 +1087,23 @@ def create_drawing(document: Any, values: Any) -> dict[str, Any]:
     settle_techdraw_views(document)
 
     shown = []
+    for name, plan in plans.items():
+        for text, depth, text_size, place_inside in _pocket_notes(plan, scale):
+            if place_inside is None:
+                left_out.append(f"the depth of a pocket ({text}) in the {name} view")
+                continue
+            note = document.addObject("TechDraw::DrawViewAnnotation", "AutomaticPocketDepth")
+            page.addView(note)
+            note.Text, note.TextSize = [text], text_size
+            middle = getattr(layout, name)
+            note.X, note.Y = middle[0] + place_inside[0], middle[1] + place_inside[1]
+            shown.append({
+                "view": name, "text": text, "pocket": True,
+                **({"value_mm": round(depth, 6)} if depth is not None else {}),
+            })
     for dimension, value, view_name, text, is_position in expected:
         try:
-            measured_value = float(dimension.getRawValue())
+            measured_value = abs(float(dimension.getRawValue()))
         except (RuntimeError, ValueError):
             measured_value = math.nan
         if not abs(measured_value - value) <= max(TOLERANCE, value * 1e-6):
@@ -817,11 +1121,13 @@ def create_drawing(document: Any, values: Any) -> dict[str, Any]:
     page.addView(note)
     lines = list(DRAFT_NOTES)
     if left_out:
-        lines.append(f"Also missing: {left_out[0]}" + (
-            f" and {len(left_out) - 1} more." if len(left_out) > 1 else "."
-        ))
+        lines.append("Also missing:")
+        listed = left_out if len(left_out) <= MAX_MISSING_LINES else left_out[:MAX_MISSING_LINES - 1]
+        lines.extend(f"- {text}" for text in listed)
+        if len(listed) < len(left_out):
+            lines.append(f"- and {len(left_out) - len(listed)} more")
     note.Text = lines
-    note.TextSize = 3.5
+    note.TextSize = NOTE_SIZE
     note.X, note.Y = 24 + max(map(len, lines)) * 1.15, 35
     document.recompute()
     settle_techdraw_views(document)

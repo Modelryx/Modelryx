@@ -165,16 +165,71 @@ def _scattered(document) -> None:
     _solid(document, Part.makeBox(200, 150, 12).cut(Part.makeCompound(holes)))
 
 
+def _pocket(x, y, z, width, height, depth, radius=0.0):
+    box = Part.makeBox(width, height, depth, FreeCAD.Vector(x, y, z))
+    upright = [edge for edge in box.Edges if abs(edge.Vertexes[0].Z - edge.Vertexes[1].Z) > 0.5]
+    return box.makeFillet(radius, upright) if radius else box
+
+
+def _slot(x, y, z, distance, radius, depth, angle=0.0):
+    shape = Part.makeBox(distance, 2 * radius, depth, FreeCAD.Vector(0, -radius, 0))
+    for end in (0, distance):
+        shape = shape.fuse(_cylinder(radius, depth, end))
+    shape = shape.removeSplitter()
+    shape.Placement = FreeCAD.Placement(
+        FreeCAD.Vector(x, y, z), FreeCAD.Rotation(FreeCAD.Vector(0, 0, 1), angle)
+    )
+    return shape
+
+
+def _housing(document) -> None:
+    """A pocket with round corners and a hole in its floor, slots, and rounded corners."""
+    shape = _pocket(0, 0, 0, 160, 100, 30, 12).cut(_pocket(15, 15, 10, 70, 60, 20, 5))
+    for x in (105, 125):
+        shape = shape.cut(_slot(x, 25, 0, 30, 4, 30, 90))
+    _solid(document, shape.cut(_cylinder(3, 10, 50, 45)))
+
+
+def _pockets(document) -> None:
+    """Two equal pockets, a cutout, and a slot at an angle."""
+    shape = Part.makeBox(150, 90, 20).cut(_pocket(100, 45, 0, 40, 30, 20))
+    for x in (10, 60):
+        shape = shape.cut(_pocket(x, 10, 12, 30, 25, 8))
+    _solid(document, shape.cut(_slot(15, 60, 12, 40, 5, 8, 25)))
+
+
+def _unusual(document) -> None:
+    """A six-sided pocket, one with a step in its floor, a raised shape, and a keyway."""
+    corners = [
+        FreeCAD.Vector(30 + 10 * math.cos(i * math.pi / 3), 30 + 10 * math.sin(i * math.pi / 3), 10)
+        for i in range(7)
+    ]
+    six_sided = Part.Face(Part.makePolygon(corners)).extrude(FreeCAD.Vector(0, 0, 10))
+    shape = Part.makeBox(160, 60, 20).cut(six_sided)
+    shape = shape.fuse(_pocket(80, 20, 20, 20, 20, 6)).removeSplitter()
+    shape = shape.cut(_pocket(55, 15, 12, 15, 30, 8)).cut(_pocket(55, 15, 8, 7, 30, 4))
+    shape = shape.cut(_cylinder(8, 20, 130, 30)).cut(_pocket(128, 30, 0, 4, 11, 20))
+    _solid(document, shape)
+
+
 # Where the holes are: the text of these dimensions per view, first the horizontal ones.
 POSITIONS = {
     "plate": {"front": ["60", "40"]},
-    "drilled": {"front": ["20", "50", "80", "15"], "right": ["20", "45"]},
+    "drilled": {"front": ["20", "50", "60", "80", "15", "45"], "right": ["20", "45"]},
     "below": {"front": ["20", "80", "20"]},
     "turned": {"front": ["20", "20"]},
     "tapped": {"front": ["15", "40", "45", "75", "80", "105", "15", "55"]},
     "flange": {"front": ["60"]},
     "grid": {"front": ["3x 40 = 120", "4x 30 = 120", "20", "15"]},
     "rounded": {"front": ["80", "20"]},
+    "housing": {"front": ["15", "50", "70", "105", "125", "15", "25", "45", "60"]},
+    "pockets": {
+        "front": [
+            "10", "15", "2x 30", "40", "51.252", "60", "100",
+            "10", "2x 25", "30", "45", "60", "76.905",
+        ],
+    },
+    "unusual": {"front": ["15", "55", "130", "15", "30", "30"]},
 }
 
 CASES = [
@@ -193,12 +248,39 @@ CASES = [
         0,
     ),
     ("grid", _grid, {"front": ["160", "150", "20x ⌀8 through"], "right": ["10"]}, 0),
-    ("rounded", _rounded_ends, {"front": ["120", "40", "2x ⌀12 through"], "right": ["8"]}, 1),
+    (
+        "rounded", _rounded_ends,
+        {"front": ["120", "40", "2x ⌀12 through", "2x R20"], "right": ["8"]},
+        0,
+    ),
+    (
+        "housing", _housing,
+        {
+            "front": [
+                "160", "100", "⌀6 through", "2x slot 8 x 38 through", "4x R12", "4x R5", "20 deep",
+            ],
+            "right": ["30"],
+        },
+        0,
+    ),
+    (
+        "pockets", _pockets,
+        {
+            "front": ["150", "90", "slot 10 x 50, 8 deep", "8 deep", "8 deep", "through"],
+            "right": ["20"],
+        },
+        0,
+    ),
+    # The six-sided pocket and the hole with the keyway, the step, and the raised shape.
+    ("unusual", _unusual, {"front": ["160", "60", "⌀16"], "right": ["26"]}, 3),
     ("scattered", _scattered, {"front": ["200", "150", "12x ⌀6 through"], "right": ["12"]}, 1),
     (
         "drilled", _drilled,
         {
-            "front": ["100", "60", "⌀11, 6 deep", "⌀8, 12 deep", "⌀6.6 through", "⌀6 through"],
+            "front": [
+                "100", "60", "⌀11, 6 deep", "⌀8, 12 deep", "⌀6.6 through", "⌀6 through",
+                "slot 6 x 26 through",
+            ],
             "right": ["40", "⌀4, 9 deep"],
         },
         2,

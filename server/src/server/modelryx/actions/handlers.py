@@ -644,7 +644,7 @@ class MakeDrawing(EditCADParameter):
             "title": f"Make a drawing of {label}",
             "summary": (
                 f"An A3 sheet of {label} ({item.name}) with three views, a 3D view, the overall "
-                "size and the round holes. It is a draft to check and complete."
+                "size, holes, slots, pockets and radii. It is a draft to check and complete."
             ),
             "target": label,
             "persistent_change": (
