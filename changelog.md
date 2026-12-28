@@ -332,6 +332,8 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- **STEP worker on Windows**: a job could stay queued or in progress forever when its status was read at the moment it
+  was saved. The worker now tries again. The Docker image was not affected.
 - **Check-in finds duplicates of drawings**: uploading a file that already exists as a drawing item offers that item.
   Only parts, assemblies and STEP files were compared before. Update the server.
 - **Open CAD File** starts the Local CAD Agent again when the web app is served over HTTPS or by your own web server.

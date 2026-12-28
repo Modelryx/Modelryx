@@ -91,11 +91,28 @@ def job_dir(job_id: str) -> Path:
         raise HTTPException(404, "job not found") from exc
 
 
+# Windows refuses to replace a file while it is being read, and to read it while it is being replaced.
+# Elsewhere a PermissionError is a real one, so it is reported at once.
+BUSY_FILE_SECONDS = 5.0 if os.name == "nt" else 0.0
+
+
+def when_not_busy(action):
+    """Run a file action, again for a short time while another thread or program has the file open."""
+    deadline = time.monotonic() + BUSY_FILE_SECONDS
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.005)
+
+
 def read_job(job_id: str) -> dict:
     path = job_dir(job_id) / "job.json"
     if not path.is_file():
         raise HTTPException(404, "job not found")
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(when_not_busy(lambda: path.read_text(encoding="utf-8")))
 
 
 def write_job(directory: Path, record: dict) -> None:
@@ -103,7 +120,7 @@ def write_job(directory: Path, record: dict) -> None:
     temporary = directory / f"job.json.{uuid.uuid4().hex}.tmp"
     try:
         temporary.write_text(json.dumps(record, indent=2), encoding="utf-8")
-        temporary.replace(directory / "job.json")
+        when_not_busy(lambda: temporary.replace(directory / "job.json"))
     finally:
         temporary.unlink(missing_ok=True)
 

@@ -7,6 +7,7 @@ import time
 import uuid
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -335,6 +336,38 @@ def test_a_submission_joins_a_job_that_did_not_fail(monkeypatch) -> None:
     finally:
         release.set()
         wait_for_state(first["id"], "FAILED")
+
+
+def busy_replace(monkeypatch, failures: int) -> list[Path]:
+    """Refuse to replace files as Windows does while they are being read."""
+    attempts = []
+    replace = Path.replace
+
+    def refuse(path, target):
+        attempts.append(path)
+        if len(attempts) <= failures:
+            raise PermissionError(13, "file is in use")
+        return replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", refuse)
+    return attempts
+
+
+def test_a_job_record_is_saved_once_it_is_no_longer_being_read(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(worker, "BUSY_FILE_SECONDS", 5)
+    attempts = busy_replace(monkeypatch, failures=3)
+    write_job(tmp_path, {"state": "READY"})
+    assert len(attempts) == 4
+    assert json.loads((tmp_path / "job.json").read_text(encoding="utf-8"))["state"] == "READY"
+
+
+def test_a_job_record_that_cannot_be_saved_is_reported(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(worker, "BUSY_FILE_SECONDS", 0)
+    attempts = busy_replace(monkeypatch, failures=1)
+    with pytest.raises(PermissionError):
+        write_job(tmp_path, {"state": "READY"})
+    assert len(attempts) == 1
+    assert list(tmp_path.iterdir()) == []
 
 
 def cancel_quickly(job_id: str) -> dict:
