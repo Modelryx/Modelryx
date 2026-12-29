@@ -241,7 +241,7 @@ jobs:
         with: {python-version: "3.12"}
       # Encrypts backup copies; its test is skipped without it.
       - run: sudo apt-get update && sudo apt-get install -y age
-      - run: pip install "pytest>=8.3,<9" "pydantic-settings>=2.7,<3" "boto3>=1.35,<2" './worker-sdk[conformance]'
+      - run: pip install "pytest>=9.0.3,<10" "pydantic-settings>=2.7,<3" "boto3>=1.35,<2" './worker-sdk[conformance]'
       - run: >-
           python -m pytest -q worker-sdk/tests scripts/tests/test_configure_project.py
           scripts/tests/test_production_settings.py scripts/tests/test_s3_storage.py

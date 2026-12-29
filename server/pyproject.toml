@@ -27,7 +27,7 @@ dependencies = [
 [project.optional-dependencies]
 s3 = ["boto3>=1.35,<2"]
 dev = [
-  "pytest>=8.3,<9",
+  "pytest>=9.0.3,<10",
   "pytest-cov>=6,<8",
   "ruff>=0.9,<1",
   # Storage contract tests run the S3 backend against an in-process fake.
