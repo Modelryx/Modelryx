@@ -320,16 +320,16 @@ def _seed_revision(db: Session, item: Item, spec: dict[str, Any], user: User) ->
     dims = spec.get("dimensions_mm")
     counts = spec.get("feature_counts", {})
     extraction_json: dict[str, Any] = dict(metadata)
-    quality: dict[str, str] = {}
+    sections: dict[str, dict[str, str]] = {}
     if is_part:
-        quality["features"] = "complete"
+        sections["features"] = {"status": "complete"}
     if geometry:
         # Shape similarity and insights compare only complete, solid geometry.
-        quality["geometry"] = "complete"
-    if quality:
-        extraction_json["quality"] = quality
+        sections["geometry"] = {"status": "complete"}
+    if sections:
+        extraction_json["quality"] = {"sections": sections, "warnings": []}
     if spec.get("drawings"):
-        extraction_json.update(spec["drawings"])
+        extraction_json["drawings"] = spec["drawings"]
     snapshot_id = None
     if spec.get("processing_job") or spec.get("created_by"):
         # Review requests and processing jobs need a committed content snapshot.
@@ -341,7 +341,7 @@ def _seed_revision(db: Session, item: Item, spec: dict[str, Any], user: User) ->
         snapshot_id = snapshot.id
     extraction = MetadataExtraction(
         revision_id=revision.id,
-        schema_version="1.0",
+        schema_version="2.0",
         worker_type="evaluation",
         worker_version="1",
         source_system=spec.get("cad_system", "FreeCAD"),

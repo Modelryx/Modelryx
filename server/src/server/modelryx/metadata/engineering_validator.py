@@ -15,17 +15,25 @@ class EngineeringMetadataError(ValueError):
 
 def validate_engineering_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
     """Validate deterministic relationships and return the unchanged document."""
-    errors: list[str] = []
-    geometry = metadata["geometry"]
-    bbox = geometry["bounding_box"]
-    shape = geometry["shape"]
-    topology = geometry.get("topology", {})
-    identity = metadata["identity"]
-    assembly = metadata.get("assembly")
+    geometry = metadata.get("geometry")
+    if geometry is None:
+        return metadata
+    box = geometry["bounding_box"]
+    errors = _geometry_errors(
+        (box["x_mm"], box["y_mm"], box["z_mm"]),
+        geometry.get("volume_mm3", 0),
+        geometry.get("topology", {}).get("solid_count"),
+        metadata["identity"]["kind"],
+    )
+    if errors:
+        raise EngineeringMetadataError(errors)
+    return metadata
 
-    dimensions = (bbox["x_mm"], bbox["y_mm"], bbox["z_mm"])
-    volume = shape["volume_mm3"]
-    solid_count = topology.get("solid_count")
+
+def _geometry_errors(
+    dimensions: tuple[float, float, float], volume: float, solid_count: int | None, kind: str
+) -> list[str]:
+    errors: list[str] = []
     if solid_count == 0 and volume > 0:
         errors.append("geometry has positive volume but solid_count is zero")
     if solid_count and any(dimension == 0 for dimension in dimensions):
@@ -36,8 +44,25 @@ def validate_engineering_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
     # A single solid cannot exceed its own bounding-box volume. Multi-solid parts
     # report the sum of body volumes rather than a boolean union, so overlapping
     # bodies may legitimately exceed the outer bounding box just like assemblies.
-    if identity["kind"] == "part" and solid_count == 1 and volume > bounding_volume + tolerance:
+    if kind == "part" and solid_count == 1 and volume > bounding_volume + tolerance:
         errors.append("part volume exceeds its bounding-box volume")
+    return errors
+
+
+def validate_v1_engineering_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
+    """The same for a 1.0 document, before it is converted."""
+    geometry = metadata["geometry"]
+    bbox = geometry["bounding_box"]
+    shape = geometry["shape"]
+    identity = metadata["identity"]
+    assembly = metadata.get("assembly")
+
+    errors = _geometry_errors(
+        (bbox["x_mm"], bbox["y_mm"], bbox["z_mm"]),
+        shape["volume_mm3"],
+        geometry.get("topology", {}).get("solid_count"),
+        identity["kind"],
+    )
 
     if assembly is not None:
         is_assembly = assembly["is_assembly"]

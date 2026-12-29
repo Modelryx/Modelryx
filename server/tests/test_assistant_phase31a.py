@@ -1011,7 +1011,7 @@ def test_assistant_answers_hole_question_from_revision_metadata() -> None:
         extraction = db.get(MetadataExtraction, revision.current_metadata_extraction_id)
         extraction.hole_count = 4
         extraction.metadata_json = {
-            "quality": {"features": "complete"},
+            "quality": {"sections": {"features": {"status": "complete"}}},
             "features": {"holes": [{"diameter_mm": 6, "through": True, "count": 4}]},
         }
         db.commit()
@@ -1039,8 +1039,8 @@ def test_assistant_missing_assembly_hole_count_is_unknown() -> None:
         item.part_type = "ASSEMBLY"
         revision = db.get(Revision, uuid.UUID(revision_id))
         extraction = db.get(MetadataExtraction, revision.current_metadata_extraction_id)
-        extraction.metadata_json = {"quality": {"features": "complete"},
-                                    "features": {"items": [], "summary": {}}}
+        extraction.metadata_json = {"quality": {"sections": {"features": {"status": "complete"}}},
+                                    "features": {"items": [], "counts": {}}}
         db.commit()
     response = client.post("/api/v1/ai/assistant/messages", headers=AUTH, json={
         "message": "Is there a hole in the part?",
@@ -1060,7 +1060,7 @@ def test_assistant_answers_multiple_feature_questions_independently() -> None:
         extraction.fillet_count = 3
         extraction.chamfer_count = 0
         extraction.pocket_count = None
-        extraction.metadata_json = {"quality": {"features": "complete"}}
+        extraction.metadata_json = {"quality": {"sections": {"features": {"status": "complete"}}}}
         db.commit()
     response = client.post("/api/v1/ai/assistant/messages", headers=AUTH, json={
         "message": "How many fillets, chamfers, and pockets are there?",

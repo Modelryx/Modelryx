@@ -1,18 +1,15 @@
 from copy import deepcopy
 
 import pytest
-from modelryx.metadata import (
-    MetadataSchemaError,
-    validate_engineering_metadata,
-    validate_part_metadata,
-)
+from modelryx.metadata import MetadataSchemaError, accept_part_metadata, build_derived_metadata
+from modelryx.metadata.reading import assembly_rows, section_status
 from modelryx.metadata.service import (
     MetadataService,
     add_drawing_identity_warnings,
     canonicalize_item_kind,
-    enhance_extraction_metadata,
-    normalize_search_properties,
+    fill_manufacturing,
 )
+from modelryx.metadata.validator import validate_part_metadata
 
 
 def valid_metadata() -> dict:
@@ -43,6 +40,11 @@ def valid_metadata() -> dict:
     }
 
 
+def current_metadata() -> dict:
+    """The same document in the form that Modelryx keeps."""
+    return accept_part_metadata(valid_metadata())
+
+
 def test_accepts_part_metadata_v1() -> None:
     metadata = valid_metadata()
     assert validate_part_metadata(metadata) is metadata
@@ -56,7 +58,7 @@ def test_accepts_optional_metadata_quality_and_rejects_invalid_quality() -> None
     assert validate_part_metadata(metadata) is metadata
     metadata["quality"]["physical"] = "complete"
     metadata["quality"]["features"] = "complete"
-    assert MetadataService.status_for(metadata) == "PARTIAL"
+    assert MetadataService.status_for(accept_part_metadata(metadata)) == "PARTIAL"
     metadata["quality"]["metadata"] = "unknown"
     with pytest.raises(MetadataSchemaError, match="quality.metadata"):
         validate_part_metadata(metadata)
@@ -104,10 +106,8 @@ def test_accepts_external_assembly_occurrences_and_groups() -> None:
         validate_part_metadata(metadata)
 
 
-@pytest.mark.parametrize("source_system", ["freecad", "example_cad", "example_cad"])
-def test_enrichment_exposes_searchable_extraction_evidence_for_every_cad_path(
-    source_system: str,
-) -> None:
+@pytest.mark.parametrize("source_system", ["freecad", "example_cad"])
+def test_native_data_of_any_cad_system_becomes_common_facts(source_system: str) -> None:
     metadata = valid_metadata()
     metadata["source"]["system"] = source_system
     metadata["identity"]["kind"] = "assembly"
@@ -127,7 +127,7 @@ def test_enrichment_exposes_searchable_extraction_evidence_for_every_cad_path(
             {
                 "id": "root/plate:1",
                 "name": "Plate",
-                "quantity": "2",
+                "quantity": 2,
                 "part_number": "P-1",
                 "configuration": "Long",
                 "dependency": {
@@ -142,28 +142,22 @@ def test_enrichment_exposes_searchable_extraction_evidence_for_every_cad_path(
     metadata["assembly"] = {"is_assembly": True, "instance_count": 3}
     metadata["quality"].update({"physical": "complete", "assembly": "complete"})
 
-    enriched = enhance_extraction_metadata(metadata)
+    result = fill_manufacturing(accept_part_metadata(metadata))
 
-    assert enriched["physical"]["material"] == {
-        "name": "Aluminum 6061-T6",
-        "normalized_name": "aluminum 6061-t6",
-        "family": "Aluminum",
-        "grade": "6061-T6",
-        "temper": "T6",
-    }
-    assert enriched["manufacturing"]["process"] == "machining"
-    assert enriched["parameters"][0]["value"] == 12.5
-    assert enriched["parameters"][1]["value"] is None
-    assert enriched["assembly"]["components"][0]["quantity"] == 2
-    assert enriched["assembly"]["components"][0]["dependency_status"] == "resolved"
-    assert enriched["assembly"]["components"][0]["dependency_document"] == "plate.FCStd"
-    assert enriched["assembly"]["components"][1]["quantity"] == 1
-    assert enriched["extraction"]["provenance"]["source_system"] == source_system
-    assert enriched["extraction"]["sections"]["parameters"]["records_found"] == 2
-    assert validate_part_metadata(enriched) is enriched
+    assert result["source"]["system"] == source_system
+    assert result["physical"]["material"] == {"name": "Aluminum 6061-T6"}
+    assert result["manufacturing"] == {
+        "process": "machining", "stock_form": "plate", "finish": "anodized",
+    }  # fmt: skip
+    assert [row.get("value") for row in result["parameters"]] == [12.5, None]
+    plate, bad = assembly_rows(result)
+    assert (plate["bom"]["quantity"], plate["status"]) == (2, "resolved")
+    assert (plate["document"], plate["configuration"]) == ("plate.FCStd", "Long")
+    assert "bom" not in bad
+    assert build_derived_metadata(result)["instance_count"] == 3
 
 
-def test_enrichment_keeps_worker_components_and_fills_the_gaps() -> None:
+def test_worker_components_are_kept_and_native_data_fills_the_gaps() -> None:
     metadata = valid_metadata()
     metadata["identity"]["kind"] = "assembly"
     metadata["assembly"] = {
@@ -192,15 +186,30 @@ def test_enrichment_keeps_worker_components_and_fills_the_gaps() -> None:
             {"id": "sub", "name": "Native name", "material": "Steel", "physical": {"mass_kg": 2.5}}
         ]
     }
-    sent = dict(metadata["assembly"]["components"][0])
 
-    enriched = enhance_extraction_metadata(metadata)
+    assert assembly_rows(accept_part_metadata(metadata)) == [
+        {
+            "id": "sub",
+            "definition_id": "sub.prt",
+            "name": "Sub",
+            "visible": False,
+            "reference_set": "MODEL",
+            "bom": {
+                "included": True,
+                "structure": "PURCHASED",
+                "quantity": 4,
+                "key": "slot-1",
+                "aliases": ["old-slot"],
+            },
+            "document": "sub.prt",
+            "status": "resolved",
+            "material": "Steel",
+            "mass_kg": 2.5,
+        }
+    ]
 
-    assert enriched["assembly"]["components"] == [{**sent, "material": "Steel", "mass_kg": 2.5}]
-    validate_part_metadata(enriched)
 
-
-def test_enrichment_leaves_native_excluded_branches_out_of_the_bom() -> None:
+def test_native_excluded_branches_are_left_out_of_the_bom() -> None:
     metadata = valid_metadata()
     metadata["identity"]["kind"] = "assembly"
     metadata["assembly"] = {"is_assembly": True}
@@ -212,10 +221,11 @@ def test_enrichment_leaves_native_excluded_branches_out_of_the_bom() -> None:
         ]
     }
 
-    components = enhance_extraction_metadata(metadata)["assembly"]["components"]
+    components = accept_part_metadata(metadata)["assembly"]["components"]
 
-    assert [value.get("is_bom_occurrence") for value in components] == [False, False, None]
-    validate_part_metadata(metadata)
+    assert [row.get("bom", {}).get("included") for row in components] == [None, False, None]
+    # What is under an excluded component is left out with it.
+    assert components[0]["parent_id"] == "jig"
 
 
 @pytest.mark.parametrize(
@@ -234,10 +244,10 @@ def test_manufacturing_properties_always_fit_the_contract(properties, expected) 
     metadata = valid_metadata()
     metadata["properties"] = properties
 
-    enriched = enhance_extraction_metadata(normalize_search_properties(metadata))
+    result = fill_manufacturing(accept_part_metadata(metadata))
 
-    assert enriched.get("manufacturing") == expected
-    validate_part_metadata(enriched)
+    assert result.get("manufacturing") == expected
+    assert accept_part_metadata(result) == result
 
 
 def test_properties_do_not_replace_worker_manufacturing() -> None:
@@ -245,41 +255,9 @@ def test_properties_do_not_replace_worker_manufacturing() -> None:
     metadata["manufacturing"] = {"finish": "Anodized", "process": None}
     metadata["properties"] = {"Finish": "Black", "process": "Milling"}
 
-    enriched = enhance_extraction_metadata(normalize_search_properties(metadata))
+    result = fill_manufacturing(accept_part_metadata(metadata))
 
-    assert enriched["manufacturing"] == {"finish": "Anodized", "process": "Milling"}
-
-
-def test_enrichment_preserves_worker_supplied_evidence() -> None:
-    metadata = valid_metadata()
-    metadata["extraction"] = {
-        "sections": {
-            "features": {
-                "status": "partial",
-                "records_found": 4,
-                "records_skipped": 2,
-                "method": "adapter_history_walk",
-                "confidence": 0.65,
-            }
-        },
-        "capabilities": {"gdt": "unsupported"},
-        "provenance": {
-            "source_system": "freecad",
-            "worker": "modelryx-freecad-worker",
-            "worker_version": "modelryx-fcstd-5",
-            "method": "native",
-            "confidence": 0.65,
-            "section_confidence": {"features": 0.65},
-        },
-    }
-
-    enriched = enhance_extraction_metadata(metadata)
-
-    assert enriched["extraction"]["sections"]["features"]["records_skipped"] == 2
-    assert enriched["extraction"]["capabilities"]["gdt"] == "unsupported"
-    assert enriched["extraction"]["provenance"]["confidence"] == 0.65
-    assert enriched["extraction"]["provenance"]["section_confidence"] == {"features": 0.65}
-    validate_part_metadata(enriched)
+    assert result["manufacturing"] == {"finish": "Anodized", "process": "Milling"}
 
 
 @pytest.mark.parametrize("confidence", [-0.1, 1.1])
@@ -300,83 +278,82 @@ def test_rejects_out_of_range_section_confidence(confidence: float) -> None:
         validate_part_metadata(metadata)
 
 
+def drawing_document(**identity: str) -> dict:
+    metadata = valid_metadata()
+    metadata["identity"].update(identity)
+    metadata["native"] = {"title_block": {"DRAWING_NO": "D-100"}}
+    return accept_part_metadata(metadata)
+
+
+def checked_against_a(metadata: dict) -> list[tuple[str, str]]:
+    checked = add_drawing_identity_warnings(
+        metadata,
+        type("Item", (), {"part_number": "PF-100"})(),
+        type("Revision", (), {"revision_code": "A"})(),
+    )
+    assert accept_part_metadata(checked) == checked
+    return [
+        (row["code"], row["text"])
+        for row in checked["quality"]["warnings"]
+        if row["code"] != "WORKER_WARNING"
+    ]
+
+
 def test_managed_part_type_overrides_converter_assembly_guess() -> None:
     metadata = valid_metadata()
     metadata["identity"]["kind"] = "assembly"
     metadata["assembly"] = {
         "is_assembly": True,
-        "instance_count": 2,
-        "unique_component_count": 1,
-        "subassembly_count": 1,
+        "components": [{"occurrence_id": "a", "name": "A", "quantity": 1}],
     }
     metadata["quality"]["assembly"] = "complete"
+    metadata = accept_part_metadata(metadata)
 
     canonical = canonicalize_item_kind(metadata, "PART")
 
     assert canonical["identity"]["kind"] == "part"
-    assert canonical["assembly"] == {"is_assembly": False}
-    assert canonical["quality"]["assembly"] == "not_applicable"
+    assert section_status(canonical, "assembly") == "not_applicable"
+    assert "instance_count" not in build_derived_metadata(canonical)
     assert metadata["identity"]["kind"] == "assembly"
-    validate_part_metadata(canonical)
-    validate_engineering_metadata(canonical)
+    assert accept_part_metadata(canonical) == canonical
+
+
+def test_a_drawing_stays_a_drawing_for_a_part_item() -> None:
+    metadata = accept_part_metadata(valid_metadata())
+    metadata["identity"]["kind"] = "drawing"
+    assert canonicalize_item_kind(metadata, "PART")["identity"]["kind"] == "drawing"
+    assert canonicalize_item_kind(metadata, "ASSEMBLY")["identity"]["kind"] == "assembly"
 
 
 def test_drawing_title_block_mismatches_add_managed_identity_warnings() -> None:
-    metadata = valid_metadata()
-    metadata["identity"].update({"part_number": "DWG-100", "revision": "B"})
-    metadata["native"] = {"title_block": {"PART_NO": "DWG-100", "REV": "B"}}
+    metadata = drawing_document(part_number="DWG-100", revision="B")
+    before = len(metadata["quality"]["warnings"])
 
-    checked = add_drawing_identity_warnings(
-        metadata,
-        type("Item", (), {"part_number": "PF-100"})(),
-        type("Revision", (), {"revision_code": "A"})(),
-    )
-
-    assert checked["quality"]["warnings"][-2:] == [
-        "Drawing title-block part number 'DWG-100' does not match Modelryx item 'PF-100'.",
-        "Drawing title-block revision 'B' does not match Modelryx revision 'A'.",
+    assert checked_against_a(metadata) == [
+        (
+            "TITLE_BLOCK_MISMATCH",
+            "Drawing title-block part number 'DWG-100' does not match Modelryx item 'PF-100'.",
+        ),
+        (
+            "TITLE_BLOCK_MISMATCH",
+            "Drawing title-block revision 'B' does not match Modelryx revision 'A'.",
+        ),
     ]
-    assert checked["properties"]["title_block_validation_status"] == "mismatch"
-    assert len(checked["properties"]["title_block_validation_issues"]) == 2
-    assert metadata["quality"]["warnings"] == ["Material was not available from source."]
-    validate_part_metadata(checked)
+    assert len(metadata["quality"]["warnings"]) == before
 
 
 def test_drawing_title_block_matching_is_case_and_whitespace_insensitive() -> None:
-    metadata = valid_metadata()
-    metadata["identity"].update({"part_number": " pf-100 ", "revision": "a"})
-    metadata["native"] = {"title_block": {"PART_NO": " pf-100 ", "REV": "a"}}
-
-    checked = add_drawing_identity_warnings(
-        metadata,
-        type("Item", (), {"part_number": "PF-100"})(),
-        type("Revision", (), {"revision_code": "A"})(),
-    )
-
-    assert checked["quality"]["warnings"] == ["Material was not available from source."]
-    assert checked["properties"]["title_block_validation_status"] == "matched"
+    assert checked_against_a(drawing_document(part_number=" pf-100 ", revision="a")) == []
 
 
 def test_drawing_title_block_missing_managed_fields_is_incomplete() -> None:
-    metadata = valid_metadata()
-    metadata["native"] = {"title_block": {"DRAWING_NO": "D-100"}}
-
-    checked = add_drawing_identity_warnings(
-        metadata,
-        type("Item", (), {"part_number": "PF-100"})(),
-        type("Revision", (), {"revision_code": "A"})(),
-    )
-
-    assert checked["properties"]["title_block_validation_status"] == "incomplete"
-    assert checked["properties"]["title_block_validation_issues"] == [
-        "Drawing title block does not provide a mapped part number.",
-        "Drawing title block does not provide a mapped revision.",
+    assert checked_against_a(drawing_document()) == [
+        (
+            "TITLE_BLOCK_INCOMPLETE",
+            "Drawing title block does not provide a mapped part number.",
+        ),
+        ("TITLE_BLOCK_INCOMPLETE", "Drawing title block does not provide a mapped revision."),
     ]
-    assert (
-        checked["quality"]["warnings"][-2:]
-        == checked["properties"]["title_block_validation_issues"]
-    )
-    validate_part_metadata(checked)
 
 
 def test_accepts_normalized_feature_items() -> None:

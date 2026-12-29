@@ -4,8 +4,8 @@ One metadata document for parts, assemblies and drawings from every CAD worker. 
 [`part_metadata_v2.json`](../../server/src/server/modelryx/metadata/schemas/part_metadata_v2.json).
 This page explains the choices; the schema has every field.
 
-**Status:** the contract and the converter from 1.0 exist. The server still stores and reads 1.0,
-and workers must keep sending 1.0 until the server accepts 2.0.
+**Status:** the server accepts 1.0 and 2.x from workers and stores 2.0. A 1.0 document is converted when
+it arrives, so workers can move to 2.0 one at a time. All server code and the web app read 2.0 only.
 
 Examples: [part](partmetadata-v2/part.json), [assembly](partmetadata-v2/assembly.json),
 [drawing](partmetadata-v2/drawing.json).
@@ -50,6 +50,7 @@ A part is described once in `definitions`. Each placement in `components` points
 - `transform` places the component in its parent, row by row, in mm. The last row is `0 0 0 1`.
   Leave it out when it is not known.
 - `bom.included` is false for a component that the CAD system leaves out of the BOM.
+  Everything under it is left out too.
 - `bom.parent_id` is only sent when the BOM parent is not `parent_id`. Null is the top level.
 
 ## Annotations
@@ -59,6 +60,14 @@ A 3D annotation and a drawing entity are the same record. A drawing entity adds 
 that is only known as text. `drawings[].tolerances_complete` says whether every tolerance is there.
 
 ## Conversion from 1.0
+
+`accept_part_metadata` in `modelryx/metadata/reading.py` is the only entry for a worker document. It
+checks the version, converts 1.0 and returns 2.0 with warnings. Database migration `0021` converts the
+documents that are already stored. It cannot be undone, so make a backup before the upgrade. A document
+that cannot be converted stays as it is and is named in the log.
+
+The migration uses the 1.0 schema and the converter, so both stay in the code after the last worker
+has moved.
 
 `modelryx.metadata.upgrade.upgrade_part_metadata` converts what a worker sent and what the server
 stored. It does not guess:

@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { pmiLine, pmiNumber, type PmiAnnotation } from './pmiText';
 
-const line = (entry: Partial<PmiAnnotation>) =>
-  pmiLine({ stable_id: 'x', type: 'DIMENSION', ...entry });
+const line = (entry: Partial<PmiAnnotation>) => pmiLine({ id: 'x', type: 'DIMENSION', ...entry });
 
 describe('the words for annotations', () => {
   it('writes numbers like the CAD system, but never a wrong one', () => {

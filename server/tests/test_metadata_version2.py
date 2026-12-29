@@ -5,9 +5,9 @@ import json
 from pathlib import Path
 
 import pytest
-from modelryx.metadata import MetadataSchemaError, validate_part_metadata
-from modelryx.metadata.service import enhance_extraction_metadata, normalize_search_properties
+from modelryx.metadata import MetadataSchemaError
 from modelryx.metadata.upgrade import upgrade_part_metadata
+from modelryx.metadata.validator import validate_part_metadata
 from modelryx.metadata.version2 import part_metadata_v2_validator, validate_part_metadata_v2
 
 FIXTURES = sorted((Path(__file__).parent / "fixtures/part_metadata_v1").glob("*.json"))
@@ -39,6 +39,14 @@ def upgraded(metadata: dict) -> dict:
 def test_examples_follow_the_contract(name) -> None:
     assert not list(part_metadata_v2_validator().iter_errors(example(name)))
     assert validate_part_metadata_v2(example(name)) == example(name)
+
+
+def test_a_later_2_x_worker_is_understood() -> None:
+    document = example("part") | {"schema_version": "2.7", "future": 1}
+    result = validate_part_metadata_v2(document)
+    assert result["schema_version"] == "2.0" and "future" not in result
+    with pytest.raises(MetadataSchemaError, match="schema_version"):
+        validate_part_metadata_v2(document | {"schema_version": "3.0"})
 
 
 def test_an_unknown_field_is_a_warning_and_a_wrong_type_is_an_error() -> None:
@@ -87,8 +95,11 @@ def test_every_worker_document_converts(path) -> None:
     kind = path.stem.split("-")[1]
     assert result["identity"]["kind"] == (kind if kind in {"assembly", "drawing"} else "part")
     assert ("geometry" in result) is (kind != "drawing")
-    # A stored document was already enriched by the server. It converts too.
-    upgraded(enhance_extraction_metadata(normalize_search_properties(metadata)))
+    # The server added its own facts to a 1.0 document before it was stored. That converts too.
+    stored = path.parent.with_name("part_metadata_v1_stored") / path.name
+    kept = upgraded(json.loads(stored.read_text(encoding="utf-8")))
+    assert kept["identity"] == result["identity"]
+    assert kept.get("geometry") == result.get("geometry")
 
 
 @pytest.mark.parametrize("worker", ["inventor", "solidedge", "solidworks", "nx"])
@@ -222,9 +233,8 @@ def test_sheets_and_title_block_belong_to_the_drawing() -> None:
 def test_related_drawings_keep_their_own_sheets() -> None:
     from modelryx.services.processing import merge_related_drawing_metadata
 
-    metadata = load("inventor-part")
-    merge_related_drawing_metadata(
-        metadata,
+    result = merge_related_drawing_metadata(
+        upgraded(load("inventor-part")),
         {
             "drawings": [
                 {"source": "a.idw", "file": "a.pdf", "sheets": [{"id": "x", "name": "A"}]},
@@ -232,7 +242,6 @@ def test_related_drawings_keep_their_own_sheets() -> None:
             ]
         },
     )
-    result = upgraded(metadata)
     assert result["identity"]["kind"] == "part"
     assert [[s["name"] for s in d["sheets"]] for d in result["drawings"]] == [["A"], ["B"]]
 

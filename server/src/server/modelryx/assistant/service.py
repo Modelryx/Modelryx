@@ -26,6 +26,7 @@ from modelryx.engineering_search.models import (
     SimilaritySearch,
 )
 from modelryx.engineering_search.service import execute_search
+from modelryx.metadata.reading import section_status
 from modelryx.models import (
     AuditLog,
     Item,
@@ -1414,11 +1415,8 @@ class AssistantToolGateway:
             and (snapshot_id is None or extraction.snapshot_id == snapshot_id)
         )
         metadata = extraction.metadata_json if usable else {}
-        quality = metadata.get("quality", {}).get("features")
-        feature_section = metadata.get("extraction", {}).get("sections", {}).get("features", {})
-        section_status = feature_section.get("status")
-        unsupported = {"unavailable", "unsupported", "failed", "not_applicable"}
-        usable = usable and quality not in unsupported and section_status not in unsupported
+        quality = section_status(metadata, "features")
+        usable = usable and quality not in {"unavailable", "unsupported", "not_applicable"}
         evidence = feature_evidence(extraction, revision.id, snapshot_id, features)
         subject = f"revision {revision.revision_code} of {item.part_number}"
         answers: list[str] = []

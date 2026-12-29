@@ -2,7 +2,7 @@ import type { AnnotationView } from '../viewer';
 
 /** One dimension, tolerance, datum or note, as in the list `pmi` of PartMetadata. */
 export interface PmiAnnotation {
-  stable_id: string;
+  id: string;
   type: 'DIMENSION' | 'GDT' | 'DATUM' | 'NOTE' | 'OTHER';
   subtype?: string;
   name?: string;
@@ -31,10 +31,10 @@ export interface PmiAnnotation {
 
 /** A view that the CAD system saved for its annotations, as in the list `pmi_views` of PartMetadata. */
 export interface PmiView extends AnnotationView {
-  stable_id: string;
+  id: string;
   /** Unique in its version of the file. */
   name: string;
-  /** The `stable_id` of what it shows. */
+  /** The `id` of what it shows. */
   annotations: string[];
 }
 

@@ -20,6 +20,7 @@ from modelryx.core.db import SessionLocal
 from modelryx.models import CADExecution, Item, MetadataExtraction, ProcessingJob, Revision, User
 from modelryx.services import processing
 from modelryx.services.artifact_content import current_artifact_files
+from part_metadata_samples import from_v1
 from test_cad_edit_parameters import plate_metadata
 from test_metadata_schema import valid_metadata
 
@@ -61,7 +62,7 @@ def editing(monkeypatch):
         cad,
         "_revision_inspection",
         lambda db, revision: inspect_metadata_snapshot(
-            plate_metadata("Length"),
+            from_v1(plate_metadata("Length")),
             revision_id=str(revision.id),
             source_sha256=cad._current_native_file(db, revision).sha256,
         ),
@@ -110,6 +111,7 @@ def run(monkeypatch, plan: dict, files: dict[str, bytes]) -> tuple[CADExecution,
     sent = {}
     edited = b"edited " + uuid.uuid4().bytes
     metadata = valid_metadata()
+    stored = from_v1(metadata)
 
     def convert(source, workspace, output, settings, job, kind, *_args, edit_plan, **_kwargs):
         sent.update(edit_plan)
@@ -130,7 +132,7 @@ def run(monkeypatch, plan: dict, files: dict[str, bytes]) -> tuple[CADExecution,
             (output.parent / name).write_bytes(content)
 
     monkeypatch.setattr("modelryx.cad.execution.convert_remote", convert)
-    monkeypatch.setattr(processing, "read_worker_metadata_sidecars", lambda _: ({}, metadata))
+    monkeypatch.setattr(processing, "read_worker_metadata_sidecars", lambda _: ({}, stored))
     with SessionLocal() as db:
         execution = db.get(CADExecution, uuid.UUID(confirmed.json()["id"]))
         job = db.get(ProcessingJob, execution.processing_job_id)
@@ -252,7 +254,7 @@ def test_only_a_drawing_that_modelryx_made_is_replaced(editing, monkeypatch, pag
         extraction = db.get(MetadataExtraction, revision.current_metadata_extraction_id)
         extraction.metadata_json = {
             **extraction.metadata_json,
-            "native": {"drawing_sheets": [{"stable_id": page}]},
+            "drawings": [{"id": "drawing", "sheets": [{"id": page}]}],
         }
         db.commit()
     plan = propose(open_session(revision_id), {"operation": "drawing.create"})
@@ -285,7 +287,7 @@ def test_assistant_offers_the_title_block_only_if_the_worker_can_change_it(
         cad,
         "_revision_inspection",
         lambda db, revision: inspect_metadata_snapshot(
-            metadata, revision_id=str(revision.id), source_sha256="a" * 64
+            from_v1(metadata), revision_id=str(revision.id), source_sha256="a" * 64
         ),
     )
     _number, revision_id = new_part()

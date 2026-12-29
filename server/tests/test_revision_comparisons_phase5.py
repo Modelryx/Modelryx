@@ -218,9 +218,9 @@ def test_comparison_omits_unverified_array_measurements() -> None:
         before = db.get(Revision, uuid.UUID(before_id))
         before.derived_metadata_json = {
             **before.derived_metadata_json,
-            "native": {"link_arrays": [{"suppression_summary": {
-                "unknown_inspected_count": 1, "uninspected_count": 0,
-            }}]},
+            "quality": {
+                "warnings": [{"code": "ARRAY_GEOMETRY_UNVERIFIED", "text": "Not verified"}]
+            },
         }
         db.commit()
     response = client.post(
@@ -362,10 +362,10 @@ def test_phase53_matches_individual_features_with_explicit_confidence() -> None:
             **before.derived_metadata_json,
             "features": {
                 "source": "history",
-                "summary": {"pocket_count": 1, "fillet_count": 1},
+                "counts": {"pocket": 1, "fillet": 1},
                 "items": [
                     {
-                        "persistent_id": "Pocket001",
+                        "id": "Pocket001",
                         "name": "Main pocket",
                         "type": "POCKET",
                         "properties": {"Length": 10.0},
@@ -378,17 +378,17 @@ def test_phase53_matches_individual_features_with_explicit_confidence() -> None:
             **after.derived_metadata_json,
             "features": {
                 "source": "history",
-                "summary": {"pocket_count": 1, "fillet_count": 1, "hole_count": 1},
+                "counts": {"pocket": 1, "fillet": 1, "hole": 1},
                 "items": [
                     {
-                        "persistent_id": "Pocket001",
+                        "id": "Pocket001",
                         "name": "Main pocket",
                         "type": "POCKET",
                         "properties": {"Length": 12.0},
                     },
                     {"type": "FILLET", "properties": {"Radius": 2.0}},
                     {
-                        "persistent_id": "Hole001",
+                        "id": "Hole001",
                         "name": "Mounting hole",
                         "type": "HOLE",
                         "properties": {"Diameter": 6.0, "Through": True},
@@ -842,20 +842,19 @@ def test_phase55_compares_drawing_file_text_and_structured_entities() -> None:
             **before.derived_metadata_json,
             "drawings": [
                 {
-                    "stable_id": drawing_id,
+                    "id": drawing_id,
                     "artifact_id": str(before_artifact.id),
                     "filename": "housing.pdf",
                     "page_count": 1,
-                    "worker_contract_version": "drawing-v1",
                     "sections": [
                         {
-                            "stable_id": "notes",
+                            "id": "notes",
                             "kind": "NOTES",
                             "page": 1,
                             "text": "REMOVE ALL BURRS",
                         },
                         {
-                            "stable_id": "revision-table",
+                            "id": "revision-table",
                             "kind": "REVISION_TABLE",
                             "page": 1,
                             "text": "REV A INITIAL RELEASE",
@@ -863,8 +862,8 @@ def test_phase55_compares_drawing_file_text_and_structured_entities() -> None:
                     ],
                     "entities": [
                         {
-                            "stable_id": tolerance_id,
-                            "type": "TOLERANCE",
+                            "id": tolerance_id,
+                            "type": "GDT",
                             "page": 1,
                             "value": 0.2,
                             "unit": "mm",
@@ -877,20 +876,19 @@ def test_phase55_compares_drawing_file_text_and_structured_entities() -> None:
             **after.derived_metadata_json,
             "drawings": [
                 {
-                    "stable_id": drawing_id,
+                    "id": drawing_id,
                     "artifact_id": str(after_artifact.id),
                     "filename": "housing.pdf",
                     "page_count": 2,
-                    "worker_contract_version": "drawing-v1",
                     "sections": [
                         {
-                            "stable_id": "notes",
+                            "id": "notes",
                             "kind": "NOTES",
                             "page": 1,
                             "text": " REMOVE   ALL\nBURRS ",
                         },
                         {
-                            "stable_id": "revision-table",
+                            "id": "revision-table",
                             "kind": "REVISION_TABLE",
                             "page": 1,
                             "text": "REV B TIGHTEN TOLERANCE",
@@ -898,8 +896,8 @@ def test_phase55_compares_drawing_file_text_and_structured_entities() -> None:
                     ],
                     "entities": [
                         {
-                            "stable_id": tolerance_id,
-                            "type": "TOLERANCE",
+                            "id": tolerance_id,
+                            "type": "GDT",
                             "page": 1,
                             "value": 0.1,
                             "unit": "mm",
@@ -939,7 +937,6 @@ def test_phase55_compares_drawing_file_text_and_structured_entities() -> None:
     assert tolerance["significance"] == "MAJOR"
     assert tolerance["unit"] == "mm"
     assert tolerance["metadata"]["page"] == 1
-    assert tolerance["metadata"]["worker_contract_version"] == "drawing-v1"
 
 
 def test_phase56_persists_citation_safe_deterministic_explanation() -> None:

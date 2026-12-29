@@ -32,6 +32,7 @@ from modelryx.models import (
     User,
     WorkingVersion,
 )
+from part_metadata_samples import from_v1
 from sqlalchemy import literal, select
 from sqlalchemy.dialects.postgresql import JSONB
 
@@ -296,6 +297,11 @@ def test_cad_product_filters_match_catalog_aliases_across_search_and_library(
     assert {row["id"] for row in result.json()["items"]} == expected
 
 
+UNVERIFIED_ARRAY = {
+    "quality": {"warnings": [{"code": "ARRAY_GEOMETRY_UNVERIFIED", "text": "Not verified"}]}
+}
+
+
 def _phase22_item(
     name: str,
     description: str,
@@ -347,7 +353,7 @@ def _phase22_item(
         db.flush()
         extraction = MetadataExtraction(
             revision_id=revision.id,
-            schema_version="1.0",
+            schema_version="2.0",
             worker_type="test",
             worker_version="1",
             source_system="FreeCAD",
@@ -513,9 +519,7 @@ def test_numeric_geometry_search_excludes_unverified_array_measurements(numeric_
     good = _phase22_item(f"{token} verified", "", {}, part_number=f"ARRAY-{token}-OK")
     unknown = _phase22_item(
         f"{token} unverified", "",
-        {"native": {"link_arrays": [{"suppression_summary": {
-            "unknown_inspected_count": 1, "uninspected_count": 0,
-        }}]}},
+        UNVERIFIED_ARRAY,
         part_number=f"ARRAY-{token}-UNKNOWN",
     )
     response = client.post(
@@ -555,9 +559,9 @@ def test_array_quality_sql_matches_python_for_native_evidence() -> None:
         ]}},
     ]
     with SessionLocal() as db:
-        for value in cases:
+        for value in (from_v1(case) for case in cases):
             actual = db.scalar(select(array_geometry_unverified(literal(value, type_=JSONB))))
-            assert actual == has_unverified_array_geometry(value), value
+            assert actual == has_unverified_array_geometry(value)
 
 
 def test_unfiltered_search_results_omit_unverified_array_measurements() -> None:
@@ -565,9 +569,7 @@ def test_unfiltered_search_results_omit_unverified_array_measurements() -> None:
     verified = _phase22_item(f"{token} verified", "", {}, part_number=f"DISPLAY-{token}-OK")
     uncertain = _phase22_item(
         f"{token} uncertain", "",
-        {"native": {"link_arrays": [{"suppression_summary": {
-            "unknown_inspected_count": 1, "uninspected_count": 0,
-        }}]}},
+        UNVERIFIED_ARRAY,
         part_number=f"DISPLAY-{token}-UNKNOWN",
     )
     response = client.post(

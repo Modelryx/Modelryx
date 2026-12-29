@@ -65,7 +65,7 @@ def test_hole_evidence_distinguishes_present_absent_and_unknown(
         hole_count=count,
         status=status,
         metadata_json={
-            "quality": {"features": quality},
+            "quality": {"sections": {"features": {"status": quality}}},
             "features": {
                 "holes": [{"diameter_mm": 6, "through": True, "count": 4}] if count == 4 else [],
             },

@@ -1,6 +1,6 @@
 """The views that a CAD file has for its dimensions and tolerances, in questions and requests.
 
-They are the list ``pmi_views`` of PartMetadata v1. Their names are free text, so the sentence has
+They are the list ``pmi_views`` of PartMetadata. Their names are free text, so the sentence has
 to say "view": "show view MBD_B", "which tolerances are in the MBD_B view?". Which names exist is
 only known once the revision is. See docs/architecture/model-cad-views.md.
 """
@@ -141,7 +141,7 @@ def find_view(views: list[dict], name: str) -> dict | None:
 
 def annotations_in(view: dict, entries: list[dict]) -> list[dict]:
     ids = set(view.get("annotations") or [])
-    return [entry for entry in entries if entry.get("stable_id") in ids]
+    return [entry for entry in entries if entry.get("id") in ids]
 
 
 def hidden_text(view: dict, limit: int = 5) -> str:

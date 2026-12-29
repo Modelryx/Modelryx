@@ -14,6 +14,7 @@ from modelryx.validation.service import (
     summarize,
     validator_state,
 )
+from part_metadata_samples import from_v1
 
 
 def test_supported_cad_extensions_include_builtin_formats() -> None:
@@ -69,13 +70,15 @@ def test_only_explicit_non_blocking_warnings_can_be_acknowledged() -> None:
 
 def test_geometry_rules_report_exact_invalid_evidence() -> None:
     findings = geometry_findings(
-        {
-            "geometry": {
-                "bounding_box": {"x_mm": 10, "y_mm": 0, "z_mm": 3},
-                "shape": {"volume_mm3": 25, "surface_area_mm2": 0},
-                "topology": {"solid_count": 0},
+        from_v1(
+            {
+                "geometry": {
+                    "bounding_box": {"x_mm": 10, "y_mm": 0, "z_mm": 3},
+                    "shape": {"volume_mm3": 25, "surface_area_mm2": 0},
+                    "topology": {"solid_count": 0},
+                }
             }
-        }
+        )
     )
     assert [item.code for item in findings] == [
         "GEOMETRY_BBOX_INVALID",
@@ -110,9 +113,9 @@ def test_drawing_without_solid_geometry_does_not_block_validation() -> None:
             "shape": {"volume_mm3": 0, "surface_area_mm2": 0},
         },
     }
-    assert geometry_findings(metadata) == []
+    assert geometry_findings(from_v1(metadata)) == []
     metadata["native"]["document_type"] = "part"
-    assert any(finding.blocking for finding in geometry_findings(metadata))
+    assert any(finding.blocking for finding in geometry_findings(from_v1(metadata)))
 
 
 def test_unverified_array_geometry_warns_instead_of_claiming_pass_or_failure() -> None:
@@ -123,29 +126,31 @@ def test_unverified_array_geometry_warns_instead_of_claiming_pass_or_failure() -
         },
         "native": {"extraction_diagnostics": [{"code": "LINK_ARRAY_ELEMENT_ACTIVITY_UNKNOWN"}]},
     }
-    findings = geometry_findings(value)
+    findings = geometry_findings(from_v1(value))
     assert [item.code for item in findings] == ["ARRAY_GEOMETRY_UNVERIFIED"]
     assert not findings[0].blocking
     assert validator_state(findings, {"geometry"}) == "WARNING"
     value["geometry"]["shape"]["volume_mm3"] = 10
-    assert geometry_findings(value)[0].code == "ARRAY_GEOMETRY_UNVERIFIED"
+    assert geometry_findings(from_v1(value))[0].code == "ARRAY_GEOMETRY_UNVERIFIED"
 
 
 def test_point_and_curve_only_part_is_a_non_blocking_limitation() -> None:
     findings = geometry_findings(
-        {
-            "geometry": {
-                "bounding_box": {"x_mm": 0, "y_mm": 0, "z_mm": 0},
-                "shape": {"volume_mm3": 0, "surface_area_mm2": 0},
-            },
-            "quality": {
-                "warnings": [
-                    "This part contains points and curves but no surface or solid bodies; "
-                    "physical properties are unavailable; the 3D preview contains "
-                    "reference points and curves."
-                ]
-            },
-        }
+        from_v1(
+            {
+                "geometry": {
+                    "bounding_box": {"x_mm": 0, "y_mm": 0, "z_mm": 0},
+                    "shape": {"volume_mm3": 0, "surface_area_mm2": 0},
+                },
+                "quality": {
+                    "warnings": [
+                        "This part contains points and curves but no surface or solid bodies; "
+                        "physical properties are unavailable; the 3D preview contains "
+                        "reference points and curves."
+                    ]
+                },
+            }
+        )
     )
     assert [item.code for item in findings] == ["BODY_GEOMETRY_UNAVAILABLE"]
     assert findings[0].severity == "WARNING"
@@ -160,11 +165,11 @@ def test_surface_only_model_does_not_require_solid_volume() -> None:
         },
         "quality": {"warnings": ["Surface-only model; no solid bodies were found."]},
     }
-    assert not any(f.blocking for f in geometry_findings(metadata))
+    assert not any(f.blocking for f in geometry_findings(from_v1(metadata)))
     metadata["geometry"]["shape"]["surface_area_mm2"] = 0
-    assert any(f.blocking for f in geometry_findings(metadata))
+    assert any(f.blocking for f in geometry_findings(from_v1(metadata)))
     metadata["quality"]["warnings"] = []
-    assert any(f.code == "GEOMETRY_ZERO_VOLUME" for f in geometry_findings(metadata))
+    assert any(f.code == "GEOMETRY_ZERO_VOLUME" for f in geometry_findings(from_v1(metadata)))
 
 
 def test_similarity_is_suppressed_only_by_blocking_metadata_or_geometry() -> None:
@@ -196,16 +201,18 @@ def test_similarity_is_suppressed_only_by_blocking_metadata_or_geometry() -> Non
 
 def test_metadata_quality_preserves_worker_evidence_without_inventing_defects() -> None:
     findings = metadata_quality_findings(
-        {
-            "identity": {"kind": "assembly"},
-            "quality": {
-                "geometry": "complete",
-                "physical": "unavailable",
-                "features": "unsupported",
-                "assembly": "partial",
-                "warnings": ["Material was not available from source."],
-            },
-        }
+        from_v1(
+            {
+                "identity": {"kind": "assembly"},
+                "quality": {
+                    "geometry": "complete",
+                    "physical": "unavailable",
+                    "features": "unsupported",
+                    "assembly": "partial",
+                    "warnings": ["Material was not available from source."],
+                },
+            }
+        )
     )
     assert [item.code for item in findings] == [
         "MASS_UNAVAILABLE",
@@ -222,17 +229,19 @@ def test_metadata_quality_preserves_worker_evidence_without_inventing_defects() 
 
 def test_unsupported_optional_features_are_not_reported_as_a_defect() -> None:
     findings = metadata_quality_findings(
-        {
-            "identity": {"kind": "part"},
-            "physical": {"mass_kg": 0.4},
-            "quality": {
-                "geometry": "complete",
-                "physical": "complete",
-                "features": "unsupported",
-                "assembly": "not_applicable",
-                "warnings": [],
-            },
-        }
+        from_v1(
+            {
+                "identity": {"kind": "part"},
+                "physical": {"mass_kg": 0.4},
+                "quality": {
+                    "geometry": "complete",
+                    "physical": "complete",
+                    "features": "unsupported",
+                    "assembly": "not_applicable",
+                    "warnings": [],
+                },
+            }
+        )
     )
     assert findings == []
 

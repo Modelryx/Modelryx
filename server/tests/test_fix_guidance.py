@@ -20,6 +20,7 @@ from modelryx.models import (
     RevisionContentSnapshot,
     User,
 )
+from part_metadata_samples import from_v1
 from sqlalchemy import select
 
 client = TestClient(app)
@@ -123,7 +124,7 @@ def _fixture(*, state: str, diagnostics: dict, metadata: dict | None = None) -> 
             extraction = MetadataExtraction(
                 revision_id=revision.id,
                 snapshot_id=snapshot.id,
-                schema_version="1.0",
+                schema_version="2.0",
                 worker_type="test",
                 worker_version="1",
                 source_system="Inventor",
@@ -219,7 +220,7 @@ def test_succeeded_job_lists_metadata_issues_with_steps() -> None:
         "physical": {"mass_kg": 1.2},
         "quality": {"geometry": "complete", "physical": "partial", "warnings": []},
     }
-    ids = _fixture(state="SUCCEEDED", diagnostics={}, metadata=metadata)
+    ids = _fixture(state="SUCCEEDED", diagnostics={}, metadata=from_v1(metadata))
     body = _ask(ids, "What should I fix?")
     answer = body["answer"]
     assert "found 2 issue(s)" in answer
@@ -232,6 +233,6 @@ def test_succeeded_job_lists_metadata_issues_with_steps() -> None:
     clean = _fixture(
         state="SUCCEEDED",
         diagnostics={},
-        metadata={"quality": {"geometry": "complete", "physical": "complete"}},
+        metadata=from_v1({"quality": {"geometry": "complete", "physical": "complete"}}),
     )
     assert "No corrective action is required" in _ask(clean, "What should I fix?")["answer"]

@@ -2,6 +2,21 @@ import uuid
 from types import SimpleNamespace
 
 from modelryx.services.bom_cycles import unresolved_native_occurrences
+from part_metadata_samples import from_v1
+
+
+def stored(components: list[dict]) -> list[dict]:
+    """The components as Modelryx keeps them."""
+    metadata = from_v1(
+        {
+            "identity": {"kind": "assembly"},
+            "assembly": {
+                "is_assembly": True,
+                "components": [{"name": "Part", "quantity": 1, **row} for row in components],
+            },
+        }
+    )
+    return metadata["assembly"]["components"]
 
 
 def test_promoted_and_repeated_native_contexts_match_one_managed_definition_bom():
@@ -46,12 +61,12 @@ def test_promoted_and_repeated_native_contexts_match_one_managed_definition_bom(
         },
         {"occurrence_id": "excluded-component", "is_bom_occurrence": False},
     ]
-    assert not unresolved_native_occurrences(db, root, components)
+    assert not unresolved_native_occurrences(db, root, stored(components))
     components[3]["bom_occurrence_key"] = "unresolved-slot"
-    assert unresolved_native_occurrences(db, root, components)
+    assert unresolved_native_occurrences(db, root, stored(components))
     components[3]["bom_occurrence_key"] = "child-slot"
-    components[-2]["bom_parent_occurrence_id"] = "missing-native-parent"
-    assert unresolved_native_occurrences(db, root, components)
+    components[-2]["bom_parent_occurrence_id"] = "promoted-wrapper"
+    assert unresolved_native_occurrences(db, root, stored(components))
 
 
 def test_legacy_native_occurrence_contract_remains_supported():
@@ -62,12 +77,16 @@ def test_legacy_native_occurrence_contract_remains_supported():
             SimpleNamespace(occurrence_key="old-native-key", child_revision_id=part)
         ],
     )
-    assert not unresolved_native_occurrences(db, root, [{"occurrence_id": "old-native-key"}])
-    assert unresolved_native_occurrences(db, root, [{"occurrence_id": "missing"}])
+    assert not unresolved_native_occurrences(
+        db, root, stored([{"occurrence_id": "old-native-key"}])
+    )
+    assert unresolved_native_occurrences(db, root, stored([{"occurrence_id": "missing"}]))
     db.scalars = lambda _: [
         SimpleNamespace(occurrence_key="old-native-key", child_revision_id=None)
     ]
-    assert unresolved_native_occurrences(db, root, [{"occurrence_id": "old-native-key"}])
+    assert unresolved_native_occurrences(
+        db, root, stored([{"occurrence_id": "old-native-key"}])
+    )
 
 
 def test_explicit_legacy_aliases_preserve_existing_bom_keys_and_reject_conflicts():
@@ -82,6 +101,6 @@ def test_explicit_legacy_aliases_preserve_existing_bom_keys_and_reject_conflicts
         "bom_occurrence_key": "stable-slot",
         "bom_occurrence_aliases": ["old-parent::native-key"],
     }
-    assert not unresolved_native_occurrences(db, root, [component])
+    assert not unresolved_native_occurrences(db, root, stored([component]))
     lines.append(SimpleNamespace(occurrence_key="stable-slot", child_revision_id=other))
-    assert unresolved_native_occurrences(db, root, [component])
+    assert unresolved_native_occurrences(db, root, stored([component]))

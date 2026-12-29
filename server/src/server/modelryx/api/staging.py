@@ -36,9 +36,8 @@ from modelryx.core.uploads import receive_body_to_file, run_blocking
 from modelryx.duplicate_detection.hashing import canonical_package_sha256
 from modelryx.duplicate_detection.models import ScoreBreakdown
 from modelryx.duplicate_detection.search_document import build_semantic_text
-from modelryx.metadata.engineering_validator import validate_engineering_metadata
+from modelryx.metadata.reading import accept_part_metadata
 from modelryx.metadata.service import MetadataService
-from modelryx.metadata.validator import validate_part_metadata
 from modelryx.models import (
     Artifact,
     ArtifactFile,
@@ -3376,8 +3375,7 @@ def record_staging_metadata(
 ) -> None:
     """Store the metadata of an upload and look for parts that match it. The caller commits."""
     try:
-        validate_part_metadata(metadata)
-        validate_engineering_metadata(metadata)
+        metadata = accept_part_metadata(metadata)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if MetadataService.status_for(metadata) == "INVALID":

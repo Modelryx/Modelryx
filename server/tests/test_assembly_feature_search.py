@@ -79,13 +79,13 @@ def _node(
     extraction = MetadataExtraction(
         revision_id=revision.id,
         snapshot_id=snapshot.id,
-        schema_version="1.0",
+        schema_version="2.0",
         worker_type="test",
         worker_version="1",
         source_system="FreeCAD",
         status="PARTIAL" if quality != "complete" else "READY",
         extracted_at=datetime.now(UTC),
-        metadata_json={"quality": {"features": quality}},
+        metadata_json={"quality": {"sections": {"features": {"status": quality}}}},
         derived_json={},
         kind=item.part_type,
         material="feature-test-material",
@@ -429,7 +429,13 @@ def test_partial_native_structure_keeps_managed_component_totals_as_lower_bounds
         _, parent = _node(db, assembly=True)
         _line(db, parent, child, 3)
         extraction = db.get(MetadataExtraction, parent.current_metadata_extraction_id)
-        extraction.metadata_json = {"quality": {"features": "complete", "assembly": "partial"}}
+        extraction.metadata_json = {
+            "quality": {
+                "sections": {
+                    "features": {"status": "complete"}, "assembly": {"status": "partial"}
+                }
+            }
+        }
         db.commit()
         report = AssemblyFeatureSearch(db, ADMIN).count(parent.id, ["hole"])
         assert report.totals["hole"] == 6 and not report.complete["hole"]

@@ -13,7 +13,7 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from modelryx.metadata.array_quality import ARRAY_GEOMETRY_WARNING, has_unverified_array_geometry
+from modelryx.metadata.array_quality import ARRAY_GEOMETRY_WARNING, v1_array_geometry_unverified
 from modelryx.metadata.version2 import SCHEMA_VERSION
 
 NATIVE_LIMIT_BYTES = 256 * 1024
@@ -86,6 +86,13 @@ def upgrade_part_metadata(metadata: Mapping[str, Any]) -> dict[str, Any]:
     if metadata.get("schema_version") != "1.0":
         raise ValueError("Only PartMetadata 1.0 can be converted")
     return _Upgrade(metadata).run()
+
+
+def upgrade_drawings(
+    drawings: list[dict[str, Any]], sheets: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The v2 form of drawings and sheets that a worker sent next to its metadata, as in v1."""
+    return _Upgrade({"drawings": drawings, "native": {"drawing_sheets": sheets}}).drawings()
 
 
 def _map(value: Any) -> Mapping[str, Any]:
@@ -184,10 +191,19 @@ class _Upgrade:
         self.properties = _map(metadata.get("properties"))
         self.extraction = _map(metadata.get("extraction"))
         self.warnings: list[dict[str, str]] = [
-            {"code": "WORKER_WARNING", "text": text}
+            self.known_warning(text)
             for value in _map(metadata.get("quality")).get("warnings", [])
             if (text := _text(value))
         ]
+
+    @staticmethod
+    def known_warning(text: str) -> dict[str, str]:
+        """In v1 a warning was only text. These two come from Modelryx itself, not from a worker."""
+        if text.startswith("Drawing title block does not provide a mapped "):
+            return {"code": "TITLE_BLOCK_INCOMPLETE", "section": "drawings", "text": text}
+        if text.startswith("Drawing title-block ") and " does not match Modelryx " in text:
+            return {"code": "TITLE_BLOCK_MISMATCH", "section": "drawings", "text": text}
+        return {"code": "WORKER_WARNING", "text": text}
 
     def warn(self, code: str, section: str, text: str) -> None:
         self.warnings.append({"code": code, "section": section, "text": text})
@@ -195,7 +211,7 @@ class _Upgrade:
     def run(self) -> dict[str, Any]:
         drawings = self.drawings()
         kind = self.kind(drawings)
-        if has_unverified_array_geometry(self.old):
+        if v1_array_geometry_unverified(self.old):
             self.warn("ARRAY_GEOMETRY_UNVERIFIED", "geometry", ARRAY_GEOMETRY_WARNING)
         result = {
             "schema": "modelryx.part-metadata",
@@ -238,7 +254,7 @@ class _Upgrade:
 
     def source(self) -> dict[str, Any]:
         source = _map(self.old.get("source"))
-        system = str(source.get("system", "")).strip().casefold()
+        system = re.sub(r"[^a-z0-9_-]+", "_", str(source.get("system", "")).strip().casefold())
         formats = _map(self.native.get("source_format"))
         units = self.properties.get("native_units") or self.properties.get("drawing_units")
         return _present(
@@ -410,7 +426,7 @@ class _Upgrade:
         native_type = next(
             (
                 properties.pop(key)
-                for key in ("native_type", "autocad_type", "type_id", "freecad_type")
+                for key in ("native_type", "sourceType", "autocad_type", "type_id", "freecad_type")
                 if isinstance(properties.get(key), str)
             ),
             None,
@@ -557,6 +573,8 @@ class _Upgrade:
             states = {capabilities.get(key) for key in ("drawing_dimensions", "gdt")} - {None}
             if not certain or states - {"complete", "not_applicable"}:
                 complete = False
+            elif complete is None and capabilities.get("drawing_dimensions") == "complete":
+                complete = True if capabilities.get("gdt") == "complete" else None
             result.append(
                 {
                     "id": row["stable_id"],
@@ -659,18 +677,16 @@ class _Upgrade:
         words: str | None = None
         if isinstance(tolerance, Mapping):
             enabled = tolerance.get("enabled")
-            if enabled is None and tolerance:
-                enabled = True if self._limits(tolerance) else None
-            if enabled is True:
-                limits = self._limits(tolerance)
-                if not limits:
-                    parts = (tolerance.get(key) for key in ("upper", "lower", "format"))
-                    words = " / ".join(text for part in parts if (text := _text(part))) or "yes"
-            elif enabled is None:
-                certain = certain and kind != "DIMENSION"
+            if enabled is not False:
+                limits, words = self._limits(tolerance)
+                if not limits and not words:
+                    # A tolerance whose size nobody read, or an empty record of none.
+                    certain = certain and (enabled is not None or kind != "DIMENSION")
+                    if enabled is True:
+                        words = _text(tolerance.get("format")) or "with a tolerance"
         elif tolerance is not None:
-            words = _text(tolerance, 255)
-            certain = certain and (words is not None or kind != "DIMENSION")
+            limits, words = self._limits({"upper": tolerance})
+            certain = certain and bool(limits or words or kind != "DIMENSION")
         entity = self.annotation({**row, **limits, "subtype": subtype}, kind)
         properties = _properties(row.get("properties"))
         for source in ("weld_details",):
@@ -698,12 +714,20 @@ class _Upgrade:
         ), certain
 
     @staticmethod
-    def _limits(tolerance: Mapping[str, Any]) -> dict[str, Any]:
-        upper, lower = _numeric(tolerance.get("upper")), _numeric(tolerance.get("lower"))
-        if tolerance.get("symmetric") is True and upper is not None:
-            upper = abs(upper)
-            lower = -upper
-        return _present({"upper": upper, "lower": lower})
+    def _limits(tolerance: Mapping[str, Any]) -> tuple[dict[str, Any], str | None]:
+        """The limits as numbers, or as words such as "H7" when one of them is no number."""
+        upper, lower = tolerance.get("upper"), tolerance.get("lower")
+        texts = [text for value in (upper, lower) if (text := _text(value))]
+        numbers = [_numeric(text) for text in texts]
+        if None in numbers:
+            return {}, "/".join(texts)
+        if not texts:
+            return {}, _text(tolerance.get("text")) or _text(tolerance.get("value"))
+        high, low = _numeric(upper), _numeric(lower)
+        if high is not None and (lower is None or tolerance.get("symmetric") is True):
+            # In v1, an upper limit alone stands for the same limit on both sides.
+            return {"upper": abs(high), "lower": -abs(high)}, None
+        return _present({"upper": high, "lower": low}), None
 
     def assembly(self, kind: str) -> dict[str, Any]:
         old = _map(self.old.get("assembly"))

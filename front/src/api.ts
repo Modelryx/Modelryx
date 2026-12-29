@@ -42,7 +42,9 @@ export type Revision = {
   created_at: string;
   metadata_json?: Record<string, unknown> | null;
   derived_metadata_json?: {
-    partMetadata?: { native?: { available_model_states?: unknown; active_model_state?: unknown } };
+    partMetadata?: {
+      configurations?: { kind: string; active?: string; available?: string[] }[];
+    };
   } | null;
 };
 export type Attachment = {

@@ -2,18 +2,17 @@
 
 Answers come only from what a CAD worker stored in the revision's current metadata extraction:
 
-- ``metadata_json["drawings"]`` (PartMetadata v1 section 13.2): entities of type DIMENSION,
-  TOLERANCE, GDT, ANNOTATION, VIEW, WELD and FINISH, and text sections such as NOTES and
-  TITLE_BLOCK. Today the Inventor and AutoCAD workers emit these for drawing documents. A PDF
+- ``metadata_json["drawings"]`` of PartMetadata: entities of type DIMENSION, GDT, DATUM, NOTE,
+  VIEW, WELD and FINISH, the title block, and text sections such as NOTES and TITLE_BLOCK.
+  Today the Inventor and AutoCAD workers emit these for drawing documents. A PDF
   without structured entities is not read.
-- ``metadata_json["pmi"]`` (section 13.3): what a CAD system placed on the 3D model. The STEP
+- ``metadata_json["pmi"]``: what a CAD system placed on the 3D model. The STEP
   worker reads it from AP242 files, also from those of the Inventor worker.
 
 Nothing is inferred: a dimension that is not recorded is reported as not found, and a
 tolerance count is "unknown" when the worker did not report complete drawing coverage.
 """
 
-import math
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -28,7 +27,7 @@ from modelryx.assistant.cad_views import (
     no_such_view,
     views_of,
 )
-from modelryx.metadata.derived import _drawing_tolerance_count
+from modelryx.metadata.derived import tolerance_count
 from modelryx.models import Item, MetadataExtraction, Revision
 from modelryx.services.artifact_content import latest_content_snapshot_id
 from modelryx.services.model_annotations import (
@@ -36,6 +35,7 @@ from modelryx.services.model_annotations import (
     annotation_lines,
     annotation_text,
     annotations_of,
+    as_written,
     count_text,
     is_length,
     kind_counts,
@@ -43,7 +43,6 @@ from modelryx.services.model_annotations import (
 )
 
 Focus = Literal["summary", "dimensions", "tolerances", "notes", "title_block"]
-ENTITY_TYPES = ("DIMENSION", "TOLERANCE", "GDT", "ANNOTATION", "VIEW", "WELD", "FINISH")
 MAX_ENTITIES = 40
 MAX_SECTION_CHARS = 1200
 VALUE_TOLERANCE_MM = 0.01
@@ -98,51 +97,26 @@ def requested_values_mm(message: str) -> list[float]:
     return values[:5]
 
 
-def _tolerance_number(value) -> float | None:
-    """A finite number, also when a worker sent it as text; None for anything else."""
-    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
-        return None
-    try:
-        number = float(value)
-    except (ValueError, OverflowError):
-        return None
-    return number if math.isfinite(number) else None
-
-
 def _signed(value: float) -> str:
     return f"{value:+g}" if value else "0"
 
 
-def _tolerance_limits(upper, lower) -> str | None:
-    """Upper and lower limits; text that is not a number, such as "H7", is quoted unchanged."""
-    high, low = _tolerance_number(upper), _tolerance_number(lower)
+def _tolerance_text(entity: dict) -> str | None:
+    """The tolerance of a dimension, in the unit of ``entity``."""
+    high, low = _number(entity.get("upper")), _number(entity.get("lower"))
     if high is not None and low is not None:
         return f"±{abs(high):g}" if abs(high + low) < 1e-12 else f"{_signed(high)}/{_signed(low)}"
-    if high is not None and lower is None:
-        return f"±{abs(high):g}"
-    parts = []
-    for value, number in ((upper, high), (lower, low)):
-        text = _signed(number) if number is not None else str(value if value is not None else "")
-        if text.strip():
-            parts.append(text.strip()[:40])
-    return "/".join(parts) or None
-
-
-def _tolerance_text(entity: dict) -> str | None:
-    tolerance = entity.get("tolerance")
-    if isinstance(tolerance, dict):
-        if tolerance.get("enabled") is False:
-            return None
-        limits = _tolerance_limits(tolerance.get("upper"), tolerance.get("lower"))
-        if limits is not None:
-            return limits
-        text = tolerance.get("text") or tolerance.get("value")
-        return str(text) if text not in (None, "") else None
-    if isinstance(tolerance, (int, float)) and not isinstance(tolerance, bool):
-        return f"±{abs(float(tolerance)):g}"
-    if isinstance(tolerance, str) and tolerance.strip():
-        return tolerance.strip()[:80]
-    return None
+    if high is not None or low is not None:
+        return _signed(high if high is not None else low or 0)
+    limits = [
+        f"{name} {limit:g}"
+        for name, key in (("min.", "minimum"), ("max.", "maximum"))
+        if (limit := _number(entity.get(key))) is not None
+    ]
+    if limits:
+        return " ".join(limits)
+    text = entity.get("fit") or entity.get("tolerance_text")
+    return str(text).strip()[:80] if text else None
 
 
 @dataclass(frozen=True)
@@ -244,7 +218,7 @@ class DrawingReport:
                 "matching": len(self.matched_annotations),
                 "entries": [
                     {
-                        "stable_id": str(entry.get("stable_id") or "")[:255],
+                        "stable_id": str(entry.get("id") or "")[:255],
                         "type": entry.get("type"),
                         "kind": entry.get("subtype"),
                         "text": annotation_text(entry),
@@ -356,11 +330,10 @@ def drawing_report(
     if report.only != "drawing":
         report.matched_annotations = _match_annotations(report)
 
-    all_entities: list[dict] = []
     for drawing in drawings:
-        name = _text(drawing.get("filename"), 255) or _text(drawing.get("stable_id"), 255) or ""
-        entities = [value for value in drawing.get("entities") or [] if isinstance(value, dict)]
-        all_entities.extend(entities)
+        name = _text(drawing.get("filename"), 255) or _text(drawing.get("id"), 255) or ""
+        # The answer has the numbers of the drawing, also when that is in inches.
+        entities = [as_written(value) for value in drawing.get("entities") or []]
         report.drawings.append(
             {
                 "filename": name,
@@ -369,14 +342,12 @@ def drawing_report(
             }
         )
         for entity in entities:
-            kind = str(entity.get("type") or "UNKNOWN_ENTITY").upper()
+            kind = str(entity.get("type") or "OTHER").upper()
             report.counts[kind] += 1
-            properties = entity.get("properties")
-            properties = properties if isinstance(properties, dict) else {}
             report.entities.append(
                 DrawingEntity(
                     drawing=name,
-                    stable_id=str(entity.get("stable_id") or "")[:255],
+                    stable_id=str(entity.get("id") or "")[:255],
                     type=kind,
                     page=entity.get("page") if isinstance(entity.get("page"), int) else 1,
                     value=_number(entity.get("value")),
@@ -384,7 +355,7 @@ def drawing_report(
                     text=_text(entity.get("text")),
                     view=_text(entity.get("view"), 100),
                     tolerance=_tolerance_text(entity),
-                    symbol=_text(entity.get("symbol_kind") or properties.get("symbol_kind"), 60),
+                    symbol=_text(entity.get("subtype"), 60),
                 )
             )
         for section in drawing.get("sections") or []:
@@ -396,7 +367,20 @@ def drawing_report(
                 report.sections.append(
                     {"drawing": name, "kind": kind, "page": section.get("page"), "text": text}
                 )
-    report.tolerance_count = _drawing_tolerance_count(metadata, all_entities)
+        block = "; ".join(f"{key}: {text}" for key, text in drawing.get("title_block", {}).items())
+        if block and all(
+            (section["drawing"], section["kind"]) != (name, "TITLE_BLOCK")
+            for section in report.sections
+        ):
+            report.sections.append(
+                {
+                    "drawing": name,
+                    "kind": "TITLE_BLOCK",
+                    "page": 1,
+                    "text": block[:MAX_SECTION_CHARS],
+                }
+            )
+    report.tolerance_count = tolerance_count(metadata)
 
     if report.values_mm:
         report.matched = [
@@ -411,14 +395,14 @@ def drawing_report(
         report.matched = [
             entity
             for entity in report.entities
-            if entity.type in {"TOLERANCE", "GDT"}
+            if entity.type in {"GDT", "DATUM"}
             or (entity.type == "DIMENSION" and entity.tolerance)
         ]
         # Not every worker says what kind of tolerance a frame has.
         report.matched = _of_kinds(report.matched, report.query) or report.matched
     elif report.focus == "summary":
         report.matched = [
-            entity for entity in report.entities if entity.type in {"DIMENSION", "TOLERANCE", "GDT"}
+            entity for entity in report.entities if entity.type in {"DIMENSION", "GDT"}
         ]
     elif report.focus == "dimensions":
         report.matched = [entity for entity in report.entities if entity.type == "DIMENSION"]

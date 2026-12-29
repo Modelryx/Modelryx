@@ -1,0 +1,262 @@
+{
+  "schema": "modelryx.part-metadata",
+  "schema_version": "1.0",
+  "source": {
+    "system": "solidworks",
+    "system_version": "2026",
+    "worker": "modelryx-solidworks-worker",
+    "worker_version": "1.0.0",
+    "extracted_at": "2026-12-29T12:40:44.4223639+00:00"
+  },
+  "identity": {
+    "name": "A",
+    "display_name": "A",
+    "kind": "part",
+    "description": "Sample",
+    "part_number": "P-1",
+    "revision": null
+  },
+  "geometry": {
+    "bounding_box": {
+      "x_mm": 10,
+      "y_mm": 10,
+      "z_mm": 10
+    },
+    "center": {
+      "x_mm": 5,
+      "y_mm": 5,
+      "z_mm": 5
+    },
+    "shape": {
+      "volume_mm3": 1000,
+      "surface_area_mm2": 600
+    }
+  },
+  "features": {
+    "source": "history",
+    "summary": {
+      "hole_count": 0,
+      "fillet_count": 1,
+      "chamfer_count": 0,
+      "extrusion_count": 1,
+      "revolution_count": 0,
+      "pocket_count": 0,
+      "pattern_count": 0,
+      "thread_count": 0
+    },
+    "items": [
+      {
+        "persistent_id": "f1",
+        "name": "Boss-Extrude1",
+        "type": "EXTRUSION",
+        "properties": {
+          "suppressed": false,
+          "healthy": true,
+          "native_type": "Boss",
+          "native_json": null
+        }
+      },
+      {
+        "persistent_id": "f2",
+        "name": "Fillet1",
+        "type": "FILLET",
+        "properties": {
+          "suppressed": false,
+          "healthy": true,
+          "native_type": "Fillet",
+          "native_json": null
+        }
+      }
+    ]
+  },
+  "parameters": [
+    {
+      "name": "D1@Sketch1",
+      "native_name": "D1@Sketch1",
+      "value": 10,
+      "unit": "mm",
+      "expression": null,
+      "is_key": false,
+      "is_user": true
+    }
+  ],
+  "assembly": {
+    "is_assembly": false,
+    "instance_count": 0,
+    "unique_component_count": 0,
+    "subassembly_count": 0,
+    "components": []
+  },
+  "properties": {
+    "Description": "Sample",
+    "PartNumber": "P-1",
+    "source_logical_path": "a.sldprt",
+    "configuration": "Default",
+    "document_type": "part"
+  },
+  "quality": {
+    "geometry": "complete",
+    "physical": "complete",
+    "features": "complete",
+    "assembly": "not_applicable",
+    "metadata": "complete",
+    "warnings": []
+  },
+  "native": {
+    "source_filename": "a.sldprt",
+    "system_version": "2026",
+    "document_type": "part",
+    "display_name": "A",
+    "active_configuration": "Default",
+    "physical": {
+      "volume_mm3": 1000,
+      "surface_area_mm2": 600,
+      "mass_kg": 0.0027,
+      "density_kg_m3": 2700,
+      "material": "6061",
+      "bounds": {
+        "min": {
+          "x_mm": 0,
+          "y_mm": 0,
+          "z_mm": 0
+        },
+        "max": {
+          "x_mm": 10,
+          "y_mm": 10,
+          "z_mm": 10
+        },
+        "size": {
+          "x_mm": 10,
+          "y_mm": 10,
+          "z_mm": 10
+        },
+        "center": {
+          "x_mm": 5,
+          "y_mm": 5,
+          "z_mm": 5
+        }
+      }
+    },
+    "parameters": [
+      {
+        "name": "D1@Sketch1",
+        "expression": null,
+        "value": 10,
+        "unit": "mm",
+        "is_user": true,
+        "editable": true,
+        "edit_value": 10,
+        "edit_unit": "mm"
+      }
+    ],
+    "features": [
+      {
+        "id": "f1",
+        "name": "Boss-Extrude1",
+        "type": "Boss",
+        "suppressed": false,
+        "healthy": true,
+        "properties": null
+      },
+      {
+        "id": "f2",
+        "name": "Fillet1",
+        "type": "Fillet",
+        "suppressed": false,
+        "healthy": true,
+        "properties": null
+      }
+    ],
+    "occurrences": [],
+    "drawing_sheets": [],
+    "drawing_entities": [],
+    "properties": {
+      "Description": "Sample",
+      "PartNumber": "P-1",
+      "source_logical_path": "a.sldprt"
+    },
+    "warnings": [],
+    "assembly_complete": true,
+    "features_complete": true,
+    "parameters_complete": true,
+    "configurations": null,
+    "sketches": null,
+    "mates": null,
+    "pmi": null,
+    "pmi_views": null,
+    "properties_complete": true,
+    "drawing_annotations_complete": null,
+    "drawing_tolerances_complete": null,
+    "active_model_state": "Default",
+    "available_model_states": [
+      "Default"
+    ],
+    "transform_convention": "parent-row-major-mm"
+  },
+  "physical": {
+    "mass_kg": 0.0027,
+    "density_kg_m3": 2700,
+    "material": {
+      "name": "6061",
+      "normalized_name": "6061",
+      "family": "6061",
+      "grade": "6061"
+    }
+  },
+  "extraction": {
+    "sections": {
+      "geometry": {
+        "status": "complete",
+        "records_found": 1,
+        "records_skipped": 0,
+        "method": "native_geometry"
+      },
+      "physical": {
+        "status": "complete",
+        "records_found": 1,
+        "records_skipped": 0,
+        "method": "native_mass_properties"
+      },
+      "features": {
+        "status": "complete",
+        "records_found": 2,
+        "records_skipped": 0,
+        "method": "history"
+      },
+      "parameters": {
+        "status": "complete",
+        "records_found": 1,
+        "records_skipped": 0,
+        "method": "native_parameters"
+      },
+      "assembly": {
+        "status": "not_applicable",
+        "records_found": 0,
+        "records_skipped": 0,
+        "method": "native_occurrences"
+      },
+      "drawings": {
+        "status": "not_applicable",
+        "records_found": 0,
+        "records_skipped": 0,
+        "method": "native_drawing_annotations"
+      }
+    },
+    "capabilities": {
+      "geometry": "complete",
+      "physical_properties": "complete",
+      "feature_history": "complete",
+      "native_bom": "not_applicable",
+      "drawing_dimensions": "unavailable",
+      "gdt": "unavailable"
+    },
+    "provenance": {
+      "source_system": "solidworks",
+      "worker": "modelryx-solidworks-worker",
+      "worker_version": "1.0.0",
+      "method": "native",
+      "configuration": "Default",
+      "confidence": 1.0
+    }
+  }
+}

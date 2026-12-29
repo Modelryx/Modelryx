@@ -40,12 +40,11 @@ def unresolved_native_occurrences(db: Session, root_id: uuid.UUID, components: l
     """Compare native occurrence hierarchy with resolved current BOM relationships."""
     by_parent: dict[str | None, list[dict]] = {}
     for component in components:
-        if isinstance(component, dict) and component.get("occurrence_id"):
-            if component.get("is_bom_occurrence") is False:
+        if isinstance(component, dict) and component.get("id"):
+            bom = component.get("bom") or {}
+            if bom.get("included") is False:
                 continue
-            parent = component.get(
-                "bom_parent_occurrence_id", component.get("parent_occurrence_id")
-            )
+            parent = bom.get("parent_id", component.get("parent_id"))
             by_parent.setdefault(parent, []).append(component)
     pending: list[tuple[uuid.UUID, str | None]] = [(root_id, None)]
     seen: set[tuple[uuid.UUID, str | None]] = set()
@@ -74,9 +73,9 @@ def unresolved_native_occurrences(db: Session, root_id: uuid.UUID, components: l
             else {}
         )
         for occurrence in by_parent.get(native_parent, []):
-            occurrence_id = str(occurrence["occurrence_id"])
-            keys = [occurrence.get("bom_occurrence_key") or occurrence_id, occurrence_id]
-            keys.extend(occurrence.get("bom_occurrence_aliases") or [])
+            occurrence_id = str(occurrence["id"])
+            bom = occurrence.get("bom") or {}
+            keys = [bom.get("key") or occurrence_id, occurrence_id, *bom.get("aliases", [])]
             matches = {actual[key] for key in keys if key in actual and actual[key] is not None}
             if len(matches) != 1:
                 return True

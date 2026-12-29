@@ -14,7 +14,7 @@ vi.mock('../api', async (original) => ({
 
 const annotations: PmiAnnotation[] = [
   {
-    stable_id: 'hole',
+    id: 'hole',
     type: 'DIMENSION',
     subtype: 'diameter',
     value: 12,
@@ -23,10 +23,10 @@ const annotations: PmiAnnotation[] = [
     name: 'Diameter Dimension 1',
     picture: 'p1',
   },
-  { stable_id: 'place', type: 'GDT', subtype: 'position', value: 0.2, unit: 'mm', picture: 'p1' },
-  { stable_id: 'inside', type: 'DIMENSION', value: 5, unit: 'mm', picture: 'p2', hidden: true },
-  { stable_id: 'radii', type: 'DIMENSION', subtype: 'radius', value: 1, unit: 'mm', count: 4 },
-  { stable_id: 'note', type: 'NOTE', text: 'Remove sharp edges' },
+  { id: 'place', type: 'GDT', subtype: 'position', value: 0.2, unit: 'mm', picture: 'p1' },
+  { id: 'inside', type: 'DIMENSION', value: 5, unit: 'mm', picture: 'p2', hidden: true },
+  { id: 'radii', type: 'DIMENSION', subtype: 'radius', value: 1, unit: 'mm', count: 4 },
+  { id: 'note', type: 'NOTE', text: 'Remove sharp edges' },
 ];
 
 let picked: (event: { picture: string }) => void;

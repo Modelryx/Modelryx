@@ -66,6 +66,7 @@ from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
 from modelryx.core.uploads import file_chunks, receive_body_to_file, run_blocking
 from modelryx.core.worker_credentials import WORKER_KEY_HEADER, outbound_worker_key
+from modelryx.metadata.reading import drawing_sheets
 from modelryx.models import (
     ArtifactFile,
     CADCommitPlan,
@@ -383,11 +384,9 @@ def _has_own_drawing(db: Session, revision: Revision) -> bool:
         if revision.current_metadata_extraction_id
         else None
     )
-    native = (extraction.metadata_json or {}).get("native") if extraction else None
-    sheets = native.get("drawing_sheets") if isinstance(native, dict) else None
-    return any(
-        isinstance(sheet, dict) and sheet.get("stable_id") != AUTOMATIC_DRAWING_PAGE
-        for sheet in (sheets if isinstance(sheets, list) else [])
+    return extraction is not None and any(
+        sheet.get("id") != AUTOMATIC_DRAWING_PAGE
+        for sheet in drawing_sheets(extraction.metadata_json)
     )
 
 

@@ -185,11 +185,11 @@ def test_rejects_indirect_subassembly_cycle():
         db.flush()
         ensure_no_bom_cycle(db, revisions[0][0].id, {revisions[1][0].id})
         occurrences = [
-            {"occurrence_id": "child-0", "parent_occurrence_id": None},
-            {"occurrence_id": "child-1", "parent_occurrence_id": "child-0"},
+            {"id": "child-0", "parent_id": None},
+            {"id": "child-1", "parent_id": "child-0"},
         ]
         assert not unresolved_native_occurrences(db, revisions[0][0].id, occurrences)
-        occurrences.append({"occurrence_id": "missing", "parent_occurrence_id": "child-0"})
+        occurrences.append({"id": "missing", "parent_id": "child-0"})
         assert unresolved_native_occurrences(db, revisions[0][0].id, occurrences)
         with pytest.raises(HTTPException, match="cycle"):
             ensure_no_bom_cycle(db, revisions[2][0].id, {revisions[0][0].id})

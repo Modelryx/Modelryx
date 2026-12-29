@@ -106,8 +106,8 @@ class DuplicateDetectionRepository:
         source_metadata = SimpleNamespace(
             metadata_json=source.metadata_json,
             kind=source.metadata_json["identity"]["kind"],
-            bbox_max_mm=derived["bbox_max_mm"],
-            volume_mm3=source.metadata_json["geometry"]["shape"]["volume_mm3"],
+            bbox_max_mm=derived.get("bbox_max_mm", 0),
+            volume_mm3=source.metadata_json.get("geometry", {}).get("volume_mm3", 0),
         )
         staged_hashes = list(
             self.db.scalars(select(StagingFile.sha256).where(StagingFile.staging_id == source.id))

@@ -41,6 +41,7 @@ from modelryx.core.auth import Principal
 from modelryx.engineering_search.interpreter import deterministic_interpret
 from modelryx.engineering_search.models import AISearchRequest
 from modelryx.engineering_search.registry import SEARCH_CAPABILITIES
+from modelryx.metadata.reading import section_status
 from modelryx.models import (
     Artifact,
     BomLine,
@@ -126,11 +127,9 @@ def feature_evidence(extraction, revision_id, snapshot_id, features) -> dict[str
         and (snapshot_id is None or extraction.snapshot_id == snapshot_id)
     )
     metadata = (extraction.metadata_json or {}) if usable else {}
-    quality = metadata.get("quality", {}).get("features")
-    section = metadata.get("extraction", {}).get("sections", {}).get("features", {})
-    invalid = {"unavailable", "unsupported", "failed", "not_applicable"}
-    usable = usable and quality not in invalid and section.get("status") not in invalid
-    complete = quality == "complete" and section.get("status") in {None, "complete"}
+    quality = section_status(metadata, "features")
+    usable = usable and quality not in {"unavailable", "unsupported", "not_applicable"}
+    complete = quality == "complete"
     result = {}
     for feature in features:
         count = getattr(extraction, f"{feature}_count", None) if usable else None
@@ -492,19 +491,8 @@ class AssemblyFeatureSearch:
                     and extraction.revision_id == revision.id
                     and extraction.snapshot_id == self.snapshot(revision.id)
                 ):
-                    metadata = extraction.metadata_json or {}
-                    structure_quality = metadata.get("quality", {}).get("assembly")
-                    section_quality = (
-                        metadata.get("extraction", {})
-                        .get("sections", {})
-                        .get("assembly", {})
-                        .get("status")
-                    )
-                    incomplete_states = {"partial", "unavailable", "unsupported", "failed"}
-                    if (
-                        structure_quality in incomplete_states
-                        or section_quality in incomplete_states
-                    ):
+                    state = section_status(extraction.metadata_json or {}, "assembly")
+                    if state in {"partial", "unavailable", "unsupported"}:
                         incomplete(
                             "Assembly structure coverage is incomplete; totals are lower bounds."
                         )

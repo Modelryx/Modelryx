@@ -5,18 +5,19 @@ from __future__ import annotations
 from typing import Any
 
 from modelryx.metadata.array_quality import ARRAY_GEOMETRY_WARNING, has_unverified_array_geometry
+from modelryx.metadata.derived import feature_counts
+from modelryx.metadata.reading import assembly_rows, section_states
 
-SEARCH_DOCUMENT_VERSION = "part-metadata-semantic-v15"
+SEARCH_DOCUMENT_VERSION = "part-metadata-semantic-v16"
 
 
 def build_semantic_text(metadata: dict[str, Any]) -> str:
     identity = metadata.get("identity", {})
     geometry = metadata.get("geometry", {})
-    shape = geometry.get("shape", {})
     bbox = geometry.get("bounding_box", {})
     physical = metadata.get("physical", {})
     material = physical.get("material", {})
-    summary = metadata.get("features", {}).get("summary", {})
+    summary = feature_counts(metadata)
     uncertain_geometry = has_unverified_array_geometry(metadata)
     lines = [f"{identity.get('display_name') or identity.get('name', 'Unnamed part')}."]
     lines.append(f"{str(identity.get('kind', 'unknown')).title()}.")
@@ -25,8 +26,8 @@ def build_semantic_text(metadata: dict[str, Any]) -> str:
     classifications = identity.get("classification") or []
     if classifications:
         lines.append(f"Classification: {', '.join(map(str, classifications))}.")
-    if material.get("normalized_name") or material.get("name"):
-        lines.append(f"Material: {material.get('normalized_name') or material['name']}.")
+    if material.get("name"):
+        lines.append(f"Material: {' '.join(str(material['name']).split()).casefold()}.")
     if uncertain_geometry:
         lines.append(ARRAY_GEOMETRY_WARNING)
     if not uncertain_geometry and all(key in bbox for key in ("x_mm", "y_mm", "z_mm")):
@@ -34,23 +35,24 @@ def build_semantic_text(metadata: dict[str, Any]) -> str:
         lines.append(
             "Dimensions: " + " by ".join(f"{value:g}" for value in dimensions) + " millimeters."
         )
-    if not uncertain_geometry and "volume_mm3" in shape:
-        lines.append(f"Volume: approximately {float(shape['volume_mm3']):g} cubic millimeters.")
-    if not uncertain_geometry and "surface_area_mm2" in shape:
+    if not uncertain_geometry and "volume_mm3" in geometry:
+        lines.append(f"Volume: approximately {float(geometry['volume_mm3']):g} cubic millimeters.")
+    if not uncertain_geometry and "surface_area_mm2" in geometry:
         lines.append(
-            f"Surface area: approximately {float(shape['surface_area_mm2']):g} square millimeters."
+            f"Surface area: approximately {float(geometry['surface_area_mm2']):g} "
+            "square millimeters."
         )
     if not uncertain_geometry and physical.get("mass_kg") is not None:
         lines.append(f"Mass: {float(physical['mass_kg']):g} kilograms.")
     if physical.get("density_kg_m3") is not None:
         lines.append(f"Density: {float(physical['density_kg_m3']):g} kilograms per cubic meter.")
     labels = {
-        "hole_count": "holes",
-        "fillet_count": "fillets",
-        "chamfer_count": "chamfers",
-        "pocket_count": "pockets",
-        "thread_count": "threads",
-        "pattern_count": "patterns",
+        "hole": "holes",
+        "fillet": "fillets",
+        "chamfer": "chamfers",
+        "pocket": "pockets",
+        "thread": "threads",
+        "pattern": "patterns",
     }
     for key, label in labels.items():
         if key in summary:
@@ -70,7 +72,7 @@ def build_semantic_text(metadata: dict[str, Any]) -> str:
         properties = feature.get("properties", {})
         if not isinstance(properties, dict):
             properties = {}
-        if properties.get("suppressed") is True:
+        if feature.get("suppressed") is True:
             continue
         details = []
         for key in (
@@ -156,17 +158,16 @@ def build_semantic_text(metadata: dict[str, Any]) -> str:
         ):
             if properties.get(key):
                 references.extend(map(str, properties[key]))
-        line = f"Feature: {feature.get('name')}; type={feature.get('type')}"
+        line = f"Feature: {feature.get('name')}; type={_feature_type(feature)}"
         if details:
             line += "; " + "; ".join(details)
         if references:
             line += f"; references={', '.join(sorted(set(references)))}"
         lines.append(line + ".")
-    quality = metadata.get("quality", {})
-    if quality:
+    if states := section_states(metadata):
         lines.append(
             "Extraction quality: "
-            + ", ".join(f"{key}={value}" for key, value in quality.items() if key != "warnings")
+            + ", ".join(f"{name}={state}" for name, state in sorted(states.items()))
             + "."
         )
     manufacturing = metadata.get("manufacturing", {})
@@ -181,9 +182,9 @@ def build_semantic_text(metadata: dict[str, Any]) -> str:
             "Parameter: "
             f"{parameter.get('name')}={parameter.get('value')} {parameter.get('unit') or ''}; "
             f"expression={parameter.get('expression') or 'none'}; "
-            f"key={parameter.get('is_key', False)}."
+            f"key={parameter.get('key', False)}."
         )
-    sketches = metadata.get("native", {}).get("sketches", [])
+    sketches = metadata.get("sketches", [])
     for sketch in sketches[:50]:
         if not isinstance(sketch, dict):
             continue
@@ -206,7 +207,7 @@ def build_semantic_text(metadata: dict[str, Any]) -> str:
         )
         if constraint_types:
             lines.append(f"Sketch constraint types: {', '.join(constraint_types)}.")
-    parameter_graph = metadata.get("native", {}).get("parameter_graph", {})
+    parameter_graph = metadata.get("parameter_links", {})
     if isinstance(parameter_graph, dict):
         for edge in parameter_graph.get("edges", [])[:100]:
             if not isinstance(edge, dict):
@@ -220,22 +221,19 @@ def build_semantic_text(metadata: dict[str, Any]) -> str:
         cycles = parameter_graph.get("cycles", [])
         if cycles:
             lines.append(f"Parameter dependency cycles: {len(cycles)}.")
-    configurations = metadata.get("native", {}).get("configurations", {})
-    if isinstance(configurations, dict):
-        active_values = configurations.get("active_values", [])
-        variants = configurations.get("variants", [])
-        if active_values:
-            lines.append(f"Active configurations: {', '.join(map(str, active_values[:50]))}.")
-        if variants:
-            lines.append(f"Available configurations: {', '.join(map(str, variants[:100]))}.")
-        for selector in configurations.get("selectors", [])[:50]:
-            if isinstance(selector, dict):
-                lines.append(
-                    "Configuration selector: "
-                    f"{selector.get('label') or selector.get('object')}."
-                    f"{selector.get('property')}={selector.get('active')}."
-                )
-    assembly_joints = metadata.get("native", {}).get("assembly_joints", [])
+    for configuration in metadata.get("configurations", [])[:20]:
+        kind = str(configuration.get("kind")).replace("_", " ")
+        if configuration.get("active"):
+            lines.append(f"Active {kind}: {configuration['active']}.")
+        if configuration.get("available"):
+            lines.append(f"Available {kind}s: {', '.join(configuration['available'][:100])}.")
+        for selector in configuration.get("selectors", [])[:50]:
+            lines.append(
+                "Configuration selector: "
+                f"{selector.get('label') or selector.get('object')}."
+                f"{selector.get('property')}={selector.get('active')}."
+            )
+    assembly_joints = metadata.get("assembly", {}).get("joints", [])
     for joint in assembly_joints[:100]:
         if not isinstance(joint, dict):
             continue
@@ -253,7 +251,7 @@ def build_semantic_text(metadata: dict[str, Any]) -> str:
         if references:
             line += f"; connected objects={', '.join(references)}"
         lines.append(line + ".")
-    reference_geometry = metadata.get("native", {}).get("reference_geometry", [])
+    reference_geometry = metadata.get("reference_geometry", [])
     for datum in reference_geometry[:100]:
         if not isinstance(datum, dict):
             continue
@@ -274,23 +272,17 @@ def build_semantic_text(metadata: dict[str, Any]) -> str:
         if support_names:
             line += f"; attached to={', '.join(support_names)}"
         lines.append(line + ".")
-    components = metadata.get("assembly", {}).get("components", [])
-    for component in components[:100]:
-        if not isinstance(component, dict):
-            continue
+    for component in assembly_rows(metadata)[:100]:
         lines.append(
             "Assembly component: "
             f"{component.get('name')}; part number={component.get('part_number') or 'unknown'}; "
-            f"quantity={component.get('quantity', 1)}; "
+            f"quantity={component.get('bom', {}).get('quantity', 1)}; "
             f"configuration={component.get('configuration') or 'default'}; "
-            f"dependency={component.get('dependency_status') or 'native'}."
-        )
-    extraction = metadata.get("extraction", {})
-    capabilities = extraction.get("capabilities", {}) if isinstance(extraction, dict) else {}
-    if capabilities:
-        lines.append(
-            "Extraction capabilities: "
-            + ", ".join(f"{key}={value}" for key, value in sorted(capabilities.items()))
-            + "."
+            f"dependency={component.get('status') or 'native'}."
         )
     return "\n".join(lines)
+
+
+def _feature_type(feature: dict[str, Any]) -> str:
+    operation = feature.get("operation")
+    return f"{feature.get('type')} ({operation})" if operation else str(feature.get("type"))

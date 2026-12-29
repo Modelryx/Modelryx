@@ -18,6 +18,7 @@ from modelryx.models import (
     CADSession,
     ProcessingJob,
 )
+from part_metadata_samples import from_v1
 from sqlalchemy import select
 from test_ai_controlled_actions import confirm, propose
 from test_assistant_actions import ask, model  # noqa: F401 - model is a fixture
@@ -54,7 +55,7 @@ def fake_freecad_editing(monkeypatch):
     def inspection(db, revision):
         native = cad._current_native_file(db, revision)
         return inspect_metadata_snapshot(
-            plate_metadata(),
+            from_v1(plate_metadata()),
             revision_id=str(revision.id),
             source_sha256=native.sha256 if native else None,
         )

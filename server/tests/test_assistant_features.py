@@ -38,7 +38,7 @@ def test_feature_answers_respect_count_coverage_and_snapshot(
         revision_id=revision.id,
         status="PARTIAL",
         snapshot_id=snapshot_id if current else uuid.uuid4(),
-        metadata_json={"quality": {"features": quality}},
+        metadata_json={"quality": {"sections": {"features": {"status": quality}}}},
         **{f"{feature}_count": count},
     )
     db = Mock()
@@ -68,7 +68,7 @@ def test_combined_features_keep_independent_unknown_and_zero_counts():
         revision_id=revision.id,
         status="READY",
         snapshot_id=None,
-        metadata_json={"quality": {"features": "complete"}},
+        metadata_json={"quality": {"sections": {"features": {"status": "complete"}}}},
         fillet_count=4,
         chamfer_count=0,
         pocket_count=None,

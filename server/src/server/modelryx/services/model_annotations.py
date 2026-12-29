@@ -1,6 +1,6 @@
 """The dimensions, tolerances, datums and notes on a 3D model (PMI), as words and by their kinds.
 
-They are the list ``pmi`` of PartMetadata v1, section 13.3. The 3D preview writes them in the same
+They are the list ``pmi`` of PartMetadata. The 3D preview writes them in the same
 way (``front/src/pages/pmiText.ts``). See docs/architecture/model-pmi.md.
 """
 
@@ -251,6 +251,22 @@ def _details(entry: dict, decimals: int | None) -> str:
     return " ".join(filter(None, pieces))
 
 
+def as_written(entry: dict) -> dict:
+    """The numbers in the unit of the CAD file, which is what people see on the drawing.
+
+    PartMetadata has them in mm or degrees, and the original value and unit next to it.
+    """
+    value, original = _number(entry.get("value")), _number(entry.get("source_value"))
+    result = {key: item for key, item in entry.items() if not key.startswith("source_")}
+    if not value or original is None or not entry.get("source_unit"):
+        return result
+    factor = original / value
+    for name in ("lower", "upper", "minimum", "maximum", "projected", "unequal", "per"):
+        if (number := _number(entry.get(name))) is not None:
+            result[name] = round(number * factor, 9)
+    return {**result, "value": original, "unit": entry["source_unit"]}
+
+
 def _dimension(entry: dict, decimals: int | None) -> str:
     unit = entry.get("unit")
     degrees = "°" if unit == "deg" else ""
@@ -310,6 +326,7 @@ def _tolerance(entry: dict, decimals: int | None) -> str:
 
 def annotation_text(entry: dict, limit: int = 300) -> str:
     """One annotation in one line, such as "Position Ø 0.2 mm Ⓜ | A | B Ⓜ"."""
+    entry = as_written(entry)
     type_, subtype = entry.get("type"), entry.get("subtype")
     text = re.sub(r"\s+", " ", str(entry.get("text") or "")).strip()
     decimals = entry.get("decimals") if isinstance(entry.get("decimals"), int) else None

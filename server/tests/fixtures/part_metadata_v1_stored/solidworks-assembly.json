@@ -1,0 +1,742 @@
+{
+  "schema": "modelryx.part-metadata",
+  "schema_version": "1.0",
+  "source": {
+    "system": "solidworks",
+    "system_version": "2026",
+    "worker": "modelryx-solidworks-worker",
+    "worker_version": "1.0.0",
+    "extracted_at": "2026-12-29T12:40:44.5507759+00:00"
+  },
+  "identity": {
+    "name": "A",
+    "display_name": "A",
+    "kind": "assembly",
+    "description": "Sample",
+    "part_number": "P-1",
+    "revision": null
+  },
+  "geometry": {
+    "bounding_box": {
+      "x_mm": 10,
+      "y_mm": 10,
+      "z_mm": 10
+    },
+    "center": {
+      "x_mm": 5,
+      "y_mm": 5,
+      "z_mm": 5
+    },
+    "shape": {
+      "volume_mm3": 1000,
+      "surface_area_mm2": 600
+    }
+  },
+  "features": {
+    "source": "history",
+    "summary": {
+      "hole_count": 0,
+      "fillet_count": 0,
+      "chamfer_count": 0,
+      "extrusion_count": 0,
+      "revolution_count": 0,
+      "pocket_count": 0,
+      "pattern_count": 0,
+      "thread_count": 0
+    },
+    "items": []
+  },
+  "parameters": [
+    {
+      "name": "D1@Sketch1",
+      "native_name": "D1@Sketch1",
+      "value": 10,
+      "unit": "mm",
+      "expression": null,
+      "is_key": false,
+      "is_user": true
+    }
+  ],
+  "assembly": {
+    "is_assembly": true,
+    "instance_count": 3,
+    "unique_component_count": 1,
+    "subassembly_count": 0,
+    "components": [
+      {
+        "occurrence_id": "1",
+        "parent_occurrence_id": null,
+        "name": "bolt-1",
+        "quantity": 1,
+        "native_prototype_id": "parts/bolt.sldprt#Default",
+        "configuration": "Default",
+        "suppressed": false,
+        "visible": true,
+        "reference": false,
+        "bom_structure": "NORMAL",
+        "dependency_status": "resolved",
+        "dependency_document": "parts/bolt.sldprt",
+        "dependency_external": false,
+        "part_number": null,
+        "material": "6061",
+        "mass_kg": 0.0027,
+        "is_bom_occurrence": true,
+        "bom_occurrence_key": "solidworks-bom-3fc56727178400ff6da567fb",
+        "bom_parent_occurrence_id": null,
+        "bom_occurrence_aliases": [
+          "a.sldasm::1"
+        ]
+      },
+      {
+        "occurrence_id": "2",
+        "parent_occurrence_id": null,
+        "name": "bolt-2",
+        "quantity": 1,
+        "native_prototype_id": "parts/bolt.sldprt#Default",
+        "configuration": "Default",
+        "suppressed": false,
+        "visible": true,
+        "reference": false,
+        "bom_structure": "NORMAL",
+        "dependency_status": "resolved",
+        "dependency_document": "parts/bolt.sldprt",
+        "dependency_external": false,
+        "part_number": null,
+        "material": "6061",
+        "mass_kg": 0.0027,
+        "is_bom_occurrence": true,
+        "bom_occurrence_key": "solidworks-bom-16d48d1baf7a241b36122aae",
+        "bom_parent_occurrence_id": null,
+        "bom_occurrence_aliases": [
+          "a.sldasm::2"
+        ]
+      },
+      {
+        "occurrence_id": "3",
+        "parent_occurrence_id": null,
+        "name": "bolt-3",
+        "quantity": 1,
+        "native_prototype_id": "parts/bolt.sldprt#Default",
+        "configuration": "Default",
+        "suppressed": false,
+        "visible": true,
+        "reference": false,
+        "bom_structure": "EXCLUDED",
+        "dependency_status": "resolved",
+        "dependency_document": "parts/bolt.sldprt",
+        "dependency_external": false,
+        "part_number": null,
+        "material": "6061",
+        "mass_kg": 0.0027,
+        "is_bom_occurrence": false
+      }
+    ]
+  },
+  "properties": {
+    "Description": "Sample",
+    "PartNumber": "P-1",
+    "source_logical_path": "a.sldasm",
+    "configuration": "Default",
+    "document_type": "assembly"
+  },
+  "quality": {
+    "geometry": "complete",
+    "physical": "complete",
+    "features": "complete",
+    "assembly": "complete",
+    "metadata": "complete",
+    "warnings": []
+  },
+  "native": {
+    "source_filename": "a.sldasm",
+    "system_version": "2026",
+    "document_type": "assembly",
+    "display_name": "A",
+    "active_configuration": "Default",
+    "physical": {
+      "volume_mm3": 1000,
+      "surface_area_mm2": 600,
+      "mass_kg": 0.0027,
+      "density_kg_m3": 2700,
+      "material": "6061",
+      "bounds": {
+        "min": {
+          "x_mm": 0,
+          "y_mm": 0,
+          "z_mm": 0
+        },
+        "max": {
+          "x_mm": 10,
+          "y_mm": 10,
+          "z_mm": 10
+        },
+        "size": {
+          "x_mm": 10,
+          "y_mm": 10,
+          "z_mm": 10
+        },
+        "center": {
+          "x_mm": 5,
+          "y_mm": 5,
+          "z_mm": 5
+        }
+      }
+    },
+    "parameters": [
+      {
+        "name": "D1@Sketch1",
+        "expression": null,
+        "value": 10,
+        "unit": "mm",
+        "is_user": true,
+        "editable": true,
+        "edit_value": 10,
+        "edit_unit": "mm"
+      }
+    ],
+    "features": [],
+    "occurrences": [
+      {
+        "id": "1",
+        "name": "bolt-1",
+        "document_path": "parts/bolt.sldprt",
+        "parent_id": null,
+        "definition_id": "parts/bolt.sldprt#Default",
+        "transform": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
+        "suppressed": false,
+        "visible": true,
+        "excluded": false,
+        "virtual": false,
+        "reference": false,
+        "configuration": "Default",
+        "physical": {
+          "volume_mm3": 1000,
+          "surface_area_mm2": 600,
+          "mass_kg": 0.0027,
+          "density_kg_m3": 2700,
+          "material": "6061",
+          "bounds": {
+            "min": {
+              "x_mm": 0,
+              "y_mm": 0,
+              "z_mm": 0
+            },
+            "max": {
+              "x_mm": 10,
+              "y_mm": 10,
+              "z_mm": 10
+            },
+            "size": {
+              "x_mm": 10,
+              "y_mm": 10,
+              "z_mm": 10
+            },
+            "center": {
+              "x_mm": 5,
+              "y_mm": 5,
+              "z_mm": 5
+            }
+          }
+        },
+        "properties": null,
+        "world_transform": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
+        "quantity": 1
+      },
+      {
+        "id": "2",
+        "name": "bolt-2",
+        "document_path": "parts/bolt.sldprt",
+        "parent_id": null,
+        "definition_id": "parts/bolt.sldprt#Default",
+        "transform": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
+        "suppressed": false,
+        "visible": true,
+        "excluded": false,
+        "virtual": false,
+        "reference": false,
+        "configuration": "Default",
+        "physical": {
+          "volume_mm3": 1000,
+          "surface_area_mm2": 600,
+          "mass_kg": 0.0027,
+          "density_kg_m3": 2700,
+          "material": "6061",
+          "bounds": {
+            "min": {
+              "x_mm": 0,
+              "y_mm": 0,
+              "z_mm": 0
+            },
+            "max": {
+              "x_mm": 10,
+              "y_mm": 10,
+              "z_mm": 10
+            },
+            "size": {
+              "x_mm": 10,
+              "y_mm": 10,
+              "z_mm": 10
+            },
+            "center": {
+              "x_mm": 5,
+              "y_mm": 5,
+              "z_mm": 5
+            }
+          }
+        },
+        "properties": null,
+        "world_transform": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
+        "quantity": 1
+      },
+      {
+        "id": "3",
+        "name": "bolt-3",
+        "document_path": "parts/bolt.sldprt",
+        "parent_id": null,
+        "definition_id": "parts/bolt.sldprt#Default",
+        "transform": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
+        "suppressed": false,
+        "visible": true,
+        "excluded": true,
+        "virtual": false,
+        "reference": false,
+        "configuration": "Default",
+        "physical": {
+          "volume_mm3": 1000,
+          "surface_area_mm2": 600,
+          "mass_kg": 0.0027,
+          "density_kg_m3": 2700,
+          "material": "6061",
+          "bounds": {
+            "min": {
+              "x_mm": 0,
+              "y_mm": 0,
+              "z_mm": 0
+            },
+            "max": {
+              "x_mm": 10,
+              "y_mm": 10,
+              "z_mm": 10
+            },
+            "size": {
+              "x_mm": 10,
+              "y_mm": 10,
+              "z_mm": 10
+            },
+            "center": {
+              "x_mm": 5,
+              "y_mm": 5,
+              "z_mm": 5
+            }
+          }
+        },
+        "properties": null,
+        "world_transform": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
+        "quantity": 1
+      }
+    ],
+    "drawing_sheets": [],
+    "drawing_entities": [],
+    "properties": {
+      "Description": "Sample",
+      "PartNumber": "P-1",
+      "source_logical_path": "a.sldasm"
+    },
+    "warnings": [],
+    "assembly_complete": true,
+    "features_complete": true,
+    "parameters_complete": true,
+    "configurations": null,
+    "sketches": null,
+    "mates": null,
+    "pmi": null,
+    "pmi_views": null,
+    "properties_complete": true,
+    "drawing_annotations_complete": null,
+    "drawing_tolerances_complete": null,
+    "active_model_state": "Default",
+    "available_model_states": [
+      "Default"
+    ],
+    "transform_convention": "parent-row-major-mm",
+    "bom_views": [
+      {
+        "name": "Model data",
+        "view_type": "MODEL_DATA",
+        "model_state_member_name": "Default",
+        "source": "solidworks-configuration",
+        "item_number_source": "generated",
+        "rows": [
+          {
+            "id": "solidworks-row-276bc8e1c8d34957d6307cd9",
+            "item_number": "1",
+            "item_quantity": 1,
+            "total_quantity": "1",
+            "bom_structure": "NORMAL",
+            "merged": false,
+            "promoted": false,
+            "rolled_up": false,
+            "occurrence_names": [
+              "bolt-1"
+            ],
+            "definition_paths": [
+              "parts/bolt.sldprt"
+            ],
+            "configuration": "Default",
+            "children": []
+          },
+          {
+            "id": "solidworks-row-8a19de9542b958e7c3bc75dc",
+            "item_number": "2",
+            "item_quantity": 1,
+            "total_quantity": "1",
+            "bom_structure": "NORMAL",
+            "merged": false,
+            "promoted": false,
+            "rolled_up": false,
+            "occurrence_names": [
+              "bolt-2"
+            ],
+            "definition_paths": [
+              "parts/bolt.sldprt"
+            ],
+            "configuration": "Default",
+            "children": []
+          },
+          {
+            "id": "solidworks-row-1c4d7d7491a65b4a2f8d1800",
+            "item_number": "3",
+            "item_quantity": 1,
+            "total_quantity": "1",
+            "bom_structure": "EXCLUDED",
+            "merged": false,
+            "promoted": false,
+            "rolled_up": false,
+            "occurrence_names": [
+              "bolt-3"
+            ],
+            "definition_paths": [
+              "parts/bolt.sldprt"
+            ],
+            "configuration": "Default",
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "Structured",
+        "view_type": "STRUCTURED",
+        "model_state_member_name": "Default",
+        "source": "solidworks-configuration",
+        "item_number_source": "generated",
+        "rows": [
+          {
+            "id": "solidworks-row-73d1de78491b760128430030",
+            "item_number": "1",
+            "item_quantity": 2,
+            "total_quantity": "2",
+            "bom_structure": "NORMAL",
+            "merged": true,
+            "promoted": false,
+            "rolled_up": false,
+            "occurrence_names": [
+              "bolt-1",
+              "bolt-2"
+            ],
+            "definition_paths": [
+              "parts/bolt.sldprt"
+            ],
+            "configuration": "Default",
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "Parts only",
+        "view_type": "PARTS_ONLY",
+        "model_state_member_name": "Default",
+        "source": "solidworks-configuration",
+        "item_number_source": "generated",
+        "rows": [
+          {
+            "id": "solidworks-row-cba74213d97a4515be07605e",
+            "item_number": "1",
+            "item_quantity": 2,
+            "total_quantity": "2",
+            "bom_structure": "NORMAL",
+            "merged": true,
+            "promoted": false,
+            "rolled_up": true,
+            "occurrence_names": [
+              "bolt-1",
+              "bolt-2"
+            ],
+            "definition_paths": [
+              "parts/bolt.sldprt"
+            ],
+            "configuration": "Default",
+            "children": []
+          }
+        ]
+      }
+    ],
+    "managed_bom": {
+      "view": "structured-configuration-v1",
+      "supported": true,
+      "references": [
+        {
+          "parent_logical_path": "a.sldasm",
+          "child_logical_path": "parts/bolt.sldprt",
+          "instance_name": "solidworks-bom-3fc56727178400ff6da567fb",
+          "occurrence_id": "1",
+          "occurrence_key": "solidworks-bom-3fc56727178400ff6da567fb",
+          "reference_designator": "bolt-1",
+          "source_reference": "parts/bolt.sldprt",
+          "transform": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "is_suppressed": false,
+          "is_visible": true,
+          "properties": {
+            "configuration": "Default",
+            "native_definition_id": "parts/bolt.sldprt#Default",
+            "is_bom_occurrence": true,
+            "bom_view": "structured-configuration-v1",
+            "promoted_through": null
+          }
+        },
+        {
+          "parent_logical_path": "a.sldasm",
+          "child_logical_path": "parts/bolt.sldprt",
+          "instance_name": "solidworks-bom-16d48d1baf7a241b36122aae",
+          "occurrence_id": "2",
+          "occurrence_key": "solidworks-bom-16d48d1baf7a241b36122aae",
+          "reference_designator": "bolt-2",
+          "source_reference": "parts/bolt.sldprt",
+          "transform": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "is_suppressed": false,
+          "is_visible": true,
+          "properties": {
+            "configuration": "Default",
+            "native_definition_id": "parts/bolt.sldprt#Default",
+            "is_bom_occurrence": true,
+            "bom_view": "structured-configuration-v1",
+            "promoted_through": null
+          }
+        }
+      ],
+      "definitions": [
+        {
+          "definition_id": "parts/bolt.sldprt#Default",
+          "document_path": "parts/bolt.sldprt",
+          "configuration": "Default",
+          "occurrence_ids": [
+            "1",
+            "2"
+          ]
+        }
+      ],
+      "issues": []
+    }
+  },
+  "physical": {
+    "mass_kg": 0.0027,
+    "density_kg_m3": 2700,
+    "material": {
+      "name": "6061",
+      "normalized_name": "6061",
+      "family": "6061",
+      "grade": "6061"
+    }
+  },
+  "extraction": {
+    "sections": {
+      "geometry": {
+        "status": "complete",
+        "records_found": 1,
+        "records_skipped": 0,
+        "method": "native_geometry"
+      },
+      "physical": {
+        "status": "complete",
+        "records_found": 1,
+        "records_skipped": 0,
+        "method": "native_mass_properties"
+      },
+      "features": {
+        "status": "complete",
+        "records_found": 0,
+        "records_skipped": 0,
+        "method": "history"
+      },
+      "parameters": {
+        "status": "complete",
+        "records_found": 1,
+        "records_skipped": 0,
+        "method": "native_parameters"
+      },
+      "assembly": {
+        "status": "complete",
+        "records_found": 3,
+        "records_skipped": 0,
+        "method": "native_occurrences"
+      },
+      "drawings": {
+        "status": "not_applicable",
+        "records_found": 0,
+        "records_skipped": 0,
+        "method": "native_drawing_annotations"
+      }
+    },
+    "capabilities": {
+      "geometry": "complete",
+      "physical_properties": "complete",
+      "feature_history": "complete",
+      "native_bom": "complete",
+      "drawing_dimensions": "unavailable",
+      "gdt": "unavailable"
+    },
+    "provenance": {
+      "source_system": "solidworks",
+      "worker": "modelryx-solidworks-worker",
+      "worker_version": "1.0.0",
+      "method": "native",
+      "configuration": "Default",
+      "confidence": 1.0
+    }
+  }
+}

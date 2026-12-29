@@ -47,7 +47,7 @@ export function useModelPmi({
   const view = asked?.view === undefined ? undefined : views.find((v) => v.name === asked.view);
   const annotations = useMemo(() => {
     const ids = asked?.ids ?? (view && new Set(view.annotations));
-    return ids ? all.filter(({ stable_id }) => ids.has(stable_id)) : all;
+    return ids ? all.filter(({ id }) => ids.has(id)) : all;
   }, [all, asked, view]);
   const open = !!mode && all.length > 0;
   const ready = !!viewer && loaded === viewer;
@@ -92,7 +92,7 @@ export function useModelPmi({
       .map(({ picture }) => picture!);
     viewer.showAnnotations(mode, ready ? pictures : [], asked?.view);
     if ((ready || !data?.pictures) && fit.current) {
-      const one = annotations.find(({ stable_id }) => stable_id === fit.current);
+      const one = annotations.find(({ id }) => id === fit.current);
       fit.current = false;
       if (one) viewer.lookAtAnnotation(targetOf(one), coveredBy(panel.current));
       else viewer.fitAll(coveredBy(panel.current), !!view?.hidden_parts);
@@ -101,7 +101,7 @@ export function useModelPmi({
     }
   }, [viewer, open, mode, ready, annotations, asked, view, data]);
 
-  const entry = open ? annotations.find(({ stable_id }) => stable_id === selected) : undefined;
+  const entry = open ? annotations.find(({ id }) => id === selected) : undefined;
   useEffect(() => {
     if (!viewer || !ready) return;
     viewer.selectAnnotation(entry && targetOf(entry));
@@ -114,7 +114,7 @@ export function useModelPmi({
         setSelected((current) => {
           const ids = annotations
             .filter((candidate) => candidate.picture === picture)
-            .map(({ stable_id }) => stable_id);
+            .map(({ id }) => id);
           return ids[(ids.indexOf(current ?? '') + 1) % ids.length];
         })
       ),
@@ -143,11 +143,11 @@ export function useModelPmi({
     loading: wanted && !error,
     error,
     retry: () => setAttempt((value) => value + 1),
-    selected: entry?.stable_id,
+    selected: entry?.id,
     /** Turns the model to the annotation. A second time, it is not marked any more. */
     select: (chosen: PmiAnnotation) => {
-      const again = chosen.stable_id === selected;
-      setSelected(again ? undefined : chosen.stable_id);
+      const again = chosen.id === selected;
+      setSelected(again ? undefined : chosen.id);
       if (!again && viewer && ready)
         viewer.lookAtAnnotation(targetOf(chosen), coveredBy(panel.current));
     },
@@ -163,8 +163,7 @@ export function useModelPmi({
      * Answers with false if none of them is on the model, as far as that is known already.
      */
     ask: (ids: string[], camera?: 'look' | 'fit', cadView?: string) => {
-      if (data && !(ids.length ? all.some(({ stable_id }) => ids.includes(stable_id)) : all.length))
-        return false;
+      if (data && !(ids.length ? all.some(({ id }) => ids.includes(id)) : all.length)) return false;
       const one = ids.length === 1 ? ids[0] : undefined;
       setAsked({ ids: ids.length ? new Set(ids) : undefined, view: cadView });
       setMode((current) => current ?? 'shown');
@@ -218,14 +217,14 @@ function coveredBy(panel: HTMLElement | null): number {
 }
 
 const targetOf = (entry: PmiAnnotation) => ({
-  id: entry.stable_id,
+  id: entry.id,
   picture: entry.picture,
   label: pmiLine(entry),
 });
 
 function Row({ entry, pmi }: { entry: PmiAnnotation; pmi: ModelPmi }) {
   const { kind, text, datums } = pmiText(entry);
-  const current = pmi.selected === entry.stable_id;
+  const current = pmi.selected === entry.id;
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     // It can have been clicked on in the model.
@@ -357,7 +356,7 @@ export function ModelPmiPanel({
                 </h4>
                 <ul aria-label={label}>
                   {entries.map((entry) => (
-                    <Row key={entry.stable_id} entry={entry} pmi={pmi} />
+                    <Row key={entry.id} entry={entry} pmi={pmi} />
                   ))}
                 </ul>
               </section>

@@ -682,20 +682,8 @@ def execute_search(
         predicate = getattr(filters, field)
         if predicate:
             conditions.extend(_numeric_conditions(column, predicate))
-            if field == "tolerance_count":
-                capabilities = MetadataExtraction.metadata_json["extraction"]["capabilities"]
-                incomplete = or_(
-                    ~func.coalesce(capabilities["gdt"].as_string(), "").in_(
-                        ["complete", "not_applicable"]
-                    ),
-                    ~func.coalesce(capabilities["drawing_dimensions"].as_string(), "").in_(
-                        ["complete", "not_applicable"]
-                    ),
-                )
-                conditions.append(~incomplete)
-                unknown_coverage_conditions.append(or_(column.is_(None), incomplete))
-            else:
-                unknown_coverage_conditions.append(column.is_(None))
+            # The tolerance count is only known when the drawings were read completely.
+            unknown_coverage_conditions.append(column.is_(None))
             coverage_rules.add("successful_extraction")
     if filters.hole_diameter_mm:
         predicate = filters.hole_diameter_mm

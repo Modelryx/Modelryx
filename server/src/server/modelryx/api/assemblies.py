@@ -13,6 +13,7 @@ from modelryx.api.items import item_response, item_revision_response, revision_c
 from modelryx.core.access import can_read_revision, require_readable_revision
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.db import get_db
+from modelryx.metadata.reading import active_configuration, stored_part_metadata
 from modelryx.models import (
     BomLine,
     BomViewRevision,
@@ -290,16 +291,22 @@ def read_native_bom(
     revision = db.get(Revision, revision_id)
     if revision is None or not can_read_revision(db, revision, principal):
         raise HTTPException(status_code=404, detail="Revision not found")
-    metadata = (revision.derived_metadata_json or {}).get("partMetadata") or {}
-    native = metadata.get("native", {})
-    native_views = native.get("bom_views", [])
-    active_model_state = str(native.get("active_model_state") or "") or None
-    active_iassembly_member = str(native.get("active_iassembly_member") or "") or None
+    metadata = stored_part_metadata((revision.derived_metadata_json or {}).get("partMetadata"))
+    native_views = [
+        {
+            "name": row["name"],
+            "view_type": row["type"],
+            "model_state_member_name": row.get("model_state"),
+            "iassembly_member_name": row.get("family_member"),
+            "rows": row["rows"],
+        }
+        for row in metadata.get("assembly", {}).get("bom_views", [])
+    ]
+    active_model_state = active_configuration(metadata, "model_state", "configuration")
+    active_iassembly_member = active_configuration(metadata, "family_member")
     requested_view_type = view_type or ("STRUCTURED" if authoritative else None)
     views: list[NativeBomViewResponse] = []
-    for value in native_views if isinstance(native_views, list) else []:
-        if not isinstance(value, dict):
-            continue
+    for value in native_views:
         if requested_view_type is not None and value.get("view_type") != requested_view_type:
             continue
         if (

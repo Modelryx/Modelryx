@@ -39,12 +39,14 @@ def compare_part_metadata(
                 )
             )
     for field in ("volume_mm3", "surface_area_mm2"):
-        left_value = left_geometry["shape"][field]
-        right_value = right_geometry["shape"][field]
+        if field not in left_geometry or field not in right_geometry:
+            continue
+        left_value = left_geometry[field]
+        right_value = right_geometry[field]
         if not isclose(left_value, right_value, rel_tol=shape_relative, abs_tol=1e-9):
             differences.append(
                 EquivalenceDifference(
-                    f"geometry.shape.{field}",
+                    f"geometry.{field}",
                     left_value,
                     right_value,
                     f"relative ±{shape_relative:.3%}",

@@ -2,18 +2,22 @@ import { useEffect, useState } from 'react';
 import { api } from '../../workflow-api';
 import type { StagingResult } from './model';
 
-type Occurrence = {
-  occurrence_id: string;
-  parent_occurrence_id?: string | null;
-  name: string;
-  part_number?: string | null;
-  revision?: string | null;
-  quantity: number;
-  dependency_document?: string | null;
-  dependency_status?: string | null;
+type Component = {
+  id: string;
+  definition_id: string;
+  parent_id?: string;
+  name?: string;
   suppressed?: boolean;
   visible?: boolean;
+  transform?: number[];
+  bom?: { quantity?: number };
 };
+type Definition = { id: string; name?: string; part_number?: string; document?: string };
+type Occurrence = Omit<Definition, 'id'> &
+  Pick<Component, 'id' | 'suppressed' | 'visible' | 'transform'> & {
+    name: string;
+    quantity: number;
+  };
 type Candidate = {
   id: string;
   item_number: string;
@@ -34,7 +38,6 @@ export function NativeBomReview({
 }) {
   const [occurrences, setOccurrences] = useState<Occurrence[]>([]);
   const [subassemblies, setSubassemblies] = useState<Set<string>>(new Set());
-  const [transforms, setTransforms] = useState<Record<string, number[]>>({});
   const [search, setSearch] = useState('');
   const [matches, setMatches] = useState<Candidate[]>([]);
   const [selected, setSelected] = useState('');
@@ -47,53 +50,34 @@ export function NativeBomReview({
     api<{
       current: {
         metadata: {
-          assembly?: { components?: Occurrence[] };
-          native?: {
-            transform_convention?: string;
-            occurrences?: Array<{ id?: string; transform?: unknown }>;
-          };
+          assembly?: { components?: Component[]; definitions?: Definition[] };
         };
       };
     }>(`/revisions/${revisionId}/metadata`)
       .then((result) => {
-        if (active) {
-          const components = result.current.metadata.assembly?.components ?? [];
-          setOccurrences(components.filter((component) => !component.parent_occurrence_id));
-          setSubassemblies(
-            new Set(
-              components.flatMap((component) =>
-                component.parent_occurrence_id ? [component.parent_occurrence_id] : []
-              )
-            )
-          );
-          const native = result.current.metadata.native;
-          const resolved: Record<string, number[]> = {};
-          const duplicates = new Set<string>();
-          if (
-            native?.transform_convention === 'parent-row-major-mm' &&
-            Array.isArray(native.occurrences)
-          ) {
-            for (const occurrence of native.occurrences) {
-              const matrix = occurrence.transform;
-              if (
-                occurrence.id &&
-                Array.isArray(matrix) &&
-                matrix.length === 16 &&
-                matrix.every((value) => typeof value === 'number' && Number.isFinite(value)) &&
-                matrix[12] === 0 &&
-                matrix[13] === 0 &&
-                matrix[14] === 0 &&
-                matrix[15] === 1
-              ) {
-                if (resolved[occurrence.id] || duplicates.has(occurrence.id)) {
-                  delete resolved[occurrence.id];
-                  duplicates.add(occurrence.id);
-                } else resolved[occurrence.id] = matrix;
-              }
-            }
-          }
-          setTransforms(resolved);
-        }
+        if (!active) return;
+        const { components = [], definitions = [] } = result.current.metadata.assembly ?? {};
+        const byId = new Map(definitions.map((definition) => [definition.id, definition]));
+        setOccurrences(
+          components
+            .filter((component) => !component.parent_id)
+            .map(({ id, definition_id, name, suppressed, visible, transform, bom }) => {
+              const definition = byId.get(definition_id);
+              return {
+                id,
+                name: name ?? definition?.name ?? id,
+                part_number: definition?.part_number,
+                document: definition?.document,
+                quantity: bom?.quantity ?? 1,
+                suppressed,
+                visible,
+                transform,
+              };
+            })
+        );
+        setSubassemblies(
+          new Set(components.flatMap(({ parent_id }) => (parent_id ? [parent_id] : [])))
+        );
       })
       .catch(() => {
         if (active) setOccurrences([]);
@@ -112,10 +96,10 @@ export function NativeBomReview({
   const add = async (component: Occurrence, childRevision: string) => {
     if (
       !childRevision ||
-      !component.occurrence_id ||
+      !component.id ||
       !Number.isInteger(component.quantity) ||
       component.quantity < 1 ||
-      linked.has(component.occurrence_id.toLowerCase())
+      linked.has(component.id.toLowerCase())
     )
       return;
     setBusy(true);
@@ -129,16 +113,14 @@ export function NativeBomReview({
           {
             parent_revision_id: revisionId,
             child_revision_id: childRevision,
-            instance_name: component.occurrence_id,
+            instance_name: component.id,
             quantity: component.quantity,
-            source_reference: component.dependency_document ?? '',
-            ...(transforms[component.occurrence_id]
-              ? { transform: transforms[component.occurrence_id] }
-              : {}),
+            source_reference: component.document ?? '',
+            ...(component.transform ? { transform: component.transform } : {}),
             is_suppressed: component.suppressed ?? false,
             is_visible: component.visible ?? true,
             properties: {
-              native_placement: transforms[component.occurrence_id] ? 'reported' : 'unavailable',
+              native_placement: component.transform ? 'reported' : 'unavailable',
               native_component_name: component.name,
             },
           },
@@ -191,11 +173,11 @@ export function NativeBomReview({
         </p>
       )}
       {occurrences.map((component, index) => (
-        <div key={`${component.occurrence_id}-${index}`}>
-          <strong>{component.name}</strong> · {component.occurrence_id}
-          {!transforms[component.occurrence_id] && <span> · Placement unavailable</span>}
-          {component.dependency_document && <span> · {component.dependency_document}</span>}
-          {linked.has(component.occurrence_id.toLowerCase()) ? (
+        <div key={`${component.id}-${index}`}>
+          <strong>{component.name}</strong> · {component.id}
+          {!component.transform && <span> · Placement unavailable</span>}
+          {component.document && <span> · {component.document}</span>}
+          {linked.has(component.id.toLowerCase()) ? (
             <span> · Staged in BOM</span>
           ) : !Number.isInteger(component.quantity) || component.quantity < 1 ? (
             <span> · Invalid native quantity; correct the source before resolving.</span>
@@ -205,7 +187,7 @@ export function NativeBomReview({
                 type="button"
                 disabled={disabled || busy}
                 onClick={() => {
-                  setSelected(component.occurrence_id);
+                  setSelected(component.id);
                   setSearch(component.part_number ?? '');
                   setMatches([]);
                   setError('');
@@ -213,7 +195,7 @@ export function NativeBomReview({
               >
                 Resolve
               </button>
-              {selected === component.occurrence_id && (
+              {selected === component.id && (
                 <div>
                   <label>
                     Item number{' '}

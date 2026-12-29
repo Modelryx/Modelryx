@@ -19,6 +19,7 @@ from modelryx.cad import part_drafts
 from modelryx.core.auth import Principal, create_access_token
 from modelryx.core.config import get_settings
 from modelryx.core.db import SessionLocal
+from modelryx.metadata import accept_part_metadata
 from modelryx.models import AuditLog, PartDraft, StagingSession, User
 from modelryx.services import general_worker
 from modelryx.services.general_worker import WorkerClaims, maintain_part_drafts
@@ -228,7 +229,7 @@ def test_part_is_built_looked_at_and_taken_to_the_check_in(monkeypatch, cad):
     with SessionLocal() as db:
         row = db.get(StagingSession, uuid.UUID(staging_id))
         assert row.operation == "CREATE_ITEM"
-        assert row.metadata_json == valid_metadata()
+        assert row.metadata_json == accept_part_metadata(valid_metadata())
         assert row.status in {"APPROVED", "REVIEW_REQUIRED"}
         actions = set(
             db.scalars(select(AuditLog.action).where(AuditLog.entity_id == uuid.UUID(draft_id)))

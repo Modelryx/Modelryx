@@ -4,6 +4,8 @@ The wire version is `1.0`. The authoritative, executable field contract is
 [`part_metadata_v1.json`](../../server/src/server/modelryx/metadata/schemas/part_metadata_v1.json).
 This document explains the schema's engineering meaning, normalization rules, and responsibility
 boundaries. If an example or prose field list conflicts with the JSON schema, the JSON schema wins.
+The server still accepts 1.0 from workers, and converts it to [2.0](partmetadata-v2.md), which it stores and
+reads.
 Worker support for optional fields varies and must be represented by capabilities and quality data.
 
 ## 1. Purpose

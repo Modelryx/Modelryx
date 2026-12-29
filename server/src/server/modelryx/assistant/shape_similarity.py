@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from modelryx.core.access import readable_revision_condition
 from modelryx.core.auth import Principal
 from modelryx.metadata.array_quality import has_unverified_array_geometry
+from modelryx.metadata.reading import section_status
 from modelryx.models import Item, MetadataExtraction, Revision
 from modelryx.services.artifact_content import latest_content_snapshot_id
 
@@ -77,9 +78,7 @@ class ShapeSignature:
 
 
 def _features_complete(metadata: dict) -> bool:
-    quality = metadata.get("quality", {}).get("features")
-    section = metadata.get("extraction", {}).get("sections", {}).get("features", {})
-    return quality == "complete" and section.get("status") in {None, "complete"}
+    return section_status(metadata, "features") == "complete"
 
 
 def signature_for(
@@ -91,7 +90,7 @@ def signature_for(
     if extraction.status not in {"READY", "PARTIAL"}:
         return None, "its CAD metadata extraction did not succeed"
     metadata = extraction.metadata_json or {}
-    if metadata.get("quality", {}).get("geometry") != "complete":
+    if section_status(metadata, "geometry") != "complete":
         return None, "its recorded geometry is incomplete"
     if has_unverified_array_geometry(metadata):
         return None, "its array geometry is unverified"

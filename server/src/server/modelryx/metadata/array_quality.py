@@ -1,50 +1,44 @@
-"""Database-side guard for worker-reported unverified array measurements."""
+"""Guard for measurements that may include suppressed elements of an array."""
 
 from typing import Any
 
-from sqlalchemy import cast, func, literal, or_
-from sqlalchemy.dialects.postgresql import JSONPATH
+from sqlalchemy import func, literal
+from sqlalchemy.dialects.postgresql import JSONB
 
-_DIAGNOSTIC_PATH = (
-    '$.native.extraction_diagnostics[*] ? ('
-    '@.code == "LINK_ARRAY_ELEMENT_ACTIVITY_UNKNOWN" || '
-    '@.code == "LINK_ARRAY_EVIDENCE_TRUNCATED" || '
-    '@.code == "LINK_ARRAY_EXTRACTION_FAILED" || '
-    '@.code == "LINK_ARRAY_SUPPRESSED_GEOMETRY_UNVERIFIED")'
-)
-_ARRAY_PATH = (
-    '$.native.link_arrays[*] ? ('
-    '@.status == "unavailable" || @.truncated == true || '
-    '!exists(@.suppression_summary) || '
-    '@.suppression_summary.type() != "object" || '
-    '!exists(@.suppression_summary.unknown_inspected_count) || '
-    '!exists(@.suppression_summary.uninspected_count) || '
-    '@.suppression_summary.unknown_inspected_count.type() != "number" || '
-    '@.suppression_summary.uninspected_count.type() != "number" || '
-    '@.suppression_summary.unknown_inspected_count < 0 || '
-    '@.suppression_summary.uninspected_count < 0 || '
-    '@.suppression_summary.unknown_inspected_count > 0 || '
-    '@.suppression_summary.uninspected_count > 0)'
-)
-
+ARRAY_GEOMETRY_CODE = "ARRAY_GEOMETRY_UNVERIFIED"
 ARRAY_GEOMETRY_WARNING = (
     "Array geometry or element activity is unverified; combined measurements, mass and array "
     "quantities may include suppressed or uninspected elements."
 )
+_DIAGNOSTICS = {
+    "LINK_ARRAY_ELEMENT_ACTIVITY_UNKNOWN", "LINK_ARRAY_EVIDENCE_TRUNCATED",
+    "LINK_ARRAY_EXTRACTION_FAILED", "LINK_ARRAY_SUPPRESSED_GEOMETRY_UNVERIFIED",
+}  # fmt: skip
 
 
 def has_unverified_array_geometry(metadata: dict[str, Any]) -> bool:
-    """Recognize current diagnostics and array evidence from older extractions."""
+    """Whether the document carries the warning ARRAY_GEOMETRY_UNVERIFIED."""
+    quality = metadata.get("quality")
+    warnings = quality.get("warnings") if isinstance(quality, dict) else None
+    return isinstance(warnings, list) and any(
+        isinstance(row, dict) and row.get("code") == ARRAY_GEOMETRY_CODE for row in warnings
+    )
+
+
+def array_geometry_unverified(metadata_column):
+    """The same as a PostgreSQL predicate."""
+    evidence = {"quality": {"warnings": [{"code": ARRAY_GEOMETRY_CODE}]}}
+    return func.coalesce(metadata_column.contains(literal(evidence, JSONB)), False)
+
+
+def v1_array_geometry_unverified(metadata: dict[str, Any]) -> bool:
+    """Read the diagnostics and the array evidence that 1.0 kept in its native data."""
     native = metadata.get("native")
     if not isinstance(native, dict):
         return False
     diagnostics = native.get("extraction_diagnostics")
     if isinstance(diagnostics, list) and any(
-        isinstance(issue, dict) and issue.get("code") in {
-            "LINK_ARRAY_ELEMENT_ACTIVITY_UNKNOWN", "LINK_ARRAY_EVIDENCE_TRUNCATED",
-            "LINK_ARRAY_EXTRACTION_FAILED", "LINK_ARRAY_SUPPRESSED_GEOMETRY_UNVERIFIED",
-        }
-        for issue in diagnostics
+        isinstance(issue, dict) and issue.get("code") in _DIAGNOSTICS for issue in diagnostics
     ):
         return True
     arrays = native.get("link_arrays")
@@ -66,16 +60,3 @@ def has_unverified_array_geometry(metadata: dict[str, Any]) -> bool:
         ):
             return True
     return False
-
-
-def array_geometry_unverified(metadata_column):
-    """Return a PostgreSQL predicate consistent with the AI evidence guard."""
-    return or_(
-        func.coalesce(
-            func.jsonb_path_exists(metadata_column, cast(literal(_DIAGNOSTIC_PATH), JSONPATH)),
-            False,
-        ),
-        func.coalesce(
-            func.jsonb_path_exists(metadata_column, cast(literal(_ARRAY_PATH), JSONPATH)), False
-        ),
-    )

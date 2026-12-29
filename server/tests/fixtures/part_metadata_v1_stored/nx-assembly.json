@@ -1,0 +1,534 @@
+{
+  "schema": "modelryx.part-metadata",
+  "schema_version": "1.0",
+  "source": {
+    "system": "siemens_nx",
+    "system_version": "2506",
+    "worker": "modelryx-nx-worker",
+    "worker_version": "1.0.0.0",
+    "extracted_at": "2026-12-29T12:44:53.3068732+00:00"
+  },
+  "identity": {
+    "name": "A",
+    "display_name": "A",
+    "description": "Sample",
+    "kind": "assembly",
+    "part_number": "P-1",
+    "revision": "A"
+  },
+  "geometry": {
+    "bounding_box": {
+      "x_mm": 10,
+      "y_mm": 10,
+      "z_mm": 10
+    },
+    "center": {
+      "x_mm": 5,
+      "y_mm": 5,
+      "z_mm": 5
+    },
+    "shape": {
+      "volume_mm3": 1000,
+      "surface_area_mm2": 600
+    }
+  },
+  "features": {
+    "source": "history",
+    "summary": {},
+    "items": []
+  },
+  "parameters": [
+    {
+      "name": "p0",
+      "display_name": "p0",
+      "value": 10,
+      "unit": "mm",
+      "expression": "10",
+      "is_key": false,
+      "is_user": true,
+      "native_name": "p0"
+    }
+  ],
+  "assembly": {
+    "is_assembly": true,
+    "instance_count": 3,
+    "unique_component_count": 1,
+    "subassembly_count": 0,
+    "components": [
+      {
+        "occurrence_id": "1",
+        "parent_occurrence_id": null,
+        "name": "bolt",
+        "part_number": "B-1",
+        "revision": null,
+        "quantity": 1,
+        "bom_structure": "NORMAL",
+        "suppressed": false,
+        "visible": true,
+        "reference": false,
+        "substitute": false,
+        "configuration": null,
+        "reference_set": null,
+        "native_prototype_id": "parts/bolt.prt",
+        "dependency_status": "resolved",
+        "dependency_document": "parts/bolt.prt",
+        "dependency_external": false,
+        "material": "Aluminum_6061",
+        "mass_kg": 0.0027,
+        "description": null
+      },
+      {
+        "occurrence_id": "2",
+        "parent_occurrence_id": null,
+        "name": "bolt",
+        "part_number": "B-1",
+        "revision": null,
+        "quantity": 1,
+        "bom_structure": "NORMAL",
+        "suppressed": false,
+        "visible": true,
+        "reference": false,
+        "substitute": false,
+        "configuration": null,
+        "reference_set": null,
+        "native_prototype_id": "parts/bolt.prt",
+        "dependency_status": "resolved",
+        "dependency_document": "parts/bolt.prt",
+        "dependency_external": false,
+        "material": "Aluminum_6061",
+        "mass_kg": 0.0027,
+        "description": null,
+        "is_bom_occurrence": false
+      },
+      {
+        "occurrence_id": "3",
+        "parent_occurrence_id": null,
+        "name": "bolt",
+        "part_number": "B-1",
+        "revision": null,
+        "quantity": 1,
+        "bom_structure": "NORMAL",
+        "suppressed": false,
+        "visible": true,
+        "reference": false,
+        "substitute": false,
+        "configuration": null,
+        "reference_set": null,
+        "native_prototype_id": "parts/bolt.prt",
+        "dependency_status": "resolved",
+        "dependency_document": "parts/bolt.prt",
+        "dependency_external": false,
+        "material": "Aluminum_6061",
+        "mass_kg": 0.0027,
+        "description": null,
+        "is_bom_occurrence": false
+      }
+    ],
+    "component_groups": [
+      {
+        "parent_occurrence_id": null,
+        "native_prototype_id": "parts/bolt.prt",
+        "prototype_path": "parts/bolt.prt",
+        "part_number": "B-1",
+        "revision": null,
+        "reference_set": null,
+        "configuration": null,
+        "load_state": "loaded",
+        "suppressed": false,
+        "visible": true,
+        "reference": false,
+        "substitute": false,
+        "document_kind": "part",
+        "representation_mode": null,
+        "position_status": null,
+        "quantity": 3,
+        "occurrence_ids": [
+          "1",
+          "2",
+          "3"
+        ]
+      }
+    ]
+  },
+  "properties": {
+    "document_type": "assembly",
+    "native_units": "mm",
+    "active_reference_set": null,
+    "active_arrangement": null
+  },
+  "quality": {
+    "geometry": "complete",
+    "physical": "complete",
+    "features": "complete",
+    "assembly": "complete",
+    "metadata": "complete",
+    "warnings": []
+  },
+  "native": {
+    "document_type": "assembly",
+    "nxopen_version": null,
+    "active_reference_set": null,
+    "active_arrangement": null,
+    "work_part": null,
+    "display_part": null,
+    "root_attributes": {},
+    "attributes": [],
+    "promoted_attribute_properties": [],
+    "unpromoted_attribute_properties": [],
+    "attribute_property_coverage": {
+      "native_attribute_count": 0,
+      "native_attribute_property_count": 0,
+      "native_attribute_native_only_count": 0,
+      "typed_attribute_count": 0,
+      "typed_attribute_property_count": 0,
+      "typed_attribute_native_only_count": 0
+    },
+    "bodies": [],
+    "expressions": [
+      {
+        "name": "p0",
+        "formula": "10",
+        "value": 10,
+        "unit": "mm",
+        "value_type": null,
+        "text_value": null,
+        "boolean_value": null,
+        "description": null
+      }
+    ],
+    "pmi": [],
+    "occurrences": [
+      {
+        "id": "1",
+        "name": "bolt",
+        "prototype_id": "parts/bolt.prt",
+        "parent_id": null,
+        "prototype_path": "parts/bolt.prt",
+        "document_kind": "part",
+        "transform": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
+        "suppressed": false,
+        "visible": true,
+        "load_state": "loaded",
+        "reference_set": null,
+        "arrangement": null,
+        "attributes": {},
+        "typed_attributes": [],
+        "physical": {
+          "volume_mm3": 1000,
+          "surface_area_mm2": 600,
+          "mass_kg": 0.0027,
+          "density_kg_m3": 2700,
+          "material": "Aluminum_6061",
+          "bounds": {
+            "min": {
+              "x_mm": 0,
+              "y_mm": 0,
+              "z_mm": 0
+            },
+            "max": {
+              "x_mm": 10,
+              "y_mm": 10,
+              "z_mm": 10
+            }
+          },
+          "center_of_mass": null
+        },
+        "part_number": "B-1",
+        "revision": null,
+        "description": null,
+        "reference_only": false,
+        "substitute": false,
+        "prototype_attributes": []
+      },
+      {
+        "id": "2",
+        "name": "bolt",
+        "prototype_id": "parts/bolt.prt",
+        "parent_id": null,
+        "prototype_path": "parts/bolt.prt",
+        "document_kind": "part",
+        "transform": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
+        "suppressed": false,
+        "visible": true,
+        "load_state": "loaded",
+        "reference_set": null,
+        "arrangement": null,
+        "attributes": {},
+        "typed_attributes": [],
+        "physical": {
+          "volume_mm3": 1000,
+          "surface_area_mm2": 600,
+          "mass_kg": 0.0027,
+          "density_kg_m3": 2700,
+          "material": "Aluminum_6061",
+          "bounds": {
+            "min": {
+              "x_mm": 0,
+              "y_mm": 0,
+              "z_mm": 0
+            },
+            "max": {
+              "x_mm": 10,
+              "y_mm": 10,
+              "z_mm": 10
+            }
+          },
+          "center_of_mass": null
+        },
+        "part_number": "B-1",
+        "revision": null,
+        "description": null,
+        "reference_only": false,
+        "substitute": false,
+        "prototype_attributes": [],
+        "bom": {
+          "quantityType": "Integer",
+          "quantity": 1,
+          "unit": null,
+          "asRequired": null,
+          "nonGeometric": null,
+          "itemNumber": null,
+          "structure": null,
+          "excluded": true,
+          "familyTemplate": null,
+          "familyCriteria": null
+        }
+      },
+      {
+        "id": "3",
+        "name": "bolt",
+        "prototype_id": "parts/bolt.prt",
+        "parent_id": null,
+        "prototype_path": "parts/bolt.prt",
+        "document_kind": "part",
+        "transform": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
+        "suppressed": false,
+        "visible": true,
+        "load_state": "loaded",
+        "reference_set": null,
+        "arrangement": null,
+        "attributes": {},
+        "typed_attributes": [],
+        "physical": {
+          "volume_mm3": 1000,
+          "surface_area_mm2": 600,
+          "mass_kg": 0.0027,
+          "density_kg_m3": 2700,
+          "material": "Aluminum_6061",
+          "bounds": {
+            "min": {
+              "x_mm": 0,
+              "y_mm": 0,
+              "z_mm": 0
+            },
+            "max": {
+              "x_mm": 10,
+              "y_mm": 10,
+              "z_mm": 10
+            }
+          },
+          "center_of_mass": null
+        },
+        "part_number": "B-1",
+        "revision": null,
+        "description": null,
+        "reference_only": false,
+        "included_in_reference_set": false,
+        "substitute": false,
+        "prototype_attributes": []
+      }
+    ],
+    "drawing_sheets": [],
+    "bom_views": [
+      {
+        "name": "STRUCTURED",
+        "source": "native-occurrences",
+        "policy_version": "nx-bom-v2",
+        "rows": [
+          {
+            "occurrence_id": "1",
+            "prototype_id": "parts/bolt.prt",
+            "occurrence_ids": [
+              "1"
+            ],
+            "item_quantity": 1,
+            "item_number": null,
+            "part_number": "B-1",
+            "revision": null,
+            "source_path": "parts/bolt.prt",
+            "quantity_type": null,
+            "quantity": null,
+            "total_quantity": 1,
+            "unit": null,
+            "as_required": null,
+            "bom_structure": null,
+            "excluded": null,
+            "non_geometric": null,
+            "reference_only": false,
+            "substitute": false,
+            "suppressed": false,
+            "configuration": null,
+            "load_state": "loaded",
+            "merged": false,
+            "promoted": false,
+            "rolled_up": false,
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "PARTS_ONLY",
+        "source": "native-occurrences",
+        "policy_version": "nx-bom-v2",
+        "aggregation": "prototype-configuration-and-quantity",
+        "rows": [
+          {
+            "occurrence_id": "1",
+            "prototype_id": "parts/bolt.prt",
+            "occurrence_ids": [
+              "1"
+            ],
+            "item_quantity": 1,
+            "item_number": null,
+            "part_number": "B-1",
+            "revision": null,
+            "source_path": "parts/bolt.prt",
+            "quantity_type": null,
+            "quantity": 1,
+            "total_quantity": 1,
+            "unit": null,
+            "as_required": null,
+            "bom_structure": null,
+            "excluded": null,
+            "non_geometric": null,
+            "reference_only": false,
+            "substitute": false,
+            "suppressed": false,
+            "configuration": null,
+            "load_state": "loaded",
+            "merged": false,
+            "promoted": false,
+            "rolled_up": false,
+            "children": []
+          }
+        ]
+      }
+    ]
+  },
+  "physical": {
+    "material": {
+      "name": "Aluminum_6061",
+      "normalized_name": "Aluminum_6061",
+      "family": "Aluminum_6061"
+    },
+    "mass_kg": 0.0027,
+    "density_kg_m3": 2700
+  },
+  "extraction": {
+    "sections": {
+      "geometry": {
+        "status": "complete",
+        "records_found": 1,
+        "records_skipped": 0,
+        "method": "native_geometry"
+      },
+      "physical": {
+        "status": "complete",
+        "records_found": 1,
+        "records_skipped": 0,
+        "method": "native_mass_properties"
+      },
+      "features": {
+        "status": "complete",
+        "records_found": 0,
+        "records_skipped": 0,
+        "method": "history"
+      },
+      "parameters": {
+        "status": "complete",
+        "records_found": 1,
+        "records_skipped": 0,
+        "method": "native_parameters"
+      },
+      "assembly": {
+        "status": "complete",
+        "records_found": 3,
+        "records_skipped": 0,
+        "method": "native_occurrences"
+      },
+      "drawings": {
+        "status": "not_applicable",
+        "records_found": 0,
+        "records_skipped": 0,
+        "method": "native_drawing_annotations"
+      }
+    },
+    "capabilities": {
+      "geometry": "complete",
+      "physical_properties": "complete",
+      "feature_history": "complete",
+      "native_bom": "complete",
+      "drawing_dimensions": "unavailable",
+      "gdt": "unavailable"
+    },
+    "provenance": {
+      "source_system": "siemens_nx",
+      "worker": "modelryx-nx-worker",
+      "worker_version": "1.0.0.0",
+      "method": "native",
+      "configuration": null,
+      "confidence": 1.0
+    }
+  }
+}

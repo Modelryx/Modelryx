@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from modelryx.cad.sessions import validate_workspace_key, workspace_object_key
 from modelryx.core.audit import record_audit
 from modelryx.core.config import Settings
+from modelryx.metadata.reading import stored_part_metadata
 from modelryx.models import (
     ArtifactFile,
     CADExecution,
@@ -113,29 +114,19 @@ def _workspace(session: CADSession) -> str:
 
 def _comparison(before: dict, after: dict) -> dict:
     def facts(value: dict) -> dict:
-        geometry = value.get("geometry", {}) if isinstance(value.get("geometry"), dict) else {}
-        shape = geometry.get("shape", {}) if isinstance(geometry.get("shape"), dict) else {}
-        topology = (
-            geometry.get("topology", {}) if isinstance(geometry.get("topology"), dict) else {}
-        )
-        physical = value.get("physical", {}) if isinstance(value.get("physical"), dict) else {}
-        features = value.get("features", {}) if isinstance(value.get("features"), dict) else {}
-        feature_items = features.get("items", []) if isinstance(features.get("items"), list) else []
+        geometry = value.get("geometry", {})
+        topology = geometry.get("topology", {})
         return {
-            "material": (
-                physical.get("material", {}).get("name")
-                if isinstance(physical.get("material"), dict)
-                else physical.get("material")
-            ),
-            "volume_mm3": shape.get("volume_mm3"),
-            "surface_area_mm2": shape.get("surface_area_mm2"),
+            "material": value.get("physical", {}).get("material", {}).get("name"),
+            "volume_mm3": geometry.get("volume_mm3"),
+            "surface_area_mm2": geometry.get("surface_area_mm2"),
             "solid_count": topology.get("solid_count"),
             "face_count": topology.get("face_count"),
             "edge_count": topology.get("edge_count"),
             "features": [
-                {"id": item.get("persistent_id"), "type": item.get("type")}
-                for item in feature_items
-                if isinstance(item, dict) and item.get("persistent_id")
+                {"id": item["id"], "type": item["type"]}
+                for item in value.get("features", {}).get("items", [])
+                if item.get("id")
             ],
         }
 
@@ -365,10 +356,10 @@ def _execute(
     from modelryx.models import Revision
 
     source_revision = db.get(Revision, session.revision_id)
-    before = (
-        (source_revision.derived_metadata_json or {}).get("partMetadata", {})
+    before = stored_part_metadata(
+        (source_revision.derived_metadata_json or {}).get("partMetadata")
         if source_revision
-        else {}
+        else None
     )
     comparison = _comparison(before, part_metadata)
     # Publish results to the shared session workspace before the execution is
