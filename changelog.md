@@ -297,6 +297,8 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Changed
 
+- **For developers**: the tests use pytest 9, which fixes a security warning of pytest 8. It is not part of what users
+  install. Git no longer tracks the generated `egg-info` files of `worker-sdk`.
 - The **Local CAD Agent** and the FreeCAD preprocessor use .NET 10, because .NET 8 gets no more security fixes. Install
   the agent again on each computer, with `-BuildFromSource` from the repository. Settings and registered preprocessors are kept. The
   FreeCAD preprocessor now includes its .NET runtime, so a computer needs no .NET for it. Rebuild and register it.
