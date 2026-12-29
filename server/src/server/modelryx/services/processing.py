@@ -698,6 +698,22 @@ def claim_job(db: Session) -> ProcessingJob | None:
     return job
 
 
+def _close_failed_revision(
+    db: Session, job: ProcessingJob, revision: Revision | None, failed_stage: str | None
+) -> None:
+    """Set the state of a revision whose conversion job failed for good."""
+    if revision is None or job.type not in NATIVE_JOB_TYPES | NEUTRAL_JOB_TYPES:
+        return
+    if latest_content_snapshot_id(db, revision.id) != job.snapshot_id:
+        return
+    preserve_published = revision.state in {"READY", "READY_WITH_WARNINGS"} or (
+        has_published_derived_content(db, revision.id)
+    )
+    revision.state = "READY_WITH_WARNINGS" if preserve_published else "FAILED"
+    if not preserve_published and failed_stage in {"VALIDATING", "VALIDATING_OUTPUTS"}:
+        revision.metadata_status = "INVALID"
+
+
 def recover_abandoned_jobs(db: Session, settings: Settings) -> AbandonedJobRecovery:
     """Recover expired RUNNING leases while leaving live worker jobs untouched."""
     now = datetime.now(UTC)
@@ -738,8 +754,8 @@ def recover_abandoned_jobs(db: Session, settings: Settings) -> AbandonedJobRecov
         else:
             from modelryx.models import DownloadBundle
 
+            failed_stage = job.stage
             job.state = "FAILED"
-            job.stage = "FAILED"
             job.error_detail = "Processing stopped because the worker lease expired repeatedly"
             job.finished_at = now
             diagnostic["errors"] = [
@@ -760,6 +776,14 @@ def recover_abandoned_jobs(db: Session, settings: Settings) -> AbandonedJobRecov
             if bundle is not None:
                 bundle.state = "FAILED"
                 bundle.error_detail = job.error_detail
+            # Close what waits for the job, as fail_job does.
+            if job.type == "CAD_SESSION_EXECUTE":
+                from modelryx.cad.execution import fail_cad_execution
+
+                fail_cad_execution(db, job)
+            else:
+                _close_failed_revision(db, job, db.get(Revision, job.revision_id), failed_stage)
+            job.stage = "FAILED"
             action = "processing.abandoned_failed"
             failed += 1
         record_audit(
@@ -2602,14 +2626,7 @@ def fail_job(db: Session, job: ProcessingJob, error: Exception) -> None:
         job.state = "FAILED"
         job.stage = "FAILED"
         job.finished_at = datetime.now(UTC)
-        if revision is not None and job.type in NATIVE_JOB_TYPES | NEUTRAL_JOB_TYPES:
-            if latest_content_snapshot_id(db, revision.id) == job.snapshot_id:
-                preserve_published = revision.state in {"READY", "READY_WITH_WARNINGS"} or (
-                    has_published_derived_content(db, revision.id)
-                )
-                revision.state = "READY_WITH_WARNINGS" if preserve_published else "FAILED"
-                if not preserve_published and failed_stage in {"VALIDATING", "VALIDATING_OUTPUTS"}:
-                    revision.metadata_status = "INVALID"
+        _close_failed_revision(db, job, revision, failed_stage)
         if job.type == "ASSEMBLY_SOURCE_BUNDLE":
             from modelryx.models import DownloadBundle
 
