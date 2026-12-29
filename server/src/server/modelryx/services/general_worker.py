@@ -160,6 +160,7 @@ def maintain_part_drafts(db, settings: Settings) -> None:
 
 def run_maintenance(db, settings: Settings) -> None:
     from modelryx.assistant.history import expire_history
+    from modelryx.cad.sessions import clean_up_expired_sessions
     from modelryx.engineering_search.feedback import expire_feedback
     from modelryx.knowledge.refresh import reconcile_refreshes
     from modelryx.services.approval_escalations import create_overdue_approval_escalations
@@ -170,11 +171,13 @@ def run_maintenance(db, settings: Settings) -> None:
     )
     from modelryx.services.processing import live_worker_claims, recover_abandoned_jobs
     from modelryx.services.staging_workflow import recover_staging_workflows
+    from modelryx.services.storage import get_storage
 
     try:
         expire_history(db, settings)
         expire_feedback(db, settings)
         db.commit()
+        clean_up_expired_sessions(db, get_storage(settings))
         reconcile_refreshes(db, settings)
         recovered = recover_abandoned_jobs(db, settings)
         recovered_staging_workflows = recover_staging_workflows(

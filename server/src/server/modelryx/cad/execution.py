@@ -8,7 +8,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from modelryx.cad.sessions import validate_workspace_key, workspace_object_key
+from modelryx.cad.sessions import extend_session, validate_workspace_key, workspace_object_key
 from modelryx.core.audit import record_audit
 from modelryx.core.config import Settings
 from modelryx.metadata.reading import stored_part_metadata
@@ -265,6 +265,8 @@ def _execute(
     execution.started_at = datetime.now(UTC)
     plan.status = "EXECUTING"
     session.status = "EXECUTING"
+    # The job may have waited for a long time. Keep the checkout while the CAD system works.
+    extend_session(db, session, settings.cad_session_expiry_seconds)
     db.commit()
     result_dir = workspace / f"execution-{execution.id}"
     result_dir.mkdir(exist_ok=True)
@@ -416,6 +418,7 @@ def _execute(
     execution.completed_at = datetime.now(UTC)
     plan.status = "SUCCEEDED"
     session.status = "READY_TO_REVIEW"
+    extend_session(db, session, settings.cad_session_expiry_seconds)
     session.lock_version += 1
     job.state = "SUCCEEDED"
     job.stage = "COMPLETED"

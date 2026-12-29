@@ -53,9 +53,11 @@ from modelryx.cad.plans import (
 from modelryx.cad.registry import editing_worker_capabilities, editing_worker_summaries
 from modelryx.cad.sessions import (
     ACTIVE_SESSION_STATES,
+    CLEANUP_PENDING,
     copy_verified_source,
-    expire_if_needed,
+    expire_session,
     isolated_workspace_key,
+    release_checkout,
     remove_workspace,
     validate_workspace_key,
     workspace_key_for,
@@ -78,7 +80,6 @@ from modelryx.models import (
     MetadataExtraction,
     ProcessingJob,
     Revision,
-    StagingSession,
 )
 from modelryx.services.artifact_content import current_artifact_files, latest_content_snapshot_id
 from modelryx.services.cad_worker_settings import CAD_ANALYZER_KEY, analyzer_default, configured_url
@@ -257,19 +258,6 @@ async def analyze_cad_upload(
         package.unlink(missing_ok=True)
 
 
-def _has_active_edit_staging(db: Session, revision_id: uuid.UUID) -> bool:
-    return (
-        db.scalar(
-            select(StagingSession.id).where(
-                StagingSession.base_revision_id == revision_id,
-                StagingSession.operation == "EDIT_ITEM_REVISION",
-                StagingSession.status.in_({"PREPARING", "READY_TO_COMMIT"}),
-            )
-        )
-        is not None
-    )
-
-
 def session_response(value: CADSession) -> CADSessionResponse:
     return CADSessionResponse(
         id=value.id,
@@ -398,15 +386,8 @@ def owned_session(
     user = user_for_principal(db, principal)
     if value is None or (not principal.can("system.administer") and value.owner_id != user.id):
         raise HTTPException(status_code=404, detail="CAD session not found")
-    if expire_if_needed(value):
-        checkout = db.scalar(
-            select(Checkout).where(
-                Checkout.revision_id == value.revision_id,
-                Checkout.owner_id == value.owner_id,
-            )
-        )
-        if checkout is not None and not _has_active_edit_staging(db, value.revision_id):
-            db.delete(checkout)
+    if expire_session(db, value):
+        release_checkout(db, value)
         db.commit()
     return value
 
@@ -503,7 +484,7 @@ def open_cad_session(
             CADSession.status.in_(ACTIVE_SESSION_STATES),
         )
     )
-    if active is not None and not expire_if_needed(active):
+    if active is not None and not expire_session(db, active):
         raise HTTPException(status_code=409, detail="Revision already has an active CAD session")
     user = user_for_principal(db, principal)
     if active is not None and active.status == "EXPIRED":
@@ -624,14 +605,7 @@ def discard_cad_session(
     value.status = "DISCARDED"
     value.closed_at = datetime.now(UTC)
     value.lock_version += 1
-    checkout = db.scalar(
-        select(Checkout).where(
-            Checkout.revision_id == value.revision_id,
-            Checkout.owner_id == value.owner_id,
-        )
-    )
-    if checkout is not None and not _has_active_edit_staging(db, value.revision_id):
-        db.delete(checkout)
+    release_checkout(db, value)
     record_audit(
         db,
         actor_id=user.id,
@@ -646,7 +620,7 @@ def discard_cad_session(
         remove_workspace(get_storage(settings), value.workspace_key)
     except (OSError, ValueError) as exc:
         value.error_json = {
-            "code": "CAD_WORKSPACE_CLEANUP_PENDING",
+            "code": CLEANUP_PENDING,
             "message": str(exc)[:1000],
             "workspace_key": value.workspace_key,
         }
