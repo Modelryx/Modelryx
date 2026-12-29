@@ -2,7 +2,7 @@
 
 Use the [worker SDK protocol](../../worker-sdk/README.md) and
 [OpenAPI contract](../../worker-sdk/contract/openapi.yaml) for exact HTTP envelopes.
-The in-repository [FreeCAD worker](../../workers/freecad/README.md#reference-external-worker)
+The in-repository [FreeCAD worker](../../workers/freecad/DEVELOPMENT.md#design)
 is the native external-worker reference. [STEP](../../workers/step/README.md) is a separately
 deployed geometry service with its own job API, not the generic native envelope.
 
@@ -30,7 +30,7 @@ and redistribution remain worker-host responsibilities.
 
 ## Registration and selection
 
-Register the service URL in **Administrator > External CAD Workers**. Modelryx fetches and caches
+Register the service URL under **Administration > Operations > Register server**. Modelryx fetches and caches
 capabilities using the shared internal key. Starting a service alone does not register it;
 re-register after capability changes. The worker advertises `contractVersion: "1.0"`, `cadSystem`,
 name/version, document kinds, extensions and output roles. Generic registration requires

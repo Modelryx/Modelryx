@@ -314,7 +314,7 @@ summaries, not evidence of a shipped 1.0.0 release.
 - Controlled CAD editing is now on by default: `MODELRYX_CAD_EDITING_ENABLED` (server) and
   `MODELRYX_FREECAD_EDITING_ENABLED` (FreeCAD worker) default to true, as do the Inventor and AutoCAD
   worker editing settings. Set any of them to false to switch editing off there. Re-register an
-  existing worker under External CAD Workers so Modelryx stores its editing capabilities.
+  existing worker under **Administration > Operations** so Modelryx stores its editing capabilities.
 - The revision assistant no longer rejects questions it cannot route. Without AI tools it answers
   with up to four clickable phrasings close to the question (intent `GUIDANCE`, new `suggestions`
   response field), and questions that do not fit the open item (no revision open, viewer command on

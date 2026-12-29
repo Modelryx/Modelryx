@@ -262,7 +262,7 @@ def editing_capabilities(adapter) -> dict:
     """Advertise controlled edits unless this worker opts out (MODELRYX_FREECAD_EDITING_ENABLED).
 
     On by default; false, 0, no or off switches it off. A worker registered under
-    Administration > External CAD Workers must be re-registered after the value changes.
+    Administration > Operations must be re-registered after the value changes.
     """
     if switched_off("MODELRYX_FREECAD_EDITING_ENABLED"):
         return {}

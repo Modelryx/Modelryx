@@ -34,7 +34,7 @@ on reinstall. Additional preprocessors are not built or discovered automatically
 
 ## External preprocessors
 
-Configure the remote worker in **Administrator > External CAD Workers**, or configure the
+Configure the remote worker under **Administration > Operations**, or configure the
 external FreeCAD server URL in Operations. The worker advertises its name, version, CAD system,
 source extensions, document kinds, and output roles through its capabilities endpoint. The local
 file dialog uses those declarations, including when multiple systems share an extension.

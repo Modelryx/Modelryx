@@ -41,7 +41,7 @@ python -m pytest -q tests
 FreeCAD's pytest configuration supplies its converter/import paths. Unit tests use fakes and
 fixtures rather than requiring native FreeCAD. Use a short pytest temporary path on Windows
 when nested paths exceed filesystem limits. Golden, dependency and production native fixtures
-run separately in the FreeCAD runtime; see [the worker guide](../../workers/freecad/README.md).
+run separately in the FreeCAD runtime; see [the worker guide](../../workers/freecad/DEVELOPMENT.md#build-and-test).
 
 From `workers/step/`, install pytest, FastAPI, HTTPX, python-multipart, NumPy and trimesh, then:
 
@@ -233,7 +233,7 @@ do not run its native builds. FreeCAD-only changes skip platform build/test jobs
 scanning runs in FreeCAD CI and repository safety still runs globally. The worker's Docker
 context, tests, SDK snapshot and metadata
 contract are all inside that directory. Upstream contract updates require an explicit snapshot
-refresh reviewed as a worker change. See [worker validation](../../workers/freecad/README.md#independent-build-and-ci).
+refresh reviewed as a worker change. See [worker validation](../../workers/freecad/DEVELOPMENT.md#ci).
 
 Because this workflow is path-filtered, do not require its status globally for unrelated PRs;
 GitHub can leave path-skipped required checks pending. Platform CI remains independently required.

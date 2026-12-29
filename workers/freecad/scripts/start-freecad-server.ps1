@@ -28,7 +28,7 @@ try {
         throw 'The standalone FreeCAD worker did not become ready. Inspect logs with docker compose --project-name modelryx-freecad-standalone --file workers/freecad/compose.standalone.yaml logs freecad.'
     }
     Write-Host "Standalone FreeCAD is ready on port $Port (bind address $ListenAddress)."
-    Write-Host 'Register its server-reachable URL in Administrator > External CAD Workers using the same internal worker key.'
+    Write-Host 'Register its server-reachable URL in Administration > Operations > Register server. Give the server the same key for that URL in MODELRYX_CAD_WORKER_KEYS.'
     Write-Host 'When Modelryx runs in Docker Desktop, use -ListenAddress 0.0.0.0 and register http://host.docker.internal:PORT.'
 }
 finally {

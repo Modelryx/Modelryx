@@ -32,7 +32,7 @@ object storage access. Modelryx validates results and owns engineering records a
 ## External registration and routing
 
 Starting a worker makes its HTTP service available; it does not register it or change Modelryx
-routing. In **Administrator → External CAD Workers**, register the service URL and enable its
+routing. Under **Administration > Operations**, register the service URL and enable its
 worker ID. Modelryx uses the shared internal worker key to fetch and cache capabilities. Register
 again after changing advertised formats, roles, document kinds or dependency analysis support.
 The worker ID belongs to the registration; `cadSystem` identifies the native CAD system.
@@ -124,7 +124,7 @@ Native conversion and its caching belong to that worker; the platform no longer 
 separate legacy FreeCAD conversion/cache path. Processing responses expose `can_cancel`
 so clients do not need to infer cancellation support from CAD or job names.
 
-The in-repository [FreeCAD worker](../workers/freecad/README.md#reference-external-worker) is the
+The in-repository [FreeCAD worker](../workers/freecad/DEVELOPMENT.md#design) is the
 reference implementation. External workers follow the same registration, multipart submission,
 manifest and separate local-preprocessor boundaries; vendor runtimes, supported formats and
 optional output roles remain specific to each worker.
@@ -343,7 +343,7 @@ extract it from the validated package while preserving the original source ident
 extraction and conversion behind disposable process boundaries and propagate cancellation to
 owned child processes.
 
-FreeCAD provides [build and registration scripts](../workers/freecad/README.md#local-preprocessor-registration)
+FreeCAD provides [build and registration scripts](../workers/freecad/DEVELOPMENT.md#local-preprocessor)
 and an executable host as an example. The generic agent has no vendor SDK dependency.
 
 ## FreeCAD conversion profile
@@ -386,7 +386,7 @@ The operator reviews the report and resolves Item identities before Modelryx acc
 Workers must apply the same ZIP path and resource limits as for job submissions. Re-register after
 changing advertised capabilities.
 
-See the [standalone FreeCAD deployment](../workers/freecad/README.md#standalone-http-service)
+See the [standalone FreeCAD deployment](../workers/freecad/DEVELOPMENT.md#http-service)
 for the reference implementation.
 
 ## Shared STEP and geometry service

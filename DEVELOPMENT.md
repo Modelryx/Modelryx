@@ -91,11 +91,11 @@ the Docker services alone does not install these client components.
 
 For a Windows source installation:
 
-1. Install FreeCAD and the .NET 10 SDK. No converter dependencies are needed locally; see the [FreeCAD preprocessor guide](workers/freecad/README.md#local-preprocessor-registration).
-2. Configure an enabled FreeCAD worker under **Administrator > External CAD
-   Workers**, or set its reachable URL in **Operations > CAD server settings**.
+1. Install FreeCAD and the .NET 10 SDK. No converter dependencies are needed locally; see the [FreeCAD preprocessor guide](workers/freecad/README.md#3-set-up-open-cad-file).
+2. Configure an enabled FreeCAD worker under **Administration > Operations** with
+   **Register server**, or set its reachable URL there as **Default worker**.
    The dialog retrieves extensions from that server. Note the registered worker ID,
-   or use `freecad` for the standard URL-only service. See [standalone FreeCAD setup](workers/freecad/README.md#standalone-http-service)
+   or use `freecad` for the standard URL-only service. See [standalone FreeCAD setup](workers/freecad/README.md#1-start-the-worker)
    for starting and registering the service.
 3. Run these commands from the repository root on the client machine:
 
@@ -130,13 +130,13 @@ FreeCAD runs only as a separate HTTP worker, without platform database or object
 Copy `workers/freecad/.env.example` to `workers/freecad/.env` and set its worker key.
 Start it with `workers/freecad/scripts/start-freecad-server.ps1`; for Docker Desktop use
 `-ListenAddress 0.0.0.0`, then register `http://host.docker.internal:8090` in
-**Administrator > External CAD Workers**. Give the server the same key for that URL in
+**Administration > Operations > Register server**. Give the server the same key for that URL in
 `MODELRYX_CAD_WORKER_KEYS`.
 On another host use a reachable private/TLS URL. See [FreeCAD](workers/freecad/README.md).
 
 Extraction, metadata, geometry and previews run on the external server. Without a registration
 or configured external URL, FreeCAD processing is unavailable. Controlled CAD editing of
-FreeCAD parts is off by default ([Controlled CAD editing](docs/workers/cad-editing.md)). Open CAD File requires the separately installed
+FreeCAD parts is on by default ([Controlled CAD editing](docs/workers/cad-editing.md)). Open CAD File requires the separately installed
 local preprocessor; it only resolves references, rebases copies and packages source documents.
 
 ## Host Python API
@@ -185,7 +185,7 @@ The first published version does not include built-in backup or restore support.
 ## External worker boundary
 
 Only FreeCAD and STEP have built-in processing paths. Additional native CAD formats require
-an enabled registration under **Administrator > External CAD Workers**. The platform matches
+an enabled registration under **Administration > Operations**. The platform matches
 CAD system and source extension against advertised capabilities; ambiguous registrations fail
 instead of selecting a fallback. Worker implementations, native SDKs, installers, and runtime
 qualification belong in their own repositories.

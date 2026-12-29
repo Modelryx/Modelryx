@@ -120,7 +120,7 @@ and hashes before using the existing publication flow.
 
 The standalone worker owns FreeCAD and converter dependencies, native extraction and generated
 representations. It requires neither platform database credentials nor object storage access.
-Register it in External CAD Workers, or configure the external FreeCAD URL for the PFG client.
+Register it under **Administration > Operations**, or configure the external FreeCAD URL for the PFG client.
 An empty URL does not select local processing. The local preprocessor contains only the executable
 host, packaging entry point, dependency packager and its shared helper; it extracts no metadata.
 

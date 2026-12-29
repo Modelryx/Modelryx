@@ -266,7 +266,7 @@ foreach ($Worker in $CadWorkers) {
     if (-not $StepClientKeys.Contains($StepClientKey)) { $StepClientKeys.Add($StepClientKey) }
     $Lines = @(
         "# Copy these lines into the $Worker worker's .env. Keep this file private; reruns reuse it.",
-        "# Modelryx calls this worker at $Origin; register that URL under External CAD Workers.",
+        "# Modelryx calls this worker at $Origin; register that URL under Administration > Operations.",
         "Worker__ApiKey=$ApiKey",
         "StepWorker__ApiKey=$StepClientKey"
     )

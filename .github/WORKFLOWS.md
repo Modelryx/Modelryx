@@ -66,7 +66,7 @@ v2 layer cache scoped by FreeCAD version. Cache export is best-effort with a fiv
 The Docker context is the worker directory. Runtime and native tests use worker-owned versioned
 SDK/schema snapshots and do not install or import the platform. Worker dependency/configuration
 security scanning also runs in this workflow. Snapshot updates are explicit
-worker changes and therefore trigger native CI. See the [worker guide](../workers/freecad/README.md).
+worker changes and therefore trigger native CI. See the [worker guide](../workers/freecad/DEVELOPMENT.md#ci).
 
 ## FreeCAD compatibility
 

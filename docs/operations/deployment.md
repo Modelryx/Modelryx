@@ -37,8 +37,8 @@ Default startup includes API, database/storage initialization, general orchestra
 docker compose up -d --build
 ```
 
-Deploy FreeCAD separately using [the FreeCAD launcher](../../workers/freecad/README.md#standalone-http-service),
-then register its URL in **External CAD Workers**. Docker Desktop can reach a host worker at
+Deploy FreeCAD separately using [the FreeCAD launcher](../../workers/freecad/README.md#1-start-the-worker),
+then register its URL under **Administration > Operations**. Docker Desktop can reach a host worker at
 `http://host.docker.internal:8090` when started with `-ListenAddress 0.0.0.0`. Other hosts require
 a private reachable address/TLS endpoint. Starting a service does not register it.
 

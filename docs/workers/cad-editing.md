@@ -22,7 +22,7 @@ NX supports conversion only.
 
 Set a value to `false` to switch editing off there. A worker with editing on adds an `editing`
 block (edit contract version 1) to `GET /api/v1/capabilities`. Modelryx stores the capabilities of
-a worker registered under **Administration > External CAD Workers** when it is registered, so after
+a worker registered under **Administration > Operations** when it is registered, so after
 upgrading a worker from a release where editing was off, or after changing its setting, open the
 registration and re-register it. A worker found through `MODELRYX_CAD_WORKER_URL` is read on each
 request.
@@ -87,7 +87,7 @@ AutoCAD DWG files, are not edited.
 
 The FreeCAD worker can add a drawing page to a part: three views, a 3D view, the overall size, and
 the size and position of holes, slots, rectangular pockets and radii. It is a draft to check and complete, not a drawing to manufacture from. The
-[worker README](../../workers/freecad/README.md#automatic-drawings) lists what it shows.
+[development guide of the worker](../../workers/freecad/DEVELOPMENT.md#automatic-drawings) lists what it shows.
 
 1. Open a working FreeCAD part revision and choose **More > Make drawing**, then press **Make drawing**.
    The item number, name and material and your name go into the title block.
@@ -114,7 +114,7 @@ reason). The edit panel and the review page show it, and the review page of an e
 ## New parts from a form
 
 The FreeCAD worker can also build a new part: a plate, block, L bracket, U channel or disc with holes,
-threads, bolt circles, pockets and slots. The [worker README](../../workers/freecad/README.md#new-parts-from-a-form)
+threads, bolt circles, pockets and slots. The [development guide of the worker](../../workers/freecad/DEVELOPMENT.md#new-parts-from-a-form)
 describes the form. People who may create Items can describe the part in
 [Ask Modelryx](../ai/controlled-actions.md), which fills in the form, or use the API.
 

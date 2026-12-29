@@ -110,7 +110,7 @@ The backups in `MODELRYX_BACKUP_DIR` are not encrypted, like the database beside
 
 ### See whether it works
 
-**Administrator > Operations** shows the last complete backup, its size, the second copy and the last restore test.
+**Administration > Operations** shows the last complete backup, its size, the second copy and the last restore test.
 Administrators get a notification when a run fails, and one each day when no run was reported for a day and a half.
 The messages of all runs are in `backup.log` in the backup folder. Modelryx cannot warn you while the server itself is
 off, so look at the page now and then.

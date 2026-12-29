@@ -77,7 +77,7 @@ per-worker keys without downtime:
 
 1. Add the dedicated keys above on the server and on each worker, keeping the shared key.
    Restart each service. Calls switch to dedicated keys as each side picks them up.
-2. Check **Administrator > External CAD Workers** and the operations status page: every worker
+2. Check the CAD servers and the status under **Administration > Operations**: every worker
    should be online.
 3. Remove `MODELRYX_INTERNAL_WORKER_KEY` from the server, the STEP worker and every worker host
    (Inventor `.env`, FreeCAD `.env`), then restart. A worker you missed now shows as offline or
