@@ -1,4 +1,4 @@
-"""Every documented setting must reach the server, with the default that the server has."""
+"""Every setting must reach the server, with the default that the server has."""
 
 import json
 import re
@@ -16,20 +16,30 @@ FIXED = {
     "MODELRYX_STEP_WORKER_URL",
     "MODELRYX_STORAGE_ROOT",
     "MODELRYX_PROCESSING_WORKER_ROLE",
+    "MODELRYX_PROCESS_ROLE",  # Each program sets it for itself.
 }
 
 
-def test_documented_settings_reach_the_server() -> None:
-    documents = [ROOT / ".env.example", ROOT / "README.md", ROOT / "DEVELOPMENT.md"]
-    documents += (ROOT / "docs").rglob("*.md")
-    passed = set(re.findall(r"\$\{(MODELRYX_\w+)", COMPOSE)) | FIXED
-    lost = {
-        f"{name} ({document.relative_to(ROOT).as_posix()})"
-        for document in documents
-        for name in re.findall(r"MODELRYX_\w+", document.read_text(encoding="utf-8"))
-        if name.removeprefix("MODELRYX_").lower() in FIELDS and name not in passed
-    }
+def test_every_setting_reaches_the_server() -> None:
+    # Both the API and the general worker get this block.
+    shared = COMPOSE.split("environment: &app-environment", 1)[1].split("depends_on:", 1)[0]
+    passed = set(re.findall(r"\$\{(MODELRYX_\w+)", shared)) | FIXED
+    lost = {f"MODELRYX_{name.upper()}" for name in FIELDS} - passed
     assert not lost, "Add these to the environment of the API in compose.yaml"
+
+
+def test_every_setting_is_used() -> None:
+    server = ROOT / "server/src/server/modelryx"
+    code = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in server.rglob("*.py")
+        if path.name != "config.py"
+    )
+    # Validators and helper functions of the settings use some of them.
+    config = (server / "core/config.py").read_text(encoding="utf-8")
+    code += config.split("class Settings(", 1)[0] + config.split("@field_validator", 1)[1]
+    unused = {name for name in FIELDS if not re.search(rf"\b{name}\b", code)}
+    assert not unused, "Nothing reads these settings"
 
 
 def test_compose_has_the_defaults_of_the_server() -> None:

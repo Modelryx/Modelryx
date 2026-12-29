@@ -20,6 +20,9 @@ object-volume access. Set `MODELRYX_STORAGE_BACKEND=s3` to keep files in an S3-c
 instead of the volume, so the API and general worker can run on separate hosts; see
 [object-storage.md](object-storage.md).
 
+Limits and times, such as the largest upload and how long a checkout lasts, are optional. They are
+listed with their defaults in `.env.example`. Run `docker compose up -d` after a change.
+
 Validate without printing resolved secrets:
 
 ```powershell

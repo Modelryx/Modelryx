@@ -332,6 +332,12 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- **Settings in `.env` that Docker ignored**: 31 settings now reach the server, such as the largest upload, how long a
+  checkout lasts and the limits of duplicate detection. **Check your `.env` before you update**, since a value that had no
+  effect until now will be used. `MODELRYX_MAX_ASSEMBLY_FILES`, `MODELRYX_MAX_ASSEMBLY_OCCURRENCES` and
+  `MODELRYX_MAINTENANCE_CLEANUP_FAILURE_THRESHOLD` did nothing anywhere and are gone.
+  The API also counts the database connections of a general worker correctly when
+  `MODELRYX_GENERAL_WORKER_CONCURRENCY` is changed.
 - **Storage clean-up** (`modelryx.services.reconcile --delete`) no longer deletes files and then stops with an error when
   someone had cancelled an additional file. It repairs the records of files that this removed, also deletes the files of
   cancelled uploads, and changes nothing without `--delete`. Do not use `--delete` with an older version. See

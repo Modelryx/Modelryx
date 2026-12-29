@@ -169,8 +169,6 @@ class Settings(BaseSettings):
     login_known_client_days: int = Field(default=30, ge=0, le=365)
     log_level: str = "INFO"
     max_upload_bytes: int = 2 * 1024 * 1024 * 1024
-    max_assembly_files: int = 500
-    max_assembly_occurrences: int = 10_000
     max_assembly_upload_bytes: int = 20 * 1024 * 1024 * 1024
     upload_expiry_seconds: int = 3600
     checkout_expiry_seconds: int = 8 * 60 * 60
@@ -222,7 +220,6 @@ class Settings(BaseSettings):
     general_worker_refresh_concurrency: int = Field(default=1, ge=0, le=8)
     worker_heartbeat_timeout_seconds: int = 30
     maintenance_cleanup_seconds: float = 300.0
-    maintenance_cleanup_failure_threshold: int = 3
     processing_stale_seconds: int = 3600
     # Controlled CAD editing (FreeCAD, Inventor and AutoCAD workers). On by default; it is offered
     # only for files a registered worker advertises editing for. False switches every route off.

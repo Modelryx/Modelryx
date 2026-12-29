@@ -26,10 +26,10 @@ docker compose --profile maintenance run --rm reconcile python -m modelryx.servi
 Modelryx can stay on. The command:
 
 - cancels additional files that were uploaded or started more than an hour ago
-  and never saved, so **ask people to save their work first**;
+  (`MODELRYX_UPLOAD_EXPIRY_SECONDS`) and never saved, so **ask people to save their work first**;
 - deletes files of cancelled uploads, and of uploads where an existing part was used instead;
 - deletes shared content when no file refers to it any more;
-- keeps every other unused file for a day;
+- keeps every other unused file for a day (`MODELRYX_ORPHAN_GRACE_SECONDS`);
 - keeps unfinished uploads on the check-in page, and new parts until they expire.
 
 A record is always removed before its file. If the command stops halfway, run it again.
