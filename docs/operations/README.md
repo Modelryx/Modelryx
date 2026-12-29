@@ -17,6 +17,8 @@ Guides for deploying, managing, and maintaining Modelryx in production environme
 
 - **[backup-and-restore.md](backup-and-restore.md)** - Consistent backups of PostgreSQL and the object volume, restore into an empty stack, and restore drills
 
+- **[storage-cleanup.md](storage-cleanup.md)** - Finding missing files and deleting files that nothing uses
+
 - **[database.md](database.md)** - Database schema and configuration
   - Database schema overview
   - Schema creation and upgrade overview

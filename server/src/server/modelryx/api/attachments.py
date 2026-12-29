@@ -1983,6 +1983,7 @@ def cancel_additional_file_stage(
         raise HTTPException(status_code=409, detail="Committed staging cannot be cancelled")
     upload_partial_path(settings, stage.storage_key).unlink(missing_ok=True)
     stage.status = "CANCELLED"
+    stage.content_blob_id = None
     checkout = active_attachment_checkout(db, stage.item_id, stage.attachment_id)
     if checkout is not None and checkout.owner_id == user.id:
         # A revision attachment editor owns its creation checkout for the whole

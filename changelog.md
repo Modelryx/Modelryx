@@ -332,6 +332,11 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- **Storage clean-up** (`modelryx.services.reconcile --delete`) no longer deletes files and then stops with an error when
+  someone had cancelled an additional file. It repairs the records of files that this removed, also deletes the files of
+  cancelled uploads, and changes nothing without `--delete`. Do not use `--delete` with an older version. See
+  [Storage clean-up](docs/operations/storage-cleanup.md).
+- **Check-in of a new part** that is refused gives the reason instead of a server error, and leaves no file behind.
 - **STEP worker on Windows**: a job could stay queued or in progress forever when its status was read at the moment it
   was saved. The worker now tries again. The Docker image was not affected.
 - **Check-in finds duplicates of drawings**: uploading a file that already exists as a drawing item offers that item.

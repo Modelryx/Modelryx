@@ -270,8 +270,9 @@ def check_in_draft(
         request.state.request_id,
     )
     staged_file = db.scalar(select(StagingFile).where(StagingFile.staging_id == staging.id))
-    storage.copy(key, staged_file.storage_key)
+    storage_key = staged_file.storage_key
     try:
+        storage.copy(key, storage_key)
         staged_file.state = "VERIFIED"
         # Its geometry is known, so parts that look the same are found before the check-in.
         record_staging_metadata(
@@ -294,7 +295,6 @@ def check_in_draft(
             details={"staging_id": str(staging.id)},
         )
         response = PartDraftCheckInResponse(draft_id=draft.id, staging_id=staging.id)
-        storage_key = staged_file.storage_key
         db.commit()
     except Exception:
         db.rollback()

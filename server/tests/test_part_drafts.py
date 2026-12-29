@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 from auth_helpers import AUTH
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from modelryx.api.main import app
 from modelryx.cad import part_drafts
@@ -406,6 +407,25 @@ def test_a_damaged_file_is_not_checked_in(monkeypatch, cad):
     get_storage(get_settings()).put_bytes(source, b"damaged")
     refused = client.post(f"{URL}/{draft_id}/check-in", headers=AUTH)
     assert refused.status_code == 409 and "damaged" in refused.json()["detail"]
+
+
+def test_a_refused_check_in_gives_the_reason_and_leaves_no_file(monkeypatch, cad):
+    draft_id = created()
+    work(monkeypatch)
+    storage = get_storage(get_settings())
+    before = {row.key for row in storage.iter_objects("staging/")}
+
+    def refuse(*args, **kwargs):
+        assert {row.key for row in storage.iter_objects("staging/")} > before
+        raise HTTPException(422, "Complete geometry metadata is required")
+
+    with monkeypatch.context() as patched:
+        patched.setattr("modelryx.api.part_drafts.record_staging_metadata", refuse)
+        refused = client.post(f"{URL}/{draft_id}/check-in", headers=AUTH)
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == "Complete geometry metadata is required"
+    assert {row.key for row in storage.iter_objects("staging/")} == before
+    assert client.post(f"{URL}/{draft_id}/check-in", headers=AUTH).status_code == 200
 
 
 def test_file_names_are_accepted_everywhere():

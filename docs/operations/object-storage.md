@@ -123,7 +123,8 @@ The JSON report is attached to the run.
   yet are under `part-drafts/<draft>/`.
 - `GET /api/v1/operations/status` reports `storage_free_bytes` as `null`, because a bucket has no
   fixed capacity.
-- `python -m modelryx.services.reconcile` lists the bucket prefix to find orphaned objects.
+- `python -m modelryx.services.reconcile` lists the bucket prefix to find orphaned objects. See
+  [Storage clean-up](storage-cleanup.md).
 
 ## Moving an existing installation from local to S3
 
