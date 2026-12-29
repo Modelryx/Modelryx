@@ -76,7 +76,7 @@ def add_hidden_parts(annotations, children):
     """
     for view in annotations.views:
         found, lost = [], 0
-        for path in annotations.hidden_parts.get(view["stable_id"], []):
+        for path in annotations.hidden_parts.get(view["id"], []):
             occurrence, names = "step-root", []
             for candidates in path:
                 below = children.get(occurrence, [])
@@ -908,7 +908,12 @@ class StepToGlbConverter:
             metadata["pmi"] = annotations.entries
         if annotations.views:
             metadata["pmi_views"] = annotations.views
-        metadata["quality"]["warnings"] += annotations.warnings
+        quality = metadata["quality"]
+        quality["sections"]["pmi"] = {"status": "partial" if annotations.warnings else "complete"}
+        quality["warnings"] += [
+            {"code": "PMI_INCOMPLETE", "section": "pmi", "text": text}
+            for text in annotations.warnings
+        ]
         metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
         logger.info("Read annotations count=%s pictures=%s", len(annotations.entries), len(annotations.pictures))
 

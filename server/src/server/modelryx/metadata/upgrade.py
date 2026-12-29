@@ -457,7 +457,13 @@ class _Upgrade:
             if _text(row.get("name"))
         }
         common = _rows(self.old.get("parameters"))
-        names = {str(row.get("native_name") or row.get("name")) for row in common}
+        spelled = [_text(row.get("native_name"), 2000) for row in common]
+        # A native name such as Length can stand for one property of many objects.
+        common = [
+            {**row, "native_name": name if name and spelled.count(name) == 1 else row.get("name")}
+            for row, name in zip(common, spelled, strict=True)
+        ]
+        names = {str(row.get(key)) for row in common for key in ("native_name", "name")}
         rest = [row for name, row in native.items() if name not in names]
         for row in [*common, *rest]:
             name = _text(row.get("native_name") or row.get("name"), 2000)
@@ -732,7 +738,7 @@ class _Upgrade:
     def assembly(self, kind: str) -> dict[str, Any]:
         old = _map(self.old.get("assembly"))
         native = {}
-        for row in _rows(self.native.get("occurrences")):
+        for row in _component_rows(_rows(self.native.get("occurrences")), kind):
             identity = _text(row.get("id") or row.get("occurrenceId"), 2000)
             if identity:
                 native.setdefault(identity, row)
@@ -979,6 +985,43 @@ class _Upgrade:
             )
             return {}
         return rest
+
+
+def _component_rows(rows: list[Mapping[str, Any]], kind: str) -> list[Mapping[str, Any]]:
+    """The occurrences without those that only show the model tree.
+
+    Some documents list the file itself, its sketches, features and joints with the components.
+    They say so with a node type, which the other documents do not have.
+    """
+    if not any(row.get("nodeType") for row in rows):
+        return rows
+    if kind == "part":
+        return []
+    left = {
+        str(row.get("occurrenceId")): row
+        for row in rows
+        if _map(row.get("source")).get("occurrenceRole") != "navigation"
+        and row.get("nodeType") not in {"reference", "joint", "feature"}
+    }
+    # A group that holds no component, such as the list of the joints.
+    while True:
+        holders = {str(row.get("parentOccurrenceId")) for row in left.values()}
+        empty = {key for key, row in left.items() if row.get("nodeType") == "assembly"} - holders
+        if not empty:
+            break
+        left = {key: row for key, row in left.items() if key not in empty}
+    # The file, and one group that holds everything in it, are the assembly itself.
+    for _level in range(2):
+        top = [key for key, row in left.items() if row.get("parentOccurrenceId") not in left]
+        if len(top) == 1 and left[top[0]].get("nodeType") == "assembly":
+            del left[top[0]]
+            left = {
+                key: {**row, "parentOccurrenceId": None}
+                if row.get("parentOccurrenceId") == top[0]
+                else row
+                for key, row in left.items()
+            }
+    return list(left.values())
 
 
 class _Definitions:

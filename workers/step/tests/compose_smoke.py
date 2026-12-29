@@ -85,6 +85,7 @@ metadata = json.loads(outputs["metadata"])
 preview = json.loads(outputs["preview"])
 raw_metadata = json.loads(outputs["raw-metadata"])
 assert metadata["schema"] == "modelryx.part-metadata"
+assert metadata["schema_version"] == "2.0"
 assert metadata["source"]["worker_version"] == worker_version, metadata["source"]
 assert metadata["identity"]["name"] == "smoke-box"
 assert preview["items"][0]["source"]["filename"] == "smoke-box.step"

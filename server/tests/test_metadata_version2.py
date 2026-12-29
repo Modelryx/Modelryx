@@ -281,6 +281,64 @@ def test_freecad_data_that_modelryx_uses_leaves_native() -> None:
     assert set(result["native"]) == {"link_arrays", "document_health"}
 
 
+def tree_row(identity, parent, node, name, role="structural") -> dict:
+    return {
+        "occurrenceId": identity, "parentOccurrenceId": parent, "partId": f"part-{identity}",
+        "nodeType": node, "name": name, "source": {"occurrenceRole": role},
+    }  # fmt: skip
+
+
+def test_the_model_tree_is_not_taken_for_components() -> None:
+    metadata = load("creo-part")
+    metadata["identity"]["kind"] = "assembly"
+    metadata["assembly"] = {"is_assembly": True, "instance_count": 3}
+    metadata["native"] = {
+        "occurrences": [
+            tree_row("file", None, "assembly", "drive"),
+            tree_row("drive", "file", "assembly", "Drive"),
+            tree_row("body", "drive", "body", "Housing"),
+            tree_row("sketch", "body", "part", "Sketch", "navigation"),
+            tree_row("group", "drive", "assembly", "Bolts"),
+            tree_row("bolt", "group", "part", "Bolt"),
+            tree_row("joints", "drive", "assembly", "Joints"),
+            tree_row("joint", "joints", "joint", "Fixed"),
+            tree_row("plane", "drive", "reference", "XY"),
+        ]
+    }
+
+    assembly = upgraded(metadata)["assembly"]
+
+    assert [(row["name"], row.get("parent_id")) for row in assembly["components"]] == [
+        ("Housing", None),
+        ("Bolts", None),
+        ("Bolt", "group"),
+    ]
+
+    metadata["identity"]["kind"] = "part"
+    metadata["assembly"] = {"is_assembly": False}
+    assert "assembly" not in upgraded(metadata)
+
+
+def test_parameters_of_different_objects_can_have_the_same_native_name() -> None:
+    metadata = load("creo-part")
+    rows = [
+        {"name": "Pad.Length", "native_name": "Length", "value": 5, "unit": "mm"},
+        {"name": "Box.Length", "native_name": "Length", "value": 7, "unit": "mm"},
+        {"name": "Thickness", "native_name": "Sheet.A1", "value": 2, "unit": "mm"},
+    ]
+    rows = [{**row, "is_key": True, "is_user": True} for row in rows]
+    metadata["parameters"] = rows
+    metadata["native"] = {"parameters": rows}
+
+    parameters = upgraded(metadata)["parameters"]
+
+    assert [(row["name"], row["value"]) for row in parameters] == [
+        ("Pad.Length", 5),
+        ("Box.Length", 7),
+        ("Sheet.A1", 2),
+    ]
+
+
 def test_large_diagnostic_data_is_left_out_with_a_warning() -> None:
     metadata = load("inventor-part")
     metadata["native"]["dump"] = "x" * 300_000

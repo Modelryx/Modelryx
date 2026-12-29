@@ -49,8 +49,9 @@ A part is described once in `definitions`. Each placement in `components` points
 
 - `transform` places the component in its parent, row by row, in mm. The last row is `0 0 0 1`.
   Leave it out when it is not known.
-- `bom.included` is false for a component that the CAD system leaves out of the BOM.
-  Everything under it is left out too.
+- `bom.included` is false for a component without a line in the managed BOM: the CAD system leaves
+  it out, or it is modelled inside the file. Everything under it is left out too, unless its own
+  `bom` names another parent.
 - `bom.parent_id` is only sent when the BOM parent is not `parent_id`. Null is the top level.
 
 ## Annotations

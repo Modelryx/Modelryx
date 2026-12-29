@@ -15,8 +15,8 @@ INPUTS = {
         "vendor/worker-sdk/src/modelryx_worker_sdk/__init__.py",
     "worker-sdk/src/modelryx_worker_sdk/part_form.py":
         "vendor/worker-sdk/src/modelryx_worker_sdk/part_form.py",
-    "server/src/server/modelryx/metadata/schemas/part_metadata_v1.json":
-        "contracts/part_metadata_v1.json",
+    "server/src/server/modelryx/metadata/schemas/part_metadata_v2.json":
+        "contracts/part_metadata_v2.json",
 }
 
 
@@ -34,7 +34,7 @@ def main():
                    and any(isinstance(t, ast.Name) and t.id == "CONTRACT_VERSION"
                            for t in node.targets))
     package = tomllib.loads(data["vendor/worker-sdk/pyproject.toml"][1].decode("utf-8"))
-    schema = json.loads(data["contracts/part_metadata_v1.json"][1])
+    schema = json.loads(data["contracts/part_metadata_v2.json"][1])
     manifest = {"contractVersion": version, "sdkVersion": package["project"]["version"],
                 "partMetadataVersion": schema["properties"]["schema_version"]["const"],
                 "files": []}

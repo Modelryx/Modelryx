@@ -353,7 +353,7 @@ def verify_automatic_drawings(
     extract_metadata(str(root / "drawn-plate.FCStd"), str(extracted))
     metadata = json.loads(extracted.read_text())
     values = sorted(
-        (entity["dimension_kind"], entity["value"])
+        (entity["subtype"], entity["value"])
         for drawing in metadata["drawings"]
         for entity in drawing["entities"]
         if entity["type"] == "DIMENSION"

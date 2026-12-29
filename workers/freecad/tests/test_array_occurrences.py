@@ -49,6 +49,7 @@ def test_verified_array_elements_keep_visibility_and_suppression_separate() -> N
     assert records[1]["suppressed"] is True and records[1]["display"]["visible"] is False
     assert records[0]["parentOccurrenceId"] == "array"
     assert records[0]["source"]["identityBasis"] == "array_index"
+    assert records[0]["transform"] == [value for row in matrix["matrix"] for value in row]
     unknown = deepcopy(array)
     unknown["elements"][0]["suppression"] = {"source": "not_exposed", "state": "unknown"}
     assert verified_array_occurrences(unknown, [container], lambda *_parts: "id") is None

@@ -5,7 +5,7 @@ loaders change names that occur twice:
 
 - `{"modelryx": {"picture": id, "right": …, "normal": …, "center": …}}`, with a child for its lines
   and one for its filled shapes
-- `{"modelryx": {"faces": stable_id}}`, the faces that an annotation applies to
+- `{"modelryx": {"faces": id}}`, the faces that an annotation applies to
 """
 
 import json

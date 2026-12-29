@@ -23,7 +23,7 @@ def test_contract_snapshots_match_their_release_manifest():
         assert actual == entry["sha256"], f"Contract snapshot hash mismatch: {entry['path']}"
     package = tomllib.loads((ROOT / "vendor/worker-sdk/pyproject.toml").read_text(encoding="utf-8"))
     assert package["project"]["version"] == manifest["sdkVersion"]
-    schema = json.loads((ROOT / "contracts/part_metadata_v1.json").read_text(encoding="utf-8"))
+    schema = json.loads((ROOT / "contracts/part_metadata_v2.json").read_text(encoding="utf-8"))
     assert schema["properties"]["schema_version"]["const"] == manifest["partMetadataVersion"]
 
 

@@ -60,13 +60,20 @@ jobs:
       - name: Check STEP metadata against the PartMetadata contract
         run: |
           pip install "jsonschema>=4.23,<5"
-          docker run --rm modelryx/step-worker:ci python -c '
-          import json
-          from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox
-          from converter.step_metadata import extract_part_metadata
-          print(json.dumps(extract_part_metadata(BRepPrimAPI_MakeBox(10, 20, 30).Shape(), "box.step")))
-          ' | tail -n 1 > /tmp/step-metadata.json
-          python -m jsonschema -i /tmp/step-metadata.json server/src/server/modelryx/metadata/schemas/part_metadata_v1.json
+          for name in inventor-part-inch inventor-assembly-views nist-ctc-01; do
+            docker run --rm --env NAME="$name" modelryx/step-worker:ci python -c '
+          import gzip, os, sys
+          from pathlib import Path
+          sys.path.insert(0, "/app/converter")
+          from step_to_glb import StepToGlbConverter
+          folder = Path("/tmp")
+          fixture = Path("/app/tests/fixtures/pmi") / (os.environ["NAME"] + ".stp.gz")
+          (folder / "model.stp").write_bytes(gzip.decompress(fixture.read_bytes()))
+          StepToGlbConverter().convert(folder / "model.stp", folder / "model.glb")
+          print("METADATA", *(folder / "part-metadata.json").read_text().splitlines())
+          ' | sed -n 's/^METADATA //p' > "/tmp/$name.json"
+            python -m jsonschema -i "/tmp/$name.json" server/src/server/modelryx/metadata/schemas/part_metadata_v2.json
+          done
       - name: Run STEP service smoke test
         shell: bash
         run: |

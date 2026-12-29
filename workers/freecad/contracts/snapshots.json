@@ -1,7 +1,7 @@
 {
   "contractVersion": "1.0",
   "sdkVersion": "0.2.0",
-  "partMetadataVersion": "1.0",
+  "partMetadataVersion": "2.0",
   "files": [
     {
       "path": "vendor/worker-sdk/pyproject.toml",
@@ -24,9 +24,9 @@
       "sha256": "7d557e83b0f94eb297e049453069df40bede16973bf774a24e24c05688b6896a"
     },
     {
-      "path": "contracts/part_metadata_v1.json",
-      "source": "server/src/server/modelryx/metadata/schemas/part_metadata_v1.json",
-      "sha256": "1898d7a5b3a5806d349a2bdc1a690050576b2051fecce6a42b46ad076a16081f"
+      "path": "contracts/part_metadata_v2.json",
+      "source": "server/src/server/modelryx/metadata/schemas/part_metadata_v2.json",
+      "sha256": "cf5a4d3eaa961b265b4cc6c5142097814d2d091b29ccfb7313442b57ceea06ba"
     }
   ]
 }

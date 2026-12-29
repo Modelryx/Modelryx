@@ -106,7 +106,7 @@ In the STEP worker, `converter/step_text.py` reads the text of a STEP file, `ste
 annotations in it, and `annotation_glb.py` writes their pictures. No new library is needed. A file without annotations is recognized at once and costs no time. It delivers two things:
 
 1. **Values** in the optional list `pmi` of
-   [PartMetadata](partmetadata-v1.md#133-dimensions-and-tolerances-on-the-model). The server can search and compare
+   [PartMetadata](partmetadata-v2.md#annotations). The server can search and compare
    it, and Ask Modelryx can answer from it, without opening a 3D file.
 2. **Pictures** in a second file `pmi.glb`, next to `model.glb`. It has one node for each picture, with its
    lines, its filled letters and the direction from which it can be read, and one node for the faces that each

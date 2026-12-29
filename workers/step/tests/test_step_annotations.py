@@ -24,7 +24,7 @@ def read(tmp_path: Path, name: str) -> Annotations:
 
 
 def without(entry: dict, *names: str) -> dict:
-    return {k: v for k, v in entry.items() if k not in ("stable_id", "picture", *names)}
+    return {k: v for k, v in entry.items() if k not in ("id", "picture", *names)}
 
 
 def by_name(annotations: Annotations) -> dict[str, dict]:
@@ -73,11 +73,11 @@ def test_reads_everything_that_inventor_writes(tmp_path: Path) -> None:
         "Surface Texture 1": {"type": "OTHER"},
     }
     assert annotations.warnings == []
-    assert len({entry["stable_id"] for entry in annotations.entries}) == 13
+    assert len({entry["id"] for entry in annotations.entries}) == 13
     assert len(annotations.pictures) == 13
     # A distance has two faces, a hole one, and a general note none.
     faces = {
-        entry["name"]: len(annotations.faces.get(entry["stable_id"], ()))
+        entry["name"]: len(annotations.faces.get(entry["id"], ()))
         for entry in annotations.entries
     }
     assert (faces["Linear Dimension 1"], faces["Diameter Dimension 1"]) == (2, 1)
@@ -102,12 +102,12 @@ def test_pictures_are_in_millimeters_and_know_how_they_are_read(tmp_path: Path) 
     assert np.allclose(places[0], places[1], atol=3)
 
 
-def test_keeps_the_unit_of_the_file(tmp_path: Path) -> None:
+def test_inches_become_millimeters_and_stay_known(tmp_path: Path) -> None:
     entries = by_name(read(tmp_path, "inventor-part-inch"))
     boss = entries["Diameter Dimension 2"]
-    assert boss["unit"] == "in"
-    assert boss["value"] == pytest.approx(20 / 25.4)
-    assert (boss["lower"], boss["upper"]) == pytest.approx((0.02 / 25.4, 0.05 / 25.4))
+    assert (boss["value"], boss["unit"], boss["source_unit"]) == (20, "mm", "in")
+    assert boss["source_value"] == pytest.approx(20 / 25.4)
+    assert (boss["lower"], boss["upper"]) == pytest.approx((0.02, 0.05))
 
 
 def test_an_assembly_has_only_its_own_annotations(tmp_path: Path) -> None:
@@ -208,7 +208,7 @@ def read_text(tmp_path: Path, text: str) -> Annotations:
 def test_places_pictures_and_shares_them_between_the_rows_of_a_frame(tmp_path: Path) -> None:
     annotations = read_text(tmp_path, COMPOSITE)
     datums = [{"label": "H-J", "modifiers": ["maximum_material_requirement"]}]
-    assert [(e["value"], e["unit"], e["datums"], e["picture"]) for e in annotations.entries] == [
+    assert [(e["source_value"], e["source_unit"], e["datums"], e["picture"]) for e in annotations.entries] == [
         (0.05, "in", datums, "picture-31"), (0.02, "in", datums, "picture-31"),
     ]
     picture = annotations.pictures["picture-31"]
@@ -221,16 +221,16 @@ def test_places_pictures_and_shares_them_between_the_rows_of_a_frame(tmp_path: P
 def test_one_bad_annotation_does_not_cost_the_others(tmp_path: Path) -> None:
     broken = COMPOSITE.replace("LENGTH_MEASURE(0.05)", "LENGTH_MEASURE('?')")
     annotations = read_text(tmp_path, broken)
-    assert [entry["value"] for entry in annotations.entries] == [0.02]
+    assert [entry["source_value"] for entry in annotations.entries] == [0.02]
     assert annotations.warnings == ["PMI: 1 × annotation could not be read."]
     # Nor does a link that leads nowhere.
     links = "#50=PLUS_MINUS_TOLERANCE();\n#51=TOLERANCE_ZONE('');"
     annotations = read_text(tmp_path, COMPOSITE + links)
-    assert [entry["value"] for entry in annotations.entries] == [0.05, 0.02]
+    assert [entry["source_value"] for entry in annotations.entries] == [0.05, 0.02]
     assert annotations.warnings == ["PMI: 2 × link could not be read."]
     unreadable = COMPOSITE.replace("COORDINATES_LIST('',4,((0.,0.,0.),", "COORDINATES_LIST('',4,((")
     annotations = read_text(tmp_path, unreadable)
-    assert [entry["value"] for entry in annotations.entries] == [0.05, 0.02]
+    assert [entry["source_value"] for entry in annotations.entries] == [0.05, 0.02]
     assert "picture" not in annotations.entries[0]
 
 
@@ -247,9 +247,9 @@ def test_pictures_away_from_the_model_are_left_out() -> None:
 
     annotations = Annotations(
         entries=[
-            {"stable_id": "1", "type": "NOTE", "picture": "near"},
-            {"stable_id": "2", "type": "NOTE", "picture": "corner of the window"},
-            {"stable_id": "3", "type": "GDT", "picture": "elsewhere"},
+            {"id": "1", "type": "NOTE", "picture": "near"},
+            {"id": "2", "type": "NOTE", "picture": "corner of the window"},
+            {"id": "3", "type": "GDT", "picture": "elsewhere"},
         ],
         pictures={
             p.id: p

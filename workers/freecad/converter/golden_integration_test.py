@@ -28,6 +28,19 @@ from fcstd_to_modelryx_glb import (
 from techdraw_extractor import _valid_3d_references
 
 
+def extract_evidence(source: str, output: str) -> dict:
+    """Write the raw record of a document, and return the valid document made from it."""
+    document = Path(f"{output}.part-metadata.json")
+    extract_fcstd_part_metadata(source, str(document), output)
+    return validate_part_metadata(json.loads(document.read_text()))
+
+
+def package_evidence(package: Path) -> dict:
+    """The raw record of a conversion, after a check of the document made from it."""
+    validate_part_metadata(json.loads(package.with_suffix(".part-metadata.json").read_text()))
+    return json.loads(package.with_suffix(".freecad-raw-metadata.json").read_text())
+
+
 def make_fixture(path: Path) -> None:
     document = FreeCAD.newDocument("ModelryxGoldenAssembly")
     try:
@@ -265,9 +278,8 @@ def verify_drawn_holes(root: Path) -> None:
         finally:
             FreeCAD.closeDocument(document.Name)
         output = path.with_suffix(".json")
-        extract_fcstd_part_metadata(str(path), str(output))
+        extract_evidence(str(path), str(output))
         metadata = json.loads(output.read_text())
-        validate_part_metadata(metadata)
         summary = metadata["features"]["summary"]
         holes = sorted(
             (hole["diameter_mm"], hole["count"], hole["through"], hole.get("depth_mm"))
@@ -370,9 +382,8 @@ def verify_pattern_holes(root: Path) -> None:
         finally:
             FreeCAD.closeDocument(document.Name)
         output = path.with_suffix(".json")
-        extract_fcstd_part_metadata(str(path), str(output))
+        extract_evidence(str(path), str(output))
         metadata = json.loads(output.read_text())
-        validate_part_metadata(metadata)
         found = {}
         for hole in metadata["features"].get("holes", []):
             key = (hole["diameter_mm"], hole["through"], hole.get("depth_mm"), hole["kind"])
@@ -1354,11 +1365,8 @@ def main() -> int:
         assert diagnostics["statistics"]["meshes"] == 1
 
         assert diagnostics["statistics"]["triangles"] == 24
-        raw_metadata = json.loads(
-            package_path.with_suffix(".freecad-raw-metadata.json").read_text()
-        )
+        raw_metadata = package_evidence(package_path)
         part_metadata = json.loads(package_path.with_suffix(".part-metadata.json").read_text())
-        validate_part_metadata(part_metadata)
         metadata_only_path = root / "metadata-only.json"
         tessellation_functions = (
             "mesh_for_shape",
@@ -1374,11 +1382,10 @@ def main() -> int:
         try:
             for name in tessellation_functions:
                 setattr(converter, name, reject_tessellation)
-            extract_fcstd_part_metadata(str(source), str(metadata_only_path))
+            metadata_only = extract_evidence(str(source), str(metadata_only_path))
         finally:
             for name, value in originals.items():
                 setattr(converter, name, value)
-        metadata_only = json.loads(metadata_only_path.read_text())
         part_metadata["source"].pop("extracted_at")
         metadata_only["source"].pop("extracted_at")
         assert metadata_only == part_metadata
@@ -1387,37 +1394,45 @@ def main() -> int:
         assert part_metadata["native"]["source_document"] == manifest["source"]["document"]
         assert raw_metadata["native"]["assembly_model"] == "APP_PART"
         assert part_metadata["native"]["assembly_model"] == "APP_PART"
-        assert part_metadata["native"]["workbench_requirements"] == []
+        assert raw_metadata["native"]["workbench_requirements"] == []
         assert part_metadata["schema"] == "modelryx.part-metadata"
-        assert part_metadata["native"]["extraction_diagnostics"] == []
-        assert part_metadata["extraction"]["sections"]["geometry"] == {
+        assert raw_metadata["native"]["extraction_diagnostics"] == []
+        assert raw_metadata["extraction"]["sections"]["geometry"] == {
             "status": "complete",
             "records_found": 2,
             "records_skipped": 0,
             "method": "native_shape",
             "confidence": 1.0,
         }
-        assert part_metadata["extraction"]["sections"]["drawings"]["status"] == ("not_applicable")
-        section_confidence = part_metadata["extraction"]["provenance"]["section_confidence"]
+        assert raw_metadata["extraction"]["sections"]["drawings"]["status"] == ("not_applicable")
+        section_confidence = raw_metadata["extraction"]["provenance"]["section_confidence"]
         applicable = [
             section_confidence[name]
-            for name, evidence in part_metadata["extraction"]["sections"].items()
+            for name, evidence in raw_metadata["extraction"]["sections"].items()
             if evidence["status"] != "not_applicable"
         ]
-        assert part_metadata["extraction"]["provenance"]["confidence"] == round(
+        assert raw_metadata["extraction"]["provenance"]["confidence"] == round(
             sum(applicable) / len(applicable), 3
         )
         assert section_confidence["geometry"] == 1.0
         assert diagnostics["sectionDiagnostics"] == []
-        assert diagnostics["sections"] == part_metadata["extraction"]["sections"]
+        assert diagnostics["sections"] == raw_metadata["extraction"]["sections"]
+        assert part_metadata["schema_version"] == "2.0"
+        assert part_metadata["quality"]["warnings"] == raw_metadata["quality"]["warnings"]
+        assert part_metadata["quality"]["sections"]["geometry"] == {
+            "status": "complete",
+            "found": 2,
+            "skipped": 0,
+            "method": "native_shape",
+            "confidence": 1.0,
+        }
         assert diagnostics["statistics"]["durationMs"] >= 0
 
         parameter_source = root / "parameter-fixture.FCStd"
         parameter_metadata_path = root / "parameter-fixture.json"
         make_parameter_fixture(parameter_source)
-        extract_fcstd_part_metadata(str(parameter_source), str(parameter_metadata_path))
+        extract_evidence(str(parameter_source), str(parameter_metadata_path))
         parameter_metadata = json.loads(parameter_metadata_path.read_text())
-        validate_part_metadata(parameter_metadata)
         parameters = {item["name"]: item for item in parameter_metadata["parameters"]}
         assert parameters["ConfiguredBlock.DrivenLength"]["expression"] == ("Parameters.Thickness")
         assert parameters["ConfiguredBlock.DrivenLength"]["value"] == 12.5
@@ -1477,9 +1492,8 @@ def main() -> int:
         label_source = root / "labeled-expression.FCStd"
         label_output = root / "labeled-expression.json"
         make_labeled_expression_fixture(label_source)
-        extract_fcstd_part_metadata(str(label_source), str(label_output))
+        extract_evidence(str(label_source), str(label_output))
         label_metadata = json.loads(label_output.read_text())
-        validate_part_metadata(label_metadata)
         assert label_metadata["native"]["parameter_graph"]["edges"] == [
             {
                 "source": "DesignSource.Thickness",
@@ -1492,9 +1506,8 @@ def main() -> int:
         sketch_source = root / "sketch-semantics.FCStd"
         sketch_metadata_path = root / "sketch-semantics.json"
         make_sketch_fixture(sketch_source)
-        extract_fcstd_part_metadata(str(sketch_source), str(sketch_metadata_path))
+        extract_evidence(str(sketch_source), str(sketch_metadata_path))
         sketch_metadata = json.loads(sketch_metadata_path.read_text())
-        validate_part_metadata(sketch_metadata)
         sketches = sketch_metadata["native"]["sketches"]
         assert len(sketches) == 1
         assert sketches[0]["name"] == "DesignSketch"
@@ -1519,9 +1532,8 @@ def main() -> int:
         status_source = root / "sketch-constraint-states.FCStd"
         status_metadata_path = root / "sketch-constraint-states.json"
         make_sketch_constraint_state_fixture(status_source)
-        extract_fcstd_part_metadata(str(status_source), str(status_metadata_path))
+        extract_evidence(str(status_source), str(status_metadata_path))
         status_metadata = json.loads(status_metadata_path.read_text())
-        validate_part_metadata(status_metadata)
         constraints = status_metadata["native"]["sketches"][0]["constraints"]
         assert constraints[0]["driving"] is False and constraints[0]["active"] is True
         assert constraints[1]["driving"] is True and constraints[1]["active"] is False
@@ -1567,9 +1579,8 @@ def main() -> int:
         angle_source = root / "angular-sketch.FCStd"
         angle_output = root / "angular-sketch.json"
         make_angular_sketch_fixture(angle_source)
-        extract_fcstd_part_metadata(str(angle_source), str(angle_output))
+        extract_evidence(str(angle_source), str(angle_output))
         angular_sketch = json.loads(angle_output.read_text())
-        validate_part_metadata(angular_sketch)
         angle_constraint = angular_sketch["native"]["sketches"][0]["constraints"][0]
         assert angle_constraint["type"] == "Angle"
         assert angle_constraint["value"] == 45
@@ -1578,9 +1589,8 @@ def main() -> int:
         attached_source = root / "attached-sketch.FCStd"
         attached_metadata_path = root / "attached-sketch.json"
         make_attached_sketch_fixture(attached_source)
-        extract_fcstd_part_metadata(str(attached_source), str(attached_metadata_path))
+        extract_evidence(str(attached_source), str(attached_metadata_path))
         attached_metadata = json.loads(attached_metadata_path.read_text())
-        validate_part_metadata(attached_metadata)
         attached = attached_metadata["native"]["sketches"][0]
         assert attached["support"]["object"] == "SupportBox"
         assert attached["support"]["subelements"] == ["Face1"]
@@ -1610,9 +1620,8 @@ def main() -> int:
         invalid_source = root / "invalid-sketch.FCStd"
         invalid_metadata_path = root / "invalid-sketch.json"
         make_invalid_sketch_fixture(invalid_source)
-        extract_fcstd_part_metadata(str(invalid_source), str(invalid_metadata_path))
+        extract_evidence(str(invalid_source), str(invalid_metadata_path))
         invalid_metadata = json.loads(invalid_metadata_path.read_text())
-        validate_part_metadata(invalid_metadata)
         invalid = invalid_metadata["native"]["sketches"][0]
         assert invalid["solver_state"] == "error"
         assert invalid["fully_constrained"] is None
@@ -1621,9 +1630,8 @@ def main() -> int:
         missing_support_source = root / "missing-sketch-support.FCStd"
         missing_support_metadata = root / "missing-sketch-support.json"
         make_unresolved_sketch_support_fixture(missing_support_source)
-        extract_fcstd_part_metadata(str(missing_support_source), str(missing_support_metadata))
+        extract_evidence(str(missing_support_source), str(missing_support_metadata))
         support_metadata = json.loads(missing_support_metadata.read_text())
-        validate_part_metadata(support_metadata)
         assert (
             support_metadata["native"]["sketches"][0]["attachment_status"]
             == "support_not_specified"
@@ -1637,9 +1645,8 @@ def main() -> int:
         pocket_source = root / "pocket-construction.FCStd"
         pocket_output = root / "pocket-construction.json"
         make_pocket_construction_fixture(pocket_source)
-        extract_fcstd_part_metadata(str(pocket_source), str(pocket_output))
+        extract_evidence(str(pocket_source), str(pocket_output))
         pocket_metadata = json.loads(pocket_output.read_text())
-        validate_part_metadata(pocket_metadata)
         assert pocket_metadata["features"]["summary"]["hole_count"] == 1
         assert [
             (hole["diameter_mm"], hole["count"]) for hole in pocket_metadata["features"]["holes"]
@@ -1651,9 +1658,8 @@ def main() -> int:
         after_tip_source = root / "feature-after-tip.FCStd"
         after_tip_output = root / "feature-after-tip.json"
         make_feature_after_tip_fixture(after_tip_source)
-        extract_fcstd_part_metadata(str(after_tip_source), str(after_tip_output))
+        extract_evidence(str(after_tip_source), str(after_tip_output))
         after_tip_metadata = json.loads(after_tip_output.read_text())
-        validate_part_metadata(after_tip_metadata)
         assert after_tip_metadata["features"]["summary"]["pocket_count"] == 0
         inactive = next(
             item
@@ -1670,9 +1676,8 @@ def main() -> int:
         missing_tip_source = root / "feature-no-tip.FCStd"
         missing_tip_output = root / "feature-no-tip.json"
         make_feature_after_tip_fixture(missing_tip_source, no_tip=True)
-        extract_fcstd_part_metadata(str(missing_tip_source), str(missing_tip_output))
+        extract_evidence(str(missing_tip_source), str(missing_tip_output))
         missing_tip = json.loads(missing_tip_output.read_text())
-        validate_part_metadata(missing_tip)
         assert missing_tip["features"]["summary"] == {}
         assert missing_tip["quality"]["features"] == "partial"
         assert missing_tip["native"]["document_health"]["bodies_with_invalid_tips"] == ["Body"]
@@ -1683,9 +1688,8 @@ def main() -> int:
         missing_profile_source = root / "missing-profile.FCStd"
         missing_profile_output = root / "missing-profile.json"
         make_missing_profile_fixture(missing_profile_source)
-        extract_fcstd_part_metadata(str(missing_profile_source), str(missing_profile_output))
+        extract_evidence(str(missing_profile_source), str(missing_profile_output))
         missing_profile = json.loads(missing_profile_output.read_text())
-        validate_part_metadata(missing_profile)
         assert missing_profile["features"]["summary"] == {}
         assert missing_profile["quality"]["features"] == "partial"
         assert any(
@@ -1700,9 +1704,8 @@ def main() -> int:
         annular_source = root / "annular-pocket.FCStd"
         annular_output = root / "annular-pocket.json"
         make_pocket_construction_fixture(annular_source, annular=True)
-        extract_fcstd_part_metadata(str(annular_source), str(annular_output))
+        extract_evidence(str(annular_source), str(annular_output))
         annular = json.loads(annular_output.read_text())
-        validate_part_metadata(annular)
         assert annular["features"]["summary"]["hole_count"] == 0
         assert annular["features"]["summary"]["pocket_count"] == 1
         assert not annular["features"].get("holes")
@@ -1726,9 +1729,8 @@ def main() -> int:
         finally:
             FreeCAD.closeDocument(property_document.Name)
         make_feature_semantics_fixture(feature_source)
-        extract_fcstd_part_metadata(str(feature_source), str(feature_metadata_path))
+        extract_evidence(str(feature_source), str(feature_metadata_path))
         feature_metadata = json.loads(feature_metadata_path.read_text())
-        validate_part_metadata(feature_metadata)
         original_feature_properties = converter.normalized_feature_properties
         def unreadable_feature(obj):
             if obj.Name == "NativeBox":
@@ -1737,11 +1739,10 @@ def main() -> int:
         try:
             converter.normalized_feature_properties = unreadable_feature
             partial_feature_path = root / "feature-semantics-partial.json"
-            extract_fcstd_part_metadata(str(feature_source), str(partial_feature_path))
+            extract_evidence(str(feature_source), str(partial_feature_path))
         finally:
             converter.normalized_feature_properties = original_feature_properties
         partial_features = json.loads(partial_feature_path.read_text())
-        validate_part_metadata(partial_features)
         assert partial_features["quality"]["features"] == "partial"
         assert any(issue["code"] == "FEATURE_PROPERTIES_EXTRACTION_FAILED"
                    and issue.get("object_name") == "NativeBox"
@@ -1883,10 +1884,9 @@ def main() -> int:
             finally:
                 FreeCAD.closeDocument(solver_document.Name)
             solver_metadata_path = root / f"solver-observation-{fixture_name}.json"
-            extract_fcstd_part_metadata(str(solver_source), str(solver_metadata_path))
+            extract_evidence(str(solver_source), str(solver_metadata_path))
             assert hashlib.sha256(solver_source.read_bytes()).hexdigest() == original_solver_source
             solver_metadata = json.loads(solver_metadata_path.read_text())
-            validate_part_metadata(solver_metadata)
             assert solver_metadata["extraction"]["capabilities"]["assembly_solver"] == "unavailable"
             joint_record = next(
                 item for item in solver_metadata["native"]["assembly_joints"]
@@ -1902,9 +1902,8 @@ def main() -> int:
         native_assembly_source = root / "native-assembly.FCStd"
         native_assembly_metadata_path = root / "native-assembly.json"
         make_native_assembly_fixture(native_assembly_source)
-        extract_fcstd_part_metadata(str(native_assembly_source), str(native_assembly_metadata_path))
+        extract_evidence(str(native_assembly_source), str(native_assembly_metadata_path))
         native_assembly_metadata = json.loads(native_assembly_metadata_path.read_text())
-        validate_part_metadata(native_assembly_metadata)
         assert any(
             issue["code"] == "ASSEMBLY_SOLVER_OBSERVATION_UNAVAILABLE"
             and issue.get("object_name") == "Assembly"
@@ -1968,9 +1967,8 @@ def main() -> int:
         reference_source = root / "reference-geometry.FCStd"
         reference_metadata_path = root / "reference-geometry.json"
         make_reference_geometry_fixture(reference_source)
-        extract_fcstd_part_metadata(str(reference_source), str(reference_metadata_path))
+        extract_evidence(str(reference_source), str(reference_metadata_path))
         reference_metadata = json.loads(reference_metadata_path.read_text())
-        validate_part_metadata(reference_metadata)
         datums = {item["name"]: item for item in reference_metadata["native"]["reference_geometry"]}
         assert set(datums) == {"FixturePoint", "InspectionPlane", "MachiningLCS", "ToolAxis"}
         assert datums["InspectionPlane"]["kind"] == "plane"
@@ -1992,16 +1990,24 @@ def main() -> int:
         assert part_metadata["identity"]["description"] == "Golden test assembly"
         assert part_metadata["identity"]["tags"] == ["golden", "fixture"]
         assert part_metadata["properties"]["PartNumber"] == "ASM-100"
-        assert part_metadata["assembly"] == {
+        assert raw_metadata["assembly"] == {
             "is_assembly": True,
             "instance_count": 2,
             "unique_component_count": 2,
             "subassembly_count": 1,
             "bom_row_count": 2,
         }
-        assert len(part_metadata["native"]["bom_rows"]) == 2
-        assert {row["quantity"] for row in part_metadata["native"]["bom_rows"]} == {1}
-        occurrences = part_metadata["native"]["occurrences"]
+        # The group that holds everything is the assembly itself, and the brackets are its parts.
+        components = part_metadata["assembly"]["components"]
+        assert sorted(item["name"] for item in components) == ["Bracket 1", "Bracket 2"]
+        assert all("parent_id" not in item for item in components)
+        assert sorted(item["transform"][3] for item in components) == [0.0, 30.0]
+        assert all(item["bom"] == {"included": False} for item in components)
+        assert len(part_metadata["assembly"]["definitions"]) == 2
+        assert {item["material"] for item in part_metadata["assembly"]["definitions"]} == {"Steel"}
+        assert len(raw_metadata["native"]["bom_rows"]) == 2
+        assert {row["quantity"] for row in raw_metadata["native"]["bom_rows"]} == {1}
+        occurrences = raw_metadata["native"]["occurrences"]
         bracket_occurrences = [item for item in occurrences if item["name"].startswith("Bracket")]
         assert len(bracket_occurrences) == 2
         assert all(item["source"]["typeId"] == "Part::Feature" for item in bracket_occurrences)
@@ -2014,48 +2020,45 @@ def main() -> int:
         relocated_package = relocated_directory / package_path.name
         shutil.copy2(source, relocated_source)
         convert_fcstd_to_modelryx_package(str(relocated_source), str(relocated_package))
-        relocated_metadata = json.loads(
-            relocated_package.with_suffix(".part-metadata.json").read_text()
-        )
+        relocated_metadata = package_evidence(relocated_package)
         assert [
             (item["partId"], item["occurrenceId"])
             for item in relocated_metadata["native"]["occurrences"]
         ] == [
             (item["partId"], item["occurrenceId"])
-            for item in part_metadata["native"]["occurrences"]
+            for item in raw_metadata["native"]["occurrences"]
         ]
         assert part_metadata["geometry"]["bounding_box"] == {
             "x_mm": 50.0,
             "y_mm": 10.0,
             "z_mm": 5.0,
         }
-        assert part_metadata["geometry"]["shape"]["volume_mm3"] == 2000.0
+        assert part_metadata["geometry"]["volume_mm3"] == 2000.0
         assert part_metadata["geometry"]["topology"]["solid_count"] == 2
         assert part_metadata["geometry"]["center"] == {
             "x_mm": 25.0,
             "y_mm": 5.0,
             "z_mm": 2.5,
         }
-        assert part_metadata["quality"]["physical"] == "complete"
+        assert raw_metadata["quality"]["physical"] == "complete"
         assert part_metadata["physical"] == {
             "material": {"name": "Steel"},
             "density_kg_m3": 7850.0,
             "mass_kg": 0.0157,
+            "mass_source": "calculated",
             "center_of_mass": {"x_mm": 25.0, "y_mm": 5.0, "z_mm": 2.5},
         }
         partial_source = root / "partial-material.FCStd"
         partial_path = root / "partial-material.json"
         make_partial_material_fixture(partial_source)
-        extract_fcstd_part_metadata(str(partial_source), str(partial_path))
+        extract_evidence(str(partial_source), str(partial_path))
         partial_metadata = json.loads(partial_path.read_text())
-        validate_part_metadata(partial_metadata)
         assert "material" not in partial_metadata.get("physical", {})
         assert partial_metadata["quality"]["physical"] == "partial"
         density_source, density_path = root / "native-density.FCStd", root / "native-density.json"
         make_native_density_fixture(density_source)
-        extract_fcstd_part_metadata(str(density_source), str(density_path))
+        extract_evidence(str(density_source), str(density_path))
         density_metadata = json.loads(density_path.read_text())
-        validate_part_metadata(density_metadata)
         assert abs(density_metadata["physical"]["density_kg_m3"] - 7850) < 1e-6
         assert abs(density_metadata["physical"]["mass_kg"] - 0.00785) < 1e-9
         assembly_occurrence = next(
@@ -2064,7 +2067,7 @@ def main() -> int:
             if item["name"] == "Golden Assembly"
         )
         assert assembly_occurrence["properties"]["centerOfMassMm"] == [25.0, 5.0, 2.5]
-        assert part_metadata["quality"]["features"] == "unavailable"
+        assert raw_metadata["quality"]["features"] == "unavailable"
         assert set(bom) == {"schemaVersion", "rootOccurrenceId", "items"}
         assert all("properties" not in item and "source" not in item for item in bom["items"])
         brackets = [item for item in bom["items"] if item["name"].startswith("Bracket")]
@@ -2085,12 +2088,12 @@ def main() -> int:
         compound_source = root / "asymmetric-compound.FCStd"
         compound_metadata_path = root / "asymmetric-compound.json"
         make_asymmetric_compound_fixture(compound_source)
-        extract_fcstd_part_metadata(str(compound_source), str(compound_metadata_path))
+        extract_evidence(str(compound_source), str(compound_metadata_path))
         compound_metadata = json.loads(compound_metadata_path.read_text())
-        assert compound_metadata["geometry"]["center"] == {
-            "x_mm": 20.0,
-            "y_mm": 5.0,
-            "z_mm": 5.0,
+        assert compound_metadata["center"] == {
+            "x": 20.0,
+            "y": 5.0,
+            "z": 5.0,
         }
         assert compound_metadata["physical"]["center_of_mass"] == {
             "x_mm": 21.666667,
@@ -2114,7 +2117,7 @@ def main() -> int:
             linked_glb = root / "linked.glb"
             linked_glb.write_bytes(package.read("model.glb"))
         linked_scene = trimesh.load_scene(linked_glb)
-        linked_metadata = json.loads(linked_package.with_suffix(".part-metadata.json").read_text())
+        linked_metadata = package_evidence(linked_package)
         assert linked_metadata["assembly"]["instance_count"] == 2
         assert linked_metadata["assembly"]["unique_component_count"] == 1
         assert linked_metadata["assembly"]["bom_row_count"] == 1
@@ -2141,9 +2144,8 @@ def main() -> int:
 
         same_names_source = make_same_basename_assembly(root)
         same_names_output = root / "same-basename.json"
-        extract_fcstd_part_metadata(str(same_names_source), str(same_names_output))
+        extract_evidence(str(same_names_source), str(same_names_output))
         same_names_metadata = json.loads(same_names_output.read_text())
-        validate_part_metadata(same_names_metadata)
         same_names = [
             item
             for item in same_names_metadata["native"]["occurrences"]
@@ -2159,9 +2161,8 @@ def main() -> int:
         arrays_root.mkdir()
         arrays_source = make_same_basename_assembly(arrays_root, arrays=True)
         arrays_output = root / "same-basename-arrays.json"
-        extract_fcstd_part_metadata(str(arrays_source), str(arrays_output))
+        extract_evidence(str(arrays_source), str(arrays_output))
         arrays_metadata = json.loads(arrays_output.read_text())
-        validate_part_metadata(arrays_metadata)
         assert {array["target_document"] for array in arrays_metadata["native"]["link_arrays"]} == {
             "first/component.FCStd",
             "second/component.FCStd",
@@ -2177,9 +2178,8 @@ def main() -> int:
         missing_array_source = root / "missing-array.FCStd"
         missing_array_output = root / "missing-array.json"
         make_unresolved_array_fixture(missing_array_source)
-        extract_fcstd_part_metadata(str(missing_array_source), str(missing_array_output))
+        extract_evidence(str(missing_array_source), str(missing_array_output))
         missing_array = json.loads(missing_array_output.read_text())
-        validate_part_metadata(missing_array)
         assert "instance_count" not in missing_array["assembly"]
         assert any(
             issue["code"] == "LINK_ARRAY_BOM_QUANTITY_UNAVAILABLE"
@@ -2189,7 +2189,7 @@ def main() -> int:
         make_shared_array_fixture(shared_source)
         bounded_package = root / "shared-array-bounded.pfg"
         convert_fcstd_to_modelryx_package(str(shared_source), str(bounded_package), max_nodes=5)
-        bounded = json.loads(bounded_package.with_suffix(".part-metadata.json").read_text())
+        bounded = package_evidence(bounded_package)
         assert (
             sum(
                 len(element["world_transforms"])
@@ -2211,9 +2211,8 @@ def main() -> int:
             outside_arrays_root, outside_root=True, arrays=True
         )
         outside_arrays_output = root / "outside-basename-arrays.json"
-        extract_fcstd_part_metadata(str(outside_arrays_source), str(outside_arrays_output))
+        extract_evidence(str(outside_arrays_source), str(outside_arrays_output))
         outside_arrays = json.loads(outside_arrays_output.read_text())
-        validate_part_metadata(outside_arrays)
         targets = [array["target_document"] for array in outside_arrays["native"]["link_arrays"]]
         assert len(set(targets)) == 2
         assert all(
@@ -2229,9 +2228,8 @@ def main() -> int:
         outside_root.mkdir()
         outside_source = make_same_basename_assembly(outside_root, outside_root=True)
         outside_output = root / "outside-root.json"
-        extract_fcstd_part_metadata(str(outside_source), str(outside_output))
+        extract_evidence(str(outside_source), str(outside_output))
         outside_metadata = json.loads(outside_output.read_text())
-        validate_part_metadata(outside_metadata)
         outside_items = [
             item
             for item in outside_metadata["native"]["occurrences"]
@@ -2248,10 +2246,9 @@ def main() -> int:
         independent_source = root / "independent-link-target.FCStd"
         independent_output = root / "independent-link-target.json"
         make_independent_link_target_fixture(independent_source)
-        extract_fcstd_part_metadata(str(independent_source), str(independent_output))
+        extract_evidence(str(independent_source), str(independent_output))
         independent = json.loads(independent_output.read_text())
-        validate_part_metadata(independent)
-        assert independent["geometry"]["shape"]["volume_mm3"] == 12
+        assert independent["shape_volume"] == 12
         assert {item["source"]["objectName"] for item in independent["native"]["occurrences"]} >= {
             "Source",
             "Instance",
@@ -2269,10 +2266,9 @@ def main() -> int:
                 "</Property></Properties></ViewProvider></ViewProviderData></Document>",
             )
         original_hash = hashlib.sha256(hidden_source.read_bytes()).hexdigest()
-        extract_fcstd_part_metadata(str(hidden_source), str(hidden_output))
+        extract_evidence(str(hidden_source), str(hidden_output))
         hidden = json.loads(hidden_output.read_text())
-        validate_part_metadata(hidden)
-        assert hidden["geometry"]["shape"]["volume_mm3"] == 6
+        assert hidden["shape_volume"] == 6
         assert "Source" not in {
             item["source"]["objectName"] for item in hidden["native"]["occurrences"]
         }
@@ -2286,10 +2282,7 @@ def main() -> int:
         hidden_link_package = root / "hidden-link.pfg"
         make_hidden_link_fixture(hidden_link_source)
         convert_fcstd_to_modelryx_package(str(hidden_link_source), str(hidden_link_package))
-        hidden_link_metadata = json.loads(
-            hidden_link_package.with_suffix(".part-metadata.json").read_text()
-        )
-        validate_part_metadata(hidden_link_metadata)
+        hidden_link_metadata = package_evidence(hidden_link_package)
         links = {
             item["source"]["objectName"]: item
             for item in hidden_link_metadata["native"]["occurrences"]
@@ -2303,7 +2296,7 @@ def main() -> int:
             links["Link0"]["occurrenceId"],
             links["Link1"]["occurrenceId"],
         }
-        assert hidden_link_metadata["geometry"]["shape"]["volume_mm3"] == 6
+        assert hidden_link_metadata["shape_volume"] == 6
         assert hidden_link_metadata["quality"]["geometry"] == "partial"
         with zipfile.ZipFile(hidden_link_package) as package:
             diagnostics = json.loads(package.read("diagnostics.json"))
@@ -2313,10 +2306,7 @@ def main() -> int:
         hidden_group_package = root / "hidden-group.pfg"
         make_hidden_link_fixture(hidden_group_source, hidden_parent=True)
         convert_fcstd_to_modelryx_package(str(hidden_group_source), str(hidden_group_package))
-        hidden_group = json.loads(
-            hidden_group_package.with_suffix(".part-metadata.json").read_text()
-        )
-        validate_part_metadata(hidden_group)
+        hidden_group = package_evidence(hidden_group_package)
         hidden_group_links = [
             item
             for item in hidden_group["native"]["occurrences"]
@@ -2346,10 +2336,9 @@ def main() -> int:
             case_output = root / f"{case}.json"
             make_hidden_link_fixture(case_source, **options)
             source_digest = hashlib.sha256(case_source.read_bytes()).hexdigest()
-            extract_fcstd_part_metadata(str(case_source), str(case_output))
+            extract_evidence(str(case_source), str(case_output))
             assert hashlib.sha256(case_source.read_bytes()).hexdigest() == source_digest
             case_metadata = json.loads(case_output.read_text())
-            validate_part_metadata(case_metadata)
             case_links = {
                 item["source"]["objectName"]: item
                 for item in case_metadata["native"]["occurrences"]
@@ -2420,9 +2409,8 @@ def main() -> int:
             assert hidden_evidence["suppression_summary"]["unknown_inspected_count"] == 3
         finally:
             FreeCAD.closeDocument(hidden_document.Name)
-        extract_fcstd_part_metadata(str(array_source), str(array_output))
+        extract_evidence(str(array_source), str(array_output))
         array_metadata = json.loads(array_output.read_text())
-        validate_part_metadata(array_metadata)
         array = array_metadata["native"]["link_arrays"][0]
         assert array["representation"] == "collapsed"
         assert array["definition_evidence"] == {"copy_on_change": "Disabled", "status": "uniform"}
@@ -2473,9 +2461,8 @@ def main() -> int:
             lost_suppression_source, expanded=True, suppressed_element=True,
             collapse_after_suppression=True,
         )
-        extract_fcstd_part_metadata(str(lost_suppression_source), str(lost_suppression_output))
+        extract_evidence(str(lost_suppression_source), str(lost_suppression_output))
         lost_suppression = json.loads(lost_suppression_output.read_text())
-        validate_part_metadata(lost_suppression)
         lost_array = lost_suppression["native"]["link_arrays"][0]
         assert lost_array["representation"] == "collapsed"
         assert all(element["suppression"]["state"] == "unknown" for element in lost_array["elements"])
@@ -2491,9 +2478,8 @@ def main() -> int:
             transformed_source = root / f"transformed-array-{expanded}.FCStd"
             transformed_output = root / f"transformed-array-{expanded}.json"
             make_link_array_fixture(transformed_source, expanded=expanded, transformed=True)
-            extract_fcstd_part_metadata(str(transformed_source), str(transformed_output))
+            extract_evidence(str(transformed_source), str(transformed_output))
             transformed_metadata = json.loads(transformed_output.read_text())
-            validate_part_metadata(transformed_metadata)
             element = transformed_metadata["native"]["link_arrays"][0]["elements"][1]
             parent = next(
                 item
@@ -2520,9 +2506,8 @@ def main() -> int:
         uncertain_source = root / "uncertain-array-parent.FCStd"
         uncertain_output = root / "uncertain-array-parent.json"
         make_link_array_fixture(uncertain_source, transformed=True, unknown_parent=True)
-        extract_fcstd_part_metadata(str(uncertain_source), str(uncertain_output))
+        extract_evidence(str(uncertain_source), str(uncertain_output))
         uncertain = json.loads(uncertain_output.read_text())
-        validate_part_metadata(uncertain)
         uncertain_element = uncertain["native"]["link_arrays"][0]["elements"][1]
         assert uncertain_element["transform_to_array_parent"] is not None
         assert uncertain_element["world_transforms"][0]["transform"] is None
@@ -2536,9 +2521,8 @@ def main() -> int:
         make_link_array_fixture(
             suppressed_array_source, expanded=True, suppressed_element=True, assigned_material=True
         )
-        extract_fcstd_part_metadata(str(suppressed_array_source), str(suppressed_array_output))
+        extract_evidence(str(suppressed_array_source), str(suppressed_array_output))
         suppressed_array = json.loads(suppressed_array_output.read_text())
-        validate_part_metadata(suppressed_array)
         elements = suppressed_array["native"]["link_arrays"][0]["elements"]
         assert elements[1]["visibility"] is False
         assert elements[1]["suppression"]["state"] in {"unknown", "active"}, elements[1]
@@ -2614,15 +2598,13 @@ def main() -> int:
         convert_fcstd_to_modelryx_package(
             str(transformed_filtered_source), str(transformed_package), keep_exploded=True
         )
-        transformed_metadata = json.loads(transformed_package.with_suffix(".part-metadata.json").read_text())
-        validate_part_metadata(transformed_metadata)
-        assert abs(transformed_metadata["geometry"]["shape"]["volume_mm3"] - 192.0) < 1e-7
+        transformed_metadata = package_evidence(transformed_package)
+        assert abs(transformed_metadata["shape_volume"] - 192.0) < 1e-7
         transformed_scene = trimesh.load_scene(transformed_package.with_suffix(".glb"))
         assert transformed_scene.bounds.round(6).tolist() == [[0.2, 0.036, 0.0], [0.206, 0.04, 0.008]]
-        extract_fcstd_part_metadata(str(verified_source), str(verified_output))
+        extract_evidence(str(verified_source), str(verified_output))
         assert hashlib.sha256(verified_source.read_bytes()).hexdigest() == original_digest
         verified = json.loads(verified_output.read_text())
-        validate_part_metadata(verified)
         verified_array = verified["native"]["link_arrays"][0]
         assert not any(
             issue["code"] == "LINK_ARRAY_ELEMENT_ACTIVITY_UNKNOWN"
@@ -2649,7 +2631,7 @@ def main() -> int:
             item["occurrenceId"] for item in elements if not item["suppressed"]
         } | {regular_link["occurrenceId"]}
         assert verified["assembly"]["instance_count"] == 3
-        assert abs(verified["geometry"]["shape"]["volume_mm3"] - 48.0) < 1e-7
+        assert abs(verified["shape_volume"] - 48.0) < 1e-7
         verified_package = root / "verified-array.pfg"
         convert_fcstd_to_modelryx_package(str(verified_source), str(verified_package), keep_exploded=True)
         verified_scene = trimesh.load_scene(verified_package.with_suffix(".glb"))
@@ -2712,10 +2694,7 @@ def main() -> int:
             )
         ambiguous_color_package = root / "overlapping-array-colors.pfg"
         convert_fcstd_to_modelryx_package(str(ambiguous_color_source), str(ambiguous_color_package))
-        ambiguous_color_metadata = json.loads(
-            ambiguous_color_package.with_suffix(".part-metadata.json").read_text()
-        )
-        validate_part_metadata(ambiguous_color_metadata)
+        ambiguous_color_metadata = package_evidence(ambiguous_color_package)
         assert any(
             issue["code"] == "LINK_ARRAY_FILTERED_FACE_APPEARANCE_UNAVAILABLE"
             for issue in ambiguous_color_metadata["native"]["extraction_diagnostics"]
@@ -2737,12 +2716,9 @@ def main() -> int:
         convert_fcstd_to_modelryx_package(
             str(all_suppressed_source), str(all_suppressed_package), keep_exploded=True
         )
-        all_suppressed_metadata = json.loads(
-            all_suppressed_package.with_suffix(".part-metadata.json").read_text()
-        )
-        validate_part_metadata(all_suppressed_metadata)
+        all_suppressed_metadata = package_evidence(all_suppressed_package)
         assert all_suppressed_metadata["assembly"]["instance_count"] == 1
-        assert abs(all_suppressed_metadata["geometry"]["shape"]["volume_mm3"] - 24.0) < 1e-7
+        assert abs(all_suppressed_metadata["shape_volume"] - 24.0) < 1e-7
         all_suppressed_scene = trimesh.load_scene(all_suppressed_package.with_suffix(".glb"))
         assert len(all_suppressed_scene.graph.nodes_geometry) == 1
         assert all_suppressed_scene.bounds.round(6).tolist() == [[0.04, 0.0, 0.0], [0.042, 0.003, 0.004]]
@@ -2753,12 +2729,11 @@ def main() -> int:
         make_link_array_fixture(
             verified_material_source, expanded=True, explicit_element_states=True, assigned_material=True
         )
-        extract_fcstd_part_metadata(str(verified_material_source), str(verified_material_output))
+        extract_evidence(str(verified_material_source), str(verified_material_output))
         verified_material = json.loads(verified_material_output.read_text())
-        validate_part_metadata(verified_material)
         assert abs(verified_material["physical"]["mass_kg"] - 0.0003768) < 1e-9
         repeated_output = root / "verified-array-repeat.json"
-        extract_fcstd_part_metadata(str(verified_source), str(repeated_output))
+        extract_evidence(str(verified_source), str(repeated_output))
         repeated = json.loads(repeated_output.read_text())
         assert {item["occurrenceId"] for item in elements} == {
             item["occurrenceId"]
@@ -2771,9 +2746,8 @@ def main() -> int:
         make_link_array_fixture(
             variant_source, expanded=True, explicit_element_states=True, variant=True
         )
-        extract_fcstd_part_metadata(str(variant_source), str(variant_output))
+        extract_evidence(str(variant_source), str(variant_output))
         variant_metadata = json.loads(variant_output.read_text())
-        validate_part_metadata(variant_metadata)
         assert "occurrence_resolution" not in variant_metadata["native"]["link_arrays"][0]
         assert "instance_count" not in variant_metadata["assembly"]
         assert any(
@@ -2784,9 +2758,8 @@ def main() -> int:
         copy_source = root / "copy-on-change-array.FCStd"
         copy_output = root / "copy-on-change-array.json"
         make_link_array_fixture(copy_source, expanded=True, explicit_element_states=True, copy_on_change=True)
-        extract_fcstd_part_metadata(str(copy_source), str(copy_output))
+        extract_evidence(str(copy_source), str(copy_output))
         copy_metadata = json.loads(copy_output.read_text())
-        validate_part_metadata(copy_metadata)
         copy_array = copy_metadata["native"]["link_arrays"][0]
         assert copy_array["definition_evidence"]["status"] == "owned_uniform", copy_array
         assert copy_array["definition_evidence"]["copy_on_change"] == "Owned"
@@ -2818,7 +2791,7 @@ def main() -> int:
             item["source"]["objectName"] == "CopyOnChangeGroup"
             for item in copy_metadata["native"]["occurrences"]
         )
-        assert abs(copy_metadata["geometry"]["shape"]["volume_mm3"] - 48.0) < 1e-7
+        assert abs(copy_metadata["shape_volume"] - 48.0) < 1e-7
 
         unrelated_copy_source = root / "copy-with-unrelated-selector.FCStd"
         unrelated_copy_output = root / "copy-with-unrelated-selector.json"
@@ -2826,9 +2799,8 @@ def main() -> int:
             unrelated_copy_source, expanded=True, explicit_element_states=True,
             copy_on_change=True, unrelated_selector=True,
         )
-        extract_fcstd_part_metadata(str(unrelated_copy_source), str(unrelated_copy_output))
+        extract_evidence(str(unrelated_copy_source), str(unrelated_copy_output))
         unrelated_copy = json.loads(unrelated_copy_output.read_text())
-        validate_part_metadata(unrelated_copy)
         assert unrelated_copy["native"]["link_arrays"][0]["definition_evidence"]["status"] == "owned_uniform"
         assert "occurrence_resolution" not in unrelated_copy["native"]["link_arrays"][0]
         assert "instance_count" not in unrelated_copy["assembly"]
@@ -2836,9 +2808,8 @@ def main() -> int:
         regular_group_source = root / "regular-link-group.FCStd"
         regular_group_output = root / "regular-link-group.json"
         make_regular_link_group_fixture(regular_group_source)
-        extract_fcstd_part_metadata(str(regular_group_source), str(regular_group_output))
+        extract_evidence(str(regular_group_source), str(regular_group_output))
         regular_group_metadata = json.loads(regular_group_output.read_text())
-        validate_part_metadata(regular_group_metadata)
         assert any(
             item["source"]["objectName"] == "UserGroup"
             for item in regular_group_metadata["native"]["occurrences"]
@@ -2851,9 +2822,8 @@ def main() -> int:
         inactive_source = root / "suppressed-array.FCStd"
         inactive_output = root / "suppressed-array.json"
         make_link_array_fixture(inactive_source, suppressed_array=True)
-        extract_fcstd_part_metadata(str(inactive_source), str(inactive_output))
+        extract_evidence(str(inactive_source), str(inactive_output))
         inactive = json.loads(inactive_output.read_text())
-        validate_part_metadata(inactive)
         inactive_array = next(
             item
             for item in inactive["native"]["occurrences"]
@@ -2870,13 +2840,10 @@ def main() -> int:
         expanded_package = root / "expanded-link-array.pfg"
         make_link_array_fixture(expanded_source, expanded=True)
         convert_fcstd_to_modelryx_package(str(expanded_source), str(expanded_package))
-        expanded_metadata = json.loads(
-            expanded_package.with_suffix(".part-metadata.json").read_text()
-        )
-        validate_part_metadata(expanded_metadata)
+        expanded_metadata = package_evidence(expanded_package)
         assert expanded_metadata["native"]["link_arrays"][0]["representation"] == "expanded"
         assert expanded_metadata["native"]["link_arrays"][0]["elements"][1]["scale"] == [2, 1, 0.5]
-        assert expanded_metadata["geometry"]["shape"]["volume_mm3"] == 72, expanded_metadata[
+        assert expanded_metadata["shape_volume"] == 72, expanded_metadata[
             "geometry"
         ]["shape"]["volume_mm3"]
         expanded_occurrences = [
@@ -2898,9 +2865,7 @@ def main() -> int:
         with zipfile.ZipFile(claimed_package) as package:
             claimed_preview = json.loads(package.read("model-preview.json"))
             claimed_diagnostics = json.loads(package.read("diagnostics.json"))
-        claimed_metadata = json.loads(
-            claimed_package.with_suffix(".part-metadata.json").read_text()
-        )
+        claimed_metadata = package_evidence(claimed_package)
         assert claimed_metadata["quality"]["features"] == "partial"
         assert {item["type"] for item in claimed_metadata["features"]["items"]} == {
             "UNKNOWN_FEATURE"
@@ -2965,27 +2930,28 @@ def main() -> int:
         with zipfile.ZipFile(construction_package) as package:
             construction_manifest = json.loads(package.read("manifest.json"))
             construction_diagnostics = json.loads(package.read("diagnostics.json"))
-        construction_metadata = json.loads(
-            construction_package.with_suffix(".part-metadata.json").read_text()
-        )
+        construction_metadata = package_evidence(construction_package)
         assert construction_manifest["converter"]["tessellationProfile"] == "draft"
         assert construction_diagnostics["statistics"]["meshes"] == 0
         assert construction_diagnostics["warnings"][0]["code"] == "CONSTRUCTION_ONLY_DOCUMENT"
-        assert construction_metadata["geometry"]["shape"]["volume_mm3"] == 0.0
+        construction_document = json.loads(
+            construction_package.with_suffix(".part-metadata.json").read_text()
+        )
+        assert "geometry" not in construction_document
+        assert construction_document["quality"]["sections"]["geometry"]["status"] == "unavailable"
         assert construction_metadata["quality"]["geometry"] == "unavailable"
         assert any(
-            "construction" in warning.lower()
+            "construction" in warning["text"].lower()
             for warning in construction_metadata["quality"]["warnings"]
         )
 
         broken_source = root / "partially-broken.FCStd"
         broken_metadata_path = root / "partially-broken.json"
         make_partially_broken_fixture(broken_source)
-        extract_fcstd_part_metadata(str(broken_source), str(broken_metadata_path))
+        extract_evidence(str(broken_source), str(broken_metadata_path))
         broken_metadata = json.loads(broken_metadata_path.read_text())
-        validate_part_metadata(broken_metadata)
         assert broken_metadata["quality"]["geometry"] == "partial"
-        assert broken_metadata["geometry"]["shape"]["volume_mm3"] == 192.0
+        assert broken_metadata["shape_volume"] == 192.0
         health = broken_metadata["native"]["document_health"]
         assert health["recompute_succeeded"] is True
         assert health["objects_checked"] == 2
@@ -2995,9 +2961,8 @@ def main() -> int:
         expression_source = root / "broken-expression.FCStd"
         expression_metadata_path = root / "broken-expression.json"
         make_broken_expression_fixture(expression_source)
-        extract_fcstd_part_metadata(str(expression_source), str(expression_metadata_path))
+        extract_evidence(str(expression_source), str(expression_metadata_path))
         expression_metadata = json.loads(expression_metadata_path.read_text())
-        validate_part_metadata(expression_metadata)
         assert expression_metadata["quality"]["geometry"] == "partial"
         assert (
             expression_metadata["extraction"]["capabilities"]["parameter_dependencies"] == "partial"
@@ -3053,9 +3018,8 @@ def main() -> int:
         FreeCAD.closeDocument(remote.Name)
         FreeCAD.closeDocument(leaf.Name)
         external_metadata_path = root / "parameter-owner.json"
-        extract_fcstd_part_metadata(str(root / "parameter-owner.FCStd"), str(external_metadata_path))
+        extract_evidence(str(root / "parameter-owner.FCStd"), str(external_metadata_path))
         external_metadata = json.loads(external_metadata_path.read_text())
-        validate_part_metadata(external_metadata)
         evidence = external_metadata["native"]["parameter_graph"]["external_references"]
         assert len(evidence) == 1 and evidence[0]["status"] == "resolved", evidence
         assert evidence[0]["source_document"] == "external-parameters.FCStd"
