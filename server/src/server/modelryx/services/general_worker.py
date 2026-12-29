@@ -158,6 +158,16 @@ def maintain_part_drafts(db, settings: Settings) -> None:
         logger.exception("part_draft_maintenance_failed")
 
 
+def _maintenance_step(db, name: str, step: Callable[[], object]) -> None:
+    """Run and save one step on its own, so that its failure does not stop the others."""
+    try:
+        step()
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("maintenance_step_failed step=%s", name)
+
+
 def run_maintenance(db, settings: Settings) -> None:
     from modelryx.assistant.history import expire_history
     from modelryx.cad.sessions import clean_up_expired_sessions
@@ -173,48 +183,60 @@ def run_maintenance(db, settings: Settings) -> None:
     from modelryx.services.staging_workflow import recover_staging_workflows
     from modelryx.services.storage import get_storage
 
-    try:
-        expire_history(db, settings)
-        expire_feedback(db, settings)
-        db.commit()
-        clean_up_expired_sessions(db, get_storage(settings))
-        reconcile_refreshes(db, settings)
+    def recover_jobs() -> None:
         recovered = recover_abandoned_jobs(db, settings)
-        recovered_staging_workflows = recover_staging_workflows(
-            db,
-            settings.processing_stale_seconds,
-            live_worker_claims(db, settings).staging_ids,
-        )
-        notifications = create_checkout_expiry_notifications(
-            db,
-            warning_seconds=settings.checkout_expiry_warning_seconds,
-        )
-        record_checkout_notification_run(db, result=notifications)
-        approval_escalations = create_overdue_approval_escalations(db)
-        notify_backup_problem(db)
-        db.commit()
-        logger.info(
-            "checkout_expiry_notification_run_completed created=%s examined=%s",
-            notifications.created,
-            notifications.examined,
-        )
-        logger.info(
-            "approval_escalation_run_completed created=%s overdue=%s expired=%s",
-            approval_escalations.created,
-            approval_escalations.overdue_requests,
-            approval_escalations.expired_emergency_requests,
-        )
         logger.info(
             "abandoned_job_recovery_completed requeued=%s failed=%s",
             recovered.requeued,
             recovered.failed,
         )
-        logger.info("staging_workflow_recovery_completed requeued=%s", recovered_staging_workflows)
-    except Exception as exc:
-        db.rollback()
-        record_checkout_notification_run(db, failure_detail=str(exc))
-        db.commit()
-        logger.exception("checkout_expiry_notification_generation_failed")
+
+    def recover_workflows() -> None:
+        requeued = recover_staging_workflows(
+            db,
+            settings.processing_stale_seconds,
+            live_worker_claims(db, settings).staging_ids,
+        )
+        logger.info("staging_workflow_recovery_completed requeued=%s", requeued)
+
+    def notify_checkouts() -> None:
+        try:
+            result = create_checkout_expiry_notifications(
+                db, warning_seconds=settings.checkout_expiry_warning_seconds
+            )
+            record_checkout_notification_run(db, result=result)
+        except Exception as exc:
+            db.rollback()
+            record_checkout_notification_run(db, failure_detail=str(exc))
+            db.commit()
+            raise
+        logger.info(
+            "checkout_expiry_notification_run_completed created=%s examined=%s",
+            result.created,
+            result.examined,
+        )
+
+    def escalate_approvals() -> None:
+        result = create_overdue_approval_escalations(db)
+        logger.info(
+            "approval_escalation_run_completed created=%s overdue=%s expired=%s",
+            result.created,
+            result.overdue_requests,
+            result.expired_emergency_requests,
+        )
+
+    # Recovery first: people wait for it.
+    _maintenance_step(db, "job_recovery", recover_jobs)
+    _maintenance_step(db, "staging_workflow_recovery", recover_workflows)
+    _maintenance_step(db, "checkout_notifications", notify_checkouts)
+    _maintenance_step(db, "approval_escalations", escalate_approvals)
+    _maintenance_step(db, "backup_status", lambda: notify_backup_problem(db))
+    _maintenance_step(
+        db, "cad_session_cleanup", lambda: clean_up_expired_sessions(db, get_storage(settings))
+    )
+    _maintenance_step(db, "assistant_history", lambda: expire_history(db, settings))
+    _maintenance_step(db, "search_feedback", lambda: expire_feedback(db, settings))
+    _maintenance_step(db, "knowledge_refreshes", lambda: reconcile_refreshes(db, settings))
 
 
 class MaintenanceLeader:
