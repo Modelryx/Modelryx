@@ -26,7 +26,7 @@
     {
       "path": "contracts/part_metadata_v1.json",
       "source": "server/src/server/modelryx/metadata/schemas/part_metadata_v1.json",
-      "sha256": "109bd6a20c9a0653edc57fac10d9b58199f0d78344b5a8f7069bd354250e1fca"
+      "sha256": "1898d7a5b3a5806d349a2bdc1a690050576b2051fecce6a42b46ad076a16081f"
     }
   ]
 }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import re
 import uuid
 from datetime import datetime
@@ -111,7 +112,8 @@ def normalize_search_properties(metadata: dict) -> dict:
         "author": ("author", "designer", "drawnby", "createdby"),
         "finish": ("finish", "surfacefinish", "coating"),
         "treatment": ("treatment", "heattreatment", "thermalTreatment"),
-        "supplier": ("supplier", "vendor", "manufacturer"),
+        "supplier": ("supplier", "vendor"),
+        "manufacturer": ("manufacturer",),
         "configuration": ("configuration", "modelstate", "modelstatename", "membername"),
     }
     for target, names in aliases.items():
@@ -168,13 +170,22 @@ def enhance_extraction_metadata(metadata: dict) -> dict:
         "supplier": ("supplier",),
         "manufacturer": ("manufacturer",),
     }
-    manufacturing: dict = dict(metadata.get("manufacturing", {}))
+    worker_manufacturing = metadata.get("manufacturing")
+    manufacturing = dict(worker_manufacturing) if isinstance(worker_manufacturing, dict) else {}
     for target, aliases in manufacturing_aliases.items():
+        # What the worker measured wins. CAD properties only fill the gaps.
+        if manufacturing.get(target) not in (None, ""):
+            continue
+        convert = _roughness if target == "surface_roughness_ra_um" else _manufacturing_text
         value = next(
-            (properties.get(alias) for alias in aliases if properties.get(alias) not in (None, "")),
+            (
+                converted
+                for alias in aliases
+                if (converted := convert(properties.get(alias))) is not None
+            ),
             None,
         )
-        if isinstance(value, (str, int, float)):
+        if value is not None:
             manufacturing[target] = value
     if manufacturing:
         metadata["manufacturing"] = manufacturing
@@ -211,42 +222,7 @@ def enhance_extraction_metadata(metadata: dict) -> dict:
     assembly = metadata.get("assembly") if isinstance(metadata.get("assembly"), dict) else None
     occurrences = native.get("occurrences", [])
     if assembly is not None and isinstance(occurrences, list):
-        components = []
-        for value in occurrences:
-            if not isinstance(value, dict):
-                continue
-            occurrence_id = value.get("id") or value.get("occurrenceId")
-            name = value.get("name") or occurrence_id
-            if not occurrence_id or not name:
-                continue
-            component = {
-                "occurrence_id": str(occurrence_id),
-                "parent_occurrence_id": value.get("parent_id") or value.get("parentOccurrenceId"),
-                "name": str(name),
-                "part_number": value.get("part_number") or value.get("partNumber"),
-                "revision": value.get("revision"),
-                "description": value.get("description"),
-                "quantity": _non_negative_int(value.get("quantity"), default=1),
-                "bom_structure": value.get("bom_structure"),
-                "suppressed": bool(value.get("suppressed", False)),
-                "reference": bool(value.get("reference", False)),
-                "substitute": bool(value.get("substitute", False)),
-                "configuration": value.get("model_state") or value.get("configuration"),
-                "dependency_status": (value.get("dependency") or {}).get("status")
-                if isinstance(value.get("dependency"), dict)
-                else None,
-                "dependency_document": (value.get("dependency") or {}).get("document")
-                if isinstance(value.get("dependency"), dict)
-                else None,
-                "dependency_external": bool((value.get("dependency") or {}).get("external"))
-                if isinstance(value.get("dependency"), dict)
-                else False,
-                "material": value.get("material"),
-                "mass_kg": (value.get("physical") or {}).get("mass_kg")
-                if isinstance(value.get("physical"), dict)
-                else None,
-            }
-            components.append(component)
+        components = _assembly_components(assembly.get("components"), occurrences)
         if components:
             assembly["components"] = components
 
@@ -339,6 +315,131 @@ def enhance_extraction_metadata(metadata: dict) -> dict:
             elif not isinstance(existing_capabilities, dict) or key not in existing_capabilities:
                 states[key] = "complete"
     return metadata
+
+
+def _manufacturing_text(value: object) -> str | None:
+    """A CAD property may hold a number where the contract wants text, such as a vendor code."""
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return None
+        if value.is_integer():
+            value = int(value)
+    return str(value).strip() or None
+
+
+def _roughness(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) and number >= 0 else None
+
+
+def _assembly_components(worker_components: object, occurrences: list) -> list[dict]:
+    """Keep the components the worker sent and fill only what they leave open.
+
+    A worker that sends no components gets them from its native occurrences.
+    """
+    rows: list[tuple[str, dict]] = []
+    for value in occurrences:
+        if not isinstance(value, dict):
+            continue
+        occurrence_id = value.get("id") or value.get("occurrenceId")
+        if occurrence_id:
+            rows.append((str(occurrence_id), value))
+    native = dict(rows)
+    sent = (
+        [dict(value) for value in worker_components if isinstance(value, dict)]
+        if isinstance(worker_components, list)
+        else []
+    )
+    if sent:
+        for component in sent:
+            facts = _native_component(native.get(str(component.get("occurrence_id")), {}))
+            for key, fact in facts.items():
+                if fact is not None and component.get(key) is None:
+                    component[key] = fact
+        components = sent
+    else:
+        components = [
+            {
+                "occurrence_id": occurrence_id,
+                "parent_occurrence_id": None,
+                "name": occurrence_id,
+                "part_number": None,
+                "revision": None,
+                "description": None,
+                "quantity": 1,
+                "bom_structure": None,
+                "suppressed": False,
+                "reference": False,
+                "substitute": False,
+                "configuration": None,
+                "dependency_status": None,
+                "dependency_document": None,
+                "dependency_external": False,
+                "material": None,
+                "mass_kg": None,
+                **{key: fact for key, fact in _native_component(value).items() if fact is not None},
+            }
+            for occurrence_id, value in rows
+        ]
+    _exclude_children_from_bom(components)
+    return components
+
+
+def _native_component(value: dict) -> dict:
+    """The component facts a native occurrence states. None means that it does not state one."""
+    raw_dependency = value.get("dependency")
+    dependency = raw_dependency if isinstance(raw_dependency, dict) else {}
+    raw_physical = value.get("physical")
+    physical = raw_physical if isinstance(raw_physical, dict) else {}
+
+    def flag(source: dict, key: str) -> bool | None:
+        return None if source.get(key) is None else bool(source[key])
+
+    return {
+        "parent_occurrence_id": value.get("parent_id") or value.get("parentOccurrenceId"),
+        "name": str(value["name"]) if value.get("name") else None,
+        "part_number": value.get("part_number") or value.get("partNumber"),
+        "revision": value.get("revision"),
+        "description": value.get("description"),
+        "quantity": None
+        if value.get("quantity") is None
+        else _non_negative_int(value["quantity"], default=1),
+        "bom_structure": value.get("bom_structure"),
+        "is_bom_occurrence": False if value.get("excluded") is True else None,
+        "suppressed": flag(value, "suppressed"),
+        "reference": flag(value, "reference"),
+        "substitute": flag(value, "substitute"),
+        "configuration": value.get("model_state") or value.get("configuration"),
+        "dependency_status": dependency.get("status"),
+        "dependency_document": dependency.get("document"),
+        "dependency_external": flag(dependency, "external"),
+        "material": value.get("material"),
+        "mass_kg": physical.get("mass_kg"),
+    }
+
+
+def _exclude_children_from_bom(components: list[dict]) -> None:
+    """A component below one that is left out of the BOM is left out too, unless it differs."""
+    by_id = {component.get("occurrence_id"): component for component in components}
+    for component in components:
+        if "is_bom_occurrence" in component:
+            continue
+        seen: set[object] = set()
+        parent = by_id.get(component.get("parent_occurrence_id"))
+        while parent is not None and parent.get("occurrence_id") not in seen:
+            if "is_bom_occurrence" in parent:
+                if parent["is_bom_occurrence"] is False:
+                    component["is_bom_occurrence"] = False
+                break
+            seen.add(parent.get("occurrence_id"))
+            parent = by_id.get(parent.get("parent_occurrence_id"))
 
 
 def _section_evidence(status: str, count: int, method: str) -> dict:

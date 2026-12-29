@@ -11,6 +11,7 @@ from modelryx.metadata.service import (
     add_drawing_identity_warnings,
     canonicalize_item_kind,
     enhance_extraction_metadata,
+    normalize_search_properties,
 )
 
 
@@ -160,6 +161,93 @@ def test_enrichment_exposes_searchable_extraction_evidence_for_every_cad_path(
     assert enriched["extraction"]["provenance"]["source_system"] == source_system
     assert enriched["extraction"]["sections"]["parameters"]["records_found"] == 2
     assert validate_part_metadata(enriched) is enriched
+
+
+def test_enrichment_keeps_worker_components_and_fills_the_gaps() -> None:
+    metadata = valid_metadata()
+    metadata["identity"]["kind"] = "assembly"
+    metadata["assembly"] = {
+        "is_assembly": True,
+        "components": [
+            {
+                "occurrence_id": "sub",
+                "name": "Sub",
+                "quantity": 4,
+                "is_bom_occurrence": True,
+                "bom_occurrence_key": "slot-1",
+                "bom_occurrence_aliases": ["old-slot"],
+                "visible": False,
+                "native_prototype_id": "sub.prt",
+                "reference_set": "MODEL",
+                "reference": None,
+                "bom_structure": "PURCHASED",
+                "dependency_status": "resolved",
+                "dependency_document": "sub.prt",
+                "material": None,
+            }
+        ],
+    }
+    metadata["native"] = {
+        "occurrences": [
+            {"id": "sub", "name": "Native name", "material": "Steel", "physical": {"mass_kg": 2.5}}
+        ]
+    }
+    sent = dict(metadata["assembly"]["components"][0])
+
+    enriched = enhance_extraction_metadata(metadata)
+
+    assert enriched["assembly"]["components"] == [{**sent, "material": "Steel", "mass_kg": 2.5}]
+    validate_part_metadata(enriched)
+
+
+def test_enrichment_leaves_native_excluded_branches_out_of_the_bom() -> None:
+    metadata = valid_metadata()
+    metadata["identity"]["kind"] = "assembly"
+    metadata["assembly"] = {"is_assembly": True}
+    metadata["native"] = {
+        "occurrences": [
+            {"id": "child", "name": "Child", "parent_id": "jig"},
+            {"id": "jig", "name": "Jig", "excluded": True},
+            {"id": "bolt", "name": "Bolt", "excluded": False},
+        ]
+    }
+
+    components = enhance_extraction_metadata(metadata)["assembly"]["components"]
+
+    assert [value.get("is_bom_occurrence") for value in components] == [False, False, None]
+    validate_part_metadata(metadata)
+
+
+@pytest.mark.parametrize(
+    ("properties", "expected"),
+    [
+        ({"Vendor": 1234}, {"supplier": "1234"}),
+        ({"Finish": 2.0}, {"finish": "2"}),
+        ({"surface_roughness_ra_um": "3.2"}, {"surface_roughness_ra_um": 3.2}),
+        ({"surface_roughness_ra_um": "N7"}, None),
+        ({"surface_roughness_ra_um": -1}, None),
+        ({"supplier": True}, None),
+        ({"Manufacturer": "Acme"}, {"manufacturer": "Acme"}),
+    ],
+)
+def test_manufacturing_properties_always_fit_the_contract(properties, expected) -> None:
+    metadata = valid_metadata()
+    metadata["properties"] = properties
+
+    enriched = enhance_extraction_metadata(normalize_search_properties(metadata))
+
+    assert enriched.get("manufacturing") == expected
+    validate_part_metadata(enriched)
+
+
+def test_properties_do_not_replace_worker_manufacturing() -> None:
+    metadata = valid_metadata()
+    metadata["manufacturing"] = {"finish": "Anodized", "process": None}
+    metadata["properties"] = {"Finish": "Black", "process": "Milling"}
+
+    enriched = enhance_extraction_metadata(normalize_search_properties(metadata))
+
+    assert enriched["manufacturing"] == {"finish": "Anodized", "process": "Milling"}
 
 
 def test_enrichment_preserves_worker_supplied_evidence() -> None:
