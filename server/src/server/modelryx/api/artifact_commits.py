@@ -10,7 +10,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from modelryx.api.parts import require_engineer
-from modelryx.api.staging import StagingProposalUpdate, revision_target_is_current
+from modelryx.api.staging import (
+    StagingProposalUpdate,
+    linkable_component,
+    linked_component_ids,
+    revision_target_is_current,
+)
 from modelryx.core.access import (
     apply_reuse_access,
     can_access_item,
@@ -646,7 +651,13 @@ def _commit_edit(
             )
     bom_view_id: uuid.UUID | None = None
     lines_by_parent: dict[uuid.UUID, list] = {}
+    already_linked = linked_component_ids(db, revision.id)
     for line in proposal.bom:
+        if (
+            line.child_revision_id is not None
+            and linkable_component(db, line.child_revision_id, principal, already_linked) is None
+        ):
+            raise HTTPException(status_code=422, detail="Edit BOM child is invalid")
         parent_revision = (
             db.get(Revision, line.parent_revision_id)
             if line.parent_revision_id is not None
@@ -842,6 +853,26 @@ def commit_staging_upload(
     settings: Config,
 ) -> StagingCommitResponse:
     """Create an Item, Revision, Artifacts, and snapshot in one transaction."""
+    try:
+        return _commit_staging(staging_id, payload, request, db, principal, settings)
+    except IntegrityError as exc:
+        # Two people can commit the same new item number at the same moment. The database refuses
+        # the second one as soon as its rows are written, not only at the end.
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Commit conflicts with an existing item number or commit identifier",
+        ) from exc
+
+
+def _commit_staging(
+    staging_id: uuid.UUID,
+    payload: StagingCommitRequest,
+    request: Request,
+    db: Session,
+    principal: Principal,
+    settings: Settings,
+) -> StagingCommitResponse:
     require_engineer(principal)
     actor = user_for_principal(db, principal)
     staging = db.scalar(
@@ -960,11 +991,7 @@ def commit_staging_upload(
                 "committed_revision_ids": [str(entry.revision_id) for entry in results],
             },
         )
-        try:
-            db.commit()
-        except IntegrityError as exc:
-            db.rollback()
-            raise HTTPException(status_code=409, detail="Edit commit conflicted") from exc
+        db.commit()
         return result
     if proposal.operation not in {"CREATE_ITEM", "CREATE_REVISION"}:
         raise HTTPException(status_code=422, detail="Proposal operation does not match staging")
@@ -1330,7 +1357,7 @@ def commit_staging_upload(
                 parent_revision = revision_by_file.get(line.parent_staged_file_id)
                 assert parent_revision is not None
                 child_revision = (
-                    db.get(Revision, line.child_revision_id)
+                    linkable_component(db, line.child_revision_id, principal)
                     if line.child_revision_id is not None
                     else revision_by_file.get(line.child_staged_file_id)
                 )
@@ -1419,12 +1446,5 @@ def commit_staging_upload(
             "artifacts": len(artifact_ids),
         },
     )
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=409,
-            detail="Commit conflicts with an existing item number or commit identifier",
-        ) from exc
+    db.commit()
     return result

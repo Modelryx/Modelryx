@@ -350,6 +350,10 @@ summaries, not evidence of a shipped 1.0.0 release.
   is cancelled there.
 - **Jobs of a crashed worker** are tried again after a few minutes instead of one hour, and a failing cleanup step no
   longer stops job recovery and notifications.
+- **BOM links to restricted components**: a designer can link a component by its ID only with access to it.
+- **Lists of engineering changes** no longer have short or empty pages because of changes that the reader cannot see.
+- **Check-in of the same new item number by two people** at the same moment gives the second one the reason instead of a
+  server error.
 - **Settings in `.env` that Docker ignored**: 31 settings now reach the server, such as the largest upload, how long a
   checkout lasts and the limits of duplicate detection. **Check your `.env` before you update**, since a value that had no
   effect until now will be used. `MODELRYX_MAX_ASSEMBLY_FILES`, `MODELRYX_MAX_ASSEMBLY_OCCURRENCES` and

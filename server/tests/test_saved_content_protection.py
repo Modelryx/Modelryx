@@ -1,8 +1,9 @@
-"""Released revisions and saved files stay out of reach of later calls."""
+"""Released revisions, saved files and restricted components stay out of reach of later calls."""
 
 import hashlib
 import uuid
 
+import artifact_helpers
 import pytest
 from artifact_helpers import commit_item
 from auth_helpers import AUTH
@@ -14,6 +15,8 @@ from modelryx.models import (
     Artifact,
     ArtifactFile,
     DuplicateCheck,
+    ItemProject,
+    Project,
     Revision,
     RevisionArtifactRelation,
     RevisionContentSnapshotArtifact,
@@ -24,6 +27,7 @@ from modelryx.services.artifact_content import current_artifact_files, latest_co
 from modelryx.services.staging_workflow import set_workflow
 from modelryx.services.storage import get_storage
 from sqlalchemy import select
+from test_ai_feedback import identity
 from test_cad_edit_solidedge import (  # noqa: F401 -- fixture
     drawing_with_models,
     run_edit,
@@ -322,3 +326,63 @@ def test_workflow_state_keeps_the_assembly_analysis():
     )
     assert staging.result_json["assembly_analysis"] == {"files": []}
     assert staging.result_json["workflow"]["state"] == "QUEUED"
+
+
+# --- RV-05 -------------------------------------------------------------------------------------
+
+
+class LinkingClient:
+    """Adds a component by its revision ID to the proposal of ``commit_item``."""
+
+    def __init__(self, child_id: str):
+        self.child_id = child_id
+
+    def __getattr__(self, name):
+        return getattr(client, name)
+
+    def put(self, url, **kwargs):
+        if url.endswith("/proposal"):
+            kwargs["json"]["bom"] = [
+                {
+                    "parent_staged_file_id": kwargs["json"]["identity_decisions"][0][
+                        "staged_file_id"
+                    ],
+                    "child_revision_id": self.child_id,
+                    "instance_name": "linked:1",
+                    "quantity": 1,
+                }
+            ]
+        return client.put(url, **kwargs)
+
+
+@pytest.mark.parametrize("restricted", [True, False])
+def test_bom_links_only_components_that_the_designer_can_read(monkeypatch, restricted):
+    _, child_id, _ = finished_upload()
+    with SessionLocal() as db:
+        revision = db.get(Revision, child_id)
+        revision.state = "READY"
+        if restricted:
+            project = Project(
+                key=uuid.uuid4().hex[:10].upper(), name="Secret", created_by=revision.created_by
+            )
+            db.add(project)
+            db.flush()
+            db.add(ItemProject(item_id=revision.part_id, project_id=project.id))
+        db.commit()
+    _, _, headers = identity("designer")
+    monkeypatch.setattr(artifact_helpers, "AUTH", headers)
+
+    def link():
+        return commit_item(
+            LinkingClient(str(child_id)),
+            item_number=f"LINK-{uuid.uuid4().hex}",
+            name="Linking",
+            files=[("top.FCStd", b"top " + uuid.uuid4().bytes)],
+            item_type="ASSEMBLY",
+        )
+
+    if restricted:
+        with pytest.raises(AssertionError, match="has no resolved Item Revision"):
+            link()
+    else:
+        assert link()["bom_view_revision_id"]
