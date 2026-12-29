@@ -87,6 +87,10 @@ def validate_worker_bundle(path, role, max_bytes, max_pdf_bytes, *, contract=Non
                     or entry.file_size > max_pdf_bytes
                 ):
                     raise RuntimeError("Worker drawing output is invalid or oversized")
+                if "toleranceCoverageComplete" in record and not isinstance(
+                    record["toleranceCoverageComplete"], bool
+                ):
+                    raise RuntimeError("Invalid drawing tolerance coverage")
                 count = record.get("sheetCount")
                 if type(count) is not int or count < 1:
                     raise RuntimeError("Worker drawing requires a positive sheet count")

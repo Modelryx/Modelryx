@@ -9,6 +9,11 @@ def _drawing_tolerance_count(
     metadata: dict[str, Any], entities: list[dict[str, Any]]
 ) -> int | None:
     """Count verified tolerance annotations only when drawing coverage is complete."""
+    if any(
+        isinstance(drawing, dict) and drawing.get("tolerance_coverage_complete") is False
+        for drawing in metadata.get("drawings", [])
+    ):
+        return None
     extraction = metadata.get("extraction")
     capabilities = extraction.get("capabilities", {}) if isinstance(extraction, dict) else {}
     if isinstance(capabilities, dict) and capabilities and any(

@@ -329,6 +329,15 @@ def enhance_extraction_metadata(metadata: dict) -> dict:
             **(existing_provenance if isinstance(existing_provenance, dict) else {}),
         },
     }
+    # Explicit coverage also describes complete drawings with no GD&T frames.
+    flags = [d.get("tolerance_coverage_complete") for d in drawings if isinstance(d, dict)]
+    if False in flags or (flags and all(flag is True for flag in flags)):
+        states = metadata["extraction"]["capabilities"]
+        for key in ("drawing_dimensions", "gdt"):
+            if False in flags:
+                states[key] = "partial"
+            elif not isinstance(existing_capabilities, dict) or key not in existing_capabilities:
+                states[key] = "complete"
     return metadata
 
 

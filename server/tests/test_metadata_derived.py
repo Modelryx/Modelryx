@@ -90,3 +90,29 @@ def test_tolerance_count_is_unknown_for_incomplete_or_ambiguous_drawing_evidence
     metadata["drawings"][0]["entities"] = [{"type": "GDT", "symbol_kind": "geometric_tolerance"}]
     metadata["extraction"] = {"capabilities": {"gdt": "partial", "drawing_dimensions": "complete"}}
     assert build_derived_metadata(metadata)["tolerance_count"] is None
+
+
+@pytest.mark.parametrize("flags, expected", [([True], 1), ([False, True], None), ([True, False], None)])
+def test_related_drawing_tolerance_coverage(flags, expected):
+    from modelryx.metadata.service import enhance_extraction_metadata
+    from modelryx.services.processing import merge_related_drawing_metadata
+
+    metadata = valid_metadata()
+    metadata["drawings"] = []
+    manifest = {"drawings": [
+        {
+            "source": f"sheet-{index}.slddrw",
+            "toleranceCoverageComplete": flag,
+            "entities": [{"type": "DIMENSION", "tolerance": {"enabled": True}}],
+        }
+        for index, flag in enumerate(flags)
+    ]}
+    merge_related_drawing_metadata(metadata, manifest)
+    assert [d["tolerance_coverage_complete"] for d in metadata["drawings"]] == flags
+    assert build_derived_metadata(metadata)["tolerance_count"] == expected
+    enhanced = enhance_extraction_metadata(metadata)
+    for key in ("drawing_dimensions", "gdt"):
+        assert enhanced["extraction"]["capabilities"][key] == (
+            "complete" if all(flags) else "partial"
+        )
+    assert build_derived_metadata(enhanced)["tolerance_count"] == expected

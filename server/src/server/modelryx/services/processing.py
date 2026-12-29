@@ -1366,6 +1366,8 @@ def merge_related_drawing_metadata(part_metadata: dict, manifest: dict) -> dict:
             if isinstance(drawing.get("entities"), list)
             else [],
         }
+        if "toleranceCoverageComplete" in drawing:
+            record["tolerance_coverage_complete"] = drawing["toleranceCoverageComplete"]
         if drawing_sheets:
             record["page_count"] = len(drawing_sheets)
         normalized.append(record)

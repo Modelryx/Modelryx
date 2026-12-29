@@ -373,6 +373,7 @@
         "byte_size": {"$ref": "#/$defs/nonNegativeInteger"},
         "page_count": {"type": "integer", "minimum": 1},
         "worker_contract_version": {"type": "string", "minLength": 1},
+        "tolerance_coverage_complete": {"type": "boolean"},
         "sections": {"type": "array", "items": {"$ref": "#/$defs/drawingSection"}},
         "entities": {"type": "array", "items": {"$ref": "#/$defs/drawingEntity"}}
       }
