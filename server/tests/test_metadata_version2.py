@@ -155,6 +155,7 @@ def test_an_unknown_parameter_unit_is_not_taken_for_a_number() -> None:
 def test_nx_annotations_and_sheet_bodies_get_their_place() -> None:
     metadata = load("nx-part")
     metadata["geometry"]["topology"] = {"solid_count": 1, "shell_count": 2}
+    metadata["native"]["bodies"] = [{"kind": kind} for kind in ("solid", "sheet", "sheet")]
     result = upgraded(metadata)
     assert result["pmi"] == [
         {"id": "pmi1", "type": "DIMENSION", "text": "10", "value": 10, "unit": "mm"}

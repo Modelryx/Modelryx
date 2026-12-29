@@ -72,8 +72,9 @@ _CONSUMED_NATIVE = {
     "active_family_member", "active_arrangement", "active_reference_set",
     "transform_convention",
 }  # fmt: skip
-# SolidWorks repeated its whole raw snapshot, which is stored as a file of its own.
-_SOLIDWORKS_SNAPSHOT = {
+# Some documents repeat the whole raw snapshot, which is stored as a file of its own.
+_SNAPSHOT_MARKS = {"source_filename", "features_complete", "parameters_complete"}
+_RAW_SNAPSHOT = {
     "source_filename", "system_version", "display_name", "physical", "features", "properties",
     "warnings", "assembly_complete", "features_complete", "parameters_complete",
     "properties_complete", "drawing_annotations_complete", "drawing_tolerances_complete",
@@ -278,7 +279,6 @@ class _Upgrade:
 
     def configurations(self) -> list[dict[str, Any]]:
         native = self.native
-        solidworks = _map(self.old.get("source")).get("system") == "solidworks"
         found: list[dict[str, Any]] = []
 
         def add(kind: str, active: Any, available: Any = None, selectors: Any = None) -> None:
@@ -302,7 +302,7 @@ class _Upgrade:
                 found.append({"kind": kind, **row})
 
         add(
-            "configuration" if solidworks else "model_state",
+            "configuration" if native.get("active_configuration") else "model_state",
             native.get("active_model_state") or native.get("active_configuration"),
             native.get("available_model_states"),
         )
@@ -341,7 +341,10 @@ class _Upgrade:
         ):
             return {}
         topology = dict(_map(geometry.get("topology")))
-        if _map(self.old.get("source")).get("system") == "siemens_nx" and "shell_count" in topology:
+        # Some documents list their bodies, and count the sheet bodies as shells.
+        bodies = _rows(self.native.get("bodies"))
+        sheets = sum(row.get("kind") == "sheet" for row in bodies)
+        if bodies and topology.get("shell_count") == sheets:
             topology["sheet_body_count"] = topology.pop("shell_count")
         # A placeholder shape next to a real box means that only the box is known.
         shape = shape if self.has_shape() or state == "complete" else {}
@@ -389,8 +392,8 @@ class _Upgrade:
             for key, value in _map(features.get("summary")).items()
             if isinstance(value, int)
         }
-        if _map(self.old.get("source")).get("system") == "solidworks" and not counts.get("pocket"):
-            # The worker wrote 0 but never looked for pockets.
+        if not counts.get("pocket"):
+            # v1 does not say if 0 means none, or that nobody looked for pockets.
             counts.pop("pocket", None)
         if not (items or holes or counts):
             return {}
@@ -939,8 +942,8 @@ class _Upgrade:
 
     def native_rest(self) -> dict[str, Any]:
         drop = set(_CONSUMED_NATIVE)
-        if _map(self.old.get("source")).get("system") == "solidworks":
-            drop |= _SOLIDWORKS_SNAPSHOT
+        if _SNAPSHOT_MARKS <= self.native.keys():
+            drop |= _RAW_SNAPSHOT
         rest = {
             k: v for k, v in self.native.items() if k not in drop and v not in (None, [], {}, "")
         }
