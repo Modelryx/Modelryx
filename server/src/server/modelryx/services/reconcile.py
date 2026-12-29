@@ -27,6 +27,7 @@ from modelryx.models import (
     StagingFile,
     StagingSession,
 )
+from modelryx.services.content_blobs import is_saved_content
 from modelryx.services.processing import recover_abandoned_jobs
 from modelryx.services.storage import (
     StorageProvider,
@@ -67,14 +68,7 @@ def _delete_object(db: Session, storage: StorageProvider, storage_key: str) -> b
     if content is not None:
         # The key of shared content comes from its hash, so a new upload can use it again.
         _lock_content(db, content[1].replace("-", ":"))
-    used = db.scalar(
-        select(
-            or_(
-                exists().where(ContentBlob.storage_key == storage_key),
-                exists().where(ArtifactFile.storage_key == storage_key),
-            )
-        )
-    )
+    used = is_saved_content(db, storage_key)
     if not used:
         storage.delete(storage_key)
     db.commit()

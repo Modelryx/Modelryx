@@ -26,8 +26,8 @@ EDIT_OUTPUTS = {
     "edited-source": ("edited-source.native", "application/octet-stream"),
     "edit-report": ("edit-report.json", "application/json"),
 }
-# An edited part also gets the files that a conversion makes beside the model. The new version has
-# only the files of this job, so without them it would lose its STEP file and drawing.
+# An edited part also gets the files that a conversion makes beside the model. Files made from the
+# model before the edit do not go into the new version, so without these it would have none.
 EDIT_EXTRA_OUTPUTS = {
     "step": ("model.step", "model/step"),
     "drawing-pdf": ("drawing.pdf", "application/pdf"),

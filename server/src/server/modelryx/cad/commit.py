@@ -4,7 +4,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from modelryx.cad.sessions import validate_workspace_key, workspace_object_key
@@ -28,7 +28,7 @@ from modelryx.services.artifact_content import (
     current_artifact_files,
     latest_content_snapshot_id,
 )
-from modelryx.services.cad_dependencies import linked_drawing_files
+from modelryx.services.cad_dependencies import package_files
 from modelryx.services.storage import StorageProvider, get_storage
 
 
@@ -123,6 +123,132 @@ def result_key(storage: StorageProvider, workspace_key: str, relative: str) -> s
     return value
 
 
+def _carried_relations(
+    db: Session, snapshot_id: uuid.UUID, edited_artifact_id: uuid.UUID | None
+) -> list[tuple[RevisionArtifactRelation, Artifact]]:
+    """The content of a snapshot that an edit leaves alone, sources before what is made from them.
+
+    That is everything but the edited CAD file and files made from it, or from a source that the
+    snapshot no longer has.
+    """
+    waiting = [
+        (relation, artifact)
+        for relation, artifact in db.execute(
+            select(RevisionArtifactRelation, Artifact)
+            .join(
+                RevisionContentSnapshotArtifact,
+                RevisionContentSnapshotArtifact.relation_id == RevisionArtifactRelation.id,
+            )
+            .join(Artifact, Artifact.id == RevisionArtifactRelation.artifact_id)
+            .where(RevisionContentSnapshotArtifact.snapshot_id == snapshot_id)
+            .order_by(RevisionContentSnapshotArtifact.sequence, RevisionArtifactRelation.id)
+        )
+        if artifact.id != edited_artifact_id
+    ]
+    carried: list[tuple[RevisionArtifactRelation, Artifact]] = []
+    carried_ids: set[uuid.UUID] = set()
+    while ready := [
+        row
+        for row in waiting
+        if row[1].classification != "DERIVED" or row[1].derived_from_artifact_id in carried_ids
+    ]:
+        carried.extend(ready)
+        carried_ids.update(artifact.id for _, artifact in ready)
+        waiting = [row for row in waiting if row[1].id not in carried_ids]
+    return carried
+
+
+def _copy_to_revision(
+    db: Session,
+    storage: StorageProvider,
+    carried: list[tuple[RevisionArtifactRelation, Artifact]],
+    revision: Revision,
+    key_prefix: str,
+    actor_id: uuid.UUID,
+    created_keys: list[str],
+) -> list[RevisionArtifactRelation]:
+    """Link carried content to a new revision.
+
+    As when a revision is copied, Additional Files and references are shared, and the new
+    revision gets its own artifacts for the rest.
+    """
+    copies: dict[uuid.UUID, uuid.UUID] = {}
+    relations = []
+    for source_relation, source in carried:
+        target_id = source.id
+        if source_relation.relation_type not in {"ATTACHMENT", "REFERENCE"}:
+            generation = db.scalar(
+                select(func.max(Artifact.generation)).where(
+                    Artifact.artifact_key == source.artifact_key
+                )
+            )
+            target = Artifact(
+                artifact_key=source.artifact_key,
+                attachment_id=source.attachment_id,
+                generation=(generation or 0) + 1,
+                artifact_type=source.artifact_type,
+                name=source.name,
+                description=source.description,
+                comment=source.comment,
+                classification=source.classification,
+                source=source.source,
+                derived_from_artifact_id=copies.get(
+                    source.derived_from_artifact_id, source.derived_from_artifact_id
+                ),
+                generator=source.generator,
+                generator_version=source.generator_version,
+                state="READY",
+                created_by=actor_id,
+                ready_at=datetime.now(UTC),
+            )
+            db.add(target)
+            db.flush()
+            target_id = copies[source.id] = target.id
+            for file in db.scalars(
+                select(ArtifactFile)
+                .where(ArtifactFile.artifact_id == source.id, ArtifactFile.state == "VERIFIED")
+                .order_by(ArtifactFile.reference_name, ArtifactFile.id)
+            ):
+                file_id = uuid.uuid4()
+                storage_key = file.storage_key
+                if file.content_blob_id is None:
+                    if not storage.exists(file.storage_key):
+                        raise ValueError(f"Stored file is missing: {file.original_filename}")
+                    name = Path(file.original_filename).name
+                    storage_key = f"{key_prefix}/{file_id}/{name}"
+                    storage.copy(file.storage_key, storage_key)
+                    created_keys.append(storage_key)
+                db.add(
+                    ArtifactFile(
+                        id=file_id,
+                        artifact_id=target.id,
+                        content_blob_id=file.content_blob_id,
+                        reference_name=file.reference_name,
+                        role=file.role,
+                        revision_id=revision.id,
+                        kind=file.kind,
+                        storage_key=storage_key,
+                        original_filename=file.original_filename,
+                        mime_type=file.mime_type,
+                        byte_size=file.byte_size,
+                        sha256=file.sha256,
+                        state="VERIFIED",
+                        required=file.required,
+                    )
+                )
+        relation = RevisionArtifactRelation(
+            revision_id=revision.id,
+            artifact_id=target_id,
+            relation_type=source_relation.relation_type,
+            sequence=source_relation.sequence,
+            is_primary=source_relation.is_primary,
+            created_by=actor_id,
+        )
+        db.add(relation)
+        relations.append(relation)
+    return relations
+
+
 def commit_verified_result(
     db: Session,
     settings: Settings,
@@ -137,7 +263,10 @@ def commit_verified_result(
         raise ValueError("CAD session is not ready to commit")
     _, execution = verified_execution(db, session)
     source_revision = db.scalar(
-        select(Revision).where(Revision.id == session.revision_id).with_for_update()
+        select(Revision)
+        .where(Revision.id == session.revision_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if source_revision is None:
         raise ValueError("Source revision is unavailable")
@@ -176,6 +305,9 @@ def commit_verified_result(
     operation = commit_plan.preview_json.get("operation", "NEW_REVISION")
     if operation not in {"NEW_VERSION", "NEW_REVISION"}:
         raise ValueError("CAD commit operation is invalid")
+    if operation == "NEW_VERSION" and source_revision.lifecycle_state != "WORKING":
+        # Released during the edit. The result can still become a new revision.
+        raise ValueError("Released revisions cannot be changed; save the edit as a new revision")
     if operation == "NEW_REVISION":
         existing_codes = set(
             db.scalars(select(Revision.revision_code).where(Revision.part_id == item.id))
@@ -259,7 +391,8 @@ def commit_verified_result(
         revision.metadata_json = result_metadata
         revision.derived_metadata_json = {**preview, "partMetadata": part_metadata}
         revision.committed_at = now
-    linked = linked_drawing_files(db, source_artifact)
+    linked = package_files(db, source_artifact)
+    carried = _carried_relations(db, latest_snapshot_id, source_artifact.artifact_id)
     created_keys = []
     persisted = {}
     relations: list[RevisionArtifactRelation] = []
@@ -323,7 +456,7 @@ def commit_verified_result(
             )
             db.add(artifact)
             persisted[key] = artifact
-            # The edited drawing still links to its models, so they stay in one package.
+            # The edited document still links to the other files, so they stay in one package.
             for file in linked if kind == "NATIVE" else []:
                 linked_id = uuid.uuid4()
                 linked_key = (
@@ -351,6 +484,18 @@ def commit_verified_result(
                         required=file.required,
                     )
                 )
+        if operation == "NEW_REVISION":
+            relations += _copy_to_revision(
+                db,
+                storage,
+                carried,
+                revision,
+                f"parts/{item.id}/revisions/{revision.id}/cad-commits/{commit_plan.id}/artifacts",
+                actor_id,
+                created_keys,
+            )
+        else:
+            relations += [relation for relation, _ in carried]
         db.flush()
         previous_snapshot = db.scalar(
             select(RevisionContentSnapshot)

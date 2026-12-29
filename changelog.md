@@ -337,6 +337,13 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- **Files kept when a CAD edit is saved**: a new version or revision keeps the Additional Files, other drawings and
+  linked files of the revision. Before, it had only the edited file and what was made from it. The files that earlier
+  edits left out are still in the earlier versions.
+- **Released revisions stay unchanged**: the API also refuses a CAD edit and Additional Files for them. An edit of a
+  revision that was released meanwhile can still be saved as a new revision.
+- **Finished uploads stay closed**: a late request can no longer reopen one, which made it possible to delete the CAD
+  file of a saved revision. Files that a saved revision uses are never deleted with an upload.
 - **Settings in `.env` that Docker ignored**: 31 settings now reach the server, such as the largest upload, how long a
   checkout lasts and the limits of duplicate detection. **Check your `.env` before you update**, since a value that had no
   effect until now will be used. `MODELRYX_MAX_ASSEMBLY_FILES`, `MODELRYX_MAX_ASSEMBLY_OCCURRENCES` and

@@ -69,8 +69,11 @@ def revision_deletion_eligibility(
 
 def revision_storage_keys(db: Session, revision_id: uuid.UUID) -> tuple[list[str], list[str]]:
     parameters = {"revision_id": revision_id}
-    artifact_keys = list(db.scalars(text("""SELECT storage_key FROM artifact_files
-        WHERE revision_id = :revision_id
+    artifact_keys = list(db.scalars(text("""SELECT file.storage_key FROM artifact_files file
+        WHERE file.revision_id = :revision_id
+          AND NOT EXISTS (SELECT 1 FROM revision_artifact_relations other
+              WHERE other.artifact_id = file.artifact_id
+                AND other.revision_id <> :revision_id)
         UNION
         SELECT file.storage_key FROM artifact_files file
         JOIN revision_artifact_relations relation ON relation.artifact_id = file.artifact_id
@@ -172,6 +175,12 @@ def purge_revision_records(db: Session, item: Item, revision: Revision) -> None:
         """DELETE FROM revision_content_snapshot_artifacts WHERE snapshot_id IN
              (SELECT id FROM revision_content_snapshots WHERE revision_id = :revision_id)""",
         "DELETE FROM revision_content_snapshots WHERE revision_id = :revision_id",
+        # A file that another revision also uses, such as an Additional File, stays with that one.
+        """UPDATE artifact_files file SET revision_id = other.revision_id
+             FROM revision_artifact_relations other
+             WHERE file.revision_id = :revision_id
+               AND other.artifact_id = file.artifact_id
+               AND other.revision_id <> :revision_id""",
         "DELETE FROM artifact_files WHERE revision_id = :revision_id",
         "DELETE FROM revision_artifact_relations WHERE revision_id = :revision_id",
     ]

@@ -61,6 +61,7 @@ from modelryx.models import (
 from modelryx.services.ai import AiGateway
 from modelryx.services.artifact_content import current_artifact_files, identity_files
 from modelryx.services.cad_dependencies import is_managed_bom_reference
+from modelryx.services.content_blobs import is_saved_content
 from modelryx.services.item_numbers import allocate_item_number
 from modelryx.services.release_evidence import bom_view_at_snapshot
 from modelryx.services.storage import StorageProvider, get_storage, work_path
@@ -702,6 +703,18 @@ def _owned_staging(
     if not principal.can("system.administer") and staging.created_by != user.id:
         raise HTTPException(status_code=404, detail="Staging session not found")
     return staging
+
+
+def _delete_staged_object(db: Session, settings: Settings, storage_key: str) -> None:
+    """Delete the stored file of a removed upload row. Call it after that change is committed.
+
+    A failure only leaves an unused file, which the storage clean-up removes.
+    """
+    try:
+        if not is_saved_content(db, storage_key):
+            get_storage(settings).delete(storage_key)
+    except Exception:
+        logging.getLogger(__name__).exception("Failed to remove staged file %s", storage_key)
 
 
 def _staging_response(db: Session, staging: StagingSession) -> StagingResponse:
@@ -1534,10 +1547,7 @@ def update_staging_proposal(
     )
     db.commit()
     if removed_key:
-        try:
-            get_storage(settings).delete(removed_key)
-        except Exception:
-            logging.getLogger(__name__).exception("Failed to remove staged file %s", removed_key)
+        _delete_staged_object(db, settings, removed_key)
     return _staging_response(db, staging)
 
 
@@ -3299,7 +3309,7 @@ def remove_staging_file(
     }
     if str(staged_file.id) in referenced_ids:
         raise HTTPException(status_code=409, detail="Remove the Artifact before removing its file")
-    get_storage(settings).delete(staged_file.storage_key)
+    removed_key = staged_file.storage_key
     db.delete(staged_file)
     staging.snapshot_version += 1
     record_audit(
@@ -3312,6 +3322,7 @@ def remove_staging_file(
         details={"file_id": str(file_id), "snapshot_version": staging.snapshot_version},
     )
     db.commit()
+    _delete_staged_object(db, settings, removed_key)
     return _staging_response(db, staging)
 
 
@@ -3326,7 +3337,7 @@ def add_staging_metadata(
 ) -> StagingResponse:
     require_engineer(principal)
     staging = _owned_staging(db, staging_id, principal, lock=True)
-    if staging.status in {"CANCELLED", "PROMOTED"}:
+    if staging.status in STAGING_UPLOAD_CLOSED_STATUSES:
         raise HTTPException(status_code=409, detail="Staging session is no longer editable")
     if (payload.source_logical_path is None) != (payload.source_sha256 is None):
         raise HTTPException(
@@ -3538,6 +3549,8 @@ def reuse_staging(
 ) -> StagingPromotionResponse:
     payload = payload or StagingReuseRequest()
     staging = _owned_staging(db, staging_id, principal, lock=True)
+    if staging.status in {"COMMITTING", "COMPLETED"}:
+        raise HTTPException(status_code=409, detail="Staging session is already committed")
     check = db.scalar(
         select(DuplicateCheck)
         .where(DuplicateCheck.source_staging_id == staging.id)
