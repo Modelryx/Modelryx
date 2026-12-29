@@ -9,7 +9,7 @@ from OCC.Core.BRepBndLib import brepbndlib
 from OCC.Core.Bnd import Bnd_Box
 from OCC.Core.GProp import GProp_GProps
 from OCC.Core.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_SOLID, TopAbs_VERTEX
-from OCC.Core.TopExp import topexp
+from OCC.Core.TopExp import TopExp_Explorer, topexp
 from OCC.Core.TopTools import TopTools_IndexedMapOfShape
 
 
@@ -22,6 +22,16 @@ def extract_part_metadata(shape, source_name: str) -> dict:
     surface_props = GProp_GProps()
     brepgprop.VolumeProperties(shape, volume_props)
     brepgprop.SurfaceProperties(shape, surface_props)
+
+    # A model of surfaces has no volume, which is not a volume of zero.
+    measured = {
+        name: round(value, 6)
+        for name, value in (
+            ("volume_mm3", volume_props.Mass() if TopExp_Explorer(shape, TopAbs_SOLID).More() else 0),
+            ("surface_area_mm2", surface_props.Mass()),
+        )
+        if value > 0
+    }
 
     counts: dict[str, int] = {}
     for name, kind in (
@@ -36,11 +46,11 @@ def extract_part_metadata(shape, source_name: str) -> dict:
 
     return {
         "schema": "modelryx.part-metadata",
-        "schema_version": "1.0",
+        "schema_version": "2.0",
         "source": {
             "system": "step",
             "worker": "modelryx-step-worker",
-            "worker_version": os.environ.get("MODELRYX_STEP_WORKER_VERSION", "2.3.0"),
+            "worker_version": os.environ.get("MODELRYX_STEP_WORKER_VERSION", "2.4.0"),
             "extracted_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         },
         "identity": {"name": Path(source_name).stem, "kind": "part"},
@@ -50,22 +60,34 @@ def extract_part_metadata(shape, source_name: str) -> dict:
                 "y_mm": round(max(0.0, ymax - ymin), 6),
                 "z_mm": round(max(0.0, zmax - zmin), 6),
             },
-            "shape": {
-                "volume_mm3": round(max(0.0, volume_props.Mass()), 6),
-                "surface_area_mm2": round(max(0.0, surface_props.Mass()), 6),
+            "center": {
+                "x_mm": round((xmin + xmax) / 2, 6) + 0.0,
+                "y_mm": round((ymin + ymax) / 2, 6) + 0.0,
+                "z_mm": round((zmin + zmax) / 2, 6) + 0.0,
             },
+            **measured,
             "topology": counts,
         },
-        "assembly": {"is_assembly": False},
-        "properties": {"source_format": "STEP"},
         "quality": {
-            "geometry": "complete",
-            "physical": "unavailable",
-            "features": "unsupported",
-            "assembly": "not_applicable",
+            "sections": {
+                "geometry": {"status": "complete"},
+                "physical": {"status": "unavailable"},
+                "features": {"status": "unsupported"},
+                "assembly": {"status": "not_applicable"},
+            },
             "warnings": [
-                "STEP does not provide a reliable material or mass without an assigned density.",
-                "Native parametric feature history is not available in STEP exchange files.",
+                {
+                    "code": "PHYSICAL_UNAVAILABLE",
+                    "section": "physical",
+                    "text": "STEP does not provide a reliable material or mass "
+                    "without an assigned density.",
+                },
+                {
+                    "code": "FEATURES_UNSUPPORTED",
+                    "section": "features",
+                    "text": "Native parametric feature history is not available "
+                    "in STEP exchange files.",
+                },
             ],
         },
     }

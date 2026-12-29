@@ -32,7 +32,7 @@ def with_line(text: str, line: str) -> str:
 
 
 def summary(annotations: Annotations) -> dict[str, list[str]]:
-    names = {entry["stable_id"]: entry["name"] for entry in annotations.entries}
+    names = {entry["id"]: entry["name"] for entry in annotations.entries}
     return {view["name"]: [names[i] for i in view["annotations"]] for view in annotations.views}
 
 
@@ -53,7 +53,7 @@ def test_published_views_of_inventor(tmp_path: Path, inventor: str) -> None:
     assert holes["direction"] == pytest.approx(CORNER, abs=1e-3)
     assert (below["direction"], below["up"]) == ([0, 0, -1], "y")
     assert (side["direction"], side["up"]) == ([1, 0, 0], "z")
-    assert len({view["stable_id"] for view in annotations.views}) == 3
+    assert len({view["id"] for view in annotations.views}) == 3
     # Inventor does not write the cut.
     assert not any("section" in view for view in annotations.views)
     assert annotations.warnings == []
@@ -85,7 +85,7 @@ def assembly() -> str:
 
 
 def hidden_parts(annotations: Annotations) -> dict[str, list]:
-    names = {view["stable_id"]: view["name"] for view in annotations.views}
+    names = {view["id"]: view["name"] for view in annotations.views}
     return {names[number]: paths for number, paths in annotations.hidden_parts.items()}
 
 
@@ -190,8 +190,8 @@ def test_a_broken_view_does_not_cost_the_others(tmp_path: Path, inventor: str) -
 def sides(annotations: Annotations) -> dict[str, float]:
     """How much each annotation of the view "Holes" faces the reader."""
     view = annotations.views[0]
-    pictures = {e["stable_id"]: e["picture"] for e in annotations.entries}
-    names = {e["stable_id"]: e["name"] for e in annotations.entries}
+    pictures = {e["id"]: e["picture"] for e in annotations.entries}
+    names = {e["id"]: e["name"] for e in annotations.entries}
     result = {}
     for identifier in view["annotations"]:
         normal = annotations.pictures[pictures[identifier]].normal

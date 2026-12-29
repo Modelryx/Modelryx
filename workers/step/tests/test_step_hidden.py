@@ -63,7 +63,7 @@ def test_a_hidden_surface_is_neither_shown_nor_measured(tmp_path: Path) -> None:
     assert lines == pytest.approx([10, 10, 10], abs=0.01)
     geometry = metadata["geometry"]
     assert geometry["bounding_box"] == pytest.approx({"x_mm": 10, "y_mm": 10, "z_mm": 10}, abs=0.01)
-    assert geometry["shape"]["surface_area_mm2"] == pytest.approx(600, abs=0.01)
+    assert geometry["surface_area_mm2"] == pytest.approx(600, abs=0.01)
     assert geometry["topology"]["face_count"] == 6
 
 

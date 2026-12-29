@@ -46,20 +46,22 @@ def test_annotations_know_their_faces(tmp_path: Path, name: str) -> None:
     entries = {entry["name"]: entry for entry in metadata["pmi"]}
     assert len(entries) == 13
     # The hole of 12 mm at (30, 30), through the block of 20 mm.
-    hole = face_of(tmp_path, entries["Diameter Dimension 1"]["stable_id"])
+    hole = face_of(tmp_path, entries["Diameter Dimension 1"]["id"])
     assert np.allclose(np.hypot(hole[:, 0] - 30, hole[:, 1] - 30), 6, atol=0.01)
     assert (hole[:, 2].min(), hole[:, 2].max()) == pytest.approx((0, 20), abs=0.01)
     # A length has the faces at both ends.
-    length = face_of(tmp_path, entries["Linear Dimension 1"]["stable_id"])
+    length = face_of(tmp_path, entries["Linear Dimension 1"]["id"])
     assert set(length[:, 0].round(2)) == {0, 100}
     # The note in the corner of Inventor's window is not at the part.
     assert "picture" not in entries["General Note 1"]
-    assert metadata["quality"]["geometry"] == "complete"
+    assert metadata["quality"]["sections"]["geometry"] == {"status": "complete"}
+    assert metadata["quality"]["sections"]["pmi"] == {"status": "complete"}
+    assert {entry["unit"] for entry in metadata["pmi"] if "unit" in entry} == {"mm"}
 
 
 def test_views_are_in_the_metadata(tmp_path: Path) -> None:
     metadata = convert(tmp_path, "inventor-views")
-    known = {entry["stable_id"] for entry in metadata["pmi"]}
+    known = {entry["id"] for entry in metadata["pmi"]}
     assert [view["name"] for view in metadata["pmi_views"]] == ["Holes", "Datums from below", "Cut"]
     assert all(set(view["annotations"]) <= known for view in metadata["pmi_views"])
     assert "pmi_views" not in convert(tmp_path, "inventor-part-mm")
@@ -77,7 +79,7 @@ def test_only_a_part_that_is_certain_is_hidden() -> None:
         "step-root/1": [("Pin", "step-root/1/1")],
     }
     paths = [[["Frame:1"], ["", "Pin"]], [["Pin"]], [["Frame:1"], ["Gone"]]]
-    found = Annotations(views=[{"stable_id": "v", "name": "A"}], hidden_parts={"v": paths})
+    found = Annotations(views=[{"id": "v", "name": "A"}], hidden_parts={"v": paths})
     step_to_glb.add_hidden_parts(found, children)
     assert found.views[0]["hidden_parts"] == [{"id": "step-root/1/1", "path": ["Frame:1", "Pin"]}]
     assert found.warnings == ['PMI: 2 × part that the view "A" hides could not be found.']

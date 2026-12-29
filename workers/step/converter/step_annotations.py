@@ -210,6 +210,8 @@ class _Reader:
         self.result = Annotations()
         self.problems: dict[str, int] = defaultdict(int)
         self.identifiers: set[str] = set()
+        # Of the units that the annotations use, the size in millimeters.
+        self.sizes: dict[str, float] = {}
         self.usages: dict[int, list] | None = None
         # The callout whose picture an entry has, if any.
         self.callout_of: dict[str, int | None] = {}
@@ -284,6 +286,7 @@ class _Reader:
         value, unit = self.with_unit(number)
         if value is None or unit is None or not math.isfinite(value):
             raise ValueError("a measure has no value")
+        self.sizes[unit[0]] = unit[1]
         result = {"value": _clean(value), "unit": unit[0]}
         if unit[0] == "deg":
             result["value"] = _clean(value * unit[1])
@@ -1059,7 +1062,7 @@ class _Reader:
         return callout in view.callouts or not view.callouts.isdisjoint(self.occurrences(callout))
 
     def add_views(self, drawn: dict[int, Picture], with_picture: dict[int, int]) -> None:
-        with_entry = {self.callout_of.get(entry["stable_id"]) for entry in self.result.entries}
+        with_entry = {self.callout_of.get(entry["id"]) for entry in self.result.entries}
         seen: list[tuple[str, list[str], np.ndarray, str, list]] = []
         names: dict[str, int] = defaultdict(int)
         # Without the default view, if there are others.
@@ -1071,8 +1074,8 @@ class _Reader:
                 # Another view has the callout that stands for the same annotation.
                 callouts.update(with_picture.get(m) for m in self.meanings.get(number, []))
             annotations = [
-                entry["stable_id"] for entry in self.result.entries
-                if self.callout_of.get(entry["stable_id"]) in callouts
+                entry["id"] for entry in self.result.entries
+                if self.callout_of.get(entry["id"]) in callouts
             ]
             if not annotations:
                 continue
@@ -1096,7 +1099,7 @@ class _Reader:
             names[view.name] += 1
             count = names[view.name]
             entry = {
-                "stable_id": f"view-{view.number}",
+                "id": f"view-{view.number}",
                 "name": view.name if count == 1 else f"{view.name[: MAX_NAME - 8]} ({count})",
                 "direction": (reader.round(6) + 0.0).tolist(),
                 "up": up,
@@ -1109,7 +1112,7 @@ class _Reader:
                     self.problems["cut of a view"] += 1
             self.result.views.append({**entry, "annotations": annotations})
             if view.hidden:
-                self.result.hidden_parts[entry["stable_id"]] = view.hidden
+                self.result.hidden_parts[entry["id"]] = view.hidden
 
     @staticmethod
     def section_of(cuts: list[np.ndarray]) -> dict | None:
@@ -1131,7 +1134,7 @@ class _Reader:
         first: dict[str, dict] = {}
         entries = []
         for entry in self.result.entries:
-            content = {key: value for key, value in entry.items() if key != "stable_id"}
+            content = {key: value for key, value in entry.items() if key != "id"}
             key = json.dumps(content, sort_keys=True)
             if "picture" in entry or "name" in entry or key not in first:
                 first.setdefault(key, entry)
@@ -1139,10 +1142,25 @@ class _Reader:
                 continue
             known = first[key]
             known["count"] = known.get("count", 1) + 1
-            faces = self.result.faces.pop(entry["stable_id"], [])
-            together = self.result.faces.setdefault(known["stable_id"], [])
+            faces = self.result.faces.pop(entry["id"], [])
+            together = self.result.faces.setdefault(known["id"], [])
             together += [face for face in faces if face not in together]
         self.result.entries = entries
+
+    def in_contract_units(self, entry: dict) -> dict:
+        """Lengths in millimeters. The value and unit of the file stay next to them."""
+        unit = entry.get("unit")
+        if unit in (None, "mm", "deg"):
+            return entry
+        names = ("value", "lower", "upper", "minimum", "maximum", "projected", "unequal", "per")
+        size = self.sizes[unit]
+        result = {
+            key: round(value * size, 9) if key in names else value for key, value in entry.items()
+        }
+        result["unit"] = "mm"
+        if "value" in entry:
+            result |= {"source_value": entry["value"], "source_unit": unit}
+        return result
 
     def add(self, entry: dict, number: int, callout: int | None, drawn: dict, faces: list) -> None:
         if len(self.result.entries) >= MAX_ANNOTATIONS:
@@ -1154,7 +1172,7 @@ class _Reader:
         source = callout or number
         values = self.attributes(source, "DRAUGHTING_CALLOUT", *OCCURRENCES)
         name = str(values[0] or "").strip()[:MAX_NAME] if values else ""
-        entry = {"stable_id": identifier, **entry}
+        entry = {"id": identifier, **self.in_contract_units(entry)}
         self.callout_of[identifier] = callout
         if name:
             entry["name"] = name
