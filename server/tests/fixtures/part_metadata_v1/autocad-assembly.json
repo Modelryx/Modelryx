@@ -1,0 +1,215 @@
+{
+ "schema": "modelryx.part-metadata",
+ "schema_version": "1.0",
+ "source": {
+  "system": "autocad",
+  "system_version": "2027",
+  "worker": "modelryx-autocad-worker",
+  "worker_version": "1.0.0.0",
+  "extracted_at": "2026-12-29T12:40:35.9869352+00:00"
+ },
+ "identity": {
+  "name": "A",
+  "kind": "assembly",
+  "part_number": "B-1"
+ },
+ "geometry": {
+  "bounding_box": {
+   "x_mm": 10,
+   "y_mm": 10,
+   "z_mm": 10
+  },
+  "center": {
+   "x_mm": 5,
+   "y_mm": 5,
+   "z_mm": 5
+  },
+  "shape": {
+   "volume_mm3": 1000,
+   "surface_area_mm2": 600
+  },
+  "topology": {
+   "solid_count": 1
+  }
+ },
+ "features": {
+  "source": "geometry_inferred",
+  "summary": {},
+  "items": [
+   {
+    "persistent_id": "1",
+    "name": "BOLT",
+    "type": "UNKNOWN_FEATURE",
+    "properties": {
+     "autocad_type": "AcDbBlockReference",
+     "layer": "0",
+     "external_reference": null,
+     "parent_id": null,
+     "definition_id": "BOLT",
+     "transform": [
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1
+     ],
+     "attributes_json": "{\"PART_NUMBER\":\"B-1\"}"
+    }
+   },
+   {
+    "persistent_id": "1/s",
+    "name": null,
+    "type": "BODY",
+    "properties": {
+     "autocad_type": "AcDb3dSolid",
+     "layer": "0",
+     "external_reference": null,
+     "parent_id": "1",
+     "definition_id": null,
+     "transform": null
+    }
+   },
+   {
+    "persistent_id": "2",
+    "name": "BOLT",
+    "type": "UNKNOWN_FEATURE",
+    "properties": {
+     "autocad_type": "AcDbBlockReference",
+     "layer": "0",
+     "external_reference": null,
+     "parent_id": null,
+     "definition_id": "BOLT",
+     "transform": [
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1
+     ],
+     "attributes_json": "{\"PART_NUMBER\":\"B-1\"}"
+    }
+   },
+   {
+    "persistent_id": "2/s",
+    "name": null,
+    "type": "BODY",
+    "properties": {
+     "autocad_type": "AcDb3dSolid",
+     "layer": "0",
+     "external_reference": null,
+     "parent_id": "2",
+     "definition_id": null,
+     "transform": null
+    }
+   }
+  ]
+ },
+ "assembly": {
+  "is_assembly": true,
+  "instance_count": 2,
+  "unique_component_count": 1,
+  "subassembly_count": 0,
+  "bom_row_count": 1
+ },
+ "properties": {
+  "source_filename": "a.dwg",
+  "drawing_units": "mm",
+  "entity_count": 4,
+  "layer_count": 1
+ },
+ "quality": {
+  "geometry": "complete",
+  "physical": "partial",
+  "features": "partial",
+  "assembly": "partial",
+  "warnings": [
+   "Parametric feature history is unavailable; no feature counts were inferred from generic AutoCAD solids."
+  ]
+ },
+ "native": {
+  "entity_types": {
+   "AcDbBlockReference": 2,
+   "AcDb3dSolid": 2
+  },
+  "block_definition_count": 1,
+  "attributed_instance_count": 2,
+  "external_reference_count": 0,
+  "bom_rows": [
+   {
+    "id": "bom/root/BOLT/B-1/default",
+    "definition_id": "BOLT",
+    "parent_definition_id": null,
+    "name": "BOLT",
+    "quantity": 2,
+    "part_number": "B-1",
+    "revision": null,
+    "description": null,
+    "material": null,
+    "external_reference": null,
+    "occurrence_ids": [
+     "1",
+     "2"
+    ],
+    "attributes": {
+     "PART_NUMBER": "B-1"
+    },
+    "dynamic_properties": {}
+   }
+  ],
+  "bom_views": [
+   {
+    "name": "AutoCAD Derived BOM",
+    "view_type": "STRUCTURED",
+    "model_state_member_name": null,
+    "iassembly_member_name": null,
+    "rows": [
+     {
+      "id": "bom/root/BOLT/B-1/default",
+      "item_number": "B-1",
+      "item_quantity": 2,
+      "total_quantity": "2",
+      "bom_structure": "NORMAL",
+      "merged": true,
+      "promoted": false,
+      "rolled_up": true,
+      "occurrence_names": [
+       "1",
+       "2"
+      ],
+      "definition_paths": [],
+      "children": []
+     }
+    ]
+   }
+  ],
+  "layers": [],
+  "autocad_source": null,
+  "drawing_sheets": [],
+  "title_block": {
+   "PART_NUMBER": "B-1"
+  },
+  "parameters": []
+ }
+}

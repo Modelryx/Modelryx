@@ -1,0 +1,116 @@
+{
+ "schema": "modelryx.part-metadata",
+ "schema_version": "1.0",
+ "source": {
+  "system": "inventor",
+  "system_version": "2026",
+  "worker": "Modelryx-inventor-worker",
+  "worker_version": "1.0.0.0",
+  "extracted_at": "2026-12-29T12:40:33.1926697+00:00"
+ },
+ "identity": {
+  "name": "A",
+  "display_name": "A",
+  "description": "Sample",
+  "kind": "unknown",
+  "part_number": "P-1",
+  "revision": "A"
+ },
+ "geometry": {
+  "bounding_box": {
+   "x_mm": 0,
+   "y_mm": 0,
+   "z_mm": 0
+  },
+  "center": {
+   "x_mm": 0,
+   "y_mm": 0,
+   "z_mm": 0
+  },
+  "shape": {
+   "volume_mm3": 0,
+   "surface_area_mm2": 0
+  }
+ },
+ "features": {
+  "source": "history",
+  "summary": {},
+  "items": []
+ },
+ "assembly": {
+  "is_assembly": false,
+  "instance_count": 0,
+  "unique_component_count": 0,
+  "subassembly_count": 0
+ },
+ "properties": {
+  "document_type": "drawing",
+  "drawing_units": "mm",
+  "parameter_count": 1,
+  "feature_count": 0
+ },
+ "quality": {
+  "geometry": "not_applicable",
+  "physical": "not_applicable",
+  "features": "not_applicable",
+  "assembly": "not_applicable",
+  "warnings": []
+ },
+ "native": {
+  "document_type": "drawing",
+  "active_model_state": null,
+  "available_model_states": [],
+  "active_iassembly_member": null,
+  "parameters": [
+   {
+    "name": "d0",
+    "expression": "10 mm",
+    "value": 10,
+    "unit": "mm",
+    "is_key": true,
+    "is_user_parameter": false,
+    "parameter_type": "model",
+    "edit_value": 10,
+    "edit_unit": "mm",
+    "editable": false
+   }
+  ],
+  "occurrences": [],
+  "drawing_sheets": [
+   {
+    "stable_id": "s1",
+    "name": "Sheet1",
+    "page": 1,
+    "width_mm": 420,
+    "height_mm": 297,
+    "view_count": 1,
+    "title_block_name": "ISO"
+   }
+  ],
+  "bom_views": []
+ },
+ "drawings": [
+  {
+   "stable_id": "inventor-drawing",
+   "filename": "drawing.pdf",
+   "mime_type": "application/pdf",
+   "page_count": 1,
+   "worker_contract_version": "inventor-drawing-v1",
+   "sections": [],
+   "entities": [
+    {
+     "stable_id": "e1",
+     "type": "DIMENSION",
+     "page": 1,
+     "value": 10,
+     "unit": "mm",
+     "text": "10",
+     "view": null,
+     "properties": {
+      "tolerance": "0.1"
+     }
+    }
+   ]
+  }
+ ]
+}

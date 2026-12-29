@@ -1,0 +1,181 @@
+{
+ "schema": "modelryx.part-metadata",
+ "schema_version": "1.0",
+ "source": {
+  "system": "solidworks",
+  "system_version": "2026",
+  "worker": "modelryx-solidworks-worker",
+  "worker_version": "1.0.0",
+  "extracted_at": "2026-12-29T12:40:44.5605755+00:00"
+ },
+ "identity": {
+  "name": "A",
+  "display_name": "A",
+  "kind": "unknown",
+  "description": "Sample",
+  "part_number": "P-1",
+  "revision": null
+ },
+ "geometry": {
+  "bounding_box": {
+   "x_mm": 0,
+   "y_mm": 0,
+   "z_mm": 0
+  },
+  "center": {
+   "x_mm": 0,
+   "y_mm": 0,
+   "z_mm": 0
+  },
+  "shape": {
+   "volume_mm3": 0,
+   "surface_area_mm2": 0
+  }
+ },
+ "features": {
+  "source": "history",
+  "summary": {
+   "hole_count": 0,
+   "fillet_count": 0,
+   "chamfer_count": 0,
+   "extrusion_count": 0,
+   "revolution_count": 0,
+   "pocket_count": 0,
+   "pattern_count": 0,
+   "thread_count": 0
+  },
+  "items": []
+ },
+ "parameters": [
+  {
+   "name": "D1@Sketch1",
+   "native_name": "D1@Sketch1",
+   "value": 10,
+   "unit": "mm",
+   "expression": null,
+   "is_key": false,
+   "is_user": true
+  }
+ ],
+ "assembly": {
+  "is_assembly": false,
+  "instance_count": 0,
+  "unique_component_count": 0,
+  "subassembly_count": 0,
+  "components": []
+ },
+ "properties": {
+  "Description": "Sample",
+  "PartNumber": "P-1",
+  "source_logical_path": "a.slddrw",
+  "configuration": "Default",
+  "document_type": "drawing"
+ },
+ "quality": {
+  "geometry": "not_applicable",
+  "physical": "not_applicable",
+  "features": "not_applicable",
+  "assembly": "not_applicable",
+  "metadata": "complete",
+  "warnings": []
+ },
+ "native": {
+  "source_filename": "a.slddrw",
+  "system_version": "2026",
+  "document_type": "drawing",
+  "display_name": "A",
+  "active_configuration": "Default",
+  "physical": null,
+  "parameters": [
+   {
+    "name": "D1@Sketch1",
+    "expression": null,
+    "value": 10,
+    "unit": "mm",
+    "is_user": true,
+    "editable": true,
+    "edit_value": 10,
+    "edit_unit": "mm"
+   }
+  ],
+  "features": [],
+  "occurrences": [],
+  "drawing_sheets": [
+   {
+    "name": "Sheet1",
+    "page": 1,
+    "width_mm": 420,
+    "height_mm": 297,
+    "view_count": 1
+   }
+  ],
+  "drawing_entities": [
+   {
+    "id": "e1",
+    "type": "DIMENSION",
+    "page": 1,
+    "text": "10",
+    "value": 10,
+    "unit": "mm",
+    "properties": null,
+    "view": null,
+    "dimension_kind": null,
+    "tolerance": null,
+    "symbol_kind": null,
+    "item_reference": null
+   }
+  ],
+  "properties": {
+   "Description": "Sample",
+   "PartNumber": "P-1",
+   "source_logical_path": "a.slddrw"
+  },
+  "warnings": [],
+  "assembly_complete": true,
+  "features_complete": true,
+  "parameters_complete": true,
+  "configurations": null,
+  "sketches": null,
+  "mates": null,
+  "pmi": null,
+  "pmi_views": null,
+  "properties_complete": true,
+  "drawing_annotations_complete": true,
+  "drawing_tolerances_complete": null,
+  "transform_convention": "parent-row-major-mm"
+ },
+ "extraction": {
+  "sections": {},
+  "capabilities": {
+   "drawing_dimensions": "complete",
+   "gdt": "complete"
+  },
+  "provenance": {
+   "source_system": "solidworks",
+   "worker": "modelryx-solidworks-worker",
+   "worker_version": "1.0.0",
+   "method": "native"
+  }
+ },
+ "drawings": [
+  {
+   "stable_id": "solidworks-drawing",
+   "filename": "drawing.pdf",
+   "mime_type": "application/pdf",
+   "page_count": 1,
+   "worker_contract_version": "solidworks-drawing-v1",
+   "sections": [],
+   "entities": [
+    {
+     "stable_id": "e1",
+     "type": "DIMENSION",
+     "page": 1,
+     "text": "10",
+     "value": 10,
+     "unit": "mm",
+     "properties": {}
+    }
+   ]
+  }
+ ]
+}

@@ -6,6 +6,7 @@ Core technical documentation for Modelryx's platform design, data model, and pro
 
 - **[platform-architecture.md](./platform-architecture.md)** — Top-level system design, component boundaries, persistent data, and primary request flows
 - **[partmetadata-v1.md](./partmetadata-v1.md)** — CAD-neutral metadata specification for parts and assemblies, normalization rules, and responsibility boundaries
+- **[partmetadata-v2.md](./partmetadata-v2.md)** — The next metadata contract for parts, assemblies and drawings, and how 1.0 is converted
 - **[cad-processing-framework.md](./cad-processing-framework.md)** — CAD processing pipelines, worker coordination, artifact validation, and lifecycle management
 
 The API owns engineering records and authorization. The general worker orchestrates

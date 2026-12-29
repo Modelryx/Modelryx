@@ -1,0 +1,1789 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://modelryx.local/schemas/part-metadata/v2.0.json",
+  "title": "Modelryx PartMetadata v2.0",
+  "type": "object",
+  "description": "One home per fact, nothing filled in with zero, and lengths in mm, angles in degrees and mass in kg.",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "schema_version",
+    "source",
+    "identity",
+    "quality"
+  ],
+  "properties": {
+    "schema": {
+      "const": "modelryx.part-metadata"
+    },
+    "schema_version": {
+      "const": "2.0"
+    },
+    "source": {
+      "$ref": "#/$defs/source"
+    },
+    "identity": {
+      "$ref": "#/$defs/identity"
+    },
+    "configurations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/configuration_set"
+      }
+    },
+    "geometry": {
+      "$ref": "#/$defs/geometry"
+    },
+    "physical": {
+      "$ref": "#/$defs/physical"
+    },
+    "features": {
+      "$ref": "#/$defs/features"
+    },
+    "parameters": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/parameter"
+      }
+    },
+    "parameter_links": {
+      "$ref": "#/$defs/parameter_links"
+    },
+    "sketches": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/sketch"
+      }
+    },
+    "reference_geometry": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/reference_geometry"
+      }
+    },
+    "pmi": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/annotation"
+      },
+      "maxItems": 5000
+    },
+    "pmi_views": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/annotation_view"
+      },
+      "maxItems": 200
+    },
+    "drawings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/drawing"
+      }
+    },
+    "assembly": {
+      "$ref": "#/$defs/assembly"
+    },
+    "manufacturing": {
+      "$ref": "#/$defs/manufacturing"
+    },
+    "properties": {
+      "$ref": "#/$defs/properties",
+      "description": "Custom properties of the CAD file."
+    },
+    "quality": {
+      "$ref": "#/$defs/quality"
+    },
+    "native": {
+      "type": "object",
+      "description": "For diagnosis only. Modelryx does not read it."
+    }
+  },
+  "$defs": {
+    "unit": {
+      "enum": [
+        "mm",
+        "deg",
+        "kg",
+        "s",
+        "K",
+        "N",
+        "mm2",
+        "mm3",
+        "kg/m3",
+        "MPa",
+        "1"
+      ],
+      "description": "Lengths are in mm and angles in degrees. 1 is a plain number."
+    },
+    "property_value": {
+      "anyOf": [
+        {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        }
+      ]
+    },
+    "properties": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/property_value"
+      }
+    },
+    "point": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "x_mm",
+        "y_mm",
+        "z_mm"
+      ],
+      "properties": {
+        "x_mm": {
+          "type": "number"
+        },
+        "y_mm": {
+          "type": "number"
+        },
+        "z_mm": {
+          "type": "number"
+        }
+      }
+    },
+    "state": {
+      "enum": [
+        "complete",
+        "partial",
+        "unavailable",
+        "unsupported",
+        "not_applicable"
+      ]
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "system",
+        "worker",
+        "worker_version",
+        "extracted_at"
+      ],
+      "properties": {
+        "system": {
+          "enum": [
+            "autocad",
+            "creo",
+            "freecad",
+            "inventor",
+            "siemens_nx",
+            "solidedge",
+            "solidworks",
+            "step"
+          ]
+        },
+        "system_version": {
+          "type": "string",
+          "maxLength": 255,
+          "description": "The CAD version that ran the extraction."
+        },
+        "saved_version": {
+          "type": "string",
+          "maxLength": 255,
+          "description": "The CAD version that saved the file."
+        },
+        "worker": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "worker_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "extracted_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "native_units": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "The length unit of the file. Values in this document are always in mm."
+        }
+      }
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "kind"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "kind": {
+          "enum": [
+            "part",
+            "assembly",
+            "drawing",
+            "unknown"
+          ]
+        },
+        "display_name": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "part_number": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "classification": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 255
+          }
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 255
+          }
+        }
+      }
+    },
+    "configuration_set": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "configuration",
+            "model_state",
+            "family_member",
+            "display",
+            "arrangement",
+            "reference_set"
+          ]
+        },
+        "active": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "available": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 255
+          }
+        },
+        "selectors": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "Where a file chooses its variant with properties."
+        }
+      }
+    },
+    "geometry": {
+      "type": "object",
+      "description": "Left out when the document has no 3D geometry. Zero is a measured zero.",
+      "additionalProperties": false,
+      "required": [
+        "bounding_box"
+      ],
+      "properties": {
+        "bounding_box": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "x_mm",
+            "y_mm",
+            "z_mm"
+          ],
+          "properties": {
+            "x_mm": {
+              "type": "number",
+              "minimum": 0
+            },
+            "y_mm": {
+              "type": "number",
+              "minimum": 0
+            },
+            "z_mm": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "center": {
+          "$ref": "#/$defs/point"
+        },
+        "volume_mm3": {
+          "type": "number",
+          "minimum": 0
+        },
+        "surface_area_mm2": {
+          "type": "number",
+          "minimum": 0
+        },
+        "topology": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "solid_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "shell_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "sheet_body_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "face_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "edge_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "vertex_count": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "material": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "description": "As written in the CAD file. The server normalizes it."
+        },
+        "family": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "grade": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "specification": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "temper": {
+          "type": "string",
+          "maxLength": 255
+        }
+      }
+    },
+    "physical": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "material": {
+          "$ref": "#/$defs/material"
+        },
+        "density_kg_m3": {
+          "type": "number",
+          "minimum": 0
+        },
+        "mass_kg": {
+          "type": "number",
+          "minimum": 0
+        },
+        "mass_source": {
+          "enum": [
+            "measured",
+            "calculated",
+            "declared"
+          ]
+        },
+        "center_of_mass": {
+          "$ref": "#/$defs/point"
+        }
+      }
+    },
+    "hole": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "diameter_mm",
+        "count"
+      ],
+      "properties": {
+        "feature_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "The item in features.items that made the holes."
+        },
+        "diameter_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "depth_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "through": {
+          "type": "boolean"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "kind": {
+          "enum": [
+            "simple",
+            "counterbore",
+            "countersink",
+            "tapped"
+          ]
+        },
+        "counterbore_diameter_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "counterbore_depth_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "countersink_diameter_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "countersink_angle_deg": {
+          "type": "number",
+          "minimum": 0
+        },
+        "thread_designation": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "thread_pitch_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "thread_class": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "tapped_depth_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "pattern_id": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "feature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "type": {
+          "enum": [
+            "EXTRUSION",
+            "REVOLUTION",
+            "SWEEP",
+            "LOFT",
+            "HOLE",
+            "THREAD",
+            "SLOT",
+            "BOSS",
+            "FILLET",
+            "CHAMFER",
+            "DRAFT",
+            "SHELL",
+            "PATTERN",
+            "BOOLEAN",
+            "SKETCH",
+            "BODY",
+            "OTHER"
+          ]
+        },
+        "operation": {
+          "enum": [
+            "add",
+            "cut",
+            "intersect"
+          ],
+          "description": "Left out when the CAD system does not say."
+        },
+        "suppressed": {
+          "type": "boolean"
+        },
+        "healthy": {
+          "type": "boolean"
+        },
+        "native_type": {
+          "type": "string",
+          "maxLength": 255,
+          "description": "The type name in the CAD system."
+        },
+        "properties": {
+          "$ref": "#/$defs/properties"
+        }
+      }
+    },
+    "features": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source"
+      ],
+      "properties": {
+        "source": {
+          "enum": [
+            "history",
+            "geometry_inferred",
+            "mixed"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/feature"
+          }
+        },
+        "holes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/hole"
+          }
+        },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "hole": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "fillet": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "chamfer": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "extrusion": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "revolution": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "pocket": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "pattern": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "thread": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "description": "Only when the worker counts more exactly than one per item. Otherwise the server counts the items."
+        }
+      }
+    },
+    "parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "value": {
+          "type": "number"
+        },
+        "unit": {
+          "$ref": "#/$defs/unit"
+        },
+        "source_value": {
+          "type": "number"
+        },
+        "source_unit": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 4000,
+          "description": "The value of a parameter that is not a number."
+        },
+        "expression": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "role": {
+          "enum": [
+            "model",
+            "user",
+            "reference"
+          ]
+        },
+        "key": {
+          "type": "boolean"
+        },
+        "editable": {
+          "type": "boolean"
+        },
+        "exposed": {
+          "type": "boolean"
+        },
+        "feature_id": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "configuration": {
+          "type": "string",
+          "maxLength": 255
+        }
+      }
+    },
+    "parameter_links": {
+      "type": "object",
+      "description": "Which parameter controls which.",
+      "additionalProperties": false,
+      "properties": {
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "key_parameters": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "cycles": {
+          "type": "array",
+          "items": {}
+        }
+      }
+    },
+    "sketch": {
+      "type": "object",
+      "description": "Sketch geometry and constraints. The worker defines the other fields.",
+      "additionalProperties": true,
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "feature_id": {
+          "type": "string",
+          "maxLength": 4000
+        }
+      }
+    },
+    "reference_geometry": {
+      "type": "object",
+      "description": "A plane, axis, point or coordinate system. The worker defines the other fields.",
+      "additionalProperties": true,
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "kind": {
+          "type": "string",
+          "maxLength": 255
+        }
+      }
+    },
+    "annotation": {
+      "type": "object",
+      "description": "A 3D annotation. A drawing entity is the same record with its place on the page.",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "type": {
+          "enum": [
+            "DIMENSION",
+            "GDT",
+            "DATUM",
+            "NOTE",
+            "WELD",
+            "FINISH",
+            "BALLOON",
+            "VIEW",
+            "CENTERLINE",
+            "CENTER_MARK",
+            "COSMETIC",
+            "OTHER"
+          ]
+        },
+        "subtype": {
+          "type": "string",
+          "maxLength": 255,
+          "description": "What the annotation is within its type, such as linear, diameter, position or section."
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "value": {
+          "type": "number",
+          "description": "In mm or degrees, as unit says."
+        },
+        "unit": {
+          "$ref": "#/$defs/unit"
+        },
+        "source_value": {
+          "type": "number"
+        },
+        "source_unit": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "decimals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "lower": {
+          "type": "number",
+          "description": "Signed lower deviation from value."
+        },
+        "upper": {
+          "type": "number",
+          "description": "Signed upper deviation from value."
+        },
+        "minimum": {
+          "type": "number"
+        },
+        "maximum": {
+          "type": "number"
+        },
+        "fit": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "tolerance_text": {
+          "type": "string",
+          "maxLength": 255,
+          "description": "A tolerance that is only known as text. Use lower and upper when the numbers are known."
+        },
+        "basic": {
+          "type": "boolean"
+        },
+        "reference": {
+          "type": "boolean"
+        },
+        "zone": {
+          "enum": [
+            "diameter",
+            "spherical"
+          ]
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 255
+          }
+        },
+        "datums": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "label"
+            ],
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "modifiers": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 255
+                }
+              }
+            }
+          }
+        },
+        "projected": {
+          "type": "number"
+        },
+        "unequal": {
+          "type": "number"
+        },
+        "per": {
+          "type": "number"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "picture": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "hidden": {
+          "type": "boolean"
+        }
+      }
+    },
+    "drawing_entity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "page"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "type": {
+          "enum": [
+            "DIMENSION",
+            "GDT",
+            "DATUM",
+            "NOTE",
+            "WELD",
+            "FINISH",
+            "BALLOON",
+            "VIEW",
+            "CENTERLINE",
+            "CENTER_MARK",
+            "COSMETIC",
+            "OTHER"
+          ]
+        },
+        "subtype": {
+          "type": "string",
+          "maxLength": 255,
+          "description": "What the annotation is within its type, such as linear, diameter, position or section."
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "value": {
+          "type": "number",
+          "description": "In mm or degrees, as unit says."
+        },
+        "unit": {
+          "$ref": "#/$defs/unit"
+        },
+        "source_value": {
+          "type": "number"
+        },
+        "source_unit": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "decimals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "lower": {
+          "type": "number",
+          "description": "Signed lower deviation from value."
+        },
+        "upper": {
+          "type": "number",
+          "description": "Signed upper deviation from value."
+        },
+        "minimum": {
+          "type": "number"
+        },
+        "maximum": {
+          "type": "number"
+        },
+        "fit": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "tolerance_text": {
+          "type": "string",
+          "maxLength": 255,
+          "description": "A tolerance that is only known as text. Use lower and upper when the numbers are known."
+        },
+        "basic": {
+          "type": "boolean"
+        },
+        "reference": {
+          "type": "boolean"
+        },
+        "zone": {
+          "enum": [
+            "diameter",
+            "spherical"
+          ]
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 255
+          }
+        },
+        "datums": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "label"
+            ],
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "modifiers": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 255
+                }
+              }
+            }
+          }
+        },
+        "projected": {
+          "type": "number"
+        },
+        "unequal": {
+          "type": "number"
+        },
+        "per": {
+          "type": "number"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "picture": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "view": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "box": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4,
+          "description": "Left, bottom, right and top on the page."
+        },
+        "scale": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Of a view."
+        },
+        "item_reference": {
+          "type": "string",
+          "maxLength": 255,
+          "description": "The item that a balloon points to."
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "object",
+              "target"
+            ],
+            "properties": {
+              "object": {
+                "type": "string",
+                "maxLength": 4000
+              },
+              "document": {
+                "type": "string",
+                "maxLength": 4000
+              },
+              "target": {
+                "enum": [
+                  "model",
+                  "drawing"
+                ]
+              },
+              "subelements": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 2000
+                }
+              }
+            }
+          }
+        },
+        "properties": {
+          "$ref": "#/$defs/properties"
+        }
+      }
+    },
+    "annotation_view": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "direction",
+        "up",
+        "annotations"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "direction": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1,
+            "maximum": 1
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "up": {
+          "enum": [
+            "x",
+            "-x",
+            "y",
+            "-y",
+            "z",
+            "-z"
+          ]
+        },
+        "section": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "axis",
+            "position_mm",
+            "removed"
+          ],
+          "properties": {
+            "axis": {
+              "enum": [
+                "x",
+                "y",
+                "z"
+              ]
+            },
+            "position_mm": {
+              "type": "number"
+            },
+            "removed": {
+              "enum": [
+                "above",
+                "below"
+              ]
+            }
+          }
+        },
+        "hidden_parts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "path"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "path": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "minItems": 1,
+                "maxItems": 100
+              }
+            }
+          },
+          "minItems": 1,
+          "maxItems": 2000
+        },
+        "annotations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "minItems": 1,
+          "maxItems": 5000
+        }
+      }
+    },
+    "sheet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "width_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "height_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "view_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "scale": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "title_block_name": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "model_space": {
+          "type": "boolean"
+        },
+        "source_path": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "drawing_name": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "properties": {
+          "$ref": "#/$defs/properties"
+        }
+      }
+    },
+    "drawing_section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "page",
+        "text"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "kind": {
+          "enum": [
+            "SECTION",
+            "NOTES",
+            "TITLE_BLOCK",
+            "REVISION_TABLE",
+            "TABLE",
+            "OTHER"
+          ]
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "text": {
+          "type": "string"
+        },
+        "box": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      }
+    },
+    "drawing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "filename": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "artifact_id": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "mime_type": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "sha256": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "byte_size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "page_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sheets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sheet"
+          }
+        },
+        "title_block": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "description": "Tag and text, as in the drawing."
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/drawing_section"
+          }
+        },
+        "entities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/drawing_entity"
+          }
+        },
+        "tolerances_complete": {
+          "type": "boolean",
+          "description": "True when entities holds every tolerance of the drawing."
+        }
+      }
+    },
+    "definition": {
+      "type": "object",
+      "description": "A part or subassembly, described once for all its placements.",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "kind": {
+          "enum": [
+            "part",
+            "assembly",
+            "unknown"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "part_number": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "configuration": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "material": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "mass_kg": {
+          "type": "number",
+          "minimum": 0
+        },
+        "document": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "external": {
+          "type": "boolean"
+        },
+        "status": {
+          "enum": [
+            "resolved",
+            "missing",
+            "unresolved",
+            "cyclic"
+          ]
+        },
+        "properties": {
+          "$ref": "#/$defs/properties"
+        }
+      }
+    },
+    "component": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "definition_id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "parent_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "The component that holds this one. Left out at the top level."
+        },
+        "definition_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "transform": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 16,
+          "maxItems": 16,
+          "description": "Placement in the parent, row by row, in mm. Left out when it is not known."
+        },
+        "suppressed": {
+          "type": "boolean"
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "reference": {
+          "type": "boolean"
+        },
+        "substitute": {
+          "type": "boolean"
+        },
+        "virtual": {
+          "type": "boolean"
+        },
+        "order": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reference_set": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "representation": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "position_status": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "load_diagnostic": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "bom": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "included": {
+              "type": "boolean"
+            },
+            "structure": {
+              "type": "string",
+              "maxLength": 255
+            },
+            "quantity": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "item_number": {
+              "type": "string",
+              "maxLength": 255
+            },
+            "key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "aliases": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "maxItems": 4
+            },
+            "parent_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "When the BOM parent is not parent_id. Null is the top level."
+            }
+          }
+        }
+      }
+    },
+    "bom_view": {
+      "type": "object",
+      "description": "A BOM table that the CAD system made.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "type",
+        "rows"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "type": {
+          "enum": [
+            "MODEL_DATA",
+            "STRUCTURED",
+            "PARTS_ONLY"
+          ]
+        },
+        "model_state": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "family_member": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "assembly": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "definitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/definition"
+          }
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/component"
+          }
+        },
+        "bom_views": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/bom_view"
+          }
+        },
+        "joints": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "manufacturing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "process": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "stock_form": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "heat_treatment": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "surface_treatment": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "finish": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "supplier": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "manufacturer": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "surface_roughness_ra_um": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "section_quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/state"
+        },
+        "method": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "found": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sections",
+        "warnings"
+      ],
+      "properties": {
+        "sections": {
+          "type": "object",
+          "description": "How complete each section is, such as geometry, physical, features, parameters, assembly, drawings and pmi.",
+          "required": [
+            "geometry"
+          ],
+          "additionalProperties": {
+            "$ref": "#/$defs/section_quality"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "text"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Z0-9_]{0,99}$"
+              },
+              "section": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
