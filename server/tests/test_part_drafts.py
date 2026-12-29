@@ -198,6 +198,9 @@ def test_part_is_built_looked_at_and_taken_to_the_check_in(monkeypatch, cad):
     ready = get(draft_id)
     assert (ready["status"], ready["detail"]) == ("READY", None)
     assert ready["measured"] == {"size_mm": [50, 40, 50], "holes": 2}
+    assert ready["sizes"][0] == {"label": "Width", "value": "50 mm", "assumed": False}
+    assert "2 × ⌀6.6 mm, through, base" in [size["value"] for size in ready["sizes"]]
+    assert (ready["left_out"], ready["can_check_in"], ready["item_id"]) == ([], True, None)
     assert set(ready["files"]) == {"source", "model", "preview", "metadata", "step"}
     assert client.get(ready["files"]["model"]["url"], headers=AUTH).content == GLB
     source = client.get(ready["files"]["source"]["url"], headers=AUTH)
@@ -214,6 +217,14 @@ def test_part_is_built_looked_at_and_taken_to_the_check_in(monkeypatch, cad):
     [file] = staging["files"]
     assert (file["filename"], file["state"]) == ("Wall bracket A.prt", "VERIFIED")
     assert file["sha256"] == hashlib.sha256(cad.content).hexdigest()
+    # The check-in page loads the file itself, for its owner only.
+    loaded = client.get(file["upload_url"], headers=AUTH)
+    assert (loaded.status_code, loaded.content) == (200, cad.content)
+    stranger = headers_for("designer")
+    assert client.get(file["upload_url"], headers=stranger).status_code == 404
+    duplicates = f"/api/v1/staging/{staging_id}/duplicates"
+    assert client.get(duplicates, headers=stranger).status_code == 404
+    assert get(draft_id)["can_check_in"] is True
     with SessionLocal() as db:
         row = db.get(StagingSession, uuid.UUID(staging_id))
         assert row.operation == "CREATE_ITEM"
@@ -229,8 +240,93 @@ def test_part_is_built_looked_at_and_taken_to_the_check_in(monkeypatch, cad):
     with SessionLocal() as db:
         db.get(StagingSession, uuid.UUID(staging_id)).status = "CANCELLED"
         db.commit()
+    assert client.get(file["upload_url"], headers=AUTH).status_code == 409
+    assert get(draft_id)["can_check_in"] is True
     again = client.post(f"{URL}/{draft_id}/check-in", headers=AUTH)
     assert again.status_code == 200 and again.json()["staging_id"] != staging_id
+
+
+@pytest.mark.parametrize(
+    ("status", "result", "expected"),
+    [
+        ("PREPARING", {"workflow": {"state": "RUNNING"}}, (False, None)),
+        # The check-in stopped with a question, so its page is needed again.
+        ("PREPARING", {"workflow": {"state": "REVIEW_REQUIRED"}}, (True, None)),
+        ("COMPLETED", {"item_id": str(uuid.UUID(int=7))}, (False, str(uuid.UUID(int=7)))),
+        ("PROMOTED", {}, (False, None)),
+    ],
+)
+def test_the_page_knows_how_the_check_in_went(monkeypatch, cad, status, result, expected):
+    draft_id = created()
+    work(monkeypatch)
+    opened = client.post(f"{URL}/{draft_id}/check-in", headers=AUTH).json()
+    with SessionLocal() as db:
+        staging = db.get(StagingSession, uuid.UUID(opened["staging_id"]))
+        staging.status, staging.result_json = status, result
+        db.commit()
+    draft = get(draft_id)
+    assert (draft["can_check_in"], draft["item_id"]) == expected
+
+
+def test_a_part_with_the_same_shape_is_offered(monkeypatch, cad):
+    from modelryx.models import DuplicateCandidate, DuplicateCheck, Item, Revision
+
+    draft_id = created()
+    work(monkeypatch)
+    staging_id = client.post(f"{URL}/{draft_id}/check-in", headers=AUTH).json()["staging_id"]
+    number = f"DRAFT-{uuid.uuid4().hex[:10]}"
+    with SessionLocal() as db:
+        owner = db.get(PartDraft, uuid.UUID(draft_id)).owner_id
+        check = db.scalar(
+            select(DuplicateCheck)
+            .where(DuplicateCheck.source_staging_id == uuid.UUID(staging_id))
+            .order_by(DuplicateCheck.created_at.desc())
+        )
+        db.execute(
+            delete(DuplicateCandidate).where(DuplicateCandidate.duplicate_check_id == check.id)
+        )
+        item = Item(part_number=number, name="Old bracket", created_by=owner)
+        db.add(item)
+        db.flush()
+        for code, kind, score in (
+            ("A", "likely_duplicate", 0.91),
+            ("B", "engineering_duplicate", 0.99),
+            ("C", "similar", 0.8),
+        ):
+            revision = Revision(
+                part_id=item.id,
+                revision_code=code,
+                cad_system="Builder",
+                native_format="PRT",
+                metadata_json={},
+                package_sha256=hashlib.sha256(f"{number}{code}".encode()).hexdigest(),
+                state="READY",
+                created_by=owner,
+            )
+            db.add(revision)
+            db.flush()
+            db.add(
+                DuplicateCandidate(
+                    duplicate_check_id=check.id,
+                    candidate_revision_id=revision.id,
+                    classification=kind,
+                    score_breakdown_json={"combined": score},
+                    reasons_json=[],
+                    differences_json=[],
+                    recommended_action="review",
+                )
+            )
+        db.commit()
+        check_id = str(check.id)
+    found = client.get(f"/api/v1/staging/{staging_id}/duplicates", headers=AUTH)
+    assert found.status_code == 200, found.text
+    # Best first, and without the part that is only similar.
+    assert [(row["revision_code"], row["classification"]) for row in found.json()] == [
+        ("B", "engineering_duplicate"),
+        ("A", "likely_duplicate"),
+    ]
+    best = found.json()[0]
+    assert (best["item_number"], best["duplicate_check_id"]) == (number, check_id)
 
 
 def test_all_problems_of_a_form_are_reported_before_anything_is_queued():

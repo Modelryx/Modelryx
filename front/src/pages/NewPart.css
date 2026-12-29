@@ -1,0 +1,82 @@
+.new-part-layout {
+  display: grid;
+  gap: 1rem;
+  align-items: start;
+}
+.new-part-layout[data-model='true'] {
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 360px);
+}
+.new-part-facts h2 {
+  margin: 0 0 0.5rem;
+  font-size: 15px;
+}
+.new-part-facts table {
+  width: 100%;
+  margin-bottom: 1rem;
+  border-collapse: collapse;
+}
+.new-part-facts {
+  min-width: 0;
+}
+/* Long lists of positions wrap instead of running out of the page. */
+.new-part-facts :is(th, td) {
+  white-space: normal;
+  overflow-wrap: break-word;
+  padding: 0.35rem 0.75rem 0.35rem 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  font-variant-numeric: tabular-nums;
+}
+.new-part-facts th[scope='row'] {
+  font-weight: 500;
+}
+.new-part-facts dl {
+  margin: 0;
+}
+.new-part-facts dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.new-part-facts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.new-part-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 1rem 0;
+}
+.draft-model {
+  position: relative;
+  height: min(65vh, 620px);
+  min-height: 320px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.draft-model-canvas {
+  position: absolute;
+  inset: 0;
+}
+.draft-model .draft-model-fit {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+}
+.draft-model-message {
+  position: absolute;
+  inset: auto 12px 12px;
+  margin: 0;
+}
+@media (max-width: 900px) {
+  .new-part-layout[data-model='true'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

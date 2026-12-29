@@ -276,6 +276,10 @@
   background: var(--surface-2);
 }
 
+:where(.checkin-new-page) .target-revision-banner {
+  margin-bottom: 1rem;
+}
+
 :where(.checkin-new-page) .target-revision-banner > div,
 :where(.checkin-new-page) .assembly-main-selector label {
   display: grid;

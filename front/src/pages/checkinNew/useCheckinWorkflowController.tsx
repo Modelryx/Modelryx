@@ -35,6 +35,8 @@ import {
   logicalPathDepth,
   reuseNeedsAccessChoice,
   setOccurrenceCheckoutStatus,
+  storedSingleFile,
+  type DuplicateMatch,
   isSingleItemPackage,
   rootedAtDrawnModel,
   savedDocumentTypes,
@@ -700,6 +702,12 @@ export function useCheckinWorkflowController({
               decision,
             ])
           );
+          if (!targetItemId && entries.length === 1) {
+            // Also finds parts with the same shape, which the comparison of files below cannot.
+            entries[0].duplicates = await api<DuplicateMatch[]>(
+              `/staging/${resumeStageId}/duplicates`
+            );
+          }
           for (const entry of entries) {
             const staged = stagedByPath.get(entry.logicalPath);
             const decision = staged ? decisions.get(staged.id) : undefined;
@@ -880,6 +888,44 @@ export function useCheckinWorkflowController({
         : undefined
     );
   };
+
+  const storedFile = storedSingleFile(resumeStage);
+  const [storedFileBusy, setStoredFileBusy] = useState(false);
+  /** Continue with the file that the server already has. */
+  const loadStoredFile = async () => {
+    if (!storedFile) return;
+    setStoredFileBusy(true);
+    setFileSelectionError('');
+    try {
+      const response = await authorizedFetch(serverApiUrl(storedFile.upload_url), {});
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(
+          typeof body.detail === 'string'
+            ? body.detail
+            : `The saved file could not be loaded (${response.status}).`
+        );
+      }
+      const content = await response.arrayBuffer();
+      await resumeWithFiles([
+        new File([content], storedFile.filename, { type: 'application/octet-stream' }),
+      ]);
+    } catch (reason) {
+      setFileSelectionError(
+        reason instanceof Error ? reason.message : 'The saved file could not be loaded.'
+      );
+    } finally {
+      setStoredFileBusy(false);
+    }
+  };
+  const loadedStage = useRef<string | null>(null);
+  const loadStoredFileRef = useRef(loadStoredFile);
+  loadStoredFileRef.current = loadStoredFile;
+  useEffect(() => {
+    if (!storedFile || loadedStage.current === storedFile.id) return;
+    loadedStage.current = storedFile.id;
+    void loadStoredFileRef.current();
+  }, [storedFile]);
 
   const persistEditAssemblyAnalysis = async (
     report: CadDependencyReport,
@@ -2423,6 +2469,9 @@ export function useCheckinWorkflowController({
     actionBusy,
     resumeDisplayName,
     resumeWithFiles,
+    storedFile,
+    storedFileBusy,
+    loadStoredFile,
     openCadFileWithLocalAgent,
     openStepFile,
     runValidation,

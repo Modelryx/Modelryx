@@ -163,8 +163,9 @@ same content; add anything else in FreeCAD.
 With an AI provider you can also describe a new part: "Make a 100 x 60 x 10 mm plate with a 6 mm hole in every
 corner". Modelryx makes plates, blocks, L brackets, U channels and discs, with holes, threads, pockets and
 slots. It asks for main sizes that you did not give, and marks small ones that it chose as **assumed**. Check them
-all before **Confirm**, or say what to change: "No, make it 120 wide". When the part is built, you can download its
-CAD file. It is no Item yet.
+all before **Confirm**, or say what to change: "No, make it 120 wide". When the part is built, **Look at
+it and check it in** shows it in 3D with its sizes. **Continue to check-in** takes it to the check-in page, where you
+give it a number and a project. Until then it is no Item, and it is deleted after 7 days.
 
 ## Reading an answer
 

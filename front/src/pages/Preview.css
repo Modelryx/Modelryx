@@ -272,6 +272,7 @@ body:has(.preview-frame[data-focus='true']) {
   background: var(--surface);
   outline: 1px solid var(--muted);
 }
+.draft-model .view-cube button:not(.button),
 .preview-frame .model-layout .view-cube button:not(.button) {
   min-width: 0;
   min-height: 0;
@@ -282,6 +283,7 @@ body:has(.preview-frame[data-focus='true']) {
   backface-visibility: hidden;
   pointer-events: auto;
 }
+.draft-model .view-cube button:not(.button):hover,
 .preview-frame .model-layout .view-cube button:not(.button):hover {
   background: var(--accent);
   color: var(--surface);

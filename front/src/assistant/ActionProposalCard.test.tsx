@@ -190,6 +190,7 @@ describe('Prepared change card', () => {
   const ready = {
     status: 'READY',
     file_name: 'Motor plate.FCStd',
+    can_check_in: true,
     detail: null,
     measured: { size_mm: [100, 60, 10.00000001] },
     files: { source: { url: '/api/v1/part-drafts/p1/files/source' } },
@@ -211,12 +212,20 @@ describe('Prepared change card', () => {
       'URL',
       Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} })
     );
-    render(<ActionProposalCard proposal={part} />);
+    render(
+      <MemoryRouter>
+        <ActionProposalCard proposal={part} />
+      </MemoryRouter>
+    );
     expect(screen.getAllByText('assumed')).toHaveLength(1);
     expect(screen.getByRole('row', { name: /Hole: position/ })).toHaveTextContent('assumed');
     expect(screen.getByText(/Not included: 1 mm chamfers/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     expect(await screen.findByText(/It measures 100 × 60 × 10 mm/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Look at it and check it in' })).toHaveAttribute(
+      'href',
+      `/new-parts/${part.id}`
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Download CAD file' }));
     await waitFor(() =>
       expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).toContainEqual(
@@ -240,7 +249,7 @@ describe('Prepared change card', () => {
     unmount();
     draft = json({ detail: 'Part draft not found' }, 404);
     render(<ActionProposalCard proposal={part} />);
-    expect(await screen.findByText(/was deleted/)).toBeInTheDocument();
+    expect(await screen.findByText(/are deleted after a few days/)).toBeInTheDocument();
   });
 
   it('points to the revision after a confirmed CAD edit starts', async () => {

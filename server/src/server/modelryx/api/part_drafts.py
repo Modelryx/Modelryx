@@ -6,13 +6,14 @@ from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from modelryx_worker_sdk.part_form import FormError
+from modelryx_worker_sdk.part_form import FormError, read_form
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from modelryx.api.cad import Actor, Config, Db, _require_cad_editor, require_cad_editing
 from modelryx.api.staging import (
+    RESUMABLE_STAGING_STATUSES,
     StagingCreateRequest,
     StagingFileRequest,
     open_staging,
@@ -28,7 +29,8 @@ from modelryx.cad.part_drafts import (
 )
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal
-from modelryx.models import PartDraft, StagingFile, StagingSession
+from modelryx.models import AIActionProposal, PartDraft, StagingFile, StagingSession
+from modelryx.services.staging_workflow import workflow_data
 from modelryx.services.storage import get_storage
 
 router = APIRouter(
@@ -75,17 +77,32 @@ class PartDraftFile(BaseModel):
     byte_size: int
 
 
+class PartDraftSize(BaseModel):
+    label: str
+    value: str
+    # Not in the description that the person gave.
+    assumed: bool
+
+
 class PartDraftResponse(BaseModel):
     id: uuid.UUID
     name: str
     file_name: str
     status: Literal["QUEUED", "RUNNING", "READY", "FAILED", "DISCARDED", "CHECKED_IN"]
     form: dict[str, Any]
+    # The form in words, one row for each size.
+    sizes: list[PartDraftSize]
+    # What the person asked for that the form has no place for.
+    left_out: list[str]
     # Why it failed, or what it is waiting for.
     detail: str | None
     measured: dict[str, Any]
     files: dict[str, PartDraftFile]
     staging_id: uuid.UUID | None
+    # Whether the check-in can be opened, for the first time or again.
+    can_check_in: bool
+    # The Item that the check-in made.
+    item_id: uuid.UUID | None
     created_at: datetime
     expires_at: datetime
 
@@ -95,14 +112,44 @@ class PartDraftCheckInResponse(BaseModel):
     staging_id: uuid.UUID
 
 
-def _response(draft: PartDraft) -> PartDraftResponse:
+def _sizes(db: Session, draft: PartDraft) -> tuple[list[dict[str, Any]], list[str]]:
+    """What the person confirmed, or the form in the same words if it did not come from a chat."""
+    from modelryx.assistant.part_forms import describe
+
+    # A part that was made in Ask Modelryx has the ID of its proposal.
+    proposal = db.get(AIActionProposal, draft.id)
+    if proposal is not None and proposal.tool_name == "create_part":
+        preview = proposal.preview_json
+        return preview.get("sizes", []), preview.get("left_out", [])
+    return describe(read_form(draft.form_json), []), []
+
+
+def _check_in_state(db: Session, draft: PartDraft) -> tuple[bool, str | None]:
+    """Whether the check-in can be opened, and the Item that it made."""
+    if draft.status != "CHECKED_IN":
+        return draft.status == "READY", None
+    staging = db.get(StagingSession, draft.staging_id) if draft.staging_id else None
+    if staging is None or staging.status == "CANCELLED":
+        return True, None
+    submitted = workflow_data(staging).get("state") in {"QUEUED", "RUNNING"}
+    return (
+        staging.status in RESUMABLE_STAGING_STATUSES and not submitted,
+        (staging.result_json or {}).get("item_id"),
+    )
+
+
+def _response(db: Session, draft: PartDraft) -> PartDraftResponse:
     result = draft.result_json or {}
+    sizes, left_out = _sizes(db, draft)
+    can_check_in, item_id = _check_in_state(db, draft)
     return PartDraftResponse(
         id=draft.id,
         name=draft.name,
         file_name=draft.file_name,
         status=draft.status,
         form=draft.form_json,
+        sizes=sizes,
+        left_out=left_out,
         detail=draft.error_detail,
         measured=result.get("measured", {}),
         files={
@@ -112,6 +159,8 @@ def _response(draft: PartDraft) -> PartDraftResponse:
             for name, file in result.get("files", {}).items()
         },
         staging_id=draft.staging_id,
+        can_check_in=can_check_in,
+        item_id=item_id,
         created_at=draft.created_at,
         expires_at=draft.expires_at,
     )
@@ -159,7 +208,7 @@ def create_draft(
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     db.commit()
-    return _response(draft)
+    return _response(db, draft)
 
 
 @router.get("", response_model=list[PartDraftResponse])
@@ -173,12 +222,12 @@ def list_drafts(db: Db, principal: Actor) -> list[PartDraftResponse]:
         .order_by(PartDraft.created_at.desc(), PartDraft.id)
         .limit(50)
     )
-    return [_response(draft) for draft in drafts]
+    return [_response(db, draft) for draft in drafts]
 
 
 @router.get("/{draft_id}", response_model=PartDraftResponse)
 def get_draft(draft_id: uuid.UUID, db: Db, principal: Actor) -> PartDraftResponse:
-    return _response(_owned(db, draft_id, principal))
+    return _response(db, _owned(db, draft_id, principal))
 
 
 @router.get("/{draft_id}/files/{name}")
@@ -226,7 +275,7 @@ def discard_draft(
         )
         db.commit()
         remove_files(get_storage(settings), draft.id)
-    return _response(draft)
+    return _response(db, draft)
 
 
 @router.post("/{draft_id}/check-in", response_model=PartDraftCheckInResponse)

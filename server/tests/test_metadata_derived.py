@@ -92,7 +92,10 @@ def test_tolerance_count_is_unknown_for_incomplete_or_ambiguous_drawing_evidence
     assert build_derived_metadata(metadata)["tolerance_count"] is None
 
 
-@pytest.mark.parametrize("flags, expected", [([True], 1), ([False, True], None), ([True, False], None)])
+@pytest.mark.parametrize(
+    "flags, expected",
+    [([True], 1), ([False, True], None), ([True, False], None)],
+)
 def test_related_drawing_tolerance_coverage(flags, expected):
     from modelryx.metadata.service import enhance_extraction_metadata
     from modelryx.services.processing import merge_related_drawing_metadata

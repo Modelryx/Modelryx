@@ -72,6 +72,9 @@ const AdminConsole = lazy(() =>
 const CADReview = lazy(() =>
   import('./pages/CADReview').then((module) => ({ default: module.CADReviewPage }))
 );
+const NewPart = lazy(() =>
+  import('./pages/NewPart').then((module) => ({ default: module.NewPartPage }))
+);
 const McpConnections = lazy(() =>
   import('./pages/McpConnections').then((module) => ({ default: module.McpConnections }))
 );
@@ -408,6 +411,14 @@ export function AppShell({
                   element={
                     <LazyPage label="Loading CAD result…">
                       <CADReview />
+                    </LazyPage>
+                  }
+                />
+                <Route
+                  path="/new-parts/:draftId"
+                  element={
+                    <LazyPage label="Loading the new part…">
+                      <NewPart />
                     </LazyPage>
                   }
                 />

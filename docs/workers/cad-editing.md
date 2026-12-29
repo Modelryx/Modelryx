@@ -116,13 +116,18 @@ reason). The edit panel and the review page show it, and the review page of an e
 The FreeCAD worker can also build a new part: a plate, block, L bracket, U channel or disc with holes,
 threads, bolt circles, pockets and slots. The [worker README](../../workers/freecad/README.md#new-parts-from-a-form)
 describes the form. People who may create Items can describe the part in
-[Ask Modelryx](../ai/controlled-actions.md), which fills in the form, or use the API. **There is no page for
-the check-in yet**:
+[Ask Modelryx](../ai/controlled-actions.md), which fills in the form, or use the API.
+
+When the part is built, **Look at it and check it in** opens its page (`/new-parts/{id}`). It shows the 3D model, every
+size with a mark on the assumed ones, and what the CAD system measured. **Continue to check-in** opens the check-in page
+with the file already loaded. There you choose the number and the project. If the part has the same shape as an Item
+that you can read, you choose between that Item and a new one. **Discard** deletes the part.
+
 
 | Request | What it does |
 | --- | --- |
 | `POST /api/v1/part-drafts` with `name` and `form` | Checks the form and builds the part in the background. A wrong form gets status 422 with all its `problems`. |
-| `GET /api/v1/part-drafts/{id}` | `status`: `QUEUED`, `RUNNING`, `READY`, `FAILED` (see `detail`), `DISCARDED` or `CHECKED_IN`. When it is ready: the measured size and volume, and the `files`: `source`, `model` (GLB), `preview`, `metadata` and `step`. |
+| `GET /api/v1/part-drafts/{id}` | `status`: `QUEUED`, `RUNNING`, `READY`, `FAILED` (see `detail`), `DISCARDED` or `CHECKED_IN`. When it is ready: the measured size and volume (`measured`), the form in words (`sizes`), and the `files`: `source`, `model` (GLB), `preview`, `metadata` and `step`. |
 | `GET /api/v1/part-drafts` | Your own new parts. |
 | `POST /api/v1/part-drafts/{id}/check-in` | Opens the finished file as an upload, with its duplicate check, and returns its `staging_id`. There the part gets its number and project like any other upload. |
 | `POST /api/v1/part-drafts/{id}/discard` | Stops building the part, or deletes the result. |

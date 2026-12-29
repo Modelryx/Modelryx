@@ -321,6 +321,8 @@ def test_a_part_is_asked_about_corrected_confirmed_and_queued(chat):
     draft = client.get(f"/api/v1/part-drafts/{draft_id}", headers=AUTH).json()
     assert (draft["status"], draft["name"]) == ("QUEUED", "Motor plate")
     assert draft["form"]["sizes"] == {"width": 120, "depth": 60, "thickness": 8}
+    # Its page shows what was confirmed, with the same marks.
+    assert draft["sizes"] == second["preview"]["sizes"]
     with SessionLocal() as db:
         report = unconfirmed_writes(db)
     assert [row for row in report["unconfirmed"] if row["proposal_id"] == second["id"]] == []

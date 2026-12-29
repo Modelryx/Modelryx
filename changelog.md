@@ -23,7 +23,8 @@ summaries, not evidence of a shipped 1.0.0 release.
   [Drawing of a part](docs/workers/cad-editing.md#drawing-of-a-part).
 - **New FreeCAD parts from a description**: ask Ask Modelryx "Make a 100 x 60 x 10 mm plate with a 6 mm hole in every
   corner". It asks for missing main sizes, marks small ones it assumed, and builds the part after **Confirm**. This
-  needs an AI provider. The API also takes a form, and opens the part as an upload for the normal check-in. **Update the server first**, with
+  needs an AI provider. The page of the part shows it in 3D with its sizes, and **Continue to check-in** makes it an
+  Item, or finds an Item with the same shape. The API also takes a form. **Update the server first**, with
   its general worker, then rebuild and re-register the FreeCAD worker. See
   [New parts from a form](docs/workers/cad-editing.md#new-parts-from-a-form).
 - **Edited FreeCAD parts keep their STEP file and drawing**: a version or revision that was saved from an edit had
@@ -297,6 +298,8 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Changed
 
+- **Resume an upload without its file**: if the server already has the whole file of a new Item, the check-in page loads
+  it by itself. Before, you had to select the same file again. Uploads of several files still need the original folder.
 - **For developers**: the tests use pytest 9, which fixes a security warning of pytest 8. It is not part of what users
   install. Git no longer tracks the generated `egg-info` files of `worker-sdk`.
 - The **Local CAD Agent** and the FreeCAD preprocessor use .NET 10, because .NET 8 gets no more security fixes. Install

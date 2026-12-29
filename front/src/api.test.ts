@@ -94,6 +94,22 @@ describe('fetchPreviewBlob', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('loads the model of a new part, but not its other files', async () => {
+    signIn();
+    const fetchMock = mockFetch(200, {});
+    const { signal } = new AbortController();
+    await fetchPreviewBlob('/api/v1/part-drafts/p1/files/model', signal);
+    await fetchPreviewBlob('/api/v1/part-drafts/p1/files/preview', signal);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const path of [
+      '/part-drafts/p1/files/source',
+      '/part-drafts/p1',
+      '/part-drafts/p1/discard',
+    ])
+      await expect(fetchPreviewBlob(path, signal)).rejects.toThrow('unsupported preview address');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('reports the server error detail', async () => {
     signIn();
     mockFetch(404, { detail: 'Preview not generated yet' });

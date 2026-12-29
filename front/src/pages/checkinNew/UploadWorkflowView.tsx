@@ -18,6 +18,9 @@ export function UploadWorkflowView({ controller }: { controller: CheckinControll
     targetItemType,
     targetRevision,
     resumeStageId,
+    storedFile,
+    storedFileBusy,
+    loadStoredFile,
     files,
     setFiles,
     numberTemplates,
@@ -83,18 +86,49 @@ export function UploadWorkflowView({ controller }: { controller: CheckinControll
     <section className="page checkin-new-page">
       <div className="checkin-header">
         <div>
-          <h1>{resumeStageId ? 'Resume Upload' : targetItemId ? 'Check in Item' : 'New Item'}</h1>
-          <p className="page-subtitle">
-            {resumeStageId
-              ? 'Continue the saved stage by selecting its original file or folder.'
+          <h1>
+            {resumeStageId && !storedFile
+              ? 'Resume Upload'
               : targetItemId
-                ? 'Upload a new version for the checked-out Item Revision.'
-                : 'Choose a project, then open the root CAD file or upload a STEP file.'}
+                ? 'Check in Item'
+                : 'New Item'}
+          </h1>
+          <p className="page-subtitle">
+            {storedFile
+              ? 'Check the properties, then commit.'
+              : resumeStageId
+                ? 'Continue the saved stage by selecting its original file or folder.'
+                : targetItemId
+                  ? 'Upload a new version for the checked-out Item Revision.'
+                  : 'Choose a project, then open the root CAD file or upload a STEP file.'}
           </p>
         </div>
       </div>
 
-      {resumeStageId && (
+      {resumeStageId && storedFile && (
+        <div className="target-revision-banner" role="status">
+          <div>
+            <strong>
+              {storedFileBusy ? 'Loading the saved file…' : `Saved file — ${resumeDisplayName}`}
+            </strong>
+            <span>{storedFile.filename} is already on the server. You need not select it.</span>
+          </div>
+          <div className="resume-upload-actions">
+            {!storedFileBusy && files.length === 0 && (
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={() => void loadStoredFile()}
+              >
+                Load the file again
+              </button>
+            )}
+            <Link to={`/stages?stageId=${encodeURIComponent(resumeStageId)}`}>Back to stage</Link>
+          </div>
+        </div>
+      )}
+
+      {resumeStageId && !storedFile && (
         <div className="target-revision-banner" role="status">
           <div>
             <strong>
@@ -209,129 +243,135 @@ export function UploadWorkflowView({ controller }: { controller: CheckinControll
         </label>
       )}
 
-      <div className="checkin-file-select">
-        <FileBox size={38} aria-hidden="true" />
-        <div className="file-select-actions">
-          <button
-            type="button"
-            className="file-select-button"
-            disabled={selectionLocked}
-            onClick={() => void openCadFileWithLocalAgent()}
-          >
-            {cadSelectionBusy ? 'Analyzing CAD file…' : 'Open CAD File'}
-          </button>
-          <button
-            type="button"
-            className="file-select-button file-select-step"
-            disabled={selectionLocked}
-            onClick={() => stepInputRef.current?.click()}
-          >
-            Upload STEP File
-          </button>
-          <input
-            ref={stepInputRef}
-            type="file"
-            hidden
-            accept={STEP_FILE_ACCEPT}
-            data-testid="step-file-input"
-            onChange={(event) => void openStepFile(event)}
-          />
-        </div>
-        {cadSelectionBusy && cadSelectionStatus && (
-          <p className="file-select-hint" role="status" aria-live="polite">
-            {cadSelectionStatus}
-          </p>
-        )}
-        {files.length === 0 && (
-          <p className="file-select-hint">
-            Open a native CAD document and the installed CAD system finds its referenced files
-            automatically. STEP files (.step, .stp) are self-contained, so upload them directly.
-          </p>
-        )}
-        {fileSelectionError && (
-          <p className="error" role="alert">
-            {fileSelectionError}
-          </p>
-        )}
-        {workerWarning && (
-          <p className="maintenance-warning" role="status">
-            {workerWarning}
-          </p>
-        )}
-        {cadIssues.length ? (
-          <div className="dependency-report" role={hasCadErrors ? 'alert' : 'status'}>
-            <strong>{hasCadErrors ? 'CAD validation problems' : 'CAD check-in warnings'}</strong>
-            {hasCadErrors && <p>Resolve the errors before checking in the CAD files.</p>}
-            <ul>
-              {cadIssues.map((issue, index) => (
-                <li key={`${issue.document}-${issue.object}-${issue.property}-${index}`}>
-                  {issue.object && (
-                    <code>
-                      {issue.object}
-                      {issue.property ? `.${issue.property}` : ''}
-                    </code>
-                  )}
-                  <span>{issue.message}</span>
-                  {issue.cycle?.length ? (
-                    <span>Reference cycle: {issue.cycle.join(' → ')}</span>
-                  ) : null}
-                  <span>
-                    Document: {issue.document}
-                    {issue.assembly_model ? `; assembly model: ${issue.assembly_model}` : ''}
-                  </span>
-                  <span>{issue.suggestion}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-        {dependencyReport?.missing_references.length ? (
-          <div className="dependency-report" role="alert">
-            <strong>Missing assembly references</strong>
-            <p>
-              Place these files in the locations expected by the assembly, then select the root file
-              again.
+      {(!storedFile || fileSelectionError || workerWarning) && (
+        <div className="checkin-file-select">
+          <FileBox size={38} aria-hidden="true" />
+          {!storedFile && (
+            <div className="file-select-actions">
+              <button
+                type="button"
+                className="file-select-button"
+                disabled={selectionLocked}
+                onClick={() => void openCadFileWithLocalAgent()}
+              >
+                {cadSelectionBusy ? 'Analyzing CAD file…' : 'Open CAD File'}
+              </button>
+              <button
+                type="button"
+                className="file-select-button file-select-step"
+                disabled={selectionLocked}
+                onClick={() => stepInputRef.current?.click()}
+              >
+                Upload STEP File
+              </button>
+              <input
+                ref={stepInputRef}
+                type="file"
+                hidden
+                accept={STEP_FILE_ACCEPT}
+                data-testid="step-file-input"
+                onChange={(event) => void openStepFile(event)}
+              />
+            </div>
+          )}
+          {cadSelectionBusy && cadSelectionStatus && (
+            <p className="file-select-hint" role="status" aria-live="polite">
+              {cadSelectionStatus}
             </p>
-            <ul>
-              {dependencyReport.missing_references.map((missing, index) => (
-                <li key={`${missing.reference}-${index}`}>
-                  <code>{missing.reference}</code>
-                  <span>Referenced by {missing.referenced_by}</span>
-                  {missing.object && (
+          )}
+          {files.length === 0 && !storedFile && (
+            <p className="file-select-hint">
+              Open a native CAD document and the installed CAD system finds its referenced files
+              automatically. STEP files (.step, .stp) are self-contained, so upload them directly.
+            </p>
+          )}
+          {fileSelectionError && (
+            <p className="error" role="alert">
+              {fileSelectionError}
+            </p>
+          )}
+          {workerWarning && (
+            <p className="maintenance-warning" role="status">
+              {workerWarning}
+            </p>
+          )}
+          {cadIssues.length ? (
+            <div className="dependency-report" role={hasCadErrors ? 'alert' : 'status'}>
+              <strong>{hasCadErrors ? 'CAD validation problems' : 'CAD check-in warnings'}</strong>
+              {hasCadErrors && <p>Resolve the errors before checking in the CAD files.</p>}
+              <ul>
+                {cadIssues.map((issue, index) => (
+                  <li key={`${issue.document}-${issue.object}-${issue.property}-${index}`}>
+                    {issue.object && (
+                      <code>
+                        {issue.object}
+                        {issue.property ? `.${issue.property}` : ''}
+                      </code>
+                    )}
+                    <span>{issue.message}</span>
+                    {issue.cycle?.length ? (
+                      <span>Reference cycle: {issue.cycle.join(' → ')}</span>
+                    ) : null}
                     <span>
-                      Object: {missing.object}
-                      {missing.property ? ` (${missing.property})` : ''}
+                      Document: {issue.document}
+                      {issue.assembly_model ? `; assembly model: ${issue.assembly_model}` : ''}
                     </span>
-                  )}
-                  {missing.assembly_model && <span>Assembly model: {missing.assembly_model}</span>}
-                  {missing.suggestion && <span>{missing.suggestion}</span>}
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : dependencyReport ? (
-          <p className="dependency-success" role="status">
-            {dependencyReport.document_type === 'ASSEMBLY'
-              ? `Assembly references resolved: ${dependencyReport.files.length} required files packaged. `
-              : `${dependencyReport.document_type === 'DRAWING' ? 'Drawing' : 'Part'} document packaged${dependencyReport.files.length > 1 ? `: ${dependencyReport.files.length} files` : ''}. `}
-            The package was reopened successfully in isolation.
-          </p>
-        ) : null}
-        {dependencyReport?.missing_supporting_references?.length ? (
-          <div className="validation-warning" role="status">
-            <strong>Some optional linked resources could not be resolved</strong>
-            <p>The CAD assembly is complete and can still be uploaded.</p>
-            <ul>
-              {dependencyReport.missing_supporting_references.map((missing, index) => (
-                <li key={`${missing.reference}-${index}`}>
-                  <code>{missing.reference || 'Unidentified linked resource'}</code>
-                  <span>Referenced by {missing.referenced_by}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-      </div>
+                    <span>{issue.suggestion}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {dependencyReport?.missing_references.length ? (
+            <div className="dependency-report" role="alert">
+              <strong>Missing assembly references</strong>
+              <p>
+                Place these files in the locations expected by the assembly, then select the root
+                file again.
+              </p>
+              <ul>
+                {dependencyReport.missing_references.map((missing, index) => (
+                  <li key={`${missing.reference}-${index}`}>
+                    <code>{missing.reference}</code>
+                    <span>Referenced by {missing.referenced_by}</span>
+                    {missing.object && (
+                      <span>
+                        Object: {missing.object}
+                        {missing.property ? ` (${missing.property})` : ''}
+                      </span>
+                    )}
+                    {missing.assembly_model && (
+                      <span>Assembly model: {missing.assembly_model}</span>
+                    )}
+                    {missing.suggestion && <span>{missing.suggestion}</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : dependencyReport ? (
+            <p className="dependency-success" role="status">
+              {dependencyReport.document_type === 'ASSEMBLY'
+                ? `Assembly references resolved: ${dependencyReport.files.length} required files packaged. `
+                : `${dependencyReport.document_type === 'DRAWING' ? 'Drawing' : 'Part'} document packaged${dependencyReport.files.length > 1 ? `: ${dependencyReport.files.length} files` : ''}. `}
+              The package was reopened successfully in isolation.
+            </p>
+          ) : null}
+          {dependencyReport?.missing_supporting_references?.length ? (
+            <div className="validation-warning" role="status">
+              <strong>Some optional linked resources could not be resolved</strong>
+              <p>The CAD assembly is complete and can still be uploaded.</p>
+              <ul>
+                {dependencyReport.missing_supporting_references.map((missing, index) => (
+                  <li key={`${missing.reference}-${index}`}>
+                    <code>{missing.reference || 'Unidentified linked resource'}</code>
+                    <span>Referenced by {missing.referenced_by}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
+      )}
 
       {files.length > 0 && (
         <>
@@ -669,7 +709,7 @@ export function UploadWorkflowView({ controller }: { controller: CheckinControll
                     }
                     onClick={() => void uploadFile(0)}
                   >
-                    {resumeStageId
+                    {resumeStageId && !storedFile
                       ? 'Resume upload'
                       : targetItemId
                         ? 'Upload'

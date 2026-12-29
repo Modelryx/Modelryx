@@ -437,7 +437,8 @@ export async function fetchPreviewBlob(
     url.origin !== base.origin ||
     !(
       url.pathname.startsWith('/api/v1/revisions/') ||
-      /^\/api\/v1\/cad-sessions\/[^/]+\/result\/drawing$/.test(url.pathname)
+      /^\/api\/v1\/cad-sessions\/[^/]+\/result\/drawing$/.test(url.pathname) ||
+      /^\/api\/v1\/part-drafts\/[^/]+\/files\/(model|preview)$/.test(url.pathname)
     )
   ) {
     throw new Error('The server returned an unsupported preview address.');

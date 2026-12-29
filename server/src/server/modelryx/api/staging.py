@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -128,6 +128,14 @@ class UploadDuplicateMatch(BaseModel):
     # Projects the existing item is restricted to (empty = General).
     restricted_projects: list[DuplicateProject] = Field(default_factory=list)
     can_make_general: bool = False
+
+
+class StagingDuplicateMatch(UploadDuplicateMatch):
+    """A part that the duplicate check of an upload found, also one with other bytes."""
+
+    duplicate_check_id: uuid.UUID
+    duplicate_candidate_id: uuid.UUID
+    classification: str
 
 
 class UploadPreflightResult(BaseModel):
@@ -809,6 +817,12 @@ ONGOING_STAGING_STATUSES = {
     "COMMITTING",
 }
 RESUMABLE_STAGING_STATUSES = ONGOING_STAGING_STATUSES - {"COMMITTING"}
+# Close enough to ask whether the existing Item should be used.
+DUPLICATE_CLASSIFICATIONS = (
+    "exact_file_duplicate",
+    "engineering_duplicate",
+    "likely_duplicate",
+)
 # Committed staged objects may be shared content blobs, so they must never be rewritten.
 STAGING_UPLOAD_CLOSED_STATUSES = {"CANCELLED", "PROMOTED", "COMMITTING", "COMPLETED"}
 
@@ -1919,6 +1933,47 @@ def mark_staging_ready(
 @router.get("/{staging_id}", response_model=StagingResponse)
 def get_staging(staging_id: uuid.UUID, db: Db, principal: Actor) -> StagingResponse:
     return _staging_response(db, _owned_staging(db, staging_id, principal))
+
+
+@router.get("/{staging_id}/duplicates", response_model=list[StagingDuplicateMatch])
+def list_staging_duplicates(
+    staging_id: uuid.UUID, db: Db, principal: Actor
+) -> list[StagingDuplicateMatch]:
+    """The Items that this upload may duplicate, best match first."""
+    staging = _owned_staging(db, staging_id, principal)
+    check_id = db.scalar(
+        select(DuplicateCheck.id)
+        .where(DuplicateCheck.source_staging_id == staging.id)
+        .order_by(DuplicateCheck.created_at.desc(), DuplicateCheck.id.desc())
+        .limit(1)
+    )
+    rows = db.execute(
+        select(DuplicateCandidate, Revision, Item)
+        .join(Revision, Revision.id == DuplicateCandidate.candidate_revision_id)
+        .join(Item, Item.id == Revision.part_id)
+        .where(
+            DuplicateCandidate.duplicate_check_id == check_id,
+            DuplicateCandidate.classification.in_(DUPLICATE_CLASSIFICATIONS),
+            Item.status == "ACTIVE",
+            item_scope_condition(db, principal),
+        )
+    ).all()
+    rows.sort(key=lambda row: row[0].score_breakdown_json.get("combined") or 0.0, reverse=True)
+    return [
+        StagingDuplicateMatch(
+            item_id=item.id,
+            item_number=item.part_number,
+            item_name=item.name,
+            item_type=item.part_type,
+            revision_id=revision.id,
+            revision_code=revision.revision_code,
+            duplicate_check_id=candidate.duplicate_check_id,
+            duplicate_candidate_id=candidate.id,
+            classification=candidate.classification,
+            **reuse_restriction(db, item, principal),
+        )
+        for candidate, revision, item in rows
+    ]
 
 
 @router.put("/{staging_id}/assembly-analysis", response_model=StagingResponse)
@@ -3407,6 +3462,30 @@ def _finish_staging_upload(
     )
     db.commit()
     return _staging_response(db, staging)
+
+
+@router.get("/files/{file_id}/content")
+def download_staging_file(
+    file_id: uuid.UUID, db: Db, principal: Actor, settings: Config
+) -> Response:
+    """A completely uploaded file, so that the upload can go on without selecting it again."""
+    staged_file = db.get(StagingFile, file_id)
+    if staged_file is None:
+        raise HTTPException(status_code=404, detail="Staged file not found")
+    staging = _owned_staging(db, staged_file.staging_id, principal)
+    if staging.status not in RESUMABLE_STAGING_STATUSES:
+        raise HTTPException(status_code=409, detail="Staging session is no longer editable")
+    if staged_file.state != "VERIFIED":
+        raise HTTPException(status_code=409, detail="This file is not completely uploaded")
+    try:
+        return get_storage(settings).file_response(
+            staged_file.storage_key,
+            media_type="application/octet-stream",
+            filename=staged_file.filename,
+            headers={"Cache-Control": "private, no-store"},
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Staged file not found") from exc
 
 
 @router.put("/files/{file_id}/content", response_model=StagingResponse)

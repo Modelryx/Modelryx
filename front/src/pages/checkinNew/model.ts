@@ -186,6 +186,8 @@ export type StagingResult = {
   base_snapshot_id?: string | null;
   proposal: StagingProposal;
   result?: {
+    /** The background check-in, once it was submitted. */
+    workflow?: { state?: string };
     assembly_analysis?: {
       snapshot_version: number;
       report: CadDependencyReport;
@@ -252,6 +254,19 @@ export type StagingResult = {
     }>;
   };
 };
+
+/**
+ * The file of a saved upload, if the server has all of it. Then nobody has to select it again.
+ * Packages keep their own way, because their references are read again from the local files.
+ */
+export function storedSingleFile(stage: StagingResult | null) {
+  if (!stage || stage.files.length !== 1 || stage.files[0].state !== 'VERIFIED') return null;
+  if (stage.operation !== 'CREATE_ITEM') return null;
+  if (['CANCELLED', 'PROMOTED', 'COMPLETED', 'COMMITTING'].includes(stage.status)) return null;
+  return ['QUEUED', 'RUNNING'].includes(stage.result?.workflow?.state ?? '')
+    ? null
+    : stage.files[0];
+}
 
 export type StagingCommitResult = {
   staging_id: string;
