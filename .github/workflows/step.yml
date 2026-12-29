@@ -57,6 +57,16 @@ jobs:
         run: >-
           docker run --rm modelryx/step-worker:ci
           python -m pytest -q tests/test_step_metadata.py tests/test_component_bundle_to_glb.py tests/test_step_pmi.py tests/test_step_hidden.py
+      - name: Check STEP metadata against the PartMetadata contract
+        run: |
+          pip install "jsonschema>=4.23,<5"
+          docker run --rm modelryx/step-worker:ci python -c '
+          import json
+          from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox
+          from converter.step_metadata import extract_part_metadata
+          print(json.dumps(extract_part_metadata(BRepPrimAPI_MakeBox(10, 20, 30).Shape(), "box.step")))
+          ' | tail -n 1 > /tmp/step-metadata.json
+          python -m jsonschema -i /tmp/step-metadata.json server/src/server/modelryx/metadata/schemas/part_metadata_v1.json
       - name: Run STEP service smoke test
         shell: bash
         run: |
