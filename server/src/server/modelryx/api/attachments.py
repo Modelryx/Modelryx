@@ -451,6 +451,8 @@ def add_version(
         or not can_follow_revision(db, revision, principal)
     ):
         raise HTTPException(status_code=404, detail="Target Item Revision not found")
+    if revision is not None:
+        require_working_revision(db, revision.id)
     if payload.client_version_id is not None:
         existing = db.scalar(
             select(Artifact).where(Artifact.client_version_id == payload.client_version_id)
@@ -682,6 +684,20 @@ def promote_stage_blob(
     return blob
 
 
+def require_working_revision(db: Session, revision_id: uuid.UUID | None) -> None:
+    """Refuse a change to the files of a released revision, also one released meanwhile.
+
+    The row stays locked until the caller commits, so a release cannot slip in between.
+    """
+    if revision_id is None:
+        return
+    lifecycle = db.scalar(
+        select(Revision.lifecycle_state).where(Revision.id == revision_id).with_for_update()
+    )
+    if lifecycle != "WORKING":
+        raise HTTPException(status_code=409, detail="Released revisions are immutable")
+
+
 def ensure_revision_attachment_relation(
     db: Session,
     version: Artifact,
@@ -751,6 +767,7 @@ def publish_revision_attachment_snapshot(
     )
     if already_published is not None:
         return latest
+    require_working_revision(db, relation.revision_id)
     previous_links = list(
         db.scalars(
             select(RevisionContentSnapshotArtifact)
@@ -795,6 +812,7 @@ def publish_revision_attachment_removal(
     attachment_id: uuid.UUID,
     user_id: uuid.UUID,
 ) -> RevisionContentSnapshot:
+    require_working_revision(db, revision_id)
     latest = db.scalar(
         select(RevisionContentSnapshot)
         .where(RevisionContentSnapshot.revision_id == revision_id)
@@ -1827,6 +1845,8 @@ def commit_additional_file_stage(
         return additional_file_stage_response(stage)
     if stage.status != "READY" or stage.content_blob_id is None:
         raise HTTPException(status_code=409, detail="Staged content is not ready to commit")
+    # The Revision before the Item, in the same order as a release and a CAD commit.
+    require_working_revision(db, stage.revision_id)
     item = db.scalar(select(Item).where(Item.id == stage.item_id).with_for_update())
     require_attachment_editor(db, item, principal, user.id)
     checkout = active_attachment_checkout(db, stage.item_id, stage.attachment_id)
@@ -2397,6 +2417,7 @@ def _finish_attachment_upload(
     db.refresh(version)
     if version.state != "UPLOADING":
         raise HTTPException(status_code=409, detail="Attachment version is not accepting uploads")
+    require_working_revision(db, artifact.revision_id)
     promote_attachment_blob(db, artifact, storage, partial)
     artifact.state = "VERIFIED"
     version.state = "READY"

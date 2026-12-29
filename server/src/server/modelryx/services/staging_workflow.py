@@ -26,7 +26,9 @@ def set_workflow(
     commit_id: uuid.UUID,
     error_detail: str | None = None,
 ) -> None:
+    # Keep the other results, such as the assembly analysis that the commit of an edit needs.
     staging.result_json = {
+        **(staging.result_json or {}),
         "workflow": {
             "state": state,
             "stage": stage,
@@ -34,7 +36,7 @@ def set_workflow(
             "commit_id": str(commit_id),
             "error_detail": error_detail,
             "updated_at": datetime.now(UTC).isoformat(),
-        }
+        },
     }
 
 

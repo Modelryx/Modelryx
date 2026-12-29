@@ -2,10 +2,28 @@
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import exists, or_, select
 from sqlalchemy.orm import Session
 
-from modelryx.models import ContentBlob
+from modelryx.models import ArtifactFile, ContentBlob
+
+
+def is_saved_content(db: Session, storage_key: str) -> bool:
+    """Whether a saved file record uses this stored file.
+
+    The first check-in of a CAD file adopts the uploaded object as shared content, so deleting
+    the file of an upload could delete the CAD file of a revision.
+    """
+    return bool(
+        db.scalar(
+            select(
+                or_(
+                    exists().where(ContentBlob.storage_key == storage_key),
+                    exists().where(ArtifactFile.storage_key == storage_key),
+                )
+            )
+        )
+    )
 
 
 def without_shared_blob_keys(db: Session, keys: list[str]) -> list[str]:

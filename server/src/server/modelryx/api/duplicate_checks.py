@@ -284,8 +284,17 @@ def decide_duplicate_check(
     feedback.comment = payload.comment
     feedback.decided_by = user_id
     if check.source_staging_id is not None:
-        staging = db.get(StagingSession, check.source_staging_id)
-        if staging is not None and staging.status != "PROMOTED":
+        # Imported here because the staging API uses this module.
+        from modelryx.api.staging import STAGING_UPLOAD_CLOSED_STATUSES
+
+        staging = db.get(
+            StagingSession,
+            check.source_staging_id,
+            with_for_update=True,
+            populate_existing=True,
+        )
+        # A late decision is kept, but must not reopen a finished upload.
+        if staging is not None and staging.status not in STAGING_UPLOAD_CLOSED_STATUSES:
             staging.status = "APPROVED"
     record_audit(
         db,

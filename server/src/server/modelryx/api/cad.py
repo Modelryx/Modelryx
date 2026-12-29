@@ -481,10 +481,17 @@ def open_cad_session(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if not capabilities.mutate:
         raise HTTPException(status_code=422, detail="Worker does not support CAD mutation sessions")
-    candidate = db.scalar(select(Revision).where(Revision.id == revision_id).with_for_update())
+    candidate = db.scalar(
+        select(Revision)
+        .where(Revision.id == revision_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if candidate is None:
         raise HTTPException(status_code=404, detail="Revision not found")
     revision = readable_item_revision(db, candidate.part_id, revision_id, principal)
+    if revision.lifecycle_state != "WORKING":
+        raise HTTPException(status_code=409, detail="Released revisions cannot be edited")
     if capabilities.cad_system.casefold() != revision.cad_system.casefold():
         raise HTTPException(status_code=422, detail="Worker does not support this CAD system")
     native = _current_native_file(db, revision)
