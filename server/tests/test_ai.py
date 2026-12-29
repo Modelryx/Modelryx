@@ -9,7 +9,7 @@ from modelryx.api import ai as ai_api
 from modelryx.core.config import Settings
 from modelryx.duplicate_detection.search_document import build_semantic_text
 from modelryx.metadata.derived import build_derived_metadata
-from modelryx.metadata.service import normalize_search_properties
+from modelryx.metadata.service import fill_manufacturing
 from modelryx.models import Item, Revision
 from modelryx.services.ai import (
     AiGateway,
@@ -45,17 +45,17 @@ def revision_with_bom() -> tuple[Item, Revision]:
             "schemaVersion": 1,
             "partMetadata": {
                 "schema": "modelryx.part-metadata",
-                "schema_version": "1.0",
+                "schema_version": "2.0",
                 "identity": {"name": "Bracket Body", "kind": "part"},
                 "geometry": {
                     "bounding_box": {"x_mm": 120, "y_mm": 80, "z_mm": 12},
-                    "shape": {"volume_mm3": 45000, "surface_area_mm2": 22000},
+                    "volume_mm3": 45000,
+                    "surface_area_mm2": 22000,
                 },
-                "quality": {"geometry": "complete"},
+                "quality": {"sections": {"geometry": {"status": "complete"}}, "warnings": []},
                 "physical": {"mass_kg": 0.12, "density_kg_m3": 2700},
                 "features": {
-                    "source": "history",
-                    "summary": {"hole_count": 4},
+                    "counts": {"hole": 4},
                     "holes": [{"diameter_mm": 6, "through": True, "count": 4}],
                 },
             },
@@ -90,7 +90,7 @@ def test_revision_documents_include_summary_geometry_and_provenance() -> None:
     documents = build_revision_documents(item, revision)
     assert [document["chunk_key"] for document in documents] == [
         "revision-summary",
-        "part-metadata-v1",
+        "part-metadata",
         "physical-properties",
         "features-parameters",
         "extraction-quality",
@@ -100,7 +100,7 @@ def test_revision_documents_include_summary_geometry_and_provenance() -> None:
     assert "boundingBoxMm=x=120, y=80, z=12" in documents[5]["content"]
     assert "PART-AI-001" in documents[2]["content"]
     assert "Volume: approximately 45000 cubic millimeters." in documents[1]["content"]
-    assert documents[1]["metadata"]["searchDocumentVersion"] == "part-metadata-semantic-v15"
+    assert documents[1]["metadata"]["searchDocumentVersion"] == "part-metadata-semantic-v16"
     assert "worker_version" not in documents[1]["content"]
     assert "mass_kg=0.12" in documents[2]["content"]
     assert "diameter_mm=6" in documents[3]["content"]
@@ -109,9 +109,9 @@ def test_revision_documents_include_summary_geometry_and_provenance() -> None:
 def test_revision_documents_qualify_unverified_array_geometry_without_mutation() -> None:
     item, revision = revision_with_bom()
     metadata = revision.derived_metadata_json["partMetadata"]
-    metadata["native"] = {
-        "extraction_diagnostics": [{"code": "LINK_ARRAY_ELEMENT_ACTIVITY_UNKNOWN"}]
-    }
+    metadata["quality"]["warnings"] = [
+        {"code": "ARRAY_GEOMETRY_UNVERIFIED", "text": "Array elements are not verified"}
+    ]
     original = json.dumps(metadata, sort_keys=True)
     documents = {
         document["chunk_key"]: document for document in build_revision_documents(item, revision)
@@ -120,8 +120,8 @@ def test_revision_documents_qualify_unverified_array_geometry_without_mutation()
     assert warning in documents["revision-summary"]["content"]
     assert warning in documents["physical-properties"]["content"]
     assert warning in documents["bom-node:body-1"]["content"]
-    assert "Volume: approximately" not in documents["part-metadata-v1"]["content"]
-    assert "Mass:" not in documents["part-metadata-v1"]["content"]
+    assert "Volume: approximately" not in documents["part-metadata"]["content"]
+    assert "Mass:" not in documents["part-metadata"]["content"]
     assert json.dumps(metadata, sort_keys=True) == original
 
 
@@ -134,12 +134,14 @@ def test_semantic_text_excludes_suppressed_freecad_features() -> None:
                     {
                         "name": "Active pocket",
                         "type": "POCKET",
-                        "properties": {"depth_mm": 8, "suppressed": False},
+                        "suppressed": False,
+                        "properties": {"depth_mm": 8},
                     },
                     {
                         "name": "Obsolete pocket",
                         "type": "POCKET",
-                        "properties": {"depth_mm": 20, "suppressed": True},
+                        "suppressed": True,
+                        "properties": {"depth_mm": 20},
                     },
                 ]
             },
@@ -344,23 +346,25 @@ def test_lexical_terms_remove_natural_language_search_filler() -> None:
     ]
 
 
-def test_search_metadata_promotes_cross_cad_properties_and_derived_facts() -> None:
+def test_search_facts_come_from_the_common_metadata() -> None:
     metadata = revision_with_bom()[1].derived_metadata_json["partMetadata"]
-    metadata["properties"] = {"Stock Number": "STK-10", "Surface Finish": "anodized"}
-    metadata["native"] = {"active_model_state": "Machined"}
+    metadata["identity"]["kind"] = "assembly"
+    metadata["properties"] = {"Stock Type": "Bar", "Surface Finish": "anodized"}
     metadata["drawings"] = [{
+        "tolerances_complete": True,
         "entities": [
             {"type": "DIMENSION"},
-            {"type": "GDT", "symbol_kind": "geometric_tolerance"},
-            {"type": "DIMENSION", "tolerance": 0.05},
-        ]
+            {"type": "GDT"},
+            {"type": "DIMENSION", "upper": 0.05, "lower": -0.05},
+        ],
     }]
-    metadata["assembly"] = {"instance_count": 4}
-    normalized = normalize_search_properties(metadata)
-    derived = build_derived_metadata(normalized)
-    assert normalized["properties"]["stock_number"] == "STK-10"
-    assert normalized["properties"]["finish"] == "anodized"
-    assert normalized["properties"]["configuration"] == "Machined"
+    metadata["assembly"] = {
+        "definitions": [{"id": "d", "kind": "part"}],
+        "components": [{"id": "c", "definition_id": "d", "bom": {"quantity": 4}}],
+    }
+    filled = fill_manufacturing(metadata)
+    derived = build_derived_metadata(filled)
+    assert filled["manufacturing"] == {"stock_form": "Bar", "finish": "anodized"}
     assert derived["density_kg_m3"] == 2700
     assert derived["hole_diameters_mm"] == [6.0]
     assert derived["drawing_count"] == 1
@@ -373,17 +377,14 @@ def test_ai_chunks_cover_search_operations_across_cad_systems() -> None:
         item, revision = revision_with_bom()
         revision.cad_system = cad_system
         metadata = revision.derived_metadata_json["partMetadata"]
-        metadata["drawings"] = [{"entities": [{"type": "TOLERANCE", "text": "±0.05"}]}]
-        metadata["native"] = {
-            "parameters": [{"name": "HoleDiameter", "value": 6, "unit": "mm"}],
-            "occurrences": [{"id": "occ-1", "part_number": "CHILD-1"}],
-            "bom_views": [{"name": "Structured", "rows": []}],
-            "assembly_joints": [{"name": "Pivot", "type": "Revolute"}],
-            "configurations": {
-                "active_values": ["Machined"],
-                "variants": ["Default", "Machined"],
-            },
-            "reference_geometry": [{"name": "MachiningLCS", "kind": "coordinate_system"}],
+        metadata["drawings"] = [{"entities": [{"type": "GDT", "text": "±0.05"}]}]
+        metadata["parameters"] = [{"name": "HoleDiameter", "value": 6, "unit": "mm"}]
+        metadata["configurations"] = [
+            {"kind": "configuration", "active": "Machined", "available": ["Default", "Machined"]}
+        ]
+        metadata["assembly"] = {
+            "definitions": [{"id": "d", "kind": "part", "part_number": "CHILD-1"}],
+            "components": [{"id": "occ-1", "definition_id": "d"}],
         }
         keys = {document["chunk_key"] for document in build_revision_documents(item, revision)}
         assert {

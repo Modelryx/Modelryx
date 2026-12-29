@@ -8,6 +8,8 @@ from difflib import SequenceMatcher
 from typing import Any
 
 from modelryx.metadata.array_quality import has_unverified_array_geometry
+from modelryx.metadata.derived import assembly_counts, feature_counts
+from modelryx.metadata.reading import section_status
 
 from .models import Classification, DuplicateResult, ScoreBreakdown
 
@@ -26,7 +28,7 @@ def _weighted(values: list[tuple[float, float]]) -> float | None:
 
 
 def _quality_factor(metadata: dict[str, Any], section: str) -> float:
-    return {"complete": 1.0, "partial": 0.5}.get(metadata.get("quality", {}).get(section), 0.0)
+    return {"complete": 1.0, "partial": 0.5}.get(section_status(metadata, section) or "", 0.0)
 
 
 def _name(value: str) -> str:
@@ -35,8 +37,7 @@ def _name(value: str) -> str:
 
 
 def _material(metadata: dict[str, Any]) -> str | None:
-    material = metadata.get("physical", {}).get("material", {})
-    value = material.get("normalized_name") or material.get("name")
+    value = metadata.get("physical", {}).get("material", {}).get("name")
     return _name(str(value)) if value else None
 
 
@@ -177,8 +178,8 @@ class DuplicateDetectionService:
             bbox_scores = [numeric_similarity(x, y) for x, y in zip(ba, bb, strict=True)]
             values = [(_weighted([(s, 1) for s in bbox_scores]) or 0, 0.35)]
             for key, weight in (("volume_mm3", 0.25), ("surface_area_mm2", 0.15)):
-                if key in ga.get("shape", {}) and key in gb.get("shape", {}):
-                    values.append((numeric_similarity(ga["shape"][key], gb["shape"][key]), weight))
+                if key in ga and key in gb:
+                    values.append((numeric_similarity(ga[key], gb[key]), weight))
             for key, weight in (("solid_count", 0.10), ("face_count", 0.08), ("edge_count", 0.07)):
                 if key in ga.get("topology", {}) and key in gb.get("topology", {}):
                     values.append(
@@ -190,15 +191,15 @@ class DuplicateDetectionService:
 
     @staticmethod
     def _features(a: dict[str, Any], b: dict[str, Any]) -> float | None:
-        sa, sb = a.get("features", {}).get("summary", {}), b.get("features", {}).get("summary", {})
+        sa, sb = feature_counts(a), feature_counts(b)
         weights = {
-            "hole_count": 3,
-            "thread_count": 3,
-            "pocket_count": 2,
-            "pattern_count": 2,
-            "chamfer_count": 1.5,
-            "fillet_count": 1,
-            "extrusion_count": 1,
+            "hole": 3,
+            "thread": 3,
+            "pocket": 2,
+            "pattern": 2,
+            "chamfer": 1.5,
+            "fillet": 1,
+            "extrusion": 1,
         }
         return _weighted(
             [(count_similarity(sa[k], sb[k]), w) for k, w in weights.items() if k in sa and k in sb]
@@ -230,8 +231,6 @@ class DuplicateDetectionService:
 
     @staticmethod
     def _assembly(a: dict[str, Any], b: dict[str, Any]) -> float | None:
-        aa, ab = a.get("assembly", {}), b.get("assembly", {})
-        if not aa.get("is_assembly") or not ab.get("is_assembly"):
-            return None
+        aa, ab = assembly_counts(a), assembly_counts(b)
         keys = ("instance_count", "unique_component_count", "subassembly_count")
         return _weighted([(count_similarity(aa[k], ab[k]), 1) for k in keys if k in aa and k in ab])

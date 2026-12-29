@@ -163,11 +163,11 @@ export function GeneratePreviewPage({ embedded = false }: { embedded?: boolean }
   const modelStateSupported = availability.data?.model_state_selection === true;
   const modelState =
     modelStateSupported && modelStateInput.revisionId === revisionId ? modelStateInput.value : '';
-  const native = revision.data?.derived_metadata_json?.partMetadata?.native;
-  const availableStates = Array.isArray(native?.available_model_states)
-    ? native.available_model_states.filter((value): value is string => typeof value === 'string')
-    : [];
-  const activeModelState = job?.diagnostics_json?.active_model_state ?? native?.active_model_state;
+  const modelStates = revision.data?.derived_metadata_json?.partMetadata?.configurations?.find(
+    ({ kind }) => kind === 'model_state'
+  );
+  const availableStates = modelStates?.available ?? [];
+  const activeModelState = job?.diagnostics_json?.active_model_state ?? modelStates?.active;
   const retrySnapshots = snapshots.retry;
   const retryRevision = revision.retry;
 

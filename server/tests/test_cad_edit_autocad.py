@@ -31,6 +31,7 @@ from modelryx.core.db import SessionLocal
 from modelryx.models import Artifact, ArtifactFile, CADExecution, ProcessingJob, Revision
 from modelryx.services import processing
 from modelryx.services.external_workers import validate_editing_capabilities
+from part_metadata_samples import from_v1
 from pydantic import ValidationError
 from sqlalchemy import select
 from test_metadata_schema import valid_metadata
@@ -97,7 +98,8 @@ def autocad_metadata(revision: str = "A") -> dict:
 
 def inspect(metadata=None):
     return inspect_metadata_snapshot(
-        metadata or autocad_metadata(), revision_id=str(uuid.uuid4()), source_sha256=SHA
+        from_v1(metadata or autocad_metadata()),
+        revision_id=str(uuid.uuid4()), source_sha256=SHA
     )
 
 
@@ -295,7 +297,7 @@ def autocad_editing(monkeypatch):
     def inspection(db, revision):
         native = cad._current_native_file(db, revision)
         return inspect_metadata_snapshot(
-            autocad_metadata(),
+            from_v1(autocad_metadata()),
             revision_id=str(revision.id),
             source_sha256=native.sha256 if native else None,
         )
@@ -383,7 +385,9 @@ def test_title_block_edit_of_a_drawing_end_to_end(autocad_editing, monkeypatch):
 
     monkeypatch.setattr(service, "run_remote_edit", edit)
     monkeypatch.setattr(
-        processing, "read_worker_metadata_sidecars", lambda package: ({}, edited_metadata())
+        processing,
+        "read_worker_metadata_sidecars",
+        lambda package: ({}, from_v1(edited_metadata())),
     )
     execution_id = confirmed.json()["id"]
     with SessionLocal() as db:

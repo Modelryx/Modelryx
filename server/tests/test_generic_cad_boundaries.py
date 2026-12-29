@@ -24,6 +24,7 @@ from modelryx.services.cad_worker_settings import (
     configured_url,
     worker_default,
 )
+from part_metadata_samples import from_v1
 
 
 def caps(system="Example CAD"):
@@ -362,7 +363,7 @@ def test_sketch_inspection_uses_reported_structure_instead_of_cad_name(system):
         "features": {"items": [{"persistent_id": "Sketch", "type": "SKETCH"}]},
     }
     result = inspect_metadata_snapshot(
-        copy.deepcopy(metadata), revision_id=str(uuid.uuid4()), source_sha256="a" * 64
+        from_v1(copy.deepcopy(metadata)), revision_id=str(uuid.uuid4()), source_sha256="a" * 64
     )
     assert result.features[0].parameters[0].value == 5
     assert result.features[0].parameters[0].editable
@@ -594,7 +595,7 @@ def test_sketch_inspection_honors_read_only_native_addresses(system):
         },
     }
     result = inspect_metadata_snapshot(
-        metadata, revision_id=str(uuid.uuid4()), source_sha256="a" * 64
+        from_v1(metadata), revision_id=str(uuid.uuid4()), source_sha256="a" * 64
     )
     assert [parameter.value for parameter in result.features[0].parameters] == [25, 5]
     assert all(not parameter.editable for parameter in result.features[0].parameters)
@@ -625,7 +626,7 @@ def test_sketch_inspection_honors_constraint_editing_support():
         "features": {"items": [{"persistent_id": "Sketch", "type": "SKETCH"}]},
     }
     result = inspect_metadata_snapshot(
-        metadata, revision_id=str(uuid.uuid4()), source_sha256="a" * 64
+        from_v1(metadata), revision_id=str(uuid.uuid4()), source_sha256="a" * 64
     )
     assert len(result.features[0].parameters) == 1
     assert not result.features[0].parameters[0].editable

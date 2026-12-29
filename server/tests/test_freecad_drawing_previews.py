@@ -9,6 +9,7 @@ from modelryx.services.processing import (
     read_freecad_drawing_previews,
     read_worker_drawing_representations,
 )
+from part_metadata_samples import from_v1
 
 PNG_HEADER = b"\x89PNG\r\n\x1a\n"
 
@@ -62,11 +63,12 @@ def test_extracts_and_merges_example_cad_related_drawing_metadata(tmp_path: Path
     manifest, paths = read_worker_drawing_representations(
         package_path, tmp_path, get_settings()
     )
-    metadata = {"native": {}}
-    merge_related_drawing_metadata(metadata, manifest)
+    metadata = merge_related_drawing_metadata(from_v1({}), manifest)
 
     assert [path.name for path in paths] == ["drawing-0001-model.pdf"]
-    assert metadata["drawings"][0]["page_count"] == 1
-    assert metadata["drawings"][0]["filename"] == "drawing-0001-model.pdf"
-    assert metadata["native"]["drawing_sheets"][0]["drawing_name"] == "Model drawing"
-    assert metadata["native"]["drawing_sheets"][0]["source_path"] == "drawings/model.idw"
+    [drawing] = metadata["drawings"]
+    assert drawing["filename"] == "drawing-0001-model.pdf"
+    assert drawing["page_count"] == 1
+    [sheet] = drawing["sheets"]
+    assert (sheet["name"], sheet["drawing_name"]) == ("Sheet:1", "Model drawing")
+    assert sheet["source_path"] == "drawings/model.idw"

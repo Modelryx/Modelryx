@@ -29,6 +29,7 @@ from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
+from modelryx.metadata.reading import drawing_sheets, stored_part_metadata
 from modelryx.models import (
     Artifact,
     ArtifactFile,
@@ -45,6 +46,7 @@ from modelryx.services.artifact_content import (
     latest_content_snapshot_id,
 )
 from modelryx.services.glb_thumbnail import THUMBNAIL_NAME, render_glb_thumbnail, up_axis
+from modelryx.services.model_annotations import as_written
 from modelryx.services.preview_links import link_preview
 from modelryx.services.processing import PMI_FILENAME
 from modelryx.services.storage import StorageProvider, get_storage, work_root
@@ -658,8 +660,8 @@ def revision_preview_annotations(
             data = get_storage(settings).read_bytes(metadata.storage_key)
             # Most models have none, and the metadata of an assembly can be large.
             if b'"pmi"' in data:
-                document = json.loads(data)
-                annotations = document.get("pmi") or []
+                document = stored_part_metadata(json.loads(data))
+                annotations = [as_written(row) for row in document.get("pmi") or []]
                 views = document.get("pmi_views") or []
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
             raise HTTPException(
@@ -876,14 +878,14 @@ def _drawing_representation_metadata(
     )
     if normalized_file is not None:
         try:
-            normalized = json.loads(get_storage(settings).read_bytes(normalized_file.storage_key))
-            sheets = normalized.get("native", {}).get("drawing_sheets", [])
-            if isinstance(sheets, list) and sheets:
+            normalized = stored_part_metadata(
+                json.loads(get_storage(settings).read_bytes(normalized_file.storage_key))
+            )
+            if sheets := drawing_sheets(normalized):
+                identity = normalized["identity"]
                 result["drawing.pdf"] = {
-                    "display_name": str(
-                        normalized.get("identity", {}).get("display_name") or "Drawing"
-                    ),
-                    "source_path": str(normalized.get("identity", {}).get("name") or "drawing"),
+                    "display_name": str(identity.get("display_name") or "Drawing"),
+                    "source_path": str(identity["name"]),
                     "sheet_count": len(sheets),
                     "sheets": sheets,
                     "warnings": [],

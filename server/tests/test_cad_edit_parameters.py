@@ -4,6 +4,7 @@ import pytest
 from modelryx.cad.inspection import inspect_metadata_snapshot
 from modelryx.cad.models import CADParameterChangeRequest
 from modelryx.cad.plans import describe_change, resolve_parameter_change
+from part_metadata_samples import from_v1
 
 SHA = "a" * 64
 
@@ -75,7 +76,7 @@ def plate_metadata(pocket_type: str = "ThroughAll") -> dict:
 
 
 def inspect(metadata: dict):
-    return inspect_metadata_snapshot(metadata, revision_id="r1", source_sha256=SHA)
+    return inspect_metadata_snapshot(from_v1(metadata), revision_id="r1", source_sha256=SHA)
 
 
 def editable(inspection, feature_id: str) -> dict[str, tuple]:

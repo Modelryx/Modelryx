@@ -1341,85 +1341,74 @@
         "metadata": {
           "supplier": "in-house"
         },
-        "drawings": {
-          "extraction": {
-            "capabilities": {
-              "drawing_dimensions": "complete",
-              "gdt": "complete"
-            }
-          },
-          "drawings": [
-            {
-              "stable_id": "drawing:flc-1001.idw",
-              "filename": "FLC-1001.idw",
-              "page_count": 1,
-              "sections": [
-                {
-                  "kind": "NOTES",
-                  "page": 1,
-                  "text": "1. Break all sharp edges 0.5 x 45 deg. 2. Clear anodize per MIL-A-8625 Type II after machining."
-                },
-                {
-                  "kind": "TITLE_BLOCK",
-                  "page": 1,
-                  "text": "Drawn by J. Ortega. Checked by M. Chen. Scale 1:1. Material aluminum 6061-T6. Drawing number FLC-1001-D."
-                }
-              ],
-              "entities": [
-                {
-                  "stable_id": "dim-length",
-                  "type": "DIMENSION",
-                  "page": 1,
-                  "value": 150,
-                  "unit": "mm",
-                  "view": "Top"
-                },
-                {
-                  "stable_id": "dim-width",
-                  "type": "DIMENSION",
-                  "page": 1,
-                  "value": 100,
-                  "unit": "mm",
-                  "view": "Top"
-                },
-                {
-                  "stable_id": "dim-thickness",
-                  "type": "DIMENSION",
-                  "page": 1,
-                  "value": 10,
-                  "unit": "mm",
-                  "view": "Front",
-                  "tolerance": {
-                    "enabled": true,
-                    "upper": 0.05,
-                    "lower": -0.05
-                  }
-                },
-                {
-                  "stable_id": "dim-hole",
-                  "type": "DIMENSION",
-                  "page": 1,
-                  "value": 6.6,
-                  "unit": "mm",
-                  "view": "Top",
-                  "text": "4x dia 6.6 thru",
-                  "tolerance": {
-                    "enabled": true,
-                    "upper": 0.1,
-                    "lower": 0
-                  }
-                },
-                {
-                  "stable_id": "gdt-flatness",
-                  "type": "GDT",
-                  "page": 1,
-                  "text": "Flatness 0.05",
-                  "symbol_kind": "geometric_tolerance"
-                }
-              ]
-            }
-          ]
-        }
+        "drawings": [
+          {
+            "id": "drawing:flc-1001.idw",
+            "filename": "FLC-1001.idw",
+            "page_count": 1,
+            "sections": [
+              {
+                "id": "section-1",
+                "kind": "NOTES",
+                "page": 1,
+                "text": "1. Break all sharp edges 0.5 x 45 deg. 2. Clear anodize per MIL-A-8625 Type II after machining."
+              },
+              {
+                "id": "section-2",
+                "kind": "TITLE_BLOCK",
+                "page": 1,
+                "text": "Drawn by J. Ortega. Checked by M. Chen. Scale 1:1. Material aluminum 6061-T6. Drawing number FLC-1001-D."
+              }
+            ],
+            "entities": [
+              {
+                "id": "dim-length",
+                "type": "DIMENSION",
+                "value": 150,
+                "unit": "mm",
+                "page": 1,
+                "view": "Top"
+              },
+              {
+                "id": "dim-width",
+                "type": "DIMENSION",
+                "value": 100,
+                "unit": "mm",
+                "page": 1,
+                "view": "Top"
+              },
+              {
+                "id": "dim-thickness",
+                "type": "DIMENSION",
+                "value": 10,
+                "lower": -0.05,
+                "upper": 0.05,
+                "unit": "mm",
+                "page": 1,
+                "view": "Front"
+              },
+              {
+                "id": "dim-hole",
+                "type": "DIMENSION",
+                "text": "4x dia 6.6 thru",
+                "value": 6.6,
+                "lower": 0,
+                "upper": 0.1,
+                "unit": "mm",
+                "page": 1,
+                "view": "Top"
+              },
+              {
+                "id": "gdt-flatness",
+                "type": "GDT",
+                "subtype": "geometric_tolerance",
+                "text": "Flatness 0.05",
+                "page": 1
+              }
+            ],
+            "tolerances_complete": true
+          }
+        ]
       }
     ],
     "bom": [

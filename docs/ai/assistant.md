@@ -475,7 +475,7 @@ size, components or the BOM keep their existing intents.
 Answers come only from what the CAD worker stored in the revision's current metadata extraction,
 from two sources:
 
-- **Drawings** (`drawings` in PartMetadata v1): dimension, tolerance, GD&T, annotation, view, weld and
+- **Drawings** (`drawings` in PartMetadata): dimension, tolerance, GD&T, annotation, view, weld and
   finish entities with their sheet and view, and notes and title-block text. Today the Inventor and
   AutoCAD workers record these for drawing files.
 - **The 3D model** (`pmi`, see [dimensions and tolerances on the model](../architecture/model-pmi.md)):

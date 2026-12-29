@@ -16,24 +16,24 @@ vi.mock('../api', async (original) => ({
   fetchPreviewBlob: vi.fn(),
 }));
 
-const dimension = (stable_id: string, value: number, hidden = false): PmiAnnotation => ({
-  stable_id,
+const dimension = (id: string, value: number, hidden = false): PmiAnnotation => ({
+  id,
   type: 'DIMENSION',
   value,
   unit: 'mm',
-  picture: `picture-${stable_id}`,
+  picture: `picture-${id}`,
   hidden,
 });
 const annotations = [dimension('a', 10), dimension('b', 20, true), dimension('c', 30, true)];
 const holes: PmiView = {
-  stable_id: 'view-1',
+  id: 'view-1',
   name: 'Holes',
   direction: [0, 0, 1],
   up: '-y',
   annotations: ['a', 'b'],
 };
 const bore: PmiView = {
-  stable_id: 'view-2',
+  id: 'view-2',
   name: 'Bore & seat',
   direction: [1, 0, 0],
   up: 'z',

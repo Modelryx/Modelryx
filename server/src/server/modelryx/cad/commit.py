@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from modelryx.cad.sessions import validate_workspace_key, workspace_object_key
 from modelryx.core.config import Settings
-from modelryx.metadata import MetadataService
+from modelryx.metadata import MetadataService, accept_part_metadata
 from modelryx.models import (
     Artifact,
     ArtifactFile,
@@ -227,7 +227,9 @@ def commit_verified_result(
             raise ValueError(f"CAD result artifact checksum failed: {key}")
         resolved[key] = source
     preview = json.loads(storage.read_bytes(resolved["preview"]).decode("utf-8"))
-    part_metadata = json.loads(storage.read_bytes(resolved["part_metadata"]).decode("utf-8"))
+    part_metadata = accept_part_metadata(
+        json.loads(storage.read_bytes(resolved["part_metadata"]).decode("utf-8"))
+    )
     result_metadata = {
         **source_revision.metadata_json,
         "cad_commit": {

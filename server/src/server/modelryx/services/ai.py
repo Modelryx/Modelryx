@@ -20,6 +20,7 @@ from modelryx.duplicate_detection.search_document import (
     build_semantic_text,
 )
 from modelryx.metadata.array_quality import ARRAY_GEOMETRY_WARNING, has_unverified_array_geometry
+from modelryx.metadata.reading import stored_part_metadata
 from modelryx.models import AiDocument, Item, Revision
 from modelryx.services.ai_adapters import create_chat_adapter
 from modelryx.services.embedding_adapters import (
@@ -218,7 +219,7 @@ def _lexical_terms(question: str) -> list[str]:
 def build_revision_documents(item: Item, revision: Revision) -> list[dict[str, Any]]:
     bom = revision.derived_metadata_json or {}
     nodes = bom.get("items", []) if isinstance(bom.get("items"), list) else []
-    part_metadata = bom.get("partMetadata") if isinstance(bom.get("partMetadata"), dict) else None
+    part_metadata = stored_part_metadata(bom.get("partMetadata")) or None
     uncertain_array_geometry = bool(part_metadata and has_unverified_array_geometry(part_metadata))
     geometry_warning_lines = (
         [f"Geometry evidence warning: {ARRAY_GEOMETRY_WARNING}"] if uncertain_array_geometry else []
@@ -267,7 +268,7 @@ def build_revision_documents(item: Item, revision: Revision) -> list[dict[str, A
     if part_metadata:
         documents.append(
             {
-                "chunk_key": "part-metadata-v1",
+                "chunk_key": "part-metadata",
                 "title": f"{item.part_number} engineering metadata",
                 "content": build_semantic_text(part_metadata),
                 "metadata": {
@@ -295,35 +296,26 @@ def build_revision_documents(item: Item, revision: Revision) -> list[dict[str, A
                     },
                 )
             )
-        features = part_metadata.get("features", {})
-        native = part_metadata.get("native", {})
-        parameters = native.get("parameters", []) if isinstance(native, dict) else []
-        parameter_graph = native.get("parameter_graph", {}) if isinstance(native, dict) else {}
-        configurations = native.get("configurations", {}) if isinstance(native, dict) else {}
-        reference_geometry = (
-            native.get("reference_geometry", []) if isinstance(native, dict) else []
-        )
-        if features or parameters or parameter_graph or configurations or reference_geometry:
+        construction = {
+            key: part_metadata[key]
+            for key in (
+                "features", "parameters", "parameter_links", "configurations",
+                "reference_geometry",
+            )
+            if part_metadata.get(key)
+        }  # fmt: skip
+        if construction:
             documents.append(
                 _metadata_chunk(
                     item,
                     revision,
                     "features-parameters",
                     "features and parameters",
-                    {
-                        "features": features,
-                        "parameters": parameters,
-                        "parameter_graph": parameter_graph,
-                        "configurations": configurations,
-                        "reference_geometry": reference_geometry,
-                    },
+                    construction,
                 )
             )
         assembly = part_metadata.get("assembly", {})
-        bom_views = native.get("bom_views", []) if isinstance(native, dict) else []
-        occurrences = native.get("occurrences", []) if isinstance(native, dict) else []
-        assembly_joints = native.get("assembly_joints", []) if isinstance(native, dict) else []
-        if assembly or bom_views or occurrences or assembly_joints:
+        if assembly:
             documents.append(
                 _metadata_chunk(
                     item,
@@ -333,9 +325,6 @@ def build_revision_documents(item: Item, revision: Revision) -> list[dict[str, A
                     {
                         **geometry_warning_payload,
                         "assembly": assembly,
-                        "bom_views": bom_views,
-                        "occurrences": occurrences,
-                        "assembly_joints": assembly_joints,
                     },
                 )
             )

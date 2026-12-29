@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from modelryx.core.access import can_read_revision
 from modelryx.core.auth import Principal
+from modelryx.metadata.reading import section_status
 from modelryx.models import (
     DuplicateCandidate,
     DuplicateCheck,
@@ -117,8 +118,10 @@ def _material(extraction: MetadataExtraction | None) -> str | None:
 
 
 def _features_complete(extraction: MetadataExtraction | None) -> bool:
-    quality = (extraction.metadata_json or {}).get("quality") if extraction else None
-    return isinstance(quality, dict) and quality.get("features") == "complete"
+    return (
+        extraction is not None
+        and section_status(extraction.metadata_json or {}, "features") == "complete"
+    )
 
 
 def _duplicates(db: Session, principal: Principal, report: InsightReport) -> None:

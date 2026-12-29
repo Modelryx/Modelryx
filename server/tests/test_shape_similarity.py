@@ -72,13 +72,17 @@ def _part(
     extraction = MetadataExtraction(
         revision_id=revision.id,
         snapshot_id=snapshot.id,
-        schema_version="1.0",
+        schema_version="2.0",
         worker_type="test",
         worker_version="1",
         source_system="FreeCAD",
         status="READY",
         extracted_at=datetime.now(UTC),
-        metadata_json={"quality": {"geometry": geometry, "features": features}},
+        metadata_json={
+            "quality": {
+                "sections": {"geometry": {"status": geometry}, "features": {"status": features}}
+            }
+        },
         derived_json={},
         kind=part_type,
         bbox_x_mm=x,

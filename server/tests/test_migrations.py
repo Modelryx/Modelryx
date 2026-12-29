@@ -1,21 +1,35 @@
 """Alembic migrations: baseline equivalence, adoption of pre-migration installs, and drift."""
 
+import copy
 import json
 import uuid
+from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
+from alembic import command
 from alembic.script import ScriptDirectory
 from modelryx import migrate
 from modelryx.core.db import Base, engine
 from modelryx.initialize_database import schema_fingerprint
+from modelryx.metadata import accept_part_metadata
 from modelryx.migrate import alembic_config, head_revision, migrate_database
 from modelryx.migrations.baseline import (
     BASELINE_FINGERPRINT,
     BASELINE_REVISION,
     BASELINE_TABLES,
 )
-from modelryx.models import DatabaseSchema, ItemNumberTemplate
+from modelryx.models import (
+    DatabaseSchema,
+    Item,
+    ItemNumberTemplate,
+    MetadataExtraction,
+    Revision,
+    StagingSession,
+    User,
+)
 from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy.orm import Session
 
 CATALOG_QUERIES = {
     "columns": """
@@ -226,8 +240,6 @@ def test_projects_migration_leaves_existing_items_general(isolated_schemas):
     assert restrictions == 0
 
 def test_ai_capacity_ledger_moves_out_of_the_audit_log_and_back(isolated_schemas):
-    from alembic import command
-
     database = isolated_schemas()
     migrate_database(database, revision=BASELINE_REVISION)
     reserved, unfinished = uuid.uuid4(), uuid.uuid4()
@@ -304,8 +316,6 @@ def test_ai_capacity_ledger_moves_out_of_the_audit_log_and_back(isolated_schemas
 
 
 def test_organization_migration_carries_roles_into_group_memberships(isolated_schemas):
-    from alembic import command
-
     database = isolated_schemas()
     migrate_database(database, revision="0006")
     ids = {name: uuid.uuid4() for name in ("admin", "engineer", "reviewer", "dual", "group")}
@@ -389,3 +399,107 @@ def test_organization_migration_carries_roles_into_group_memberships(isolated_sc
         "legacy-reviewer": "reviewer",
         "legacy-dual": "reviewer",
     }
+
+
+def test_stored_part_metadata_becomes_version_2(isolated_schemas):
+    """Extractions, revisions and open uploads are converted; what does not fit stays."""
+    folder = Path(__file__).parent / "fixtures/part_metadata_v1_stored"
+    documents = {path.stem: json.loads(path.read_text()) for path in sorted(folder.glob("*.json"))}
+    broken = {"schema": "modelryx.part-metadata", "schema_version": "1.0", "geometry": "lost"}
+    counted = copy.deepcopy(documents["solidworks-assembly"])
+    counted["assembly"] = {"is_assembly": True, "instance_count": 12}
+    counted.pop("native")
+    documents |= {"broken": broken, "counted": counted}
+    mismatch = "Drawing title-block revision 'B' does not match Modelryx revision 'A'."
+    documents["autocad-drawing"]["quality"]["warnings"] = [mismatch, "Something else."]
+
+    database = isolated_schemas()
+    migrate_database(database, revision="0020")
+    rows, now = {}, datetime.now(UTC)
+    with Session(database) as db:
+        user = User(external_subject="keeper", display_name="Keeper", role="administrator")
+        db.add(user)
+        db.flush()
+        for name, metadata in documents.items():
+            item = Item(
+                part_number=name, name=name, category="Part", part_type="PART", created_by=user.id
+            )
+            db.add(item)
+            db.flush()
+            revision = Revision(
+                part_id=item.id,
+                revision_code="A",
+                cad_system="Test",
+                native_format="TEST",
+                metadata_json=metadata if name == "inventor-part" else {"finish": "Black"},
+                derived_metadata_json={"schemaVersion": 1, "partMetadata": metadata},
+                state="READY",
+                metadata_status="READY",
+                created_by=user.id,
+            )
+            db.add(revision)
+            db.flush()
+            extraction = MetadataExtraction(
+                revision_id=revision.id,
+                schema_version="1.0",
+                worker_type="test",
+                worker_version="1",
+                source_system="test",
+                status="READY",
+                extracted_at=now,
+                metadata_json=metadata,
+                derived_json={"old": True},
+                kind="part",
+                pocket_count=0,
+                instance_count=12,
+            )
+            db.add(extraction)
+            db.flush()
+            rows[name] = (revision.id, extraction.id)
+        uploads = {
+            client_id: StagingSession(
+                client_staging_id=client_id,
+                package_sha256="a" * 64,
+                metadata_json=metadata,
+                created_by=user.id,
+            )
+            for client_id, metadata in ((uuid.uuid4(), documents["nx-part"]), (uuid.uuid4(), None))
+        }
+        db.add_all(uploads.values())
+        db.commit()
+        uploads = {row.id: row.metadata_json for row in uploads.values()}
+
+    migrate_database(database)
+
+    with Session(database) as db:
+        for upload_id, metadata in uploads.items():
+            expected = accept_part_metadata(metadata) if metadata else None
+            assert db.get(StagingSession, upload_id).metadata_json == expected
+        for name, (revision_id, extraction_id) in rows.items():
+            revision = db.get(Revision, revision_id)
+            extraction = db.get(MetadataExtraction, extraction_id)
+            kept = revision.derived_metadata_json["partMetadata"]
+            assert revision.derived_metadata_json["schemaVersion"] == 1
+            if name == "broken":
+                assert (kept, extraction.metadata_json) == (broken, broken)
+                assert (extraction.schema_version, extraction.derived_json) == (
+                    "1.0", {"old": True}
+                )  # fmt: skip
+                continue
+            assert kept == extraction.metadata_json == accept_part_metadata(documents[name])
+            assert extraction.schema_version == kept["schema_version"] == "2.0"
+            assert "old" not in extraction.derived_json
+            assert extraction.volume_mm3 == kept.get("geometry", {}).get("volume_mm3", 0)
+            supplied = kept if name == "inventor-part" else {"finish": "Black"}
+            assert revision.metadata_json == supplied
+        # The number of parts stays when the old document did not list them.
+        assert db.get(MetadataExtraction, rows["counted"][1]).instance_count == 12
+        assert db.get(MetadataExtraction, rows["solidworks-assembly"][1]).instance_count == 3
+        drawing = db.get(MetadataExtraction, rows["autocad-drawing"][1])
+        assert [row["code"] for row in drawing.metadata_json["quality"]["warnings"]] == [
+            "TITLE_BLOCK_MISMATCH", "WORKER_WARNING",
+        ]  # fmt: skip
+        assert drawing.warnings_json == [mismatch, "Something else."]
+
+    with database.begin() as connection, pytest.raises(RuntimeError, match="Restore a backup"):
+        command.downgrade(alembic_config(connection), "0020")

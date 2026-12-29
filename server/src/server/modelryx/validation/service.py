@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from modelryx.core.config import Settings
 from modelryx.metadata.array_quality import ARRAY_GEOMETRY_WARNING, has_unverified_array_geometry
+from modelryx.metadata.reading import section_states, section_status, warning_texts
 from modelryx.models import (
     DuplicateCandidate,
     DuplicateCheck,
@@ -85,8 +86,8 @@ def can_acknowledge(finding: ValidationFinding | FindingInput) -> bool:
 
 def drawing_geometry_not_applicable(metadata: dict[str, Any]) -> bool:
     return (
-        str((metadata.get("native") or {}).get("document_type") or "").casefold() == "drawing"
-        and (metadata.get("quality") or {}).get("geometry") == "not_applicable"
+        (metadata.get("identity") or {}).get("kind") == "drawing"
+        and section_status(metadata, "geometry") == "not_applicable"
     )
 
 
@@ -94,17 +95,15 @@ def geometry_findings(metadata: dict[str, Any]) -> list[FindingInput]:
     if drawing_geometry_not_applicable(metadata):
         return []
     geometry = metadata.get("geometry") or {}
-    shape = geometry.get("shape") or {}
     topology = geometry.get("topology") or {}
     bbox = geometry.get("bounding_box") or {}
     findings: list[FindingInput] = []
-    volume = shape.get("volume_mm3")
-    area = shape.get("surface_area_mm2")
+    volume = geometry.get("volume_mm3")
+    area = geometry.get("surface_area_mm2")
     solid_count = topology.get("solid_count")
     dimensions = [bbox.get(axis) for axis in ("x_mm", "y_mm", "z_mm")]
-    warnings = [str(value) for value in (metadata.get("quality") or {}).get("warnings", [])]
     body_geometry_unavailable = any(
-        "no surface or solid bodies" in warning.casefold() for warning in warnings
+        "no surface or solid bodies" in warning.casefold() for warning in warning_texts(metadata)
     )
 
     if has_unverified_array_geometry(metadata):
@@ -142,7 +141,8 @@ def geometry_findings(metadata: dict[str, Any]) -> list[FindingInput]:
         ]
 
     surface_only = any(
-        "surface-only model; no solid bodies" in warning.casefold() for warning in warnings
+        "surface-only model; no solid bodies" in warning.casefold()
+        for warning in warning_texts(metadata)
     )
     if volume is not None and float(volume) <= 0 and not surface_only:
         findings.append(
@@ -211,9 +211,9 @@ def similarity_evaluable(findings: list[FindingInput]) -> bool:
 
 
 def metadata_quality_findings(metadata: dict[str, Any]) -> list[FindingInput]:
-    quality = metadata.get("quality") or {}
+    quality = section_states(metadata)
     identity = metadata.get("identity") or {}
-    physical = metadata.get("physical") or metadata.get("properties") or {}
+    physical = metadata.get("physical") or {}
     findings: list[FindingInput] = []
 
     if physical.get("mass_kg") is None:
@@ -254,8 +254,8 @@ def metadata_quality_findings(metadata: dict[str, Any]) -> list[FindingInput]:
             )
         )
 
-    for index, warning in enumerate(quality.get("warnings") or []):
-        text = str(warning).strip()
+    for index, warning in enumerate(warning_texts(metadata)):
+        text = warning.strip()
         if not text:
             continue
         findings.append(
@@ -371,8 +371,7 @@ class ValidationService:
             ]
         findings: list[FindingInput] = []
         findings.extend(geometry_findings(metadata))
-        physical = metadata.get("physical") or metadata.get("properties") or {}
-        material = physical.get("material") or metadata.get("material")
+        material = (metadata.get("physical") or {}).get("material")
         if not material:
             findings.append(
                 FindingInput(

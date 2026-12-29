@@ -14,6 +14,8 @@ from modelryx.api.items import readable_item_revision
 from modelryx.core.audit import user_for_principal
 from modelryx.core.auth import Principal
 from modelryx.metadata.array_quality import ARRAY_GEOMETRY_WARNING, has_unverified_array_geometry
+from modelryx.metadata.derived import feature_counts
+from modelryx.metadata.reading import section_status, stored_part_metadata
 from modelryx.models import (
     ArtifactFile,
     BomLine,
@@ -44,7 +46,7 @@ from .models import (
 )
 
 COMPARISON_ENGINE_VERSION = "phase5-v7"
-METADATA_SCHEMA_VERSION = "part-metadata-v1"
+METADATA_SCHEMA_VERSION = "part-metadata-v2"
 RULES_VERSION = "phase5-rules-v1"
 SYNC_DOMAINS = {
     "METADATA",
@@ -217,13 +219,13 @@ def _flatten(value: object, prefix: str = "") -> dict[str, object]:
 def _revision_metadata(revision: Revision) -> dict:
     value = revision.derived_metadata_json or revision.metadata_json or {}
     nested = value.get("partMetadata") if isinstance(value, dict) else None
-    return nested if isinstance(nested, dict) else value
+    return stored_part_metadata(nested) if isinstance(nested, dict) else value
 
 
 def _comparison_metadata(revision: Revision) -> dict[str, object]:
     supplied = revision.metadata_json or {}
     nested = supplied.get("partMetadata")
-    values = _flatten(nested) if isinstance(nested, dict) else {}
+    values = _flatten(stored_part_metadata(nested))
     revision_fields = {key: value for key, value in supplied.items() if key != "partMetadata"}
     values.update(_flatten(revision_fields))
     # Extracted values are authoritative where both sources supply the same field.
@@ -397,9 +399,11 @@ def _geometry_result(
     )
 
 
-def _feature_type(value: object) -> str:
-    normalized = str(value or "UNKNOWN_FEATURE").upper()
-    aliases = {"EXTRUSION": "EXTRUSION", "REVOLUTION": "REVOLVE", "REVOLVE": "REVOLVE"}
+def _feature_type(row: dict) -> str:
+    normalized = str(row.get("type")).upper()
+    if (normalized, row.get("operation")) == ("EXTRUSION", "cut"):
+        return "POCKET"
+    aliases = {"REVOLUTION": "REVOLVE"}
     allowed = {
         "HOLE",
         "POCKET",
@@ -421,8 +425,7 @@ def _feature_type(value: object) -> str:
 def _normalized_features(revision: Revision) -> list[NormalizedFeature] | None:
     metadata = _revision_metadata(revision)
     features = metadata.get("features")
-    quality = metadata.get("quality")
-    if isinstance(quality, dict) and quality.get("features") in {
+    if section_status(metadata, "features") in {
         "partial", "unavailable", "unsupported", "not_applicable",
     }:
         return None
@@ -431,9 +434,9 @@ def _normalized_features(revision: Revision) -> list[NormalizedFeature] | None:
         return None
     return [
         NormalizedFeature(
-            persistent_id=str(row["persistent_id"]) if row.get("persistent_id") else None,
+            persistent_id=str(row["id"]) if row.get("id") else None,
             name=str(row["name"]) if row.get("name") else None,
-            type=_feature_type(row.get("type")),
+            type=_feature_type(row),
             properties=(
                 row.get("properties", {}) if isinstance(row.get("properties", {}), dict) else {}
             ),
@@ -511,17 +514,12 @@ def _feature_changes(
 ) -> tuple[list[dict], FeatureComparisonResult]:
     old_features = _normalized_features(before)
     new_features = _normalized_features(after)
-    old_metadata = _revision_metadata(before).get("features", {})
     new_metadata = _revision_metadata(after).get("features", {})
     source = new_metadata.get("source") if isinstance(new_metadata, dict) else None
     if old_features is None or new_features is None:
-        old_summary = old_metadata.get("summary", {}) if isinstance(old_metadata, dict) else {}
-        new_summary = new_metadata.get("summary", {}) if isinstance(new_metadata, dict) else {}
-        shared_fields = (
-            old_summary.keys() & new_summary.keys()
-            if isinstance(old_summary, dict) and isinstance(new_summary, dict)
-            else set()
-        )
+        old_summary = feature_counts(_revision_metadata(before))
+        new_summary = feature_counts(_revision_metadata(after))
+        shared_fields = old_summary.keys() & new_summary.keys()
         changes = []
         for key in sorted(shared_fields):
             if old_summary.get(key) == new_summary.get(key):
@@ -529,9 +527,9 @@ def _feature_changes(
             change_type, delta, percent = _change_values(old_summary.get(key), new_summary.get(key))
             changes.append(
                 {
-                    "change_key": f"features:summary:{key}",
+                    "change_key": f"features:counts:{key}",
                     "change_type": change_type,
-                    "property_path": f"features.summary.{key}",
+                    "property_path": f"features.counts.{key}",
                     "old_value": old_summary.get(key),
                     "new_value": new_summary.get(key),
                     "unit": None,
@@ -541,7 +539,7 @@ def _feature_changes(
                     "categories": ["FEATURE", "GEOMETRY"],
                     "confidence": 1.0,
                     "provenance": "EXACT_SUMMARY",
-                    "metadata": {"feature_type": key.removesuffix("_count").upper()},
+                    "metadata": {"feature_type": key.upper()},
                 }
             )
         level = "SUMMARY" if shared_fields else "UNAVAILABLE"
@@ -946,7 +944,7 @@ def _drawing_records(db: Session, revision: Revision) -> list[dict]:
         records.append(
             {
                 "identity": str(
-                    (drawing or {}).get("stable_id") or artifact.original_filename.casefold()
+                    (drawing or {}).get("id") or artifact.original_filename.casefold()
                 ),
                 "artifact_id": str(artifact.id),
                 "filename": artifact.original_filename,
@@ -954,15 +952,14 @@ def _drawing_records(db: Session, revision: Revision) -> list[dict]:
                 "mime_type": artifact.mime_type,
                 "byte_size": artifact.byte_size,
                 "page_count": (drawing or {}).get("page_count"),
-                "worker_contract_version": (drawing or {}).get("worker_contract_version"),
-                "sections": (drawing or {}).get("sections"),
-                "entities": (drawing or {}).get("entities"),
+                "sections": None if drawing is None else drawing.get("sections", []),
+                "entities": None if drawing is None else drawing.get("entities", []),
             }
         )
     for drawing in metadata:
         if id(drawing) in seen_metadata:
             continue
-        stable_id = drawing.get("stable_id") or str(drawing.get("filename") or "").casefold()
+        stable_id = drawing.get("id") or str(drawing.get("filename") or "").casefold()
         if not stable_id:
             continue
         records.append(
@@ -974,9 +971,8 @@ def _drawing_records(db: Session, revision: Revision) -> list[dict]:
                 "mime_type": drawing.get("mime_type"),
                 "byte_size": drawing.get("byte_size"),
                 "page_count": drawing.get("page_count"),
-                "worker_contract_version": drawing.get("worker_contract_version"),
-                "sections": drawing.get("sections"),
-                "entities": drawing.get("entities"),
+                "sections": drawing.get("sections", []),
+                "entities": drawing.get("entities", []),
             }
         )
     return sorted(records, key=lambda row: (row["identity"], str(row.get("artifact_id") or "")))
@@ -988,9 +984,9 @@ def _normalized_drawing_text(value: object) -> str:
 
 def _drawing_entries(records: list[dict]) -> dict[str, dict]:
     return {
-        str(row["stable_id"]): row
+        str(row["id"]): row
         for row in records
-        if isinstance(row, dict) and row.get("stable_id")
+        if isinstance(row, dict) and row.get("id")
     }
 
 
@@ -1127,7 +1123,7 @@ def _drawing_changes(
                     "section_id": section_id,
                     "section_kind": citation.get("kind"),
                     "page": citation.get("page"),
-                    "bbox": citation.get("bbox"),
+                    "bbox": citation.get("box"),
                 },
             )
             text_count += 1
@@ -1158,22 +1154,13 @@ def _drawing_changes(
                     "entity_id": entity_id,
                     "entity_type": citation.get("type"),
                     "page": citation.get("page"),
-                    "bbox": citation.get("bbox"),
+                    "bbox": citation.get("box"),
                     "unit": citation.get("unit"),
-                    "worker_contract_version": new.get("worker_contract_version")
-                    or old.get("worker_contract_version"),
                 },
-                "MAJOR" if citation.get("type") in {"DIMENSION", "TOLERANCE"} else "MODERATE",
+                "MAJOR" if citation.get("type") in {"DIMENSION", "GDT"} else "MODERATE",
             )
             structured_count += 1
 
-    versions = sorted(
-        {
-            str(row["worker_contract_version"])
-            for row in old_records + new_records
-            if row.get("worker_contract_version")
-        }
-    )
     level = "STRUCTURED" if has_structured else "TEXT" if has_text else "FILE"
     limitations = ["Visual page diff is not implemented"]
     if incomplete_text:
@@ -1193,7 +1180,6 @@ def _drawing_changes(
         text_change_count=text_count,
         structured_change_count=structured_count,
         matched_drawing_count=matched_count,
-        worker_contract_versions=versions,
         capabilities={
             "file": True,
             "text": has_text,

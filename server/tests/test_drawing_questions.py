@@ -19,6 +19,7 @@ from modelryx.assistant.tools import DrawingArguments, EngineeringToolRegistry
 from modelryx.core.auth import principal_for_user
 from modelryx.core.db import SessionLocal
 from modelryx.models import Item, MetadataExtraction, Revision, RevisionContentSnapshot, User
+from part_metadata_samples import from_v1
 from sqlalchemy import select
 
 client = TestClient(app)
@@ -29,8 +30,18 @@ DRAWINGS = [
         "filename": "bracket.idw",
         "page_count": 2,
         "sections": [
-            {"kind": "NOTES", "page": 1, "text": "Break all sharp edges 0.5 x 45°."},
-            {"kind": "TITLE_BLOCK", "page": 1, "text": "Drawn by A. Designer, scale 1:2"},
+            {
+                "stable_id": "s1",
+                "kind": "NOTES",
+                "page": 1,
+                "text": "Break all sharp edges 0.5 x 45°.",
+            },
+            {
+                "stable_id": "s2",
+                "kind": "TITLE_BLOCK",
+                "page": 1,
+                "text": "Drawn by A. Designer, scale 1:2",
+            },
         ],
         "entities": [
             {
@@ -103,18 +114,20 @@ def _revision(
             extraction = MetadataExtraction(
                 revision_id=revision.id,
                 snapshot_id=snapshot.id,
-                schema_version="1.0",
+                schema_version="2.0",
                 worker_type="test",
                 worker_version="1",
                 source_system="Inventor",
                 status=status,
                 extracted_at=datetime.now(UTC),
-                metadata_json={
-                    "extraction": extraction_meta,
-                    "drawings": drawings,
-                    "pmi": list(pmi),
-                    "pmi_views": list(views),
-                },
+                metadata_json=from_v1(
+                    {
+                        "extraction": extraction_meta,
+                        "drawings": drawings,
+                        "pmi": list(pmi),
+                        "pmi_views": list(views),
+                    }
+                ),
                 derived_json={},
                 kind="PART",
             )
@@ -218,12 +231,15 @@ def test_assistant_checks_a_requested_dimension() -> None:
         ({"upper": "nan", "lower": "-0.02"}, "nan/-0.02"),
         ({"upper": "", "lower": " "}, None),
         ({"enabled": False, "upper": "0.05", "lower": "0.05"}, None),
-        ({"enabled": True}, None),
+        ({"enabled": True}, "with a tolerance"),
         ("H7/g6", "H7/g6"),
     ],
 )
 def test_text_tolerances_are_described_without_failing(tolerance, expected) -> None:
-    assert _tolerance_text({"tolerance": tolerance}) == expected
+    dimension = {"stable_id": "d", "type": "DIMENSION", "page": 1, "tolerance": tolerance}
+    drawing = {"stable_id": "a", "filename": "a.pdf", "entities": [dimension]}
+    [entity] = from_v1({"drawings": [drawing]})["drawings"][0]["entities"]
+    assert _tolerance_text(entity) == expected
 
 
 def test_assistant_answers_when_a_tolerance_is_text() -> None:
@@ -270,7 +286,7 @@ def test_drawing_tool_returns_structured_evidence() -> None:
             DrawingArguments(item_id=ids[0], revision_id=ids[1], focus="title_block")
         )
     assert [entity["stable_id"] for entity in result.data["entities"]] == ["dim-2"]
-    assert result.data["entity_counts"] == {"DIMENSION": 2, "GDT": 1, "ANNOTATION": 1}
+    assert result.data["entity_counts"] == {"DIMENSION": 2, "GDT": 1, "NOTE": 1}
     assert result.data["verified_tolerance_count"] == 2
     assert result.data["model_annotations"] is None
     assert result.references[0].revision_id == uuid.UUID(ids[1])

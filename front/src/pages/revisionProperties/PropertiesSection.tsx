@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Item } from '../../api';
 import { useCadSystemCatalog } from '../../cad-systems';
+import { pmiLine, type PmiAnnotation } from '../pmiText';
 const dateTime = (value?: string | null) => (value ? new Date(value).toLocaleString() : '—');
 const displayMetadataValue = (value: unknown): string =>
   value === null || value === undefined
@@ -193,6 +194,21 @@ const limitationDetail = (diagnostic: string): LimitationDetail => {
   };
 };
 
+/** Notes on how the document was read. They are no problem of the CAD file. */
+const READING_NOTES = new Set([
+  'ARRAY_GEOMETRY_UNVERIFIED',
+  'NATIVE_TOO_LARGE',
+  'PLACEMENT_UNKNOWN',
+  'UNKNOWN_FIELD',
+]);
+const record = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+const records = (value: unknown) => (Array.isArray(value) ? value.map(record) : []);
+const present = (value: unknown) => value !== null && value !== undefined && value !== '';
+
+/** Shows PartMetadata 2.0. */
 export function PropertiesSection({
   item,
   metadata,
@@ -204,15 +220,10 @@ export function PropertiesSection({
   const [featureDetail, setFeatureDetail] = useState<string>();
   const [limitationsOpen, setLimitationsOpen] = useState(false);
   const { label: cadSystem } = useCadSystemCatalog();
-  const record = (value: unknown): Record<string, unknown> =>
-    value !== null && typeof value === 'object' && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : {};
   const nestedPartMetadata = record(metadata.partMetadata);
   const isNormalizedPartMetadata =
     typeof metadata.schema_version === 'string' &&
-    Object.keys(record(metadata.identity)).length > 0 &&
-    Object.keys(record(metadata.geometry)).length > 0;
+    Object.keys(record(metadata.identity)).length > 0;
   const partMetadata = Object.keys(nestedPartMetadata).length
     ? nestedPartMetadata
     : isNormalizedPartMetadata
@@ -221,39 +232,46 @@ export function PropertiesSection({
   const identity = record(partMetadata.identity);
   const geometry = record(partMetadata.geometry);
   const boundingBox = record(geometry.bounding_box);
-  const shape = record(geometry.shape);
   const topology = record(geometry.topology);
   const physical = record(partMetadata.physical);
   const material = record(physical.material);
   const features = record(partMetadata.features);
-  const featureSummary = record(features.summary);
   const assembly = record(partMetadata.assembly);
-  const nativeComponents = Array.isArray(assembly.components)
-    ? assembly.components.map(record)
-    : [];
+  const definitions = new Map(records(assembly.definitions).map((entry) => [entry.id, entry]));
+  const nativeComponents = records(assembly.components).map(
+    (component): Record<string, unknown> => ({
+      ...definitions.get(component.definition_id),
+      ...component,
+    })
+  );
+  const usedComponents = nativeComponents.filter((component) => component.suppressed !== true);
+  const usedDefinitions = new Set(usedComponents.map((component) => component.definition_id));
   const quality = record(partMetadata.quality);
+  const sections = record(quality.sections);
+  const sectionStatus = (name: string) => record(sections[name]).status;
   const source = record(partMetadata.source);
-  const drawings = Array.isArray(partMetadata.drawings) ? partMetadata.drawings.map(record) : [];
-  const drawingSections = drawings.flatMap((drawing) =>
-    Array.isArray(drawing.sections) ? drawing.sections.map(record) : []
-  );
-  const drawingEntities = drawings.flatMap((drawing) =>
-    Array.isArray(drawing.entities) ? drawing.entities.map(record) : []
-  );
+  const drawings = records(partMetadata.drawings);
+  const drawingSections = drawings.flatMap((drawing) => records(drawing.sections));
+  const drawingEntities = drawings.flatMap((drawing) => records(drawing.entities));
   const drawingDimensions = drawingEntities.filter(
-    (entity) => entity.type === 'DIMENSION' || entity.type === 'TOLERANCE'
+    (entity) => entity.type === 'DIMENSION' || entity.type === 'GDT'
   );
-  const drawingAnnotations = drawingEntities.filter((entity) => entity.type === 'ANNOTATION');
+  const drawingAnnotations = drawingEntities.filter((entity) =>
+    ['NOTE', 'DATUM', 'WELD', 'FINISH', 'BALLOON'].includes(String(entity.type))
+  );
   const titleBlockSections = drawingSections.filter((section) => section.kind === 'TITLE_BLOCK');
   const noteSections = drawingSections.filter((section) => section.kind === 'NOTES');
   const native = record(partMetadata.native);
   const sourceDocument = record(native.source_document);
-  const nativeTitleBlock = record(native.title_block);
-  const drawingSheets = Array.isArray(native.drawing_sheets)
-    ? native.drawing_sheets.map(record)
-    : [];
-  const customProperties = {
-    ...record(partMetadata.properties),
+  const drawingSheets = drawings.flatMap((drawing) => records(drawing.sheets));
+  const customProperties = record(partMetadata.properties);
+  const titleBlock = {
+    ...Object.fromEntries(
+      Object.entries(customProperties).flatMap(([key, value]) =>
+        key.startsWith('title_block_') ? [[key.slice('title_block_'.length), value]] : []
+      )
+    ),
+    ...record(drawings.map((drawing) => drawing.title_block).find(present)),
   };
   const structuredArray = (value: unknown): Record<string, unknown>[] => {
     if (Array.isArray(value))
@@ -271,12 +289,12 @@ export function PropertiesSection({
   const nativeLayers = structuredArray(native.layers);
   const drawingLayers =
     nativeLayers.length > 0 ? nativeLayers : structuredArray(customProperties.layers);
-  const featureItems = Array.isArray(features.items) ? features.items.map(record) : [];
-  const warnings = Array.isArray(quality.warnings)
-    ? quality.warnings.filter((value): value is string => typeof value === 'string')
-    : [];
-  const limitations = warnings.map(limitationDetail);
-  const present = (value: unknown) => value !== null && value !== undefined && value !== '';
+  const featureItems = records(features.items);
+  const warnings = records(quality.warnings).filter(
+    ({ code, text }) => typeof text === 'string' && !READING_NOTES.has(String(code))
+  );
+  const titleBlockIssues = warnings.filter(({ code }) => String(code).startsWith('TITLE_BLOCK_'));
+  const limitations = warnings.map(({ text }) => limitationDetail(String(text)));
   const number = (value: unknown, unit: string, digits = 2) =>
     typeof value === 'number'
       ? `${new Intl.NumberFormat(undefined, { maximumFractionDigits: digits }).format(value)} ${unit}`
@@ -306,6 +324,10 @@ export function PropertiesSection({
       Array.isArray(identity.classification) ? identity.classification.join(', ') : null,
     ],
     ['Tags', Array.isArray(identity.tags) ? identity.tags.join(', ') : null],
+    ...records(partMetadata.configurations).map((entry): [string, unknown] => [
+      formatPropertyName(String(entry.kind)),
+      entry.active,
+    ]),
   ]);
   const geometryRows = rows([
     [
@@ -316,17 +338,19 @@ export function PropertiesSection({
         ? `${number(boundingBox.x_mm, 'mm')} × ${number(boundingBox.y_mm, 'mm')} × ${number(boundingBox.z_mm, 'mm')}`
         : null,
     ],
-    ['Volume', typeof shape.volume_mm3 === 'number' ? number(shape.volume_mm3, 'mm³') : null],
+    ['Volume', typeof geometry.volume_mm3 === 'number' ? number(geometry.volume_mm3, 'mm³') : null],
     [
       'Surface area',
-      typeof shape.surface_area_mm2 === 'number' ? number(shape.surface_area_mm2, 'mm²') : null,
+      typeof geometry.surface_area_mm2 === 'number'
+        ? number(geometry.surface_area_mm2, 'mm²')
+        : null,
     ],
     ['Solids', topology.solid_count],
     ['Faces', topology.face_count],
     ['Edges', topology.edge_count],
   ]);
   const physicalRows = rows([
-    ['Material', material.normalized_name ?? material.name],
+    ['Material', material.name],
     ['Mass', typeof physical.mass_kg === 'number' ? number(physical.mass_kg, 'kg', 4) : null],
     [
       'Density',
@@ -372,20 +396,15 @@ export function PropertiesSection({
     ],
   ]);
   const featureRows = rows(
-    Object.entries(featureSummary)
+    Object.entries(record(features.counts))
       .filter(([, value]) => typeof value !== 'number' || value > 0)
-      .map(([key, value]) => [formatPropertyName(key.replace(/_count$/, '')), value])
+      .map(([key, value]) => [formatPropertyName(key), value])
   );
   const featureHistory = new Map<string, Record<string, unknown>[]>();
   featureItems.forEach((feature, index) => {
-    const properties = record(feature.properties);
-    const sourceType = typeof properties.sourceType === 'string' ? properties.sourceType : '';
-    const normalizedType = typeof feature.type === 'string' ? feature.type : 'UNKNOWN_FEATURE';
-    const rawLabel = sourceType
-      ? sourceType.replace(/^.*::/, '')
-      : normalizedType === 'UNKNOWN_FEATURE'
-        ? 'Other'
-        : normalizedType;
+    const sourceType = typeof feature.native_type === 'string' ? feature.native_type : '';
+    const normalizedType = typeof feature.type === 'string' ? feature.type : 'OTHER';
+    const rawLabel = sourceType ? sourceType.replace(/^.*::/, '') : normalizedType;
     const label = formatPropertyName(rawLabel.replace(/([a-z])([A-Z])/g, '$1 $2'));
     const name =
       typeof feature.name === 'string' && feature.name.trim()
@@ -397,11 +416,11 @@ export function PropertiesSection({
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([label, items]): [string, unknown] => [label, items.length]);
   const featureAvailabilityRows = rows([
-    ['Availability', quality.features],
+    ['Availability', sectionStatus('features')],
     ['Source', features.source],
   ]);
   const featureUnavailableMessage =
-    quality.features === 'unsupported'
+    sectionStatus('features') === 'unsupported'
       ? String(source.system ?? '').toLocaleLowerCase() === 'step'
         ? 'STEP preserves final geometry but not native parametric feature history. ' +
           'Faces, edges, vertices, and solids are reported under Geometry; holes, pockets, ' +
@@ -412,11 +431,26 @@ export function PropertiesSection({
     item.item_type === 'ASSEMBLY'
       ? rows([
           ['Assembly', 'Yes'],
-          ['Instances', assembly.instance_count],
-          ['Unique components', assembly.unique_component_count],
-          ['Subassemblies', assembly.subassembly_count],
+          ...(usedComponents.length > 0
+            ? ([
+                [
+                  'Instances',
+                  usedComponents.reduce((total, { bom }) => {
+                    const { quantity } = record(bom);
+                    return total + (typeof quantity === 'number' ? quantity : 1);
+                  }, 0),
+                ],
+                ['Unique components', usedDefinitions.size],
+                [
+                  'Subassemblies',
+                  [...usedDefinitions].filter((id) => definitions.get(id)?.kind === 'assembly')
+                    .length,
+                ],
+              ] as [string, unknown][])
+            : []),
         ])
       : [];
+  const hasTitleBlock = Object.keys(titleBlock).length > 0;
   const drawingPageCount = drawings.reduce(
     (total, drawing) => total + (typeof drawing.page_count === 'number' ? drawing.page_count : 0),
     0
@@ -452,51 +486,40 @@ export function PropertiesSection({
             count:
               titleBlockSections.length ||
               drawingSheets.filter((sheet) => present(sheet.title_block_name)).length ||
-              (Object.keys(nativeTitleBlock).length > 0 ||
-              Object.keys(customProperties).some((key) => key.startsWith('title_block_'))
-                ? 1
-                : 0),
+              (hasTitleBlock ? 1 : 0),
             detail: 'title-blocks' as const,
           },
           { label: 'Notes', count: noteSections.length, detail: 'notes' as const },
         ]
       : [];
-  const hasTitleBlock =
-    Object.keys(nativeTitleBlock).length > 0 ||
-    Object.keys(customProperties).some((key) => key.startsWith('title_block_'));
   const titleBlockRows = hasTitleBlock
     ? rows([
         [
           'Validation',
-          typeof customProperties.title_block_validation_status === 'string'
-            ? formatPropertyName(customProperties.title_block_validation_status)
-            : null,
+          titleBlockIssues.some(({ code }) => code === 'TITLE_BLOCK_MISMATCH')
+            ? 'Mismatch'
+            : titleBlockIssues.length > 0
+              ? 'Incomplete'
+              : 'Matched',
         ],
         ['Part number', identity.part_number],
         ['Part name', identity.name],
-        ['Drawing number', customProperties.title_block_drawing_number],
         ['Revision', identity.revision],
         ['Description', identity.description],
-        ['Material', material.normalized_name ?? material.name],
-        ['Scale', customProperties.title_block_scale],
-        ['Drawn by', customProperties.title_block_drawn_by],
-        ['Checked by', customProperties.title_block_checked_by],
-        ['Approved by', customProperties.title_block_approved_by],
-        ['Date', customProperties.title_block_date],
-        ['Sheet number', customProperties.title_block_sheet_number],
-        ['Validation issues', customProperties.title_block_validation_issues],
+        ['Material', material.name],
+        ['Validation issues', titleBlockIssues.map(({ text }) => text).join(' ')],
       ])
     : [];
   const rawTitleBlockRows = rows(
-    Object.entries(nativeTitleBlock)
+    Object.entries(titleBlock)
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([key, value]) => [formatPropertyName(key), value])
   );
   const qualityRows = rows([
-    ['Geometry', quality.geometry],
-    ['Physical', quality.physical],
-    ['Features', quality.features],
-    ['Assembly', item.item_type === 'ASSEMBLY' ? quality.assembly : 'not_applicable'],
+    ['Geometry', sectionStatus('geometry')],
+    ['Physical', sectionStatus('physical')],
+    ['Features', sectionStatus('features')],
+    ['Assembly', item.item_type === 'ASSEMBLY' ? sectionStatus('assembly') : 'not_applicable'],
   ]);
   const engineeringPropertyRows = (label: string, value: unknown): Array<[string, unknown]> => {
     if (!present(value)) return [];
@@ -615,22 +638,20 @@ export function PropertiesSection({
       <div className="drawing-entity-list">
         {selectedFeatureItems.map((feature, index) => {
           const properties = record(feature.properties);
-          const propertyRows = Object.entries(properties)
-            .filter(([key]) => key !== 'sourceType')
-            .flatMap(([key, value]) => engineeringPropertyRows(key, value));
+          const propertyRows = Object.entries(properties).flatMap(([key, value]) =>
+            engineeringPropertyRows(key, value)
+          );
           return (
             <article
-              key={String(
-                feature.persistent_id ?? feature.stable_id ?? `${featureDetail}-${index}`
-              )}
+              key={String(feature.id ?? `${featureDetail}-${index}`)}
               className="drawing-entity-card"
             >
               <h4>{String(feature.name ?? `Feature ${index + 1}`)}</h4>
               <PropertyTable
                 values={rows([
                   ['Type', feature.type],
-                  ['Persistent ID', feature.persistent_id],
-                  ['Source type', properties.sourceType],
+                  ['Persistent ID', feature.id],
+                  ['Source type', feature.native_type],
                   ...propertyRows,
                 ])}
               />
@@ -661,7 +682,7 @@ export function PropertiesSection({
         <div className="drawing-sheet-list">
           {drawingSheets.map((sheet, index) => (
             <article
-              key={String(sheet.stable_id ?? `${sheet.name ?? 'sheet'}-${index}`)}
+              key={String(sheet.id ?? `${sheet.name ?? 'sheet'}-${index}`)}
               className="drawing-sheet-card"
             >
               <h4>{String(sheet.name ?? `Sheet ${index + 1}`)}</h4>
@@ -698,7 +719,7 @@ export function PropertiesSection({
             const entityProperties = record(entity.properties);
             return (
               <article
-                key={String(entity.stable_id ?? `dimension-${index}`)}
+                key={String(entity.id ?? `dimension-${index}`)}
                 className="drawing-entity-card"
               >
                 <h4>{formatPropertyName(String(entity.type ?? 'Dimension'))}</h4>
@@ -708,9 +729,10 @@ export function PropertiesSection({
                     [
                       'Value',
                       typeof entity.value === 'number'
-                        ? number(entity.value, String(entity.unit ?? 'mm'))
+                        ? pmiLine(entity as unknown as PmiAnnotation)
                         : null,
                     ],
+                    ['Tolerance', entity.tolerance_text],
                     ['Displayed text', entity.text],
                     ['Space', entityProperties.space],
                     ['Layer', entityProperties.layer],
@@ -783,7 +805,7 @@ export function PropertiesSection({
             const entityProperties = record(entity.properties);
             return (
               <article
-                key={String(entity.stable_id ?? `annotation-${index}`)}
+                key={String(entity.id ?? `annotation-${index}`)}
                 className="drawing-entity-card"
               >
                 <h4>Annotation {index + 1}</h4>
@@ -814,7 +836,7 @@ export function PropertiesSection({
             </section>
           )}
           {titleBlockSections.map((section, index) => (
-            <section key={String(section.stable_id ?? `title-block-${index}`)}>
+            <section key={String(section.id ?? `title-block-${index}`)}>
               <h4>Title block {index + 1}</h4>
               <PropertyTable
                 values={rows([
@@ -827,7 +849,7 @@ export function PropertiesSection({
           {drawingSheets
             .filter((sheet) => present(sheet.title_block_name))
             .map((sheet, index) => (
-              <section key={`sheet-title-block-${String(sheet.stable_id ?? index)}`}>
+              <section key={`sheet-title-block-${String(sheet.id ?? index)}`}>
                 <h4>{String(sheet.title_block_name)}</h4>
                 <PropertyTable
                   values={rows([
@@ -857,10 +879,7 @@ export function PropertiesSection({
     return noteSections.length > 0 ? (
       <div className="drawing-entity-list">
         {noteSections.map((section, index) => (
-          <article
-            key={String(section.stable_id ?? `note-${index}`)}
-            className="drawing-entity-card"
-          >
+          <article key={String(section.id ?? `note-${index}`)} className="drawing-entity-card">
             <h4>Note {index + 1}</h4>
             <PropertyTable
               values={rows([['Page', section.page], ...annotationRows(section.text)])}
@@ -956,21 +975,17 @@ export function PropertiesSection({
                     maintained separately.
                   </p>
                   {nativeComponents.map((component, index) => (
-                    <section key={`${String(component.occurrence_id ?? 'component')}-${index}`}>
-                      <h4>
-                        {String(
-                          component.name ?? component.occurrence_id ?? `Component ${index + 1}`
-                        )}
-                      </h4>
+                    <section key={`${String(component.id)}-${index}`}>
+                      <h4>{String(component.name ?? component.id)}</h4>
                       <PropertyTable
                         values={rows([
-                          ['Occurrence', component.occurrence_id],
-                          ['Parent occurrence', component.parent_occurrence_id],
-                          ['Referenced document', component.dependency_document],
-                          ['Reference status', component.dependency_status],
+                          ['Occurrence', component.id],
+                          ['Parent occurrence', component.parent_id],
+                          ['Referenced document', component.document],
+                          ['Reference status', component.status],
                           ['Part number', component.part_number],
                           ['Revision', component.revision],
-                          ['Quantity', component.quantity],
+                          ['Quantity', record(component.bom).quantity],
                           ['Suppressed', component.suppressed],
                         ])}
                       />

@@ -9,9 +9,26 @@ from modelryx.duplicate_detection import (
 )
 from modelryx.duplicate_detection.reasoner import _compact
 from modelryx.duplicate_detection.search_document import build_semantic_text
+from part_metadata_samples import from_v1
+
+UNVERIFIED_ARRAY = {
+    "link_arrays": [
+        {"suppression_summary": {"unknown_inspected_count": 1, "uninspected_count": 0}}
+    ]
+}
 
 
 def metadata() -> dict:
+    return from_v1(sections())
+
+
+def with_native(kind: str = "part", **native) -> dict:
+    value = {**sections(), "native": native}
+    value["identity"]["kind"] = kind
+    return from_v1(value)
+
+
+def sections() -> dict:
     return {
         "identity": {"name": "MotorHousing", "kind": "part", "description": "Servo housing"},
         "geometry": {
@@ -55,7 +72,7 @@ def test_rotated_cross_format_part_is_engineering_duplicate() -> None:
 def test_missing_step_features_are_omitted_not_scored_as_zero() -> None:
     other = copy.deepcopy(metadata())
     other.pop("features")
-    other["quality"]["features"] = "unsupported"
+    other["quality"]["sections"]["features"] = {"status": "unsupported"}
     result = DuplicateDetectionService().compare(metadata(), other)
     assert result.scores.features is None
     assert result.classification == Classification.ENGINEERING_DUPLICATE
@@ -64,39 +81,31 @@ def test_missing_step_features_are_omitted_not_scored_as_zero() -> None:
 def test_dimensional_change_is_variant() -> None:
     other = copy.deepcopy(metadata())
     other["geometry"]["bounding_box"]["x_mm"] = 150
-    other["geometry"]["shape"]["volume_mm3"] = 500000
+    other["geometry"]["volume_mm3"] = 500000
     result = DuplicateDetectionService().compare(metadata(), other, embedding_score=0.95)
     assert result.classification == Classification.VARIANT
 
 
 def test_semantic_document_excludes_operational_metadata() -> None:
-    value = metadata()
-    value["source"] = {"worker_version": "secret-worker"}
-    value["native"] = {"object_id": "internal-id"}
+    value = with_native(object_id="internal-id")
+    value["source"]["worker_version"] = "secret-worker"
     text = build_semantic_text(value)
-    assert "MotorHousing" in text and "aluminum_6061" in text
+    assert "MotorHousing" in text and "aluminum 6061" in text
     assert "secret-worker" not in text and "internal-id" not in text
 
 
 def test_semantic_document_qualifies_unverified_array_geometry() -> None:
-    value = metadata()
-    value["native"] = {"link_arrays": [{"suppression_summary": {
-        "unknown_inspected_count": 1, "uninspected_count": 0,
-    }}]}
+    value = with_native(**UNVERIFIED_ARRAY)
     text = build_semantic_text(value)
     assert "Array geometry or element activity is unverified" in text
     assert "Volume:" not in text and "Dimensions:" not in text and "Mass:" not in text
-    assert "Material: aluminum_6061" in text
-    value["native"]["link_arrays"][0]["suppression_summary"]["unknown_inspected_count"] = 0
-    assert "Volume: approximately 400000" in build_semantic_text(value)
+    assert "Material: aluminum 6061" in text
+    assert "Volume: approximately 400000" in build_semantic_text(metadata())
 
 
 def test_duplicate_scoring_does_not_use_unverified_array_geometry_or_mass() -> None:
     source = metadata()
-    candidate = copy.deepcopy(source)
-    candidate["native"] = {"link_arrays": [{"suppression_summary": {
-        "unknown_inspected_count": 1, "uninspected_count": 0,
-    }}]}
+    candidate = with_native(**UNVERIFIED_ARRAY)
     result = DuplicateDetectionService().compare(source, candidate)
     assert result.classification == Classification.INSUFFICIENT_DATA
     assert result.scores.geometry is None
@@ -115,22 +124,23 @@ def test_duplicate_scoring_does_not_use_unverified_array_geometry_or_mass() -> N
 
 
 def test_semantic_document_includes_freecad_sketch_evidence() -> None:
-    value = metadata()
-    value["native"] = {
-        "sketches": [
-            {
-                "name": "MountingSketch",
-                "label": "Mounting profile",
-                "geometry_count": 6,
-                "construction_geometry_count": 2,
-                "constraint_count": 9,
-                "degrees_of_freedom": 3,
-                "fully_constrained": False,
-                "map_mode": "FlatFace",
-                "constraints": [{"type": "Distance"}, {"type": "Coincident"}],
-            }
-        ]
-    }
+    value = with_native(
+        **{
+            "sketches": [
+                {
+                    "name": "MountingSketch",
+                    "label": "Mounting profile",
+                    "geometry_count": 6,
+                    "construction_geometry_count": 2,
+                    "constraint_count": 9,
+                    "degrees_of_freedom": 3,
+                    "fully_constrained": False,
+                    "map_mode": "FlatFace",
+                    "constraints": [{"type": "Distance"}, {"type": "Coincident"}],
+                }
+            ]
+        }
+    )
     text = build_semantic_text(value)
     assert "Sketch: Mounting profile" in text
     assert "degrees of freedom=3" in text
@@ -138,20 +148,21 @@ def test_semantic_document_includes_freecad_sketch_evidence() -> None:
 
 
 def test_semantic_document_includes_parameter_dependencies() -> None:
-    value = metadata()
-    value["native"] = {
-        "parameter_graph": {
-            "edges": [
-                {
-                    "source": "Parameters.Width",
-                    "target": "Pad.Length",
-                    "reference": "Parameters.Width",
-                }
-            ],
-            "key_parameters": ["Parameters.Width"],
-            "cycles": [],
+    value = with_native(
+        **{
+            "parameter_graph": {
+                "edges": [
+                    {
+                        "source": "Parameters.Width",
+                        "target": "Pad.Length",
+                        "reference": "Parameters.Width",
+                    }
+                ],
+                "key_parameters": ["Parameters.Width"],
+                "cycles": [],
+            }
         }
-    }
+    )
     text = build_semantic_text(value)
     assert "Parameters.Width controls Pad.Length" in text
     assert "Key driving parameters: Parameters.Width" in text
@@ -177,23 +188,25 @@ def test_semantic_document_includes_native_feature_semantics() -> None:
 
 
 def test_semantic_document_includes_freecad_assembly_joints() -> None:
-    value = metadata()
-    value["native"] = {
-        "assembly_joints": [
-            {
-                "name": "Pivot",
-                "label": "Arm pivot",
-                "type": "Revolute",
-                "grounded": False,
-                "suppressed": False,
-                "degrees_of_freedom": 1,
-                "references": [
-                    {"role": "first", "object": "BasePlate"},
-                    {"role": "second", "object": "Arm"},
-                ],
-            }
-        ]
-    }
+    value = with_native(
+        kind="assembly",
+        **{
+            "assembly_joints": [
+                {
+                    "name": "Pivot",
+                    "label": "Arm pivot",
+                    "type": "Revolute",
+                    "grounded": False,
+                    "suppressed": False,
+                    "degrees_of_freedom": 1,
+                    "references": [
+                        {"role": "first", "object": "BasePlate"},
+                        {"role": "second", "object": "Arm"},
+                    ],
+                }
+            ]
+        }
+    )
     text = build_semantic_text(value)
     assert "Assembly joint: Arm pivot; type=Revolute" in text
     assert "degrees of freedom=1" in text
@@ -201,42 +214,44 @@ def test_semantic_document_includes_freecad_assembly_joints() -> None:
 
 
 def test_semantic_document_includes_freecad_configurations() -> None:
-    value = metadata()
-    value["native"] = {
-        "configurations": {
-            "active": "Machined",
-            "active_values": ["Machined"],
-            "variants": ["Default", "Lightweight", "Machined"],
-            "selectors": [
-                {
-                    "object": "DesignVariants",
-                    "label": "Design variants",
-                    "property": "Configuration",
-                    "active": "Machined",
-                }
-            ],
+    value = with_native(
+        **{
+            "configurations": {
+                "active": "Machined",
+                "active_values": ["Machined"],
+                "variants": ["Default", "Lightweight", "Machined"],
+                "selectors": [
+                    {
+                        "object": "DesignVariants",
+                        "label": "Design variants",
+                        "property": "Configuration",
+                        "active": "Machined",
+                    }
+                ],
+            }
         }
-    }
+    )
     text = build_semantic_text(value)
-    assert "Active configurations: Machined" in text
+    assert "Active configuration: Machined" in text
     assert "Available configurations: Default, Lightweight, Machined" in text
     assert "Configuration selector: Design variants.Configuration=Machined" in text
 
 
 def test_semantic_document_includes_freecad_reference_geometry() -> None:
-    value = metadata()
-    value["native"] = {
-        "reference_geometry": [
-            {
-                "name": "MachiningLCS",
-                "label": "Machining coordinate system",
-                "kind": "coordinate_system",
-                "map_mode": "FlatFace",
-                "placement": {"position_mm": [10.0, 5.0, 0.0]},
-                "support": [{"object": "TopFace", "subelements": ["Face1"]}],
-            }
-        ]
-    }
+    value = with_native(
+        **{
+            "reference_geometry": [
+                {
+                    "name": "MachiningLCS",
+                    "label": "Machining coordinate system",
+                    "kind": "coordinate_system",
+                    "map_mode": "FlatFace",
+                    "placement": {"position_mm": [10.0, 5.0, 0.0]},
+                    "support": [{"object": "TopFace", "subelements": ["Face1"]}],
+                }
+            ]
+        }
+    )
     text = build_semantic_text(value)
     assert "Reference geometry: Machining coordinate system" in text
     assert "kind=coordinate_system" in text

@@ -118,7 +118,14 @@ def large_graph():
                     "source_system": "STEP",
                     "status": "READY",
                     "extracted_at": datetime.now(UTC),
-                    "metadata_json": {"quality": {"features": "complete", "assembly": "complete"}},
+                    "metadata_json": {
+                        "quality": {
+                            "sections": {
+                                "features": {"status": "complete"},
+                                "assembly": {"status": "complete"},
+                            }
+                        }
+                    },
                     "derived_json": {},
                     "kind": "ASSEMBLY" if index == 0 else "PART",
                     "hole_count": 0 if index == 0 else 1,

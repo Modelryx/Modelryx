@@ -26,6 +26,7 @@ from modelryx.services import processing
 from modelryx.services.artifact_content import current_artifact_files
 from modelryx.services.cad_remote import convert_remote
 from modelryx.services.external_workers import validate_editing_capabilities
+from part_metadata_samples import from_v1
 from test_metadata_schema import valid_metadata
 
 client = TestClient(app)
@@ -114,7 +115,8 @@ def inventor_metadata(thickness: float = 8.0) -> dict:
 
 def inspect(metadata=None):
     return inspect_metadata_snapshot(
-        metadata or inventor_metadata(), revision_id=str(uuid.uuid4()), source_sha256=SHA
+        from_v1(metadata or inventor_metadata()),
+        revision_id=str(uuid.uuid4()), source_sha256=SHA
     )
 
 
@@ -367,7 +369,7 @@ def inventor_editing(monkeypatch):
     def inspection(db, revision):
         native = cad._current_native_file(db, revision)
         return inspect_metadata_snapshot(
-            inventor_metadata(),
+            from_v1(inventor_metadata()),
             revision_id=str(revision.id),
             source_sha256=native.sha256 if native else None,
         )
@@ -471,7 +473,7 @@ def test_inventor_parameter_edit_end_to_end(
     monkeypatch.setattr(
         processing,
         "read_worker_metadata_sidecars",
-        lambda package: ({}, {**edited_metadata(), "pmi": PMI}),
+        lambda package: ({}, from_v1({**edited_metadata(), "pmi": PMI})),
     )
     execution_id = confirmed.json()["id"]
     with SessionLocal() as db:
@@ -529,4 +531,5 @@ def test_inventor_parameter_edit_end_to_end(
     )
     # The preview shows the dimensions of the edited part, not those from before or none.
     preview = client.get(f"/api/v1/revisions/{new_revision}/preview/pmi", headers=AUTH)
-    assert preview.json() == {"annotations": PMI, "views": [], "pictures": shown}
+    pmi = from_v1({"pmi": PMI})["pmi"]
+    assert preview.json() == {"annotations": pmi, "views": [], "pictures": shown}

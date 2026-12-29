@@ -18,6 +18,7 @@ from typing import Literal
 
 from sqlalchemy.orm import Session
 
+from modelryx.metadata.reading import section_states
 from modelryx.models import MetadataExtraction, Revision
 from modelryx.services.artifact_content import latest_content_snapshot_id
 from modelryx.services.processing import classify_processing_failure
@@ -434,9 +435,9 @@ def revision_quality_issues(db: Session, revision: Revision) -> list[FindingInpu
     metadata = extraction.metadata_json or {}
     findings: list[FindingInput] = []
     # Only judge what the worker recorded: no geometry block means no geometry to check.
-    if isinstance((metadata.get("geometry") or {}).get("bounding_box"), dict):
+    if metadata.get("geometry"):
         findings.extend(geometry_findings(metadata))
-    if isinstance(metadata.get("quality"), dict):
+    if section_states(metadata):
         findings.extend(metadata_quality_findings(metadata))
     seen: set[tuple[str, str]] = set()
     issues = []

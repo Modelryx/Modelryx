@@ -26,7 +26,8 @@ from modelryx.core.audit import record_audit
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.roles import user_has_permission
 from modelryx.core.worker_credentials import WORKER_KEY_HEADER, outbound_worker_key
-from modelryx.metadata import MetadataService
+from modelryx.metadata import MetadataService, accept_part_metadata
+from modelryx.metadata.reading import active_configuration, warning_texts
 from modelryx.models import (
     Artifact,
     ArtifactFile,
@@ -1251,11 +1252,7 @@ def read_worker_metadata_sidecars(package_path: Path) -> tuple[dict, dict]:
     if not isinstance(part, dict):
         raise RuntimeError("converter produced an invalid PartMetadata document")
     try:
-        from modelryx.metadata.engineering_validator import validate_engineering_metadata
-        from modelryx.metadata.validator import validate_part_metadata
-
-        validate_part_metadata(part)
-        validate_engineering_metadata(part)
+        part = accept_part_metadata(part)
     except ValueError as exc:
         raise RuntimeError(f"converter produced invalid PartMetadata: {exc}") from exc
     return raw, part
@@ -1337,17 +1334,15 @@ def read_worker_drawing_representations(
 
 
 def merge_related_drawing_metadata(part_metadata: dict, manifest: dict) -> dict:
-    """Add related drawing facts to otherwise model-centric PartMetadata."""
+    """Add related drawing facts to otherwise model-centric PartMetadata 2.0."""
+    from modelryx.metadata.upgrade import upgrade_drawings
+    from modelryx.metadata.version2 import validate_part_metadata_v2
+
     drawings = manifest.get("drawings", [])
     if not isinstance(drawings, list) or not drawings:
         return part_metadata
-    normalized = part_metadata.setdefault("drawings", [])
-    native = part_metadata.setdefault("native", {})
-    if not isinstance(normalized, list) or not isinstance(native, dict):
-        raise RuntimeError("external CAD worker produced incompatible drawing metadata")
-    sheets = native.setdefault("drawing_sheets", [])
-    if not isinstance(sheets, list):
-        raise RuntimeError("external CAD worker produced incompatible drawing metadata")
+    records: list[dict] = []
+    sheets: list[dict] = []
     for index, drawing in enumerate(drawings, start=1):
         if not isinstance(drawing, dict):
             continue
@@ -1360,17 +1355,13 @@ def merge_related_drawing_metadata(part_metadata: dict, manifest: dict) -> dict:
             "stable_id": stable_id,
             "filename": str(drawing.get("file") or f"drawing-{index:04d}.pdf"),
             "mime_type": "application/pdf",
-            "worker_contract_version": "related-drawing-v1",
-            "sections": [],
-            "entities": drawing.get("entities")
-            if isinstance(drawing.get("entities"), list)
-            else [],
+            "entities": drawing.get("entities"),
         }
         if "toleranceCoverageComplete" in drawing:
             record["tolerance_coverage_complete"] = drawing["toleranceCoverageComplete"]
         if drawing_sheets:
             record["page_count"] = len(drawing_sheets)
-        normalized.append(record)
+        records.append(record)
         for sheet_index, sheet in enumerate(drawing_sheets, start=1):
             if isinstance(sheet, dict):
                 sheets.append(
@@ -1385,7 +1376,13 @@ def merge_related_drawing_metadata(part_metadata: dict, manifest: dict) -> dict:
                         "drawing_name": str(drawing.get("displayName") or Path(source).stem),
                     }
                 )
-    return part_metadata
+    try:
+        related = upgrade_drawings(records, sheets)
+        return validate_part_metadata_v2(
+            {**part_metadata, "drawings": [*part_metadata.get("drawings", []), *related]}
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise RuntimeError("external CAD worker produced incompatible drawing metadata") from exc
 
 
 def is_cad_drawing_preview(db: Session, artifact_file: ArtifactFile) -> bool:
@@ -1659,11 +1656,7 @@ def process_step_job(db: Session, job: ProcessingJob, settings: Settings) -> Non
         glb_size = output_glb.stat().st_size
         try:
             part_metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-            from modelryx.metadata.engineering_validator import validate_engineering_metadata
-            from modelryx.metadata.validator import validate_part_metadata
-
-            validate_part_metadata(part_metadata)
-            validate_engineering_metadata(part_metadata)
+            part_metadata = accept_part_metadata(part_metadata)
         except (OSError, ValueError, json.JSONDecodeError) as exc:
             raise RuntimeError(f"STEP converter produced invalid metadata: {exc}") from exc
         try:
@@ -1777,7 +1770,7 @@ def process_step_job(db: Session, job: ProcessingJob, settings: Settings) -> Non
         )
         if published_snapshot is not None:
             revision.state = published_revision_state(
-                extraction.status, list(part_metadata["quality"]["warnings"])
+                extraction.status, warning_texts(part_metadata)
             )
         revision.search_text = json.dumps(
             {"metadata": revision.metadata_json, "derived": revision.derived_metadata_json},
@@ -2188,21 +2181,16 @@ def _dispatch_external_cad_job(
                 "external CAD server omitted required outputs: " + ", ".join(sorted(missing_roles))
             )
         metadata_path = downloaded["part-metadata"][0]
-        part_metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        part_metadata = accept_part_metadata(json.loads(metadata_path.read_text(encoding="utf-8")))
         drawing_manifest: dict | None = None
         drawing_paths: list[Path] = []
         if "drawing-representations" in downloaded:
             drawing_manifest, drawing_paths = read_worker_drawing_representations(
                 downloaded["drawing-representations"][0], workspace, settings
             )
-            merge_related_drawing_metadata(part_metadata, drawing_manifest)
+            part_metadata = merge_related_drawing_metadata(part_metadata, drawing_manifest)
             metadata_path.write_text(json.dumps(part_metadata, indent=2), encoding="utf-8")
-        from modelryx.metadata.engineering_validator import validate_engineering_metadata
-        from modelryx.metadata.validator import validate_part_metadata
-
-        validate_part_metadata(part_metadata)
-        validate_engineering_metadata(part_metadata)
-        actual_model_state = (part_metadata.get("native") or {}).get("active_model_state")
+        actual_model_state = active_configuration(part_metadata, "model_state", "configuration")
         if model_state is not None and actual_model_state != model_state:
             raise ValueError("The worker did not confirm the requested model state")
         glb_entry = downloaded.get("glb")
@@ -2368,7 +2356,7 @@ def _dispatch_external_cad_job(
         if document_kind == "assembly":
             from modelryx.services.bom_cycles import unresolved_native_occurrences
 
-            components = (part_metadata.get("assembly") or {}).get("components") or []
+            components = part_metadata.get("assembly", {}).get("components", [])
             if components and unresolved_native_occurrences(db, revision.id, components):
                 worker_warnings.append(
                     "The worker found components without managed BOM relationships. "
@@ -2391,7 +2379,7 @@ def _dispatch_external_cad_job(
                     "because native placement was unavailable."
                 )
         revision.state = published_revision_state(
-            extraction.status, worker_warnings + list(part_metadata["quality"]["warnings"])
+            extraction.status, worker_warnings + warning_texts(part_metadata)
         )
         revision.search_text = json.dumps(
             {"metadata": revision.metadata_json, "derived": revision.derived_metadata_json},

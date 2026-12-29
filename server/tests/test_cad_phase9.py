@@ -35,6 +35,7 @@ from modelryx.cad.sessions import (
 )
 from modelryx.models import CADOperationPlan, CADSession, WorkerHeartbeat
 from modelryx.services.storage import LocalStorageProvider
+from part_metadata_samples import from_v1
 from pydantic import ValidationError
 
 
@@ -69,7 +70,7 @@ def metadata_fixture() -> dict:
                 },
             ],
         },
-        "physical": {"material": "Aluminum 6061-T6"},
+        "physical": {"material": {"name": "Aluminum 6061-T6"}},
         "quality": {"warnings": []},
     }
 
@@ -180,7 +181,7 @@ def test_capability_contract_rejects_unknown_or_unbounded_fields() -> None:
 def test_metadata_inspection_exposes_only_worker_supplied_feature_ids() -> None:
     revision_id = str(uuid.uuid4())
     result = inspect_metadata_snapshot(
-        metadata_fixture(), revision_id=revision_id, source_sha256="a" * 64
+        from_v1(metadata_fixture()), revision_id=revision_id, source_sha256="a" * 64
     )
     assert result.source_revision_id == revision_id
     assert result.source_artifact_sha256 == "a" * 64
@@ -196,7 +197,7 @@ def test_metadata_inspection_exposes_only_worker_supplied_feature_ids() -> None:
     nested_material = metadata_fixture()
     nested_material["physical"]["material"] = {"name": "Aluminum 7075-T6"}
     unverified = inspect_metadata_snapshot(
-        nested_material, revision_id=revision_id, source_sha256=None
+        from_v1(nested_material), revision_id=revision_id, source_sha256=None
     )
     assert unverified.material == "Aluminum 7075-T6"
     assert unverified.mutation_ready is False
@@ -207,13 +208,15 @@ def test_inspection_contract_bounds_invalid_geometry() -> None:
     value = metadata_fixture()
     value["geometry"]["shape"]["volume_mm3"] = -1
     with pytest.raises(ValidationError):
-        inspect_metadata_snapshot(value, revision_id=str(uuid.uuid4()), source_sha256=None)
+        inspect_metadata_snapshot(from_v1(value), revision_id=str(uuid.uuid4()), source_sha256=None)
 
 
 def test_inspection_omits_unverified_array_geometry_without_changing_metadata() -> None:
     value = metadata_fixture()
     value["native"]["extraction_diagnostics"] = [{"code": "LINK_ARRAY_ELEMENT_ACTIVITY_UNKNOWN"}]
-    result = inspect_metadata_snapshot(value, revision_id=str(uuid.uuid4()), source_sha256="a" * 64)
+    result = inspect_metadata_snapshot(
+        from_v1(value), revision_id=str(uuid.uuid4()), source_sha256="a" * 64
+    )
     assert result.geometry.bounding_box_mm == {}
     assert result.geometry.volume_mm3 is None and result.geometry.surface_area_mm2 is None
     assert result.geometry.solid_count is None
@@ -223,7 +226,7 @@ def test_inspection_omits_unverified_array_geometry_without_changing_metadata() 
     assert value["geometry"]["shape"]["volume_mm3"] == 78000
     value["quality"] = {"warnings": [f"warning {index}" for index in range(150)]}
     bounded = inspect_metadata_snapshot(
-        value, revision_id=str(uuid.uuid4()), source_sha256="a" * 64
+        from_v1(value), revision_id=str(uuid.uuid4()), source_sha256="a" * 64
     )
     assert len(bounded.warnings) <= 100
     assert any("Array geometry" in item for item in bounded.warnings)
@@ -397,7 +400,7 @@ def test_feature_creation_rejects_fabricated_parents_and_unsafe_geometry() -> No
 
 def test_parameter_plan_resolves_exact_persistent_feature() -> None:
     inspection = inspect_metadata_snapshot(
-        metadata_fixture(), revision_id=str(uuid.uuid4()), source_sha256="a" * 64
+        from_v1(metadata_fixture()), revision_id=str(uuid.uuid4()), source_sha256="a" * 64
     )
     request = CADParameterChangeRequest(target_id="Pad", parameter="length_mm", value=12, unit="mm")
     assert resolve_parameter_change(request, inspection) == (
@@ -423,7 +426,9 @@ def test_sketch_plan_only_exposes_verified_active_driving_constraints() -> None:
         {"index": 5, "type": "Radius", "value": 5.0, "unit": "deg",
          "driving": True, "active": True},
     ]}]
-    inspection = inspect_metadata_snapshot(metadata, revision_id="revision", source_sha256="a" * 64)
+    inspection = inspect_metadata_snapshot(
+        from_v1(metadata), revision_id="revision", source_sha256="a" * 64
+    )
     sketch = next(feature for feature in inspection.features if feature.id == "Sketch")
     assert [parameter.name for parameter in sketch.parameters] == ["Constraints[0]"]
     assert sketch.parameters[0].native_constraint_type == "Radius"
@@ -450,7 +455,9 @@ def test_invalid_sketch_evidence_does_not_break_inspection() -> None:
     )
     for sketches in (None, [{"name": "Sketch", "constraints": None}]):
         metadata["native"]["sketches"] = sketches
-        inspection = inspect_metadata_snapshot(metadata, revision_id="rev", source_sha256="a" * 64)
+        inspection = inspect_metadata_snapshot(
+            from_v1(metadata), revision_id="rev", source_sha256="a" * 64
+        )
         sketch = next(feature for feature in inspection.features if feature.id == "Sketch")
         assert sketch.parameters == []
 
@@ -464,7 +471,9 @@ def test_sketch_inspection_limits_exposed_constraints() -> None:
         {"index": index, "type": "Distance", "value": 5, "unit": "mm",
          "driving": True, "active": True} for index in range(510)
     ]}]
-    inspection = inspect_metadata_snapshot(metadata, revision_id="rev", source_sha256="a" * 64)
+    inspection = inspect_metadata_snapshot(
+        from_v1(metadata), revision_id="rev", source_sha256="a" * 64
+    )
     sketch = next(feature for feature in inspection.features if feature.id == "Sketch")
     assert len(sketch.parameters) == 500
     assert sketch.parameters[-1].name == "Constraints[499]"
@@ -483,7 +492,7 @@ def test_parameter_plan_rejects_unsafe_or_invalid_changes(
     target: str, parameter: str, value: float, message: str
 ) -> None:
     inspection = inspect_metadata_snapshot(
-        metadata_fixture(), revision_id=str(uuid.uuid4()), source_sha256="a" * 64
+        from_v1(metadata_fixture()), revision_id=str(uuid.uuid4()), source_sha256="a" * 64
     )
     with pytest.raises(ValueError, match=message):
         resolve_parameter_change(
@@ -496,7 +505,7 @@ def test_parameter_plan_rejects_unsafe_or_invalid_changes(
 
 def test_plan_state_token_detects_session_change_and_expiry() -> None:
     inspection = inspect_metadata_snapshot(
-        metadata_fixture(), revision_id=str(uuid.uuid4()), source_sha256="a" * 64
+        from_v1(metadata_fixture()), revision_id=str(uuid.uuid4()), source_sha256="a" * 64
     )
     session = CADSession(
         id=uuid.uuid4(),
@@ -561,12 +570,12 @@ def test_cad_result_requires_checksum_error_free_valid_solid() -> None:
 def test_cad_result_comparison_and_workspace_are_bounded(tmp_path: Path) -> None:
     comparison = _comparison(
         {
-            "physical": {"material": "Aluminum 6061-T6"},
-            "geometry": {"shape": {"volume_mm3": 10}, "topology": {"solid_count": 1}},
+            "physical": {"material": {"name": "Aluminum 6061-T6"}},
+            "geometry": {"volume_mm3": 10, "topology": {"solid_count": 1}},
         },
         {
-            "physical": {"material": "Aluminum 7075-T6"},
-            "geometry": {"shape": {"volume_mm3": 11}, "topology": {"solid_count": 1}},
+            "physical": {"material": {"name": "Aluminum 7075-T6"}},
+            "geometry": {"volume_mm3": 11, "topology": {"solid_count": 1}},
         },
     )
     assert set(comparison["changed"]) == {"material", "volume_mm3"}

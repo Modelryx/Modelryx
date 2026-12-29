@@ -185,16 +185,9 @@
       ],
       "properties": {
         "system": {
-          "enum": [
-            "autocad",
-            "creo",
-            "freecad",
-            "inventor",
-            "siemens_nx",
-            "solidedge",
-            "solidworks",
-            "step"
-          ]
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$",
+          "description": "autocad, creo, freecad, inventor, siemens_nx, solidedge, solidworks, step, or the name of another CAD system."
         },
         "system_version": {
           "type": "string",

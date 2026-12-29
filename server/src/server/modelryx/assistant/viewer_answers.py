@@ -109,7 +109,7 @@ def pmi_to_show(found: list[dict], everything: list[dict]) -> AssistantViewerPmi
     """For the 3D view: what was found of the annotations of a model, which must not be nothing."""
     if len(found) == len(everything):
         return AssistantViewerPmi()
-    return AssistantViewerPmi(ids=[str(entry["stable_id"]) for entry in found[:MAX_PARTS]])
+    return AssistantViewerPmi(ids=[str(entry["id"]) for entry in found[:MAX_PARTS]])
 
 
 class ViewerAnswers:

@@ -21,6 +21,7 @@ from modelryx.models import Artifact, ArtifactFile, CADExecution, ProcessingJob
 from modelryx.services import processing
 from modelryx.services.artifact_content import current_artifact_files
 from modelryx.services.storage import get_storage
+from part_metadata_samples import from_v1
 from sqlalchemy import select
 from test_cad_edit_autocad import AUTOCAD_WORKER, PREVIEW, autocad_metadata, edited_metadata
 
@@ -46,7 +47,7 @@ def solidedge_editing(monkeypatch):
         cad,
         "_revision_inspection",
         lambda db, revision: inspect_metadata_snapshot(
-            autocad_metadata(),
+            from_v1(autocad_metadata()),
             revision_id=str(revision.id),
             source_sha256=cad._current_native_file(db, revision).sha256,
         ),
@@ -157,7 +158,9 @@ def run_edit(monkeypatch, execution_id: uuid.UUID, edited: bytes) -> dict:
 
     monkeypatch.setattr("modelryx.cad.execution.convert_remote", convert)
     monkeypatch.setattr(
-        processing, "read_worker_metadata_sidecars", lambda package: ({}, edited_metadata())
+        processing,
+        "read_worker_metadata_sidecars",
+        lambda package: ({}, from_v1(edited_metadata())),
     )
     with SessionLocal() as db:
         execution = db.get(CADExecution, execution_id)

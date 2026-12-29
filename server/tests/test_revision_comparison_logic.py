@@ -17,7 +17,7 @@ def _fillet(name: str, radius: int) -> dict:
     return {
         "type": "FILLET",
         "name": name,
-        "persistent_id": "shared-id",
+        "id": "shared-id",
         "properties": {"radius_mm": radius},
     }
 
@@ -241,12 +241,12 @@ def test_cross_item_matching_does_not_treat_native_ids_as_shared_identity():
 
 def test_feature_missing_extraction_falls_back_to_shared_summary():
     before = _feature_revision(
-        {"items": [_fillet("Edge A", 1)], "summary": {"fillet_count": 1, "hole_count": 0}}
+        {"items": [_fillet("Edge A", 1)], "counts": {"fillet": 1, "hole": 0}}
     )
-    after = _feature_revision({"summary": {"fillet_count": 2}})
+    after = _feature_revision({"counts": {"fillet": 2}})
     changes, result = service._feature_changes(before, after)
     assert result.comparison_level == "SUMMARY"
-    assert [row["property_path"] for row in changes] == ["features.summary.fillet_count"]
+    assert [row["property_path"] for row in changes] == ["features.counts.fillet"]
     assert changes[0]["delta"] == 1
     assert not service._metadata_changes(before, after, "METADATA")
 
@@ -262,11 +262,10 @@ def test_drawing_missing_extraction_keeps_the_file_comparison(monkeypatch):
         derived_metadata_json={
             "drawings": [
                 {
-                    "stable_id": "Vendor Drawing",
+                    "id": "Vendor Drawing",
                     "filename": "drawing.pdf",
-                    "worker_contract_version": "v1",
-                    "sections": [{"stable_id": "note", "text": "Deburr edges"}],
-                    "entities": [{"stable_id": "diameter", "type": "DIMENSION", "value": 10}],
+                    "sections": [{"id": "note", "text": "Deburr edges"}],
+                    "entities": [{"id": "diameter", "type": "DIMENSION", "value": 10}],
                 }
             ]
         },
@@ -298,9 +297,8 @@ def test_drawing_missing_extraction_keeps_the_file_comparison(monkeypatch):
     after.derived_metadata_json = {
         "drawings": [
             {
-                "stable_id": "Vendor Drawing",
+                "id": "Vendor Drawing",
                 "filename": "drawing.pdf",
-                "worker_contract_version": "v1",
                 "sections": [],
                 "entities": [],
             }

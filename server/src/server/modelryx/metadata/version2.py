@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from functools import lru_cache
 from importlib.resources import files
 from typing import Any
@@ -30,6 +31,9 @@ def part_metadata_v2_validator() -> Draft202012Validator:
 def validate_part_metadata_v2(metadata: Any) -> dict[str, Any]:
     """Return a valid copy of the document, without unknown fields and with a warning for each."""
     result = copy.deepcopy(metadata)
+    if isinstance(result, dict) and re.fullmatch(r"2\.\d+", str(result.get("schema_version"))):
+        # A later 2.x only adds fields, and unknown fields are removed below.
+        result["schema_version"] = SCHEMA_VERSION
     unknown: set[str] = set()
     errors = []
     for error in part_metadata_v2_validator().iter_errors(result):

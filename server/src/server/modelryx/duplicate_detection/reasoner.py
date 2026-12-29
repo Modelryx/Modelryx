@@ -5,6 +5,8 @@ from typing import Any, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 
 from modelryx.metadata.array_quality import ARRAY_GEOMETRY_WARNING, has_unverified_array_geometry
+from modelryx.metadata.derived import assembly_counts, feature_counts
+from modelryx.metadata.reading import section_states
 from modelryx.services.ai import AiGateway
 
 from .models import ScoreBreakdown
@@ -52,21 +54,21 @@ def _compact(metadata: dict[str, Any]) -> dict[str, Any]:
     return {
         "name": identity.get("name"),
         "kind": identity.get("kind"),
-        "material": material.get("normalized_name") or material.get("name"),
+        "material": material.get("name"),
         "bbox_sorted_mm": (
             sorted(bbox.values()) if not uncertain_geometry and len(bbox) == 3 else None
         ),
         "volume_mm3": (
-            geometry.get("shape", {}).get("volume_mm3") if not uncertain_geometry else None
+            geometry.get("volume_mm3") if not uncertain_geometry else None
         ),
         "surface_area_mm2": (
-            geometry.get("shape", {}).get("surface_area_mm2") if not uncertain_geometry else None
+            geometry.get("surface_area_mm2") if not uncertain_geometry else None
         ),
         "topology": geometry.get("topology") if not uncertain_geometry else None,
         "geometry_warning": ARRAY_GEOMETRY_WARNING if uncertain_geometry else None,
-        "features": metadata.get("features", {}).get("summary"),
-        "assembly": metadata.get("assembly"),
-        "quality": metadata.get("quality"),
+        "features": feature_counts(metadata),
+        "assembly": assembly_counts(metadata),
+        "quality": section_states(metadata),
     }
 
 

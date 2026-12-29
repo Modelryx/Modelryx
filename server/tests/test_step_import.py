@@ -15,6 +15,7 @@ from modelryx.core.db import SessionLocal
 from modelryx.models import ProcessingJob, Revision
 from modelryx.services import processing
 from modelryx.services.storage import LocalStorageProvider
+from part_metadata_samples import from_v1
 from sqlalchemy import select
 
 client = TestClient(app)
@@ -242,7 +243,7 @@ def test_step_upload_is_primary_and_publishes_glb_preview(monkeypatch) -> None:
     shown = client.get(pmi_url, headers=AUTH)
     assert shown.status_code == 200, shown.text
     assert shown.json()["pictures"] is True
-    assert shown.json()["views"] == VIEWS
+    assert shown.json()["views"] == from_v1({"pmi_views": VIEWS})["pmi_views"]
     assert [(entry["value"], entry["lower"]) for entry in shown.json()["annotations"]] == [
         (20.0, 0.02)
     ]

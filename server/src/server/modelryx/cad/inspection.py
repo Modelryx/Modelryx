@@ -10,6 +10,8 @@ from modelryx.cad.models import (
     CADParameter,
 )
 from modelryx.metadata.array_quality import ARRAY_GEOMETRY_WARNING, has_unverified_array_geometry
+from modelryx.metadata.reading import title_block as drawing_title_block
+from modelryx.metadata.reading import warning_texts
 
 EDITABLE_PARAMETERS = {
     "PAD": {"length_mm", "length"},
@@ -51,6 +53,14 @@ def edit_key(feature_type: str, native_type: str | None) -> str:
     return NATIVE_EDIT_KEYS.get(native_type or "") or feature_type.upper()
 
 
+def _edit_type(feature: Mapping[str, Any]) -> str:
+    """What a plan calls the feature: an extrusion that adds is a pad, one that cuts a pocket."""
+    kind = str(feature.get("type") or "OTHER")
+    if kind == "EXTRUSION":
+        return {"add": "PAD", "cut": "POCKET"}.get(str(feature.get("operation")), kind)
+    return kind
+
+
 def _mapping(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
@@ -59,14 +69,11 @@ def _number(value: Any) -> float | None:
     return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
 
 
-def _native_type(properties: Mapping[str, Any]) -> str | None:
-    value = properties.get("native_type", properties.get("sourceType"))
-    return str(value)[:255] if value is not None else None
-
-
-def _parameters(value: Any, feature_type: str) -> list[CADParameter]:
-    raw = _mapping(value)
-    editable_names = set(EDITABLE_PARAMETERS.get(edit_key(feature_type, _native_type(raw)), set()))
+def _parameters(feature: Mapping[str, Any]) -> list[CADParameter]:
+    raw = _mapping(feature.get("properties"))
+    editable_names = set(
+        EDITABLE_PARAMETERS.get(edit_key(_edit_type(feature), feature.get("native_type")), set())
+    )
     termination = raw.get("termination", raw.get("Type"))
     if termination is not None and str(termination) != "Length":
         # Through all / up to face: the stored length does not drive the shape.
@@ -100,11 +107,8 @@ def _constraint_label(constraint: Mapping[str, Any]) -> str:
     return f"{kind} #{constraint.get('index')}"[:255]
 
 
-def _sketch_parameters(native: Mapping[str, Any], name: str) -> list[CADParameter]:
-    native_sketches = native.get("sketches", [])
-    if not isinstance(native_sketches, list):
-        return []
-    sketches = [s for s in native_sketches
+def _sketch_parameters(metadata: Mapping[str, Any], name: str) -> list[CADParameter]:
+    sketches = [s for s in metadata.get("sketches") or []
                 if isinstance(s, Mapping) and s.get("feature_id", s.get("name")) == name]
     if len(sketches) != 1:
         return []
@@ -156,23 +160,21 @@ PARAMETERS_TARGET = "parameters"
 TITLE_BLOCK_TARGET = "title-block"
 
 
-def _named_parameters(native: Mapping[str, Any]) -> CADFeature | None:
+def _named_parameters(metadata: Mapping[str, Any]) -> CADFeature | None:
     """Named model/user parameters (Inventor's Parameters dialog) as one addressable target.
 
-    Workers mark each parameter ``editable`` and give ``edit_value`` in ``edit_unit`` (mm or
-    deg); only parameters set by a plain number are editable, never relations or tables.
-    AutoCAD parameters have no unit (``edit_unit`` null): their values are in drawing units.
+    Workers mark each parameter ``editable`` and give its ``value`` in mm or deg; only parameters
+    set by a plain number are editable, never relations or tables. A parameter without a unit has
+    its value in drawing units.
     """
-    values = native.get("parameters")
-    if not isinstance(values, list):
-        return None
     parameters = []
-    for raw in values[:500]:
+    for raw in list(metadata.get("parameters") or [])[:500]:
         if not isinstance(raw, Mapping) or not isinstance(raw.get("name"), str):
             continue
-        name, value, unit = raw["name"].strip(), raw.get("edit_value"), raw.get("edit_unit")
+        name, value, unit = raw["name"].strip(), raw.get("value"), raw.get("unit")
         if (
-            not name
+            not isinstance(raw.get("editable"), bool)
+            or not name
             or len(name) > 255
             or unit not in {"mm", "deg", None}
             or not isinstance(value, int | float)
@@ -196,11 +198,9 @@ def _named_parameters(native: Mapping[str, Any]) -> CADFeature | None:
     )
 
 
-def _title_block(native: Mapping[str, Any]) -> CADFeature | None:
-    """Title block attributes of a drawing (AutoCAD ``native.title_block``: tag -> text)."""
-    values = native.get("title_block")
-    if not isinstance(values, Mapping):
-        return None
+def _title_block(metadata: Mapping[str, Any]) -> CADFeature | None:
+    """Title block attributes of a drawing: tag -> text."""
+    values = drawing_title_block(metadata)
     attributes = [
         CADParameter(name=tag, label=tag, value=text, editable=True)
         for tag, text in list(values.items())[:200]
@@ -227,45 +227,40 @@ def inspect_metadata_snapshot(
     metadata: Mapping[str, Any], *, revision_id: str, source_sha256: str | None
 ) -> CADDocumentInspection:
     source = _mapping(metadata.get("source"))
-    native = _mapping(metadata.get("native"))
+    identity = _mapping(metadata.get("identity"))
     geometry = _mapping(metadata.get("geometry"))
-    shape = _mapping(geometry.get("shape"))
     topology = _mapping(geometry.get("topology"))
     bbox = _mapping(geometry.get("bounding_box"))
     uncertain_geometry = has_unverified_array_geometry(metadata)
     feature_section = _mapping(metadata.get("features"))
-    warnings = (
-        # Reserve room for geometry, feature-ID, and mutation-readiness warnings.
-        list(metadata.get("quality", {}).get("warnings", []))[:97]
-        if isinstance(metadata.get("quality"), dict)
-        else []
-    )
+    # Reserve room for geometry, feature-ID, and mutation-readiness warnings.
+    warnings = warning_texts(metadata)[:97]
     if uncertain_geometry:
         warnings.append(ARRAY_GEOMETRY_WARNING)
     features: list[CADFeature] = []
     for raw_value in list(feature_section.get("items", []))[:10_000]:
         raw = _mapping(raw_value)
-        persistent_id = raw.get("persistent_id")
+        persistent_id = raw.get("id")
         if not isinstance(persistent_id, str) or not persistent_id.strip():
             continue
-        feature_type = str(raw.get("type") or "UNKNOWN_FEATURE")
+        feature_type = _edit_type(raw)
         features.append(
             CADFeature(
                 id=persistent_id,
                 name=str(raw["name"]) if raw.get("name") is not None else None,
                 type=feature_type,
                 parameters=(
-                    _sketch_parameters(native, persistent_id)
-                    if feature_type.upper() == "SKETCH" and isinstance(native.get("sketches"), list)
-                    else _parameters(raw.get("properties"), feature_type)
+                    _sketch_parameters(metadata, persistent_id)
+                    if feature_type.upper() == "SKETCH" and metadata.get("sketches")
+                    else _parameters(raw)
                 ),
-                native_type=_native_type(_mapping(raw.get("properties"))),
+                native_type=raw.get("native_type"),
             )
         )
-    named = _named_parameters(native)
+    named = _named_parameters(metadata)
     if named is not None and not any(feature.id == PARAMETERS_TARGET for feature in features):
         features.append(named)
-    title_block = _title_block(native)
+    title_block = _title_block(metadata)
     if title_block is not None and not any(
         feature.id == TITLE_BLOCK_TARGET for feature in features
     ):
@@ -283,17 +278,15 @@ def inspect_metadata_snapshot(
         warnings.append(
             "A verified native CAD artifact is required before a CAD session can be created."
         )
-    physical = _mapping(metadata.get("physical"))
-    material_value = physical.get("material") or metadata.get("material")
+    material_value = _mapping(metadata.get("physical")).get("material")
     return CADDocumentInspection(
-        worker_id=str(source.get("worker_id") or "cad-metadata"),
+        worker_id="cad-metadata",
         worker_version=str(source.get("worker_version") or "unknown"),
         cad_system=str(source.get("system") or "Unknown"),
         cad_version=str(source["system_version"]) if source.get("system_version") else None,
         source_revision_id=revision_id,
         source_artifact_sha256=source_sha256,
-        document_label=str(native["document_label"]) if native.get("document_label") else None,
-        body_count=int(native["body_count"]) if isinstance(native.get("body_count"), int) else None,
+        document_label=str(identity["display_name"]) if identity.get("display_name") else None,
         features=features,
         geometry=CADGeometryInspection(
             bounding_box_mm={
@@ -301,9 +294,9 @@ def inspect_metadata_snapshot(
                 for key in ("x_mm", "y_mm", "z_mm")
                 if not uncertain_geometry and (number := _number(bbox.get(key))) is not None
             },
-            volume_mm3=_number(shape.get("volume_mm3")) if not uncertain_geometry else None,
+            volume_mm3=_number(geometry.get("volume_mm3")) if not uncertain_geometry else None,
             surface_area_mm2=(
-                _number(shape.get("surface_area_mm2")) if not uncertain_geometry else None
+                _number(geometry.get("surface_area_mm2")) if not uncertain_geometry else None
             ),
             solid_count=int(topology["solid_count"])
             if not uncertain_geometry and isinstance(topology.get("solid_count"), int)
