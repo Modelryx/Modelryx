@@ -346,6 +346,10 @@ summaries, not evidence of a shipped 1.0.0 release.
   file of a saved revision. Files that a saved revision uses are never deleted with an upload.
 - **CAD edits that stayed locked or could not be saved**: an edit closes when its worker is lost for the last time, does
   not expire while the CAD system works, and leaves the full time for the review. The files of expired edits are removed.
+- **Short network failures** no longer end a CAD or STEP job that is still running. If a CAD worker stays away, the job
+  is cancelled there.
+- **Jobs of a crashed worker** are tried again after a few minutes instead of one hour, and a failing cleanup step no
+  longer stops job recovery and notifications.
 - **Settings in `.env` that Docker ignored**: 31 settings now reach the server, such as the largest upload, how long a
   checkout lasts and the limits of duplicate detection. **Check your `.env` before you update**, since a value that had no
   effect until now will be used. `MODELRYX_MAX_ASSEMBLY_FILES`, `MODELRYX_MAX_ASSEMBLY_OCCURRENCES` and

@@ -15,8 +15,9 @@ from modelryx.models import (
     Checkout,
     ProcessingJob,
     Revision,
+    WorkerHeartbeat,
 )
-from modelryx.services import processing
+from modelryx.services import general_worker, processing
 from modelryx.services.storage import get_storage
 from sqlalchemy import select
 from test_cad_edit_solidedge import (  # noqa: F401 -- fixture
@@ -145,3 +146,70 @@ def test_extending_never_shortens_a_session():
         before = session.expires_at
         extend_session(db, session, 60)
         assert session.expires_at == before
+
+
+def test_failing_cleanup_step_does_not_stop_recovery(monkeypatch):
+    job_id, *_ = queued_execution()
+    lose(job_id, 1)
+
+    def fail(*_args):
+        raise RuntimeError("cleanup failed")
+
+    monkeypatch.setattr("modelryx.assistant.history.expire_history", fail)
+    monkeypatch.setattr(
+        "modelryx.services.checkout_notifications.create_checkout_expiry_notifications", fail
+    )
+    escalated = []
+    monkeypatch.setattr(
+        "modelryx.services.backup_status.notify_backup_problem", lambda db: escalated.append(1)
+    )
+    with SessionLocal() as db:
+        general_worker.run_maintenance(db, get_settings())
+        assert db.get(ProcessingJob, job_id).state == "PENDING"
+    assert escalated == [1]
+
+
+def test_job_of_a_crashed_worker_is_recovered_within_minutes():
+    settings = get_settings().model_copy(update={"worker_heartbeat_timeout_seconds": 30})
+    job_ids = [queued_execution()[0] for _ in range(3)]
+    now = datetime.now(UTC)
+    for job_id in job_ids:
+        lose(job_id, 1, minutes=10)
+
+    def heartbeat(jobs, age):
+        return WorkerHeartbeat(
+            worker_type="PROCESSING",
+            machine_name=f"lost-{uuid.uuid4().hex[:8]}",
+            worker_version="test",
+            compatibility_state="COMPATIBLE",
+            capabilities_json={"running_job_ids": [str(job) for job in jobs]},
+            status="BUSY" if jobs else "IDLE",
+            last_heartbeat_at=now - timedelta(seconds=age),
+        )
+
+    crashed, late, alive = (
+        heartbeat([job_ids[0]], 300), heartbeat([job_ids[1]], 60), heartbeat([], 0),
+    )
+    with SessionLocal() as db:
+        db.query(WorkerHeartbeat).filter(WorkerHeartbeat.worker_type == "PROCESSING").delete()
+        db.add_all([crashed, late])
+        db.commit()
+        try:
+            # No live general worker: the reports cannot be trusted yet.
+            processing.recover_abandoned_jobs(db, settings)
+            db.commit()
+            assert db.get(ProcessingJob, job_ids[0]).state == "RUNNING"
+            db.add(alive)
+            db.commit()
+            processing.recover_abandoned_jobs(db, settings)
+            db.commit()
+            states = [db.get(ProcessingJob, job_id).state for job_id in job_ids]
+            # The late worker keeps its job. The third job is one that no worker reports.
+            assert states == ["PENDING", "RUNNING", "PENDING"]
+        finally:
+            for job_id in job_ids:
+                db.get(ProcessingJob, job_id).state = "FAILED"
+            for row in (crashed, late, alive):
+                if row in db:
+                    db.delete(row)
+            db.commit()

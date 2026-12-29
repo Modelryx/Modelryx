@@ -12,6 +12,7 @@ import httpx
 from modelryx_worker_sdk import validate_result as validate_worker_result
 
 from modelryx.core.worker_credentials import WORKER_KEY_HEADER, outbound_worker_key
+from modelryx.services.worker_polling import read_job_status
 
 OUTPUTS = {
     "modelryx-preview": ("preview.pfg", "application/zip"),
@@ -161,20 +162,29 @@ def convert_remote(
                     },
                 )
             response.raise_for_status()
+
+            def check_active() -> None:
+                check_cancelled()
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Standalone CAD worker timed out")
+
+            def wait(seconds: float) -> None:
+                time.sleep(seconds)
+                check_active()
+
             while True:
                 try:
-                    check_cancelled()
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError("Standalone CAD worker timed out")
+                    check_active()
+                    record = read_job_status(
+                        client, f"{base}/api/v1/jobs/{remote_id}", headers=headers, wait=wait
+                    )
                 except Exception:
+                    # Nobody will collect the result, so the CAD system must not keep working.
                     try:
                         client.post(f"{base}/api/v1/jobs/{remote_id}/cancel", headers=headers)
                     except httpx.HTTPError:
                         pass
                     raise
-                response = client.get(f"{base}/api/v1/jobs/{remote_id}", headers=headers)
-                response.raise_for_status()
-                record = response.json()
                 if record.get("id") != remote_id:
                     raise RuntimeError("Standalone CAD worker returned a different job")
                 state = record.get("state")
