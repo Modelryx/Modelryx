@@ -1,6 +1,7 @@
 import hashlib
 import logging
 import uuid
+from collections.abc import Collection
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
@@ -21,6 +22,7 @@ from modelryx.api.parts import require_engineer
 from modelryx.core.access import (
     apply_reuse_access,
     can_access_item,
+    can_follow_revision,
     can_see_unreleased,
     is_library_entry,
     item_project_ids,
@@ -1551,6 +1553,35 @@ def update_staging_proposal(
     return _staging_response(db, staging)
 
 
+def linked_component_ids(db: Session, revision_id: uuid.UUID) -> set[uuid.UUID]:
+    """Components that the BOM of a revision has or had, which an edit may keep or restore."""
+    return set(
+        db.scalars(
+            select(BomLine.child_revision_id)
+            .join(BomViewRevision, BomViewRevision.id == BomLine.bom_view_revision_id)
+            .where(BomViewRevision.revision_id == revision_id)
+        )
+    )
+
+
+def linkable_component(
+    db: Session,
+    revision_id: uuid.UUID,
+    principal: Principal,
+    already_linked: Collection[uuid.UUID] = (),
+) -> Revision | None:
+    """The revision that a BOM line names by ID, or None if the caller may not read it.
+
+    Callers answer as if it does not exist, so that its existence is not disclosed.
+    """
+    revision = db.get(Revision, revision_id)
+    if revision is None or (
+        revision.id not in already_linked and not can_follow_revision(db, revision, principal)
+    ):
+        return None
+    return revision
+
+
 def validate_reuse_access(db: Session, proposal: "StagingProposalUpdate", principal) -> None:
     """Refuse an upload that reuses a restricted item without a permitted access choice."""
     require_member_project(db, proposal.project_id, principal)
@@ -1843,6 +1874,11 @@ def mark_staging_ready(
                 "conflicts": conflicts,
             },
         )
+    already_linked = (
+        linked_component_ids(db, proposal.destination.revision_id)
+        if proposal.operation == "EDIT_ITEM_REVISION" and proposal.destination is not None
+        else set()
+    )
     for line in proposal.bom:
         if (
             line.parent_staged_file_id is not None
@@ -1865,7 +1901,15 @@ def mark_staging_ready(
             if decision is not None and decision.decision == "CREATE_NEW" and decision.item:
                 continue
             child_revision_id = decision.existing_revision_id if decision else None
-        if child_revision_id is None or db.get(Revision, child_revision_id) is None:
+        if (
+            child_revision_id is None
+            or db.get(Revision, child_revision_id) is None
+            or (
+                # Access to a reused component was checked with its decision above.
+                line.child_staged_file_id is None
+                and linkable_component(db, child_revision_id, principal, already_linked) is None
+            )
+        ):
             raise HTTPException(
                 status_code=422,
                 detail=f"BOM child for {line.instance_name} has no resolved Item Revision",

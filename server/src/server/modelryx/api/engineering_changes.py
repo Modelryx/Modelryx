@@ -6,12 +6,13 @@ from typing import Annotated, Literal, NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import or_, select
+from sqlalchemy import ColumnElement, and_, exists, not_, or_, select
 from sqlalchemy.orm import Session
 
 from modelryx.api.assemblies import can_read_revision, where_used
 from modelryx.api.items import item_revision_response, readable_item_revision
 from modelryx.comparison.service import create_comparison
+from modelryx.core.access import readable_revision_condition
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
 from modelryx.core.db import get_db
@@ -118,6 +119,29 @@ def _read_targets(db: Session, change_id: uuid.UUID, principal: Principal):
         )
         result.append((target, before, after))
     return result
+
+
+def _readable_change_condition(db: Session, principal: Principal) -> ColumnElement[bool]:
+    """SQL form of :func:`_read_targets`: every revision of the change is readable."""
+    readable = readable_revision_condition(db, principal)
+    return and_(
+        *(
+            ~exists(
+                select(EngineeringChangeRevision.id)
+                .join(Revision, Revision.id == revision_id)
+                .join(Item, Item.id == EngineeringChangeRevision.item_id)
+                .where(
+                    EngineeringChangeRevision.change_id == EngineeringChange.id,
+                    not_(readable),
+                )
+                .correlate(EngineeringChange)
+            )
+            for revision_id in (
+                EngineeringChangeRevision.after_revision_id,
+                EngineeringChangeRevision.before_revision_id,
+            )
+        )
+    )
 
 
 def _can_manage(change: EngineeringChange, principal: Principal, actor: User) -> bool:
@@ -454,21 +478,15 @@ def list_changes(
     offset: int = Query(default=0, ge=0),
 ) -> list[dict]:
     require_change_reader(principal)
-    query = select(EngineeringChange).order_by(
-        EngineeringChange.updated_at.desc(), EngineeringChange.id
+    # Leave out hidden changes before cutting the page, or a page could be short or empty.
+    query = (
+        select(EngineeringChange)
+        .where(_readable_change_condition(db, principal))
+        .order_by(EngineeringChange.updated_at.desc(), EngineeringChange.id)
     )
     if status_filter:
         query = query.where(EngineeringChange.status == status_filter)
-    result = []
-    for change in db.scalars(query.limit(limit).offset(offset)):
-        try:
-            _read_targets(db, change.id, principal)
-        except HTTPException as exc:
-            if exc.status_code == 404:
-                continue
-            raise
-        result.append(_summary(change))
-    return result
+    return [_summary(change) for change in db.scalars(query.limit(limit).offset(offset))]
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)

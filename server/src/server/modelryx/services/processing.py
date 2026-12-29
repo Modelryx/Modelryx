@@ -64,8 +64,11 @@ from modelryx.services.external_workers import (
 from modelryx.services.glb_thumbnail import THUMBNAIL_NAME, render_glb_thumbnail, up_axis
 from modelryx.services.storage import StorageProvider, get_storage
 from modelryx.services.worker_output_policy import allowed_worker_outputs, preferred_worker_outputs
+from modelryx.services.worker_polling import read_job_status
 
 MAX_ATTEMPTS = 3
+# Heartbeat timeouts without a sign of a job before it counts as lost.
+LOST_JOB_HEARTBEAT_TIMEOUTS = 4
 GENERAL_WORKER_TYPE = "PROCESSING"
 # Advisory lock namespace that keeps two jobs of one revision from running at the same time.
 REVISION_CLAIM_LOCK_NAMESPACE = 0x4D52_5631
@@ -466,6 +469,8 @@ def report_general_worker_heartbeat(
 class LiveWorkerClaims:
     job_ids: frozenset[uuid.UUID]
     staging_ids: frozenset[uuid.UUID]
+    # Whether a general worker, which runs all jobs, has a fresh heartbeat.
+    general_worker: bool = False
 
 
 def _uuid_list(values: object) -> set[uuid.UUID]:
@@ -478,11 +483,19 @@ def _uuid_list(values: object) -> set[uuid.UUID]:
     return result
 
 
-def live_worker_claims(db: Session, settings: Settings) -> LiveWorkerClaims:
-    """Jobs and staging workflows that a worker with a fresh heartbeat is working on."""
-    cutoff = datetime.now(UTC) - timedelta(seconds=settings.worker_heartbeat_timeout_seconds)
+def live_worker_claims(
+    db: Session, settings: Settings, *, heartbeat_timeouts: int = 1
+) -> LiveWorkerClaims:
+    """Jobs and staging workflows that a worker with a fresh heartbeat is working on.
+
+    ``heartbeat_timeouts`` allows for heartbeats that are this many timeouts old.
+    """
+    cutoff = datetime.now(UTC) - timedelta(
+        seconds=settings.worker_heartbeat_timeout_seconds * heartbeat_timeouts
+    )
     job_ids: set[uuid.UUID] = set()
     staging_ids: set[uuid.UUID] = set()
+    general_worker = False
     rows = db.execute(
         select(
             WorkerHeartbeat.worker_type,
@@ -494,10 +507,15 @@ def live_worker_claims(db: Session, settings: Settings) -> LiveWorkerClaims:
     for worker_type, status, current_job_id, capabilities in rows:
         if status == "BUSY" and current_job_id is not None:
             job_ids.add(current_job_id)
+        general_worker = general_worker or worker_type == GENERAL_WORKER_TYPE
         if worker_type == GENERAL_WORKER_TYPE and isinstance(capabilities, dict):
             job_ids |= _uuid_list(capabilities.get("running_job_ids"))
             staging_ids |= _uuid_list(capabilities.get("running_staging_ids"))
-    return LiveWorkerClaims(job_ids=frozenset(job_ids), staging_ids=frozenset(staging_ids))
+    return LiveWorkerClaims(
+        job_ids=frozenset(job_ids),
+        staging_ids=frozenset(staging_ids),
+        general_worker=general_worker,
+    )
 
 
 def assembly_dependency_files(
@@ -698,13 +716,49 @@ def claim_job(db: Session) -> ProcessingJob | None:
     return job
 
 
+def _close_failed_revision(
+    db: Session, job: ProcessingJob, revision: Revision | None, failed_stage: str | None
+) -> None:
+    """Set the state of a revision whose conversion job failed for good."""
+    if revision is None or job.type not in NATIVE_JOB_TYPES | NEUTRAL_JOB_TYPES:
+        return
+    if latest_content_snapshot_id(db, revision.id) != job.snapshot_id:
+        return
+    preserve_published = revision.state in {"READY", "READY_WITH_WARNINGS"} or (
+        has_published_derived_content(db, revision.id)
+    )
+    revision.state = "READY_WITH_WARNINGS" if preserve_published else "FAILED"
+    if not preserve_published and failed_stage in {"VALIDATING", "VALIDATING_OUTPUTS"}:
+        revision.metadata_status = "INVALID"
+
+
+def _abandoned_before(db: Session, settings: Settings, now: datetime) -> datetime:
+    """Jobs that no worker reports are lost when they started before this time.
+
+    A general worker reports its jobs all the time, so a crash shows within a few heartbeats.
+    Without any live general worker the reports cannot be trusted, for example just after the
+    database was away, and only the long limit counts.
+    """
+    seconds = settings.processing_stale_seconds
+    if live_worker_claims(db, settings).general_worker:
+        seconds = min(
+            seconds, settings.worker_heartbeat_timeout_seconds * LOST_JOB_HEARTBEAT_TIMEOUTS
+        )
+    return now - timedelta(seconds=seconds)
+
+
 def recover_abandoned_jobs(db: Session, settings: Settings) -> AbandonedJobRecovery:
     """Recover expired RUNNING leases while leaving live worker jobs untouched."""
     now = datetime.now(UTC)
-    live_job_ids = set(live_worker_claims(db, settings).job_ids)
+    # One late heartbeat must not start a job a second time.
+    live_job_ids = set(
+        live_worker_claims(
+            db, settings, heartbeat_timeouts=LOST_JOB_HEARTBEAT_TIMEOUTS
+        ).job_ids
+    )
     statement = select(ProcessingJob).where(
         ProcessingJob.state == "RUNNING",
-        ProcessingJob.started_at < now - timedelta(seconds=settings.processing_stale_seconds),
+        ProcessingJob.started_at < _abandoned_before(db, settings, now),
     )
     if live_job_ids:
         statement = statement.where(ProcessingJob.id.notin_(live_job_ids))
@@ -738,8 +792,8 @@ def recover_abandoned_jobs(db: Session, settings: Settings) -> AbandonedJobRecov
         else:
             from modelryx.models import DownloadBundle
 
+            failed_stage = job.stage
             job.state = "FAILED"
-            job.stage = "FAILED"
             job.error_detail = "Processing stopped because the worker lease expired repeatedly"
             job.finished_at = now
             diagnostic["errors"] = [
@@ -760,6 +814,14 @@ def recover_abandoned_jobs(db: Session, settings: Settings) -> AbandonedJobRecov
             if bundle is not None:
                 bundle.state = "FAILED"
                 bundle.error_detail = job.error_detail
+            # Close what waits for the job, as fail_job does.
+            if job.type == "CAD_SESSION_EXECUTE":
+                from modelryx.cad.execution import fail_cad_execution
+
+                fail_cad_execution(db, job)
+            else:
+                _close_failed_revision(db, job, db.get(Revision, job.revision_id), failed_stage)
+            job.stage = "FAILED"
             action = "processing.abandoned_failed"
             failed += 1
         record_audit(
@@ -897,7 +959,8 @@ def run_step_processing_job(
         record = created.json()
         status_url = urljoin(base_url, record["links"]["self"].lstrip("/"))
         deadline = time.monotonic() + settings.converter_timeout_seconds
-        while True:
+
+        def check_cancelled() -> None:
             if cancellation_callback:
                 try:
                     cancellation_callback()
@@ -907,6 +970,15 @@ def run_step_processing_job(
                     except httpx.HTTPError:
                         pass
                     raise
+
+        def wait(seconds: float) -> None:
+            time.sleep(seconds)
+            check_cancelled()
+            if time.monotonic() >= deadline:
+                raise RuntimeError("STEP processing timed out")
+
+        while True:
+            check_cancelled()
             state = str(record.get("state", "")).upper()
             if state == "READY":
                 output_directory.mkdir(parents=True, exist_ok=True)
@@ -937,9 +1009,9 @@ def run_step_processing_job(
             if time.monotonic() >= deadline:
                 raise RuntimeError("STEP processing timed out")
             time.sleep(max(0.1, settings.worker_poll_seconds))
-            status = client.get(status_url, headers=headers)
-            status.raise_for_status()
-            record = status.json()
+            # Not cancelled when this gives up: a retry has the same key and joins the conversion,
+            # but would get the cancelled job back.
+            record = read_job_status(client, status_url, headers=headers, wait=wait)
 
 
 def validate_dependency_output(report: object) -> None:
@@ -2057,6 +2129,25 @@ def _dispatch_external_cad_job(
             response.raise_for_status()
             deadline = time.monotonic() + settings.converter_timeout_seconds
             remote: dict = response.json()
+            status_url = f"{base_url}/api/v1/jobs/{remote_job_id}"
+
+            def cancel_remote_job(reason: str) -> None:
+                try:
+                    client.post(f"{status_url}/cancel", headers=headers)
+                except httpx.HTTPError:
+                    logger.warning(
+                        "Could not cancel %s worker job %s after %s",
+                        cad_system,
+                        remote_job_id,
+                        reason,
+                    )
+
+            def wait(seconds: float) -> None:
+                time.sleep(seconds)
+                check_processing_cancelled(db, job)
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(f"{cad_system.title()} server job timed out")
+
             while str(remote.get("state", "")).casefold() not in {
                 "readytopublish",
                 "partial",
@@ -2064,34 +2155,13 @@ def _dispatch_external_cad_job(
                 "cancelled",
                 "expired",
             }:
-                if time.monotonic() >= deadline:
-                    try:
-                        client.post(
-                            f"{base_url}/api/v1/jobs/{remote_job_id}/cancel", headers=headers
-                        )
-                    except httpx.RequestError:
-                        logger.warning(
-                            "Could not cancel timed-out %s worker job %s", cad_system, remote_job_id
-                        )
-                    raise RuntimeError(f"{cad_system.title()} server job timed out")
-                time.sleep(1)
                 try:
-                    check_processing_cancelled(db, job)
-                except ProcessingCancelled:
-                    try:
-                        client.post(
-                            f"{base_url}/api/v1/jobs/{remote_job_id}/cancel", headers=headers
-                        )
-                    except httpx.RequestError:
-                        logger.warning(
-                            "Could not propagate cancellation to %s worker job %s",
-                            cad_system,
-                            remote_job_id,
-                        )
+                    wait(1)
+                    remote = read_job_status(client, status_url, headers=headers, wait=wait)
+                except Exception as error:
+                    # Nobody will collect the result, so the CAD system must not keep working.
+                    cancel_remote_job(type(error).__name__)
                     raise
-                response = client.get(f"{base_url}/api/v1/jobs/{remote_job_id}", headers=headers)
-                response.raise_for_status()
-                remote = response.json()
                 job.stage = str(remote.get("stage") or "REMOTE_PROCESSING").upper()[:32]
                 job.progress_percent = min(80, max(20, int(remote.get("progress") or 20)))
                 db.commit()
@@ -2602,14 +2672,7 @@ def fail_job(db: Session, job: ProcessingJob, error: Exception) -> None:
         job.state = "FAILED"
         job.stage = "FAILED"
         job.finished_at = datetime.now(UTC)
-        if revision is not None and job.type in NATIVE_JOB_TYPES | NEUTRAL_JOB_TYPES:
-            if latest_content_snapshot_id(db, revision.id) == job.snapshot_id:
-                preserve_published = revision.state in {"READY", "READY_WITH_WARNINGS"} or (
-                    has_published_derived_content(db, revision.id)
-                )
-                revision.state = "READY_WITH_WARNINGS" if preserve_published else "FAILED"
-                if not preserve_published and failed_stage in {"VALIDATING", "VALIDATING_OUTPUTS"}:
-                    revision.metadata_status = "INVALID"
+        _close_failed_revision(db, job, revision, failed_stage)
         if job.type == "ASSEMBLY_SOURCE_BUNDLE":
             from modelryx.models import DownloadBundle
 

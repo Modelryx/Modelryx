@@ -269,14 +269,14 @@ def health(db: Annotated[Session, Depends(get_db)]) -> DetailedHealthResponse | 
             content={
                 "status": "degraded",
                 "database": database_status,
-                "timestamp": datetime.datetime.utcnow().isoformat(),
+                "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
             },
         )
     
     return DetailedHealthResponse(
         status="ok",
         database=database_status,
-        timestamp=datetime.datetime.utcnow().isoformat(),
+        timestamp=datetime.datetime.now(datetime.UTC).isoformat(),
     )
 
 

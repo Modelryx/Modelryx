@@ -640,3 +640,45 @@ def test_item_history_hides_drafts_of_other_people(scoped) -> None:
     assert codes(_headers(scoped, "member")) == {"A"}
     for headers in (author_headers, _headers(scoped, "owner"), _headers(scoped, "admin")):
         assert codes(headers) == {"A", "B"}
+
+
+def test_hidden_engineering_changes_do_not_leave_gaps_in_pages(scoped) -> None:
+    """RV-09: the page is cut after the changes that the reader cannot see are left out."""
+
+    def change(item_id, revision_id):
+        created = client.post(
+            "/api/v1/engineering-changes",
+            headers=_headers(scoped, "admin"),
+            json={
+                "title": f"Change {uuid.uuid4().hex}",
+                "reason": "Paging",
+                "revisions": [
+                    {
+                        "item_id": str(item_id),
+                        "after_revision_id": str(revision_id),
+                        "impact": "None",
+                    }
+                ],
+                "tasks": [],
+            },
+        )
+        assert created.status_code == 201, created.text
+        return created.json()["id"]
+
+    visible = change(scoped.open_item, scoped.open_revision)
+    hidden = change(scoped.secret_item, scoped.secret_revision)
+    route = "/api/v1/engineering-changes?limit=1"
+    page = client.get(route, headers=identity("designer")[2])
+    assert page.status_code == 200, page.text
+    assert [row["id"] for row in page.json()] == [visible]
+    page = client.get(route, headers=_headers(scoped, "owner"))
+    assert [row["id"] for row in page.json()] == [hidden]
+    with SessionLocal() as db:
+        from modelryx.models import EngineeringChange, EngineeringChangeRevision
+
+        ids = [uuid.UUID(visible), uuid.UUID(hidden)]
+        db.execute(
+            delete(EngineeringChangeRevision).where(EngineeringChangeRevision.change_id.in_(ids))
+        )
+        db.execute(delete(EngineeringChange).where(EngineeringChange.id.in_(ids)))
+        db.commit()

@@ -114,7 +114,9 @@ External CAD workers that run one document at a time still do; extra slots then 
 
 On `docker compose stop` the worker stops claiming and lets running jobs finish until Compose's
 stop timeout (10 seconds by default; raise `stop_grace_period` for long jobs). Work cut off there
-is requeued by recovery once it is older than `MODELRYX_PROCESSING_STALE_SECONDS`.
+is requeued by recovery. A processing job is requeued once no worker has reported it for four times
+`MODELRYX_WORKER_HEARTBEAT_TIMEOUT_SECONDS` (two minutes by default). Other work, and jobs while no
+general worker is running, wait until they are older than `MODELRYX_PROCESSING_STALE_SECONDS`.
 
 ## Frontend and networking
 
