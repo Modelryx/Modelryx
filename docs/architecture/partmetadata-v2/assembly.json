@@ -1,0 +1,208 @@
+{
+  "schema": "modelryx.part-metadata",
+  "schema_version": "2.0",
+  "source": {
+    "system": "solidedge",
+    "system_version": "2026",
+    "saved_version": "2025",
+    "worker": "modelryx-solidedge-worker",
+    "worker_version": "2.0.0",
+    "extracted_at": "2026-12-29T12:00:00Z",
+    "native_units": "mm"
+  },
+  "identity": {
+    "name": "Gearbox",
+    "kind": "assembly",
+    "part_number": "ASM-100",
+    "revision": "A"
+  },
+  "geometry": {
+    "bounding_box": {
+      "x_mm": 200,
+      "y_mm": 150,
+      "z_mm": 90
+    }
+  },
+  "physical": {
+    "mass_kg": 3.44,
+    "mass_source": "calculated"
+  },
+  "assembly": {
+    "definitions": [
+      {
+        "id": "parts/housing.par",
+        "kind": "part",
+        "name": "Housing",
+        "part_number": "H-1",
+        "material": "Cast iron",
+        "mass_kg": 3.4,
+        "document": "parts/housing.par",
+        "external": false,
+        "status": "resolved"
+      },
+      {
+        "id": "parts/bolt.par",
+        "kind": "part",
+        "name": "Bolt",
+        "part_number": "B-1",
+        "material": "Steel",
+        "mass_kg": 0.02,
+        "document": "parts/bolt.par",
+        "external": false,
+        "status": "resolved"
+      },
+      {
+        "id": "parts/jig.par",
+        "kind": "part",
+        "name": "Assembly jig",
+        "document": "parts/jig.par",
+        "external": false,
+        "status": "missing"
+      }
+    ],
+    "components": [
+      {
+        "id": "1",
+        "definition_id": "parts/housing.par",
+        "name": "Housing:1",
+        "transform": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
+        "suppressed": false,
+        "visible": true,
+        "bom": {
+          "included": true,
+          "structure": "NORMAL",
+          "quantity": 1,
+          "item_number": "1"
+        }
+      },
+      {
+        "id": "2",
+        "definition_id": "parts/bolt.par",
+        "suppressed": false,
+        "visible": true,
+        "name": "Bolt:1",
+        "transform": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
+        "bom": {
+          "included": true,
+          "structure": "PURCHASED",
+          "quantity": 1,
+          "item_number": "2"
+        }
+      },
+      {
+        "id": "3",
+        "definition_id": "parts/bolt.par",
+        "suppressed": false,
+        "visible": true,
+        "name": "Bolt:2",
+        "transform": [
+          1,
+          0,
+          0,
+          50,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
+        "bom": {
+          "included": true,
+          "structure": "PURCHASED",
+          "quantity": 1,
+          "item_number": "2"
+        }
+      },
+      {
+        "id": "4",
+        "definition_id": "parts/jig.par",
+        "name": "Jig:1",
+        "reference": true,
+        "bom": {
+          "included": false
+        }
+      }
+    ],
+    "bom_views": [
+      {
+        "name": "Structured",
+        "type": "STRUCTURED",
+        "rows": [
+          {
+            "item_number": "1",
+            "part_number": "H-1",
+            "quantity": 1
+          },
+          {
+            "item_number": "2",
+            "part_number": "B-1",
+            "quantity": 2
+          }
+        ]
+      }
+    ]
+  },
+  "quality": {
+    "sections": {
+      "geometry": {
+        "status": "partial"
+      },
+      "physical": {
+        "status": "partial"
+      },
+      "assembly": {
+        "status": "partial",
+        "found": 4,
+        "skipped": 0
+      }
+    },
+    "warnings": [
+      {
+        "code": "COMPONENT_MISSING",
+        "section": "assembly",
+        "text": "The file parts/jig.par was not found."
+      }
+    ]
+  }
+}

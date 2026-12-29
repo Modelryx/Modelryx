@@ -1,0 +1,161 @@
+{
+  "schema": "modelryx.part-metadata",
+  "schema_version": "2.0",
+  "source": {
+    "system": "inventor",
+    "system_version": "2026",
+    "saved_version": "2025",
+    "worker": "modelryx-inventor-worker",
+    "worker_version": "2.0.0",
+    "extracted_at": "2026-12-29T12:00:00Z",
+    "native_units": "mm"
+  },
+  "identity": {
+    "name": "Bracket",
+    "kind": "part",
+    "part_number": "BR-100",
+    "revision": "B",
+    "description": "Motor bracket"
+  },
+  "configurations": [
+    {
+      "kind": "model_state",
+      "active": "Long",
+      "available": [
+        "Long",
+        "Short"
+      ]
+    }
+  ],
+  "geometry": {
+    "bounding_box": {
+      "x_mm": 120,
+      "y_mm": 80,
+      "z_mm": 12
+    },
+    "center": {
+      "x_mm": 60,
+      "y_mm": 40,
+      "z_mm": 6
+    },
+    "volume_mm3": 108000,
+    "surface_area_mm2": 23800,
+    "topology": {
+      "solid_count": 1,
+      "face_count": 14
+    }
+  },
+  "physical": {
+    "material": {
+      "name": "Aluminum 6061-T6"
+    },
+    "density_kg_m3": 2700,
+    "mass_kg": 0.2916,
+    "mass_source": "measured"
+  },
+  "features": {
+    "source": "history",
+    "items": [
+      {
+        "id": "f1",
+        "name": "Extrusion1",
+        "type": "EXTRUSION",
+        "operation": "add",
+        "suppressed": false,
+        "healthy": true,
+        "native_type": "ExtrudeFeature"
+      },
+      {
+        "id": "f2",
+        "name": "Extrusion2",
+        "type": "EXTRUSION",
+        "operation": "cut",
+        "suppressed": false,
+        "healthy": true
+      },
+      {
+        "id": "f3",
+        "name": "Hole1",
+        "type": "HOLE",
+        "operation": "cut",
+        "suppressed": false,
+        "healthy": true
+      }
+    ],
+    "holes": [
+      {
+        "feature_id": "f3",
+        "diameter_mm": 6.6,
+        "through": true,
+        "count": 4,
+        "kind": "counterbore",
+        "counterbore_diameter_mm": 11,
+        "counterbore_depth_mm": 6.8
+      }
+    ]
+  },
+  "parameters": [
+    {
+      "name": "Length",
+      "value": 120,
+      "unit": "mm",
+      "expression": "120 mm",
+      "role": "user",
+      "key": true,
+      "editable": true
+    },
+    {
+      "name": "Edge",
+      "value": 25.4,
+      "unit": "mm",
+      "source_value": 1,
+      "source_unit": "in",
+      "expression": "1 in",
+      "role": "model",
+      "editable": true
+    }
+  ],
+  "pmi": [
+    {
+      "id": "pmi-1",
+      "type": "DIMENSION",
+      "subtype": "linear",
+      "text": "120 ±0.1",
+      "value": 120,
+      "unit": "mm",
+      "lower": -0.1,
+      "upper": 0.1
+    }
+  ],
+  "manufacturing": {
+    "process": "Milling",
+    "finish": "Anodized",
+    "surface_roughness_ra_um": 3.2
+  },
+  "properties": {
+    "Project": "Conveyor"
+  },
+  "quality": {
+    "sections": {
+      "geometry": {
+        "status": "complete"
+      },
+      "physical": {
+        "status": "complete"
+      },
+      "features": {
+        "status": "complete",
+        "method": "history",
+        "found": 3,
+        "skipped": 0
+      },
+      "parameters": {
+        "status": "complete"
+      },
+      "pmi": {
+        "status": "complete"
+      }
+    },
+    "warnings": []
+  }
+}

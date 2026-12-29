@@ -1,0 +1,146 @@
+{
+ "schema": "modelryx.part-metadata",
+ "schema_version": "1.0",
+ "source": {
+  "system": "solidedge",
+  "system_version": "2026",
+  "worker": "Modelryx-solidedge-worker",
+  "worker_version": "1.1.0.0",
+  "extracted_at": "2026-12-29T12:40:33.5205221+00:00"
+ },
+ "identity": {
+  "name": "A",
+  "display_name": "A",
+  "description": "Sample",
+  "kind": "unknown",
+  "part_number": "P-1",
+  "revision": "A"
+ },
+ "geometry": {
+  "bounding_box": {
+   "x_mm": 0,
+   "y_mm": 0,
+   "z_mm": 0
+  },
+  "center": {
+   "x_mm": 0,
+   "y_mm": 0,
+   "z_mm": 0
+  },
+  "shape": {
+   "volume_mm3": 0,
+   "surface_area_mm2": 0
+  }
+ },
+ "features": {
+  "source": "history",
+  "summary": {},
+  "items": []
+ },
+ "assembly": {
+  "is_assembly": false,
+  "instance_count": 0,
+  "unique_component_count": 0,
+  "subassembly_count": 0
+ },
+ "properties": {
+  "document_type": "drawing",
+  "drawing_units": "mm",
+  "parameter_count": 1,
+  "feature_count": 0
+ },
+ "quality": {
+  "geometry": "not_applicable",
+  "physical": "not_applicable",
+  "features": "not_applicable",
+  "assembly": "not_applicable",
+  "warnings": []
+ },
+ "native": {
+  "document_type": "drawing",
+  "source_format": {
+   "extension": ".par",
+   "created_version": null,
+   "last_saved_version": null,
+   "runtime_version": "2026",
+   "saved_version_newer": null
+  },
+  "assembly_relationships": [],
+  "reference_geometry": [],
+  "sheet_metal": null,
+  "transform_convention": "parent-row-major-mm",
+  "active_model_state": null,
+  "native_model_state": null,
+  "available_model_states": [],
+  "available_configurations": [],
+  "active_family_member": null,
+  "applied_configuration": null,
+  "applied_configuration_kind": null,
+  "virtual_components": [],
+  "pmi": [],
+  "parameters": [
+   {
+    "editable": false,
+    "edit_value": 10,
+    "edit_unit": "mm",
+    "name": "d0",
+    "expression": "10 mm",
+    "value": 10,
+    "unit": "mm",
+    "is_key": true,
+    "is_user_parameter": false,
+    "native_value": null,
+    "native_unit_type": null,
+    "is_exposed": null
+   }
+  ],
+  "occurrences": [],
+  "drawing_sheets": [
+   {
+    "stable_id": "s1",
+    "name": "Sheet1",
+    "page": 1,
+    "width_mm": 420,
+    "height_mm": 297,
+    "orientation": "landscape",
+    "paper_size": "A3",
+    "title_block": {
+     "PartNumber": "P-1"
+    },
+    "layers": [],
+    "duplicate_annotations": 0,
+    "view_count": 1,
+    "title_block_name": "ISO"
+   }
+  ],
+  "bom_views": [],
+  "title_block": {
+   "PartNumber": "P-1"
+  },
+  "duplicate_annotations": 0
+ },
+ "drawings": [
+  {
+   "stable_id": "solidedge-drawing",
+   "filename": "drawing.pdf",
+   "mime_type": "application/pdf",
+   "page_count": 1,
+   "worker_contract_version": "solidedge-drawing-v1",
+   "sections": [],
+   "entities": [
+    {
+     "stable_id": "e1",
+     "type": "DIMENSION",
+     "page": 1,
+     "value": 10,
+     "unit": "mm",
+     "text": "10",
+     "view": null,
+     "properties": {
+      "native_entity_type": "DIMENSION"
+     }
+    }
+   ]
+  }
+ ]
+}

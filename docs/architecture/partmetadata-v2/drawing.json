@@ -1,0 +1,97 @@
+{
+  "schema": "modelryx.part-metadata",
+  "schema_version": "2.0",
+  "source": {
+    "system": "autocad",
+    "system_version": "2026",
+    "saved_version": "2025",
+    "worker": "modelryx-autocad-worker",
+    "worker_version": "2.0.0",
+    "extracted_at": "2026-12-29T12:00:00Z",
+    "native_units": "mm"
+  },
+  "identity": {
+    "name": "Shaft drawing",
+    "kind": "drawing",
+    "part_number": "SHAFT-100",
+    "revision": "B"
+  },
+  "drawings": [
+    {
+      "id": "autocad-drawing",
+      "filename": "drawing.pdf",
+      "mime_type": "application/pdf",
+      "page_count": 1,
+      "sheets": [
+        {
+          "id": "L1",
+          "name": "Layout1",
+          "page": 1,
+          "width_mm": 420,
+          "height_mm": 297,
+          "scale": "1:2"
+        }
+      ],
+      "title_block": {
+        "PART_NUMBER": "SHAFT-100",
+        "REV": "B",
+        "DRAWN_BY": "A. Engineer"
+      },
+      "entities": [
+        {
+          "id": "L1/e1",
+          "type": "DIMENSION",
+          "subtype": "diameter",
+          "page": 1,
+          "text": "Ø20 h7",
+          "value": 20,
+          "unit": "mm",
+          "lower": -0.021,
+          "upper": 0,
+          "fit": "h7",
+          "box": [
+            120,
+            90,
+            150,
+            96
+          ]
+        },
+        {
+          "id": "L1/e2",
+          "type": "GDT",
+          "subtype": "position",
+          "page": 1,
+          "text": "Position Ø0.1 | A",
+          "value": 0.1,
+          "unit": "mm",
+          "zone": "diameter",
+          "datums": [
+            {
+              "label": "A"
+            }
+          ]
+        },
+        {
+          "id": "L1/e3",
+          "type": "NOTE",
+          "page": 1,
+          "text": "REMOVE ALL BURRS"
+        }
+      ],
+      "tolerances_complete": true
+    }
+  ],
+  "quality": {
+    "sections": {
+      "geometry": {
+        "status": "not_applicable"
+      },
+      "drawings": {
+        "status": "complete",
+        "found": 3,
+        "skipped": 0
+      }
+    },
+    "warnings": []
+  }
+}
