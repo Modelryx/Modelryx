@@ -118,7 +118,7 @@ except ImportError:
 
 
 SCHEMA_VERSION = 1
-CONVERTER_VERSION = "modelryx-fcstd-30"
+CONVERTER_VERSION = "modelryx-fcstd-31"
 # Limits of this worker, not problems of the document. They are kept in the diagnostics, but
 # do not turn the result into a partial one.
 LIMITATION_CODES = frozenset({"ASSEMBLY_SOLVER_OBSERVATION_UNAVAILABLE"})
@@ -314,6 +314,14 @@ def is_suppressed_array(obj: Any) -> bool:
 def visible(obj: Any) -> bool:
     view = getattr(obj, "ViewObject", None)
     return bool(getattr(view, "Visibility", True))
+
+
+def row_major_mm(matrix: Any) -> list[float]:
+    """The 16 numbers of a placement in its parent, with the translation in mm instead of m."""
+    values = np.array(matrix, dtype=np.float64, copy=True)
+    values[:3, 3] *= 1000.0
+    values[3] = (0.0, 0.0, 0.0, 1.0)
+    return [round(float(value), 12) + 0.0 for value in values.reshape(-1)]
 
 
 def node_type(obj: Any) -> str:
@@ -1854,11 +1862,20 @@ class ModelryxExporter:
                     "properties": properties,
                 }
             )
-        warnings: list[str] = list(material_result.evidence["warnings"])
+        warnings: list[dict[str, str]] = []
+
+        def warn(code: str, section: str, text: str) -> None:
+            warnings.append({"code": code, "section": section, "text": text})
+
+        for text in material_result.evidence["warnings"]:
+            warn("PHYSICAL_INCOMPLETE", "physical", text)
         if module_issue:
-            warnings.append(str(module_issue["message"]))
+            warn(str(module_issue["code"]), "assembly", str(module_issue["message"]))
         if self.construction_only:
-            warnings.append("Document contains construction objects but no visible final geometry.")
+            warn(
+                "CONSTRUCTION_ONLY_DOCUMENT", "geometry",
+                "Document contains construction objects but no visible final geometry.",
+            )
         normalized_history_count = sum(
             type_id == "Sketcher::SketchObject"
             or normalized_freecad_feature_name(type_id, str(item.get("cadType", "") or ""))
@@ -1866,9 +1883,15 @@ class ModelryxExporter:
             for item, type_id in zip(history_items, history_types, strict=True)
         )
         if not history_types:
-            warnings.append("Parametric feature history was not available from source.")
+            warn(
+                "FEATURES_UNAVAILABLE", "features",
+                "Parametric feature history was not available from source.",
+            )
         elif normalized_history_count != len(history_types) or skipped_features:
-            warnings.append("Some FreeCAD history objects could not be normalized as features.")
+            warn(
+                "FEATURES_INCOMPLETE", "features",
+                "Some FreeCAD history objects could not be normalized as features.",
+            )
         feature_health_issues = any(
             item["section"] == "features" for item in self.section_diagnostics
         )
@@ -2093,6 +2116,7 @@ class ModelryxExporter:
             )
         occurrences.extend(self.metadata_occurrence(item) for item in array_element_occurrences)
         occurrences.sort(key=lambda item: (str(item.get("parentOccurrenceId") or ""), str(item.get("occurrenceId") or "")))
+        component_ids = self.component_ids(component_items, array_element_occurrences)
         unresolved_joint_occurrences = map_joint_occurrences(assembly_joints, occurrences)
         if unresolved_joint_occurrences:
             self.record_section_issue(
@@ -2143,10 +2167,6 @@ class ModelryxExporter:
             if any(item["section"] == "geometry" for item in self.section_diagnostics)
             else "complete"
         )
-        warnings.extend(
-            issue["message"] for issue in self.section_diagnostics
-            if str(issue.get("code", "")).startswith("RECOMPUTE_")
-        )
         result = {
             "document_label": self.document.Label or self.document.Name,
             "kind": "assembly" if is_assembly else "part",
@@ -2159,6 +2179,7 @@ class ModelryxExporter:
                 "drawing_sheets": drawing_sheets,
                 "techdraw_evidence": drawing_evidence,
                 "occurrences": occurrences,
+                "component_occurrence_ids": component_ids if is_assembly else [],
                 "bom_rows": grouped_bom_rows,
                 "parameters": parameters,
                 "parameter_graph": parameter_graph,
@@ -2437,6 +2458,39 @@ class ModelryxExporter:
         ) if applicable_confidence else 1.0
         return result
 
+    def component_ids(
+        self, counted: list[dict[str, Any]], array_elements: list[dict[str, Any]]
+    ) -> list[str]:
+        """The occurrences that are components, with the groups that hold them.
+
+        The others are the document itself, joints, and the sketches and features that the tree
+        shows. The elements of a link array stand for the array when they could be read.
+        """
+        parents = {
+            str(item.get("occurrenceId")): item.get("parentOccurrenceId")
+            for item in [*self.bom_items, *array_elements]
+        }
+        replaced = {str(item["parentOccurrenceId"]) for item in array_elements}
+        arrays = {
+            str(container["occurrence_id"])
+            for containers in self.link_container_occurrences.values()
+            for container in containers
+        }
+        found = (
+            {str(item["occurrenceId"]) for item in [*counted, *array_elements]}
+            | self.suppressed_component_occurrence_ids
+            | self.hidden_component_occurrence_ids
+            | arrays
+        )
+        result: set[str] = set()
+        for identity in found:
+            current: str | None = identity
+            # The document is the only occurrence without a parent.
+            while current is not None and parents.get(current) is not None:
+                result.add(current)
+                current = parents[current]
+        return sorted(result - replaced)
+
     @staticmethod
     def section_evidence(
         status: str, records_found: int, records_skipped: int, method: str
@@ -2468,6 +2522,7 @@ class ModelryxExporter:
             "name",
             "source",
             "placement",
+            "transform",
             "display",
             "material",
             "densityKgM3",
@@ -2787,7 +2842,14 @@ class ModelryxExporter:
                 matrix=local_matrix,
                 metadata={"modelryx": metadata},
             )
-        self.bom_items.append({**metadata, "name": obj.Label or obj.Name, "properties": properties})
+        self.bom_items.append(
+            {
+                **metadata,
+                "name": obj.Label or obj.Name,
+                "properties": properties,
+                "transform": row_major_mm(local_matrix),
+            }
+        )
         if (
             render_geometry and effective_suppression and type_name != "reference"
             and (has_renderable_geometry(obj) or linked_object is not None)
@@ -3068,7 +3130,9 @@ class ModelryxExporter:
                 )
 
 
-def extract_fcstd_part_metadata(input_path: str, output_path: str) -> str:
+def extract_fcstd_part_metadata(
+    input_path: str, output_path: str, raw_output_path: str | None = None
+) -> str:
     """Extract normalized metadata with the same traversal used by worker conversion."""
     fcstd_path = Path(input_path).resolve()
     if not fcstd_path.is_file() or fcstd_path.suffix.lower() != ".fcstd":
@@ -3095,6 +3159,10 @@ def extract_fcstd_part_metadata(input_path: str, output_path: str) -> str:
         metadata = exporter.extract_metadata()
         metadata_path.parent.mkdir(parents=True, exist_ok=True)
         metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+        if raw_output_path is not None:
+            Path(raw_output_path).write_text(
+                json.dumps(exporter.raw_metadata_document, indent=2), encoding="utf-8"
+            )
     finally:
         close_document_safely(document, FreeCAD)
     return str(metadata_path)
@@ -3202,9 +3270,7 @@ def convert_fcstd_to_modelryx_package(
                 "converterVersion": CONVERTER_VERSION,
                 "warnings": exporter.warnings,
                 "sectionDiagnostics": exporter.section_diagnostics,
-                "sections": exporter.part_metadata_document.get("extraction", {}).get(
-                    "sections", {}
-                ),
+                "sections": exporter.raw_metadata_document["extraction"]["sections"],
                 "statistics": {
                     "bomItems": len(exporter.bom_items),
                     "meshes": exporter.mesh_count,

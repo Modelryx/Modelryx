@@ -145,7 +145,7 @@ def test_event_emits_platform_and_step_decisions(tmp_path, monkeypatch, paths, p
 @pytest.mark.parametrize("path,expected", [
     ("workers/freecad/converter/fcstd_to_modelryx_glb.py", True),
     ("workers/freecad/vendor/worker-sdk/src/modelryx_worker_sdk/__init__.py", True),
-    ("workers/freecad/contracts/part_metadata_v1.json", True),
+    ("workers/freecad/contracts/part_metadata_v2.json", True),
     ("workers/freecad/Dockerfile", True),
     ("workers/freecad/README.md", False),
     ("workers/freecad/contracts/README.md", False),

@@ -109,7 +109,7 @@ def verify_new_parts(root: Path, extract_metadata: Callable) -> None:
         extract_metadata(str(output), str(extracted))
         metadata = json.loads(extracted.read_text())
         constraints = [
-            item for sketch in metadata["native"]["sketches"] for item in sketch["constraints"]
+            item for sketch in metadata["sketches"] for item in sketch["constraints"]
             # As Modelryx decides what the edit panel offers.
             if item.get("value") is not None and item.get("unit") in {"mm", "deg"}
             and item.get("driving") is True and item.get("active") is True
@@ -118,8 +118,8 @@ def verify_new_parts(root: Path, extract_metadata: Callable) -> None:
         names = [item.get("name") for item in constraints]
         assert names and all(names) and len(set(names)) == len(names), (name, names)
         assert all(
-            sketch["fully_constrained"] and not sketch["redundant_constraints"]
-            and not sketch["conflicting_constraints"] for sketch in metadata["native"]["sketches"]
+            sketch["fully_constrained"] and not sketch.get("redundant_constraints")
+            and not sketch.get("conflicting_constraints") for sketch in metadata["sketches"]
         ), name
 
         document = FreeCAD.openDocument(str(output))
@@ -142,7 +142,7 @@ def verify_new_parts(root: Path, extract_metadata: Callable) -> None:
             close_document_safely(document, FreeCAD)
 
     material = json.loads((root / "new-plate-metadata.json").read_text())["physical"]["material"]
-    assert (material.get("name") if isinstance(material, dict) else material) == "S235JR"
+    assert material == {"name": "S235JR"}
 
     # A designer opens the file and sees the part, not its sketches.
     output = subprocess.run(

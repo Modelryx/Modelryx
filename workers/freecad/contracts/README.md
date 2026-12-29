@@ -1,7 +1,7 @@
 # Worker-owned contract snapshots
 
 This external worker owns a release snapshot of the Modelryx worker SDK (Apache-2.0 license
-included under `vendor/worker-sdk`) and PartMetadata v1 JSON Schema. It does not import the
+included under `vendor/worker-sdk`) and PartMetadata 2.0 JSON Schema. It does not import the
 platform server or build against live `worker-sdk/` source. `snapshots.json` records source
 locations, versions and exact SHA-256 values. Worker-local attributes preserve those bytes.
 

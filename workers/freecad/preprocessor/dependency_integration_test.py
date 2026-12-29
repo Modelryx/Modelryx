@@ -31,7 +31,7 @@ from modelryx_freecad_preprocessor import (
     rebase_package_copies,
 )
 from modelryx_freecad_shared import wait_for_techdraw_tasks
-from fcstd_to_modelryx_glb import convert_fcstd_to_modelryx_package
+from fcstd_to_modelryx_glb import convert_fcstd_to_modelryx_package, extract_fcstd_part_metadata
 
 
 def close_all_documents() -> None:
@@ -289,7 +289,22 @@ def main() -> int:
         assert {record["document"] for record in evidence["records"]} == {
             "assemblies/pin-set.FCStd", "external1/red-pin.FCStd"
         }
-        assert metadata["extraction"]["sections"]["dependencies"]["status"] == "complete"
+        assert metadata["quality"]["sections"]["dependencies"]["status"] == "complete"
+        # The components have the keys that the package gives to the same links in the managed BOM.
+        assert {
+            component["name"]: component["bom"]["key"]
+            for component in metadata["assembly"]["components"]
+        } == {
+            row["instance_name"]: row["occurrence_key"]
+            for row in report["references"]
+            if row["parent_logical_path"] == "root.FCStd"
+        }
+        # An array whose elements could not be verified has no line of its own.
+        array_output = workspace / "array.json"
+        extract_fcstd_part_metadata(str(isolated / "assemblies/pin-set.FCStd"), str(array_output))
+        close_all_documents()
+        array_components = json.loads(array_output.read_text())["assembly"]["components"]
+        assert [component["bom"] for component in array_components] == [{"included": False}]
         with zipfile.ZipFile(output) as archive:
             preview = json.loads(archive.read("model-preview.json"))
             diagnostics = json.loads(archive.read("diagnostics.json"))

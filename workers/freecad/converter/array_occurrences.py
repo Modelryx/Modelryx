@@ -138,6 +138,12 @@ def verified_array_occurrences(
                 )
             elif not container.get("display", {}).get("visible") or not element["visibility"]:
                 records[-1]["display"]["visible"] = False
+            # Its place in the group that holds the array, which is not a component itself.
+            records[-1]["transform"] = [
+                float(value)
+                for row in element["transform_to_array_parent"]["matrix"]
+                for value in row
+            ]
             for field in ("material", "densityKgM3"):
                 if field in container:
                     records[-1][field] = container[field]

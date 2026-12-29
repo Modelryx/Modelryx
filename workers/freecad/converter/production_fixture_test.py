@@ -302,10 +302,10 @@ def verify_step_export(root: Path) -> None:
         metadata_path = root / f"{source.stem}-step-metadata.json"
         extract_fcstd_part_metadata(str(source), str(metadata_path))
         geometry = json.loads(metadata_path.read_text())["geometry"]
-        assert abs(shape.Volume - geometry["shape"]["volume_mm3"]) < 1e-3, (
-            source.name, shape.Volume, geometry["shape"]["volume_mm3"]
+        assert abs(shape.Volume - geometry.get("volume_mm3", 0)) < 1e-3, (
+            source.name, shape.Volume, geometry.get("volume_mm3")
         )
-        assert abs(shape.Area - geometry["shape"]["surface_area_mm2"]) < 1e-3, source.name
+        assert abs(shape.Area - geometry.get("surface_area_mm2", 0)) < 1e-3, source.name
         bounds = shape.BoundBox
         for axis, length in (("x", bounds.XLength), ("y", bounds.YLength), ("z", bounds.ZLength)):
             assert abs(length - geometry["bounding_box"][f"{axis}_mm"]) < 1e-3, source.name
@@ -376,9 +376,11 @@ def verify_configurations(root: Path) -> None:
         extract_fcstd_part_metadata(str(copy), str(metadata_path))
         metadata = json.loads(metadata_path.read_text())
         validate_part_metadata(metadata)
-        assert metadata["native"]["available_model_states"] == ["Small", "Large", "Broken"]
-        assert metadata["native"]["active_model_state"] == name
-        volume = metadata["geometry"]["shape"]["volume_mm3"]
+        states = metadata["configurations"][0]
+        assert states["kind"] == "model_state"
+        assert states["available"] == ["Small", "Large", "Broken"]
+        assert states["active"] == name
+        volume = metadata["geometry"]["volume_mm3"]
         assert abs(volume - length * 60 * thickness) < 1e-6, (name, volume)
         with zipfile.ZipFile(copy) as archive:
             assert "GuiDocument.xml" in archive.namelist()
@@ -497,8 +499,8 @@ def verify_reliability_fixtures(root: Path) -> None:
         metadata_path = root / "moved-metadata.json"
         extract_fcstd_part_metadata(str(source), str(metadata_path))
         metadata = json.loads(metadata_path.read_text())
-        assert metadata["quality"]["geometry"] == "partial"
-        assert any("Recompute changed" in warning for warning in metadata["quality"]["warnings"])
+        assert metadata["quality"]["sections"]["geometry"]["status"] == "partial"
+        assert any("Recompute changed" in row["text"] for row in metadata["quality"]["warnings"])
         package_path = root / "moved.pfg"
         convert_fcstd_to_modelryx_package(str(source), str(package_path))
         with zipfile.ZipFile(package_path) as package:
@@ -831,14 +833,14 @@ def main() -> int:
         metadata = json.loads((root / "open-face-compound.part-metadata.json").read_text())
         validate_part_metadata(metadata)
         assert metadata["geometry"]["topology"]["solid_count"] == 0
-        assert metadata["geometry"]["shape"]["volume_mm3"] == 0
+        assert "volume_mm3" not in metadata["geometry"]
 
         save_document(root / "mixed-solid-surface.FCStd", mixed_solid_surface)
         convert(root, "mixed-solid-surface")
         metadata = json.loads((root / "mixed-solid-surface.part-metadata.json").read_text())
         validate_part_metadata(metadata)
         assert metadata["geometry"]["topology"]["solid_count"] == 1
-        assert metadata["geometry"]["shape"]["volume_mm3"] == 6
+        assert metadata["geometry"]["volume_mm3"] == 6
 
         save_document(root / "subtractive-prism.FCStd", subtractive_prism)
         convert(root, "subtractive-prism")
@@ -847,9 +849,9 @@ def main() -> int:
         prism = next(
             item
             for item in prism_metadata["features"]["items"]
-            if item["persistent_id"] == "PrismCut"
+            if item["id"] == "PrismCut"
         )
-        assert prism["type"] == "POCKET"
+        assert (prism["type"], prism["operation"]) == ("EXTRUSION", "cut")
         assert prism["properties"]["circumradius_mm"] == 2
         assert prism["properties"]["height_mm"] == 20
 
@@ -900,36 +902,35 @@ def main() -> int:
         dimension = next(
             item
             for item in drawing_metadata["drawings"][0]["entities"]
-            if item["stable_id"] == "LengthDimension"
+            if item["id"] == "LengthDimension"
         )
-        assert dimension["dimension_kind"] == "linear"
-        assert dimension["tolerance"]["symmetric"] is False
-        assert dimension["tolerance"]["upper"] == 0.1
-        assert dimension["tolerance"]["lower"] == -0.05
-        assert "enabled" not in dimension["tolerance"]
+        assert dimension["subtype"] == "linear"
+        assert dimension["upper"] == 0.1
+        assert dimension["lower"] == -0.05
         assert "value" in dimension, "TechDraw could not resolve the projected length dimension."
         assert isinstance(dimension["value"], (int, float))
         assert not isinstance(dimension["value"], bool)
         assert dimension["unit"] == "mm"
-        assert dimension["drawing_references"][0]["object"] == "DrawingView"
-        assert dimension["drawing_references"][0]["subelements"] == ["Edge0"]
-        assert "model_references" not in dimension
+        assert [item["target"] for item in dimension["references"]] == ["drawing"]
+        assert dimension["references"][0]["object"] == "DrawingView"
+        assert dimension["references"][0]["subelements"] == ["Edge0"]
         view = next(
             item
             for item in drawing_metadata["drawings"][0]["entities"]
-            if item["stable_id"] == "DrawingView"
+            if item["id"] == "DrawingView"
         )
-        assert view["model_references"][0]["object"] == "DrawingSource"
+        assert view["references"][0]["target"] == "model"
+        assert view["references"][0]["object"] == "DrawingSource"
         angular = next(
             item
             for item in drawing_metadata["drawings"][0]["entities"]
-            if item["stable_id"] == "AngleDimension"
+            if item["id"] == "AngleDimension"
         )
-        assert angular["dimension_kind"] == "angular"
+        assert angular["subtype"] == "angular"
         assert angular["value"] == 90, angular["value"]
         assert angular["unit"] == "deg"
-        assert angular["tolerance"]["upper"] == 1.25
-        assert angular["tolerance"]["lower"] == -0.5
+        assert angular["upper"] == 1.25
+        assert angular["lower"] == -0.5
         with zipfile.ZipFile(root / "techdraw.pfg") as package:
             manifest = json.loads(package.read("manifest.json"))
             assert len(manifest["drawings"]) == 1
@@ -944,51 +945,57 @@ def main() -> int:
         circular_metadata = json.loads(circular_metadata_path.read_text())
         validate_part_metadata(circular_metadata)
         dimensions = {
-            item["stable_id"]: item
+            item["id"]: item
             for item in circular_metadata["drawings"][0]["entities"]
             if item["type"] == "DIMENSION"
         }
         for name, kind, value in (("Radius", "radial", 5), ("Diameter", "diameter", 10)):
-            assert dimensions[name]["dimension_kind"] == kind
+            assert dimensions[name]["subtype"] == kind
             assert dimensions[name]["value"] == value
             assert dimensions[name]["unit"] == "mm"
-            assert dimensions[name]["drawing_references"][0]["subelements"] == ["Edge0"]
-        assert dimensions["Radius"]["tolerance"]["symmetric"] is True
-        assert dimensions["Radius"]["tolerance"]["upper"] == 0.25
-        assert dimensions["Radius"]["tolerance"]["lower"] == -0.25
+            assert dimensions[name]["references"][0]["subelements"] == ["Edge0"]
+        assert dimensions["Radius"]["upper"] == 0.25
+        assert dimensions["Radius"]["lower"] == -0.25
         derived_entities = {
-            item["stable_id"]: item for item in circular_metadata["drawings"][0]["entities"]
+            item["id"]: item for item in circular_metadata["drawings"][0]["entities"]
         }
-        assert derived_entities["CircleView"]["projection_direction"] == [0, 0, 1]
+        assert derived_entities["CircleView"]["properties"]["projection_direction"] == [0, 0, 1]
         for name in ("Section", "Detail", "Balloon"):
-            assert derived_entities[name]["drawing_references"][0]["object"] == "CircleView"
+            assert derived_entities[name]["references"][0]["object"] == "CircleView"
         assert derived_entities["Balloon"]["item_reference"] == "42"
-        assert derived_entities["Weld"]["symbol_kind"] == "weld_symbol"
-        assert derived_entities["GenericSymbol"]["type"] == "ANNOTATION"
+        assert derived_entities["Weld"]["subtype"] == "weld_symbol"
+        assert derived_entities["GenericSymbol"]["type"] == "NOTE"
         from techdraw_semantics import KNOWN_SYMBOL_HASHES
+        types = {"datum_feature": "DATUM", "surface_finish": "FINISH", "geometric_tolerance": "GDT"}
         for name, kind in (("DatumSymbol", "datum_feature"), ("SurfaceSymbol", "surface_finish"),
                            ("ToleranceFrame", "geometric_tolerance"),
                            ("ToleranceSymbol", "geometric_tolerance")):
             entity = derived_entities[name]
             if entity["properties"]["symbol_sha256"] in KNOWN_SYMBOL_HASHES:
-                assert entity["type"] == "GDT" and entity["symbol_kind"] == kind
+                assert entity["type"] == types[kind] and entity["subtype"] == kind
             else:
-                assert entity["type"] == "ANNOTATION"
+                assert entity["type"] == "NOTE"
         assert len(derived_entities["GenericSymbol"]["properties"]["symbol_sha256"]) == 64
         assert "Symbol" not in derived_entities["GenericSymbol"]["properties"]
         assert derived_entities["Weld"]["properties"]["FieldWeld"] is True
-        assert derived_entities["Weld"]["weld_details"] == {
-            "field_weld": True, "all_around": True, "alternating": True, "tail_text": "WELD SPEC"
+        assert derived_entities["Weld"]["type"] == "WELD"
+        assert {
+            name: value for name, value in derived_entities["Weld"]["properties"].items()
+            if name.startswith("weld_")
+        } == {
+            "weld_field_weld": True, "weld_all_around": True, "weld_alternating": True,
+            "weld_tail_text": "WELD SPEC",
         }
         weld_tiles = [
             item
             for item in derived_entities.values()
-            if item.get("symbol_kind") == "weld_symbol_tile"
+            if item.get("subtype") == "weld_symbol_tile"
         ]
         assert any(item["properties"].get("LeftText") == "8" for item in weld_tiles)
-        assert any(item["weld_details"].get("left_text") == "8" for item in weld_tiles)
-        assert all(item["drawing_references"][0]["object"] == "Weld" for item in weld_tiles)
-        assert circular_metadata["extraction"]["capabilities"]["gdt"] == "partial"
+        assert any(item["properties"].get("weld_left_text") == "8" for item in weld_tiles)
+        assert all(item["references"][0]["object"] == "Weld" for item in weld_tiles)
+        assert circular_metadata["quality"]["sections"]["gdt"]["status"] == "partial"
+        assert circular_metadata["drawings"][0]["tolerances_complete"] is False
 
         corrupt = root / "corrupt.FCStd"
         corrupt.write_bytes(b"PK\x03\x04not-a-valid-freecad-document")

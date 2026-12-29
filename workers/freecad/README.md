@@ -38,7 +38,7 @@ dependency analysis and these semantic output roles:
 | Role | Media type | Purpose |
 | --- | --- | --- |
 | `native-snapshot` | `application/json` | Loss-minimized native extraction evidence |
-| `part-metadata` | `application/json` | Normalized PartMetadata v1 |
+| `part-metadata` | `application/json` | Normalized PartMetadata 2.0 |
 | `model-preview` | `application/json` | Viewer navigation and occurrence IDs |
 | `glb` | `model/gltf-binary` | Browser geometry |
 | `drawing-pdf` | `application/pdf` | Native TechDraw pages, also those inside a part or assembly |
@@ -284,6 +284,16 @@ circles that overlap. A hole that a later feature repeats or makes deeper counts
 of the first. Copies made by a PartDesign pattern or mirror count too, unless they lie beside the
 part or on a hole that is already there. Holes made with the Part workbench, such as a cut with a
 cylinder, are not recognised.
+
+## Components in the metadata
+
+An assembly lists its bodies, links and the elements of its link arrays as components, each with its
+placement. The document itself, one group that holds everything, sketches, features and joints are
+not components. The native snapshot still has the whole model tree.
+
+A link to another file has the same BOM key in the metadata as in the dependency check, so Modelryx
+finds its managed BOM line. A body that is modelled inside the file has no line there and is marked
+with `bom.included: false`.
 
 ## New parts from a form
 
