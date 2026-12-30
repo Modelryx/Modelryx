@@ -308,17 +308,32 @@ def test_a_failed_job_is_converted_again_when_it_is_submitted_again(monkeypatch)
 def test_a_failure_after_all_own_attempts_is_not_repeated(monkeypatch) -> None:
     runs = []
 
-    def time_out(job_id, *_args):
+    def fail(job_id, *_args):
         runs.append(job_id)
-        raise TimeoutError("conversion timed out")
+        raise OSError("disk is busy")
 
-    monkeypatch.setattr(worker, "run_converter_process", time_out)
+    monkeypatch.setattr(worker, "run_converter_process", fail)
     monkeypatch.setattr(worker, "RETRY_DELAY_SECONDS", 0)
     key = f"step:{uuid.uuid4()}"
     first = submit(key)
     assert wait_for_state(first["id"], "FAILED")["attempts"] == worker.MAX_ATTEMPTS
     assert submit(key)["id"] == first["id"]
     assert len(runs) == worker.MAX_ATTEMPTS
+
+
+def test_a_conversion_that_takes_too_long_runs_once(monkeypatch, tmp_path) -> None:
+    script = tmp_path / "slow.py"
+    script.write_text("import time; time.sleep(30)", encoding="utf-8")
+    monkeypatch.setattr(worker, "SCRIPT", script)
+    monkeypatch.setattr(worker, "TIMEOUT", 0.3)
+    monkeypatch.setattr(worker, "RETRY_DELAY_SECONDS", 0)
+    key = f"step:{uuid.uuid4()}"
+    first = submit(key)
+    failed = wait_for_state(first["id"], "FAILED")
+    assert (failed["attempts"], failed["timed_out"]) == (1, True)
+    assert "timed out" in failed["error"]
+    # The same file is not converted again for the next attempt of the caller either.
+    assert submit(key)["id"] == first["id"]
 
 
 def test_a_submission_joins_a_job_that_did_not_fail(monkeypatch) -> None:
@@ -383,7 +398,7 @@ def test_a_job_can_be_cancelled_during_a_repeated_attempt(monkeypatch) -> None:
 
     def attempt(job_id, *_args):
         if worker.read_job(job_id)["attempts"] == 1:
-            raise TimeoutError("conversion timed out")
+            raise OSError("disk is busy")
         repeated.set()
         deadline = time.monotonic() + 5
         while not worker.is_cancel_requested(job_id) and time.monotonic() < deadline:
@@ -401,11 +416,11 @@ def test_a_job_can_be_cancelled_during_a_repeated_attempt(monkeypatch) -> None:
 def test_a_job_can_be_cancelled_while_it_waits_for_the_next_attempt(monkeypatch) -> None:
     runs = []
 
-    def time_out(job_id, *_args):
+    def fail(job_id, *_args):
         runs.append(job_id)
-        raise TimeoutError("conversion timed out")
+        raise OSError("disk is busy")
 
-    monkeypatch.setattr(worker, "run_converter_process", time_out)
+    monkeypatch.setattr(worker, "run_converter_process", fail)
     monkeypatch.setattr(worker, "RETRY_DELAY_SECONDS", 3)
     job = submit(f"step:{uuid.uuid4()}")
     deadline = time.monotonic() + 5

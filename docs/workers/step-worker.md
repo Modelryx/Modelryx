@@ -77,7 +77,8 @@ The root [`compose.yaml`](../../compose.yaml) runs the service on port `8080`, p
 Each caller presents its own key; see [worker security](../security/worker-security.md).
 Submissions should include an `Idempotency-Key` so a
 retry returns the existing durable job rather than starting duplicate conversion. A failed job is
-converted again, unless the worker already used all of its own attempts on it.
+converted again, unless the worker already used all of its own attempts on it or the
+conversion took too long.
 
 ## Reliability and security
 

@@ -293,3 +293,55 @@ def test_cancellable_requests_require_unique_job_identity(tmp_path):
         processing.run_step_processing_job(
             tmp_path / "unused.step", tmp_path, None, cancellation_callback=lambda: None
         )
+
+
+def _answer(monkeypatch, handle) -> None:
+    original = httpx.Client
+    monkeypatch.setattr(
+        processing.httpx,
+        "Client",
+        lambda **kwargs: original(transport=httpx.MockTransport(handle), **kwargs),
+    )
+
+
+def test_a_step_worker_that_does_not_take_the_job_is_waited_for(tmp_path, monkeypatch) -> None:
+    source = tmp_path / "part.step"
+    source.write_bytes(b"step")
+
+    def offline(request):
+        raise httpx.ConnectError("refused", request=request)
+
+    _answer(monkeypatch, offline)
+    with pytest.raises(processing.StepWorkerNotReady) as error:
+        processing.run_step_processing_job(source, tmp_path / "out", _step_settings())
+    assert error.value.response is None
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_a_full_step_queue_is_waited_for(tmp_path, monkeypatch, status) -> None:
+    source = tmp_path / "part.step"
+    source.write_bytes(b"step")
+    _answer(monkeypatch, lambda _: httpx.Response(status, json={"detail": "queue is full"}))
+    with pytest.raises(processing.StepWorkerNotReady) as error:
+        processing.run_step_processing_job(source, tmp_path / "out", _step_settings())
+    job = SimpleNamespace(diagnostics_json={})
+    settings = SimpleNamespace(external_worker_ready_wait_seconds=900)
+    with pytest.raises(processing.ProcessingDeferred, match="STEP worker is .*: queue is full"):
+        processing._wait_for_external_worker(job, settings, "STEP", error.value.response)
+
+
+def test_a_step_conversion_that_took_too_long_is_a_timeout(tmp_path, monkeypatch) -> None:
+    source = tmp_path / "part.step"
+    source.write_bytes(b"step")
+    record = {**READY_RECORD, "state": "FAILED", "error": "conversion timed out", "timed_out": True}
+    _answer(monkeypatch, lambda _: httpx.Response(202, json=record))
+    accepted = []
+    with pytest.raises(TimeoutError) as error:
+        processing.run_step_processing_job(
+            source,
+            tmp_path / "out",
+            _step_settings(),
+            accepted_callback=lambda: accepted.append(1),
+        )
+    assert accepted == [1]
+    assert processing.classify_processing_failure(error.value).code == "TIMEOUT"

@@ -47,6 +47,18 @@ from test_general_worker import make_revision_jobs, only_these_jobs_due
         ("PROCESSING_FAILED", False, "PROCESSING_ERROR"),
         ("INVALID_INPUT", False, "INVALID_DOCUMENT"),
         ("WORKER_STOPPED", True, "WORKER_UNAVAILABLE"),
+        # Codes with the name of a CAD system in front, also of one that is not known here.
+        ("CREO_UNAVAILABLE", True, "WORKER_UNAVAILABLE"),
+        ("SOLIDEDGE_UNRESPONSIVE", True, "WORKER_UNAVAILABLE"),
+        ("GEOMETRY_TIMEOUT", True, "TIMEOUT"),
+        ("ACME_ADAPTER_TIMEOUT", False, "TIMEOUT"),
+        ("NX_ADAPTER_NOT_CONFIGURED", False, "WORKER_CONFIGURATION"),
+        ("NX_SOURCE_INVALID", False, "INVALID_DOCUMENT"),
+        ("INVALID_SOURCE", False, "INVALID_DOCUMENT"),
+        ("TIMEOUT", True, "TIMEOUT"),
+        ("OUT_OF_MEMORY", True, "OUT_OF_MEMORY"),
+        ("NATIVE_CRASH", True, "NATIVE_PROCESS_CRASH"),
+        ("SOURCE_TOO_LARGE", False, "RESOURCE_LIMIT"),
     ],
 )
 def test_worker_retry_decision_is_honored(code, retryable, expected_code):
@@ -106,6 +118,13 @@ def test_worker_error_code_without_retry_flag():
         ExternalWorkerJobFailed("Acme server failed during open: x", "SOMETHING_NEW")
     )
     assert (unknown.code, unknown.retryable) == ("PROCESSING_ERROR", True)
+
+
+def test_a_failure_that_cannot_be_retried_does_not_advise_a_retry():
+    for code in ("GLB_CONVERSION_FAILED", None):
+        failure = classify_processing_failure(ExternalWorkerJobFailed("x", code, False))
+        assert (failure.code, failure.retryable) == ("PROCESSING_ERROR", False)
+        assert not failure.suggestion.startswith("Retry")
 
 
 # IV-07: slots per worker URL.
@@ -236,6 +255,9 @@ def _fake_job(tmp_path, monkeypatch, *, ready_status=200, max_concurrent=None, r
         def post(self, url, *, files=None, **_):
             calls["posts"] += 1
             calls["targets"].append(httpx.URL(url).host)
+            if refusal := calls.get("refusal"):
+                status, body = refusal
+                return httpx.Response(status, json=body, request=httpx.Request("POST", url))
             if calls.get("disconnect"):
                 raise httpx.ReadTimeout("response lost", request=httpx.Request("POST", url))
             request = json.load(files["request"][1])
@@ -348,6 +370,74 @@ def test_worker_that_stays_unavailable_fails_after_the_wait_limit(tmp_path, monk
     assert calls["posts"] == 0
 
 
+def test_a_worker_that_is_off_defers_the_job(tmp_path, monkeypatch):
+    db, job, settings, calls = _fake_job(tmp_path, monkeypatch)
+    calls["unavailable"]["inventor"] = "offline"
+    with pytest.raises(ProcessingDeferred, match="cannot be reached") as deferred:
+        processing.process_external_cad_job(db, job, settings)
+    assert deferred.value.limited and calls["posts"] == 0
+    job.diagnostics_json = {
+        "waiting_for_worker_since": (datetime.now(UTC) - timedelta(seconds=601)).isoformat()
+    }
+    with pytest.raises(processing.WorkerWaitExceeded) as failed:
+        processing.process_external_cad_job(db, job, settings)
+    assert classify_processing_failure(failed.value).code == "WORKER_UNAVAILABLE"
+
+
+@pytest.mark.parametrize("unreachable", [True, False])
+def test_an_unregistered_worker_that_is_off_defers_the_job(tmp_path, monkeypatch, unreachable):
+    db, job, settings, _ = _fake_job(tmp_path, monkeypatch)
+    monkeypatch.setattr(processing, "matching_workers", lambda *_: [])
+    monkeypatch.setattr(processing, "default_worker_unreachable", lambda *_: unreachable)
+    expected = ProcessingDeferred if unreachable else RuntimeError
+    with pytest.raises(expected) as raised:
+        processing.process_external_cad_job(db, job, settings)
+    assert type(raised.value) is expected
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "code", "text"),
+    [
+        (400, {"error": "The source hash is wrong."}, "PROCESSING_ERROR", "The source hash"),
+        (400, {"detail": "Bad root", "code": "INVALID_SOURCE"}, "INVALID_DOCUMENT", "Bad root"),
+        (401, {}, "WORKER_CONFIGURATION", "worker key"),
+        (413, {}, "RESOURCE_LIMIT", "HTTP 413"),
+    ],
+)
+def test_a_refused_job_keeps_the_reason_and_is_not_retried(
+    tmp_path, monkeypatch, status, body, code, text
+):
+    db, job, settings, calls = _fake_job(tmp_path, monkeypatch)
+    calls["refusal"] = (status, body)
+    with pytest.raises(ExternalWorkerJobFailed, match=text) as refused:
+        processing.process_external_cad_job(db, job, settings)
+    failure = classify_processing_failure(refused.value)
+    assert (failure.code, failure.retryable) == (code, False)
+
+
+def test_a_worker_error_that_can_pass_keeps_the_reason_and_is_retried(tmp_path, monkeypatch):
+    db, job, settings, calls = _fake_job(tmp_path, monkeypatch)
+    calls["refusal"] = (500, {"detail": "The disk is full."})
+    with pytest.raises(httpx.HTTPStatusError, match="The disk is full") as failed:
+        processing.process_external_cad_job(db, job, settings)
+    assert classify_processing_failure(failed.value).retryable
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"detail": "No license."},
+        {"reason": "No license.", "license": {"detail": "other"}},
+        {"license": {"status": "UNVERIFIED", "detail": "No license."}},
+    ],
+)
+def test_the_reason_of_a_worker_that_is_not_ready_is_shown(body):
+    job = SimpleNamespace(diagnostics_json={})
+    response = httpx.Response(503, json={"status": "not_ready", **body})
+    with pytest.raises(ProcessingDeferred, match="is not ready: No license$"):
+        processing._wait_for_external_worker(job, get_settings(), "nx", response)
+
+
 def test_busy_worker_defers_the_job_without_uploading(tmp_path, monkeypatch):
     db, job, settings, calls = _fake_job(tmp_path, monkeypatch, max_concurrent=1)
     with external_worker_slot("http://inventor:5091", 1):
@@ -401,3 +491,35 @@ def test_general_worker_defers_without_using_an_attempt(monkeypatch):
             job = db.get(ProcessingJob, job_ids[0])
             assert job.attempt_count == 0
             assert job.diagnostics_json["waiting_for_worker_since"] == since
+
+
+def test_the_attempts_of_a_job_share_one_wait_for_the_worker(monkeypatch):
+    """Each attempt would otherwise wait the full time again."""
+    job_ids = make_revision_jobs(1, revisions=1)
+    settings = get_settings().model_copy(update={"external_worker_ready_wait_seconds": 600})
+    waits = []
+
+    def offline(db, job, settings):
+        waits.append((job.diagnostics_json or {}).get("waiting_for_worker_since"))
+        processing._wait_for_external_worker(job, settings, "nx", None)
+
+    monkeypatch.setattr(processing, "process_job", offline)
+    with only_these_jobs_due(job_ids):
+        for _ in range(4):
+            assert general_worker.run_job_slot_once(WorkerClaims(), settings)
+            with SessionLocal() as db:
+                job = db.get(ProcessingJob, job_ids[0])
+                if len(waits) == 1:
+                    assert (job.state, job.attempt_count) == ("PENDING", 0)
+                    long_ago = (datetime.now(UTC) - timedelta(seconds=601)).isoformat()
+                    job.diagnostics_json = {"waiting_for_worker_since": long_ago}
+                job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+                state = job.state
+                db.commit()
+        assert state == "FAILED"
+    assert waits[0] is None and waits[1:] == [long_ago] * 3
+    with SessionLocal() as db:
+        job = db.get(ProcessingJob, job_ids[0])
+        # A retry by a person starts a new wait.
+        assert "waiting_for_worker_since" not in job.diagnostics_json
+        assert job.diagnostics_json["errors"][0]["code"] == "WORKER_UNAVAILABLE"

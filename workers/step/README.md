@@ -110,7 +110,8 @@ Completed and failed jobs are removed after `STEP_WORKER_RETENTION_SECONDS` (24 
 ## Queue reliability
 
 Queued and in-progress jobs are persisted and resumed after a worker restart. Transient
-I/O and timeout failures are retried with exponential backoff. Configure this with
+I/O failures are retried with exponential backoff. A conversion that takes longer than
+`STEP_WORKER_TIMEOUT_SECONDS` fails at once, so that one file does not hold a slot several times. Configure retries with
 `STEP_WORKER_MAX_ATTEMPTS` (default `3`) and `STEP_WORKER_RETRY_DELAY_SECONDS`
 (default `2`).
 
@@ -118,7 +119,8 @@ The executor accepts at most `STEP_WORKER_CONCURRENCY + STEP_WORKER_QUEUE_CAPACI
 active and waiting jobs (queue capacity defaults to `32`). Additional submissions receive
 HTTP `429` with `Retry-After`. Supplying `Idempotency-Key` (1–128 characters) makes a retried
 submission return the original durable job instead of creating another conversion. A failed job
-is converted again, unless the worker already used all of its own attempts on it.
+is converted again, unless the worker already used all of its own attempts on it or the
+conversion took too long.
 
 ## Verification
 
