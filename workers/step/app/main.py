@@ -225,6 +225,10 @@ def prepare_step_outputs(directory: Path, original_name: str) -> None:
     )
 
 
+class ConversionTimedOut(RuntimeError):
+    """The conversion took too long. Not repeated: the same file would hold the slot again."""
+
+
 def request_cancel(job_id: str) -> None:
     with cancel_requests_lock:
         cancel_requests.add(job_id)
@@ -289,7 +293,7 @@ def run_converter_process(job_id: str, directory: Path, input_path: Path) -> tup
             if remaining <= 0:
                 process.kill()
                 process.communicate()
-                raise TimeoutError("conversion timed out")
+                raise ConversionTimedOut("conversion timed out")
             try:
                 stdout, stderr = process.communicate(timeout=min(0.2, remaining))
                 break
@@ -348,7 +352,7 @@ def convert_once(job_id: str) -> float | None:
             )
             logger.info("conversion_cancelled job_id=%s", job_id)
         elif failure is not None:
-            retryable = isinstance(failure, (OSError, TimeoutError))
+            retryable = isinstance(failure, OSError)
             if retryable and int(record.get("attempts", 0)) < MAX_ATTEMPTS:
                 record.update(state="QUEUED", error=str(failure)[-4000:])
                 write_job(directory, record)
@@ -362,7 +366,11 @@ def convert_once(job_id: str) -> float | None:
                 )
                 increment_metric("retries")
                 return delay
-            record.update(state="FAILED", error=str(failure)[-4000:])
+            record.update(
+                state="FAILED",
+                error=str(failure)[-4000:],
+                timed_out=isinstance(failure, ConversionTimedOut),
+            )
             increment_metric("failed")
             logger.error(
                 "conversion_failed job_id=%s attempt=%s error=%s",
@@ -673,7 +681,7 @@ def job_for_key(idempotency_key: str) -> dict | None:
     """The job that a submission with this key joins, or None when it needs a new one.
 
     A caller that submits a failed job again wants another attempt, unless this worker already
-    used all of its own attempts on it.
+    used all of its own attempts on it, or the conversion took too long.
     """
     with idempotency_lock:
         existing_id = idempotency_jobs.get(idempotency_key)
@@ -684,7 +692,9 @@ def job_for_key(idempotency_key: str) -> dict | None:
         except HTTPException:
             idempotency_jobs.pop(idempotency_key, None)
             return None
-        exhausted = int(record.get("attempts", 0)) >= MAX_ATTEMPTS > 1
+        exhausted = (
+            int(record.get("attempts", 0)) >= MAX_ATTEMPTS > 1 or record.get("timed_out") is True
+        )
         if record.get("state") != "FAILED" or exhausted:
             return record
         idempotency_jobs.pop(idempotency_key, None)

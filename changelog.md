@@ -339,6 +339,13 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Fixed
 
+- **Uploads while a worker is off**: when a CAD or STEP worker cannot be reached, its jobs wait for it, by default up to
+  15 minutes. Before, they failed after about 6 seconds, for example when the CAD computer was restarted.
+- **Slow STEP files**: the STEP worker stops after the first conversion that takes too long. Before, it tried three
+  times, and one file could hold a slot for about 30 minutes. Rebuild the STEP worker.
+- **Reasons from CAD workers**: a failed job shows why a worker refused it or is not ready, and jobs that a worker
+  refused are not sent again. Timeouts, missing licenses and unreadable files of all CAD workers get matching advice.
+
 - **Files kept when a CAD edit is saved**: a new version or revision keeps the Additional Files, other drawings and
   linked files of the revision. Before, it had only the edited file and what was made from it. The files that earlier
   edits left out are still in the earlier versions.

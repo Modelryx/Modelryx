@@ -56,6 +56,7 @@ from modelryx.services.external_workers import (
     JOB_TYPE as EXTERNAL_CAD_JOB_TYPE,
 )
 from modelryx.services.external_workers import (
+    default_worker_unreachable,
     dispatch_order,
     matching_workers,
     supports_model_state,
@@ -63,6 +64,12 @@ from modelryx.services.external_workers import (
 )
 from modelryx.services.glb_thumbnail import THUMBNAIL_NAME, render_glb_thumbnail, up_axis
 from modelryx.services.storage import StorageProvider, get_storage
+from modelryx.services.worker_errors import (
+    UNREACHABLE_ERRORS,
+    ExternalWorkerJobFailed,
+    raise_for_worker_status,
+    worker_reason,
+)
 from modelryx.services.worker_output_policy import allowed_worker_outputs, preferred_worker_outputs
 from modelryx.services.worker_polling import read_job_status
 
@@ -128,13 +135,8 @@ class ProcessingDeferred(RuntimeError):
         self.limited = limited
 
 
-class ExternalWorkerJobFailed(RuntimeError):
-    """An external CAD worker ended the job as Failed and said whether a retry can help (IV-05)."""
-
-    def __init__(self, message: str, code: str | None = None, retryable: bool | None = None):
-        super().__init__(message)
-        self.code = code
-        self.retryable = retryable
+class WorkerWaitExceeded(RuntimeError):
+    """A worker stayed unavailable for longer than a job may wait for it."""
 
 
 # Worker error codes that mean the same thing as one of our own failure codes.
@@ -156,7 +158,37 @@ EXTERNAL_WORKER_ERROR_CODES = {
     # The worker rejected the source itself (bad package, hash, unreadable file). A more specific
     # code from the message (a missing reference, a protected document) still wins (IV-13).
     "INVALID_INPUT": "INVALID_DOCUMENT",
+    "INVALID_SOURCE": "INVALID_DOCUMENT",
+    "SOURCE_TOO_LARGE": "RESOURCE_LIMIT",
+    "TIMEOUT": "TIMEOUT",
+    "JOB_EXPIRED": "TIMEOUT",
+    "WORKER_AUTHENTICATION": "WORKER_CONFIGURATION",
+    "OUT_OF_MEMORY": "OUT_OF_MEMORY",
+    "NATIVE_CRASH": "NATIVE_PROCESS_CRASH",
 }
+# Each worker puts the name of its CAD system in front of these.
+EXTERNAL_WORKER_ERROR_SUFFIXES = (
+    ("_TIMEOUT", "TIMEOUT"),
+    ("_UNAVAILABLE", "WORKER_UNAVAILABLE"),
+    ("_UNRESPONSIVE", "WORKER_UNAVAILABLE"),
+    ("_CONNECTION_LOST", "WORKER_UNAVAILABLE"),
+    ("_NOT_CONFIGURED", "WORKER_CONFIGURATION"),
+    ("_NOT_INSTALLED", "WORKER_CONFIGURATION"),
+    ("_PROCESSING_DISABLED", "WORKER_CONFIGURATION"),
+    ("_SOURCE_INVALID", "INVALID_DOCUMENT"),
+)
+
+
+def external_worker_error_code(code: str | None) -> str | None:
+    """Our failure code for the code of a worker, or None when only its message can tell."""
+    if not code:
+        return None
+    if code in EXTERNAL_WORKER_ERROR_CODES:
+        return EXTERNAL_WORKER_ERROR_CODES[code]
+    return next(
+        (ours for suffix, ours in EXTERNAL_WORKER_ERROR_SUFFIXES if code.endswith(suffix)), None
+    )
+
 
 _WORKER_UNAVAILABLE = ProcessingFailure(
     "WORKER_UNAVAILABLE",
@@ -168,6 +200,12 @@ _WORKER_CONFIGURATION = ProcessingFailure(
     False,
     "Correct the worker endpoint or authentication configuration, then retry the stage.",
 )
+# Text that classify_processing_failure recognises, for codes that need no more than its advice.
+_MESSAGE_FOR_CODE = {
+    "RESOURCE_LIMIT": "resource limit",
+    "OUT_OF_MEMORY": "out of memory",
+    "NATIVE_PROCESS_CRASH": "access violation",
+}
 _INVALID_DOCUMENT = ProcessingFailure(
     "INVALID_DOCUMENT",
     False,
@@ -185,14 +223,16 @@ def classify_processing_failure(error: Exception) -> ProcessingFailure:
             "Start a new processing request if a preview is still required.",
         )
     if isinstance(error, ExternalWorkerJobFailed) and (
-        isinstance(error.retryable, bool) or error.code in EXTERNAL_WORKER_ERROR_CODES
+        isinstance(error.retryable, bool) or external_worker_error_code(error.code)
     ):
         # The worker's code says what kind of failure it was, so it is not lost to message text
         # (IV-13), and the worker knows whether a retry can help, so a failure has one retry
         # owner (IV-05). Our code and advice still come from the message when it is more specific.
-        mapped = EXTERNAL_WORKER_ERROR_CODES.get(error.code or "")
+        mapped = external_worker_error_code(error.code)
         base = classify_processing_failure(
-            TimeoutError(str(error)) if mapped == "TIMEOUT" else RuntimeError(str(error))
+            TimeoutError(str(error))
+            if mapped == "TIMEOUT"
+            else RuntimeError(_MESSAGE_FOR_CODE.get(mapped or "", str(error)))
         )
         if error.code == "SOLIDWORKS_TERMINATION_UNCONFIRMED":
             base = ProcessingFailure(
@@ -213,7 +253,15 @@ def classify_processing_failure(error: Exception) -> ProcessingFailure:
         elif mapped == "INVALID_DOCUMENT" and base.code == "PROCESSING_ERROR":
             base = _INVALID_DOCUMENT
         retryable = error.retryable if isinstance(error.retryable, bool) else base.retryable
-        return ProcessingFailure(base.code, retryable, base.suggestion)
+        suggestion = base.suggestion
+        if base.code == "PROCESSING_ERROR" and not retryable:
+            # The general advice is to retry, which cannot help here.
+            suggestion = (
+                "Read the message of the worker and correct the cause before generating again."
+                if mapped is None
+                else suggestion
+            )
+        return ProcessingFailure(base.code, retryable, suggestion)
     if "model state" in message:
         return ProcessingFailure(
             "MODEL_STATE_UNAVAILABLE",
@@ -950,6 +998,14 @@ STEP_WORKER_OUTPUTS = {
 OPTIONAL_STEP_WORKER_OUTPUTS = {"pmi"}
 
 
+class StepWorkerNotReady(RuntimeError):
+    """The STEP worker cannot be reached, is starting, or has a full queue."""
+
+    def __init__(self, response: httpx.Response | None = None):
+        super().__init__("The STEP worker is not ready")
+        self.response = response
+
+
 def run_step_processing_job(
     source: Path,
     output_directory: Path,
@@ -957,8 +1013,12 @@ def run_step_processing_job(
     *,
     cancellation_callback: Callable[[], None] | None = None,
     job_id: uuid.UUID | None = None,
+    accepted_callback: Callable[[], None] | None = None,
 ) -> dict:
-    """Submit a STEP document and download the worker's complete output set."""
+    """Submit a STEP document and download the worker's complete output set.
+
+    Raises StepWorkerNotReady when the worker has not taken the document, so it can be sent later.
+    """
     if cancellation_callback is not None and job_id is None:
         raise ValueError("Cancellable geometry requests require a unique processing job ID")
     step_key = outbound_worker_key(settings, settings.step_worker_url)
@@ -973,19 +1033,20 @@ def run_step_processing_job(
     }
     timeout = httpx.Timeout(settings.converter_timeout_seconds)
     with httpx.Client(timeout=timeout) as client, source.open("rb") as stream:
-        created = client.post(
-            urljoin(base_url, "api/v1/jobs"),
-            headers=headers,
-            files={"source": (source.name, stream, "model/step")},
-        )
-        if not created.is_success:
-            detail = created.text.strip()[:2000]
-            raise RuntimeError(
-                f"STEP worker rejected {source.name}: HTTP {created.status_code}"
-                + (f": {detail}" if detail else "")
+        try:
+            created = client.post(
+                urljoin(base_url, "api/v1/jobs"),
+                headers=headers,
+                files={"source": (source.name, stream, "model/step")},
             )
-        created.raise_for_status()
+        except (httpx.ConnectError, httpx.ConnectTimeout) as error:
+            raise StepWorkerNotReady() from error
+        if created.status_code in {429, 503}:
+            raise StepWorkerNotReady(created)
+        raise_for_worker_status(created, "STEP")
         record = created.json()
+        if accepted_callback:
+            accepted_callback()
         status_url = urljoin(base_url, record["links"]["self"].lstrip("/"))
         deadline = time.monotonic() + settings.converter_timeout_seconds
 
@@ -1030,7 +1091,8 @@ def run_step_processing_job(
                     )
                 return record
             if state == "FAILED":
-                raise RuntimeError(str(record.get("error") or "STEP processing failed"))
+                message = str(record.get("error") or "STEP processing failed")
+                raise TimeoutError(message) if record.get("timed_out") else RuntimeError(message)
             if state == "CANCELLED":
                 raise ProcessingCancelled(
                     str(record.get("error") or "STEP conversion was cancelled")
@@ -1740,13 +1802,18 @@ def process_step_job(db: Session, job: ProcessingJob, settings: Settings) -> Non
         metadata_path = Path(directory) / "part-metadata.json"
         raw_metadata_path = Path(directory) / "step-raw-metadata.json"
         update_stage(db, job, "CONVERTING", 35)
-        worker_result = run_step_processing_job(
-            source,
-            Path(directory),
-            settings,
-            cancellation_callback=lambda: check_processing_cancelled(db, job),
-            job_id=job.id,
-        )
+        try:
+            worker_result = run_step_processing_job(
+                source,
+                Path(directory),
+                settings,
+                cancellation_callback=lambda: check_processing_cancelled(db, job),
+                job_id=job.id,
+                accepted_callback=lambda: _end_wait_for_worker(db, job),
+            )
+        except StepWorkerNotReady as error:
+            _wait_for_external_worker(job, settings, "STEP", error.response)
+            raise
         worker_version = str(worker_result.get("worker_version") or "").strip()
         if not worker_version:
             raise RuntimeError("STEP worker did not report its version")
@@ -1933,6 +2000,9 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
         raise RuntimeError("verified native artifact is missing")
     workers = matching_workers(db, primary.original_filename, revision.cad_system, settings)
     if not workers:
+        if default_worker_unreachable(db, settings):
+            # Which files this worker takes is only known while it runs.
+            _wait_for_external_worker(job, settings, "CAD", None)
         raise RuntimeError("No enabled external worker matches the source")
     model_state = (job.diagnostics_json or {}).get("requested_model_state")
     if model_state is not None:
@@ -2002,13 +2072,7 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
                 != source_file.sha256.casefold()
             ):
                 raise RuntimeError("Verified native source bytes no longer match the snapshot")
-        if "waiting_for_worker_since" in (job.diagnostics_json or {}):
-            hold_job_claim(db, job)
-            diagnostics = dict(job.diagnostics_json)
-            diagnostics.pop("waiting_for_worker_since", None)
-            diagnostics.pop("waiting_for_worker", None)
-            job.diagnostics_json = diagnostics
-            db.commit()
+        _end_wait_for_worker(db, job)
         # Past this point a POST may have reached the worker. Never fail over an upload.
         logger.info("external_cad_dispatch job_id=%s worker_id=%s", job.id, external_worker["id"])
         _dispatch_external_cad_job(
@@ -2039,6 +2103,7 @@ def _reserve_external_worker(db, job, settings, workers, slots: ExitStack) -> tu
     timeout = 3.0 if len(workers) > 1 else 60.0
     for worker in dispatch_order(workers):
         check_processing_cancelled(db, job)
+        cad_system = worker["capabilities"]["cadSystem"]
         base_url = worker["url"].rstrip("/")
         worker_key = outbound_worker_key(settings, worker["url"])
         if not worker_key:
@@ -2048,7 +2113,7 @@ def _reserve_external_worker(db, job, settings, workers, slots: ExitStack) -> tu
         try:
             with httpx.Client(timeout=httpx.Timeout(timeout), follow_redirects=False) as client:
                 response = client.get(f"{base_url}/api/v1/capabilities", headers=headers)
-                response.raise_for_status()
+                raise_for_worker_status(response, cad_system)
                 advertised = response.json()
                 if validate_capabilities(advertised) != worker["capabilities"]:
                     failure = RuntimeError(
@@ -2057,10 +2122,14 @@ def _reserve_external_worker(db, job, settings, workers, slots: ExitStack) -> tu
                     continue
                 readiness = client.get(f"{base_url}/ready")
                 if readiness.status_code == 503:
-                    waiting = (worker["capabilities"]["cadSystem"], readiness)
+                    waiting = (cad_system, readiness)
                     continue
-                readiness.raise_for_status()
-        except (httpx.HTTPError, ValueError, TypeError) as exc:
+                raise_for_worker_status(readiness, cad_system)
+        except UNREACHABLE_ERRORS:
+            # Nothing was uploaded yet. A worker that answered tells more about the wait.
+            waiting = waiting or (cad_system, None)
+            continue
+        except (httpx.HTTPError, ExternalWorkerJobFailed, ValueError, TypeError) as exc:
             failure = exc
             continue
         try:
@@ -2162,7 +2231,7 @@ def _dispatch_external_cad_job(
                         ),
                     },
                 )
-            response.raise_for_status()
+            raise_for_worker_status(response, cad_system)
             deadline = time.monotonic() + settings.converter_timeout_seconds
             remote: dict = response.json()
             status_url = f"{base_url}/api/v1/jobs/{remote_job_id}"
@@ -2584,6 +2653,18 @@ def defer_job(db: Session, job: ProcessingJob, deferral: ProcessingDeferred) -> 
     )
 
 
+def _end_wait_for_worker(db: Session, job: ProcessingJob) -> None:
+    """The worker takes the job, so a later wait starts from zero again."""
+    if "waiting_for_worker_since" not in (job.diagnostics_json or {}):
+        return
+    hold_job_claim(db, job)
+    diagnostics = dict(job.diagnostics_json)
+    diagnostics.pop("waiting_for_worker_since", None)
+    diagnostics.pop("waiting_for_worker", None)
+    job.diagnostics_json = diagnostics
+    db.commit()
+
+
 def _retry_after_seconds(response: httpx.Response, default: int = 15) -> int:
     try:
         value = int(response.headers.get("Retry-After", default))
@@ -2593,24 +2674,30 @@ def _retry_after_seconds(response: httpx.Response, default: int = 15) -> int:
 
 
 def _wait_for_external_worker(
-    job: ProcessingJob, settings: Settings, cad_system: str, response: httpx.Response
+    job: ProcessingJob, settings: Settings, cad_system: str, response: httpx.Response | None
 ) -> None:
-    """A worker answered /ready with 503: wait for it, up to the configured limit (IV-06)."""
-    try:
-        detail = response.json()
-    except ValueError:
-        detail = {}
-    status = detail.get("status") if isinstance(detail, dict) else None
-    license_detail = (detail.get("license") or {}) if isinstance(detail, dict) else {}
-    reason = (
-        f"The {cad_system} worker is "
-        + ("starting" if status == "starting" else "not ready")
-        + (
-            f": {license_detail.get('detail')}"
-            if isinstance(license_detail, dict) and license_detail.get("detail")
-            else ""
+    """Wait for a worker that is not ready, up to the configured limit (IV-06).
+
+    ``response`` is its answer, or None when it cannot be reached.
+    """
+    if response is None:
+        reason = f"The {cad_system} worker cannot be reached"
+    else:
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        status = body.get("status") if isinstance(body, dict) else None
+        state = (
+            "busy"
+            if response.status_code == 429
+            else "starting"
+            if status == "starting"
+            else "not ready"
         )
-    )
+        reason = f"The {cad_system} worker is {state}"
+        if detail := worker_reason(response):
+            reason += f": {detail.rstrip('.')}"
     since_text = (job.diagnostics_json or {}).get("waiting_for_worker_since")
     if since_text:
         try:
@@ -2620,11 +2707,11 @@ def _wait_for_external_worker(
         if datetime.now(UTC) - since > timedelta(
             seconds=settings.external_worker_ready_wait_seconds
         ):
-            raise RuntimeError(
+            raise WorkerWaitExceeded(
                 f"{reason}. It stayed temporarily unavailable for more than "
                 f"{settings.external_worker_ready_wait_seconds} seconds."
             )
-    raise ProcessingDeferred(reason, _retry_after_seconds(response))
+    raise ProcessingDeferred(reason, _retry_after_seconds(response) if response is not None else 15)
 
 
 def fail_job(db: Session, job: ProcessingJob, error: Exception) -> None:
@@ -2721,6 +2808,10 @@ def fail_job(db: Session, job: ProcessingJob, error: Exception) -> None:
         job.stage = "QUEUED"
         job.progress_percent = 0
         job.available_at = datetime.now(UTC) + timedelta(seconds=2**job.attempt_count)
+        since = previous_diagnostics.get("waiting_for_worker_since")
+        if isinstance(error, WorkerWaitExceeded) and since:
+            # The other attempts share this wait; each would otherwise wait the full time again.
+            job.diagnostics_json = {**job.diagnostics_json, "waiting_for_worker_since": since}
     else:
         job.state = "FAILED"
         job.stage = "FAILED"

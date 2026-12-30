@@ -17,6 +17,7 @@ from modelryx.core.config import Settings, get_settings
 from modelryx.core.worker_credentials import WORKER_KEY_HEADER, outbound_worker_key
 from modelryx.models import ApplicationSetting
 from modelryx.services.cad_systems import cad_system_identity
+from modelryx.services.worker_errors import UNREACHABLE_ERRORS
 from modelryx.services.worker_output_policy import validate_processing_profile
 
 PREFIX = "external_worker."
@@ -314,6 +315,26 @@ def dispatch_order(workers: list[dict]) -> Iterator[dict]:
             rotation.remove(url)
             rotation.append(url)
         yield remaining.pop(url)
+
+
+def default_worker_unreachable(db: Session, settings: Settings) -> bool:
+    """Whether the configured CAD server, which nobody has to register, does not answer now."""
+    from modelryx.services.cad_worker_settings import CAD_WORKER_KEY, configured_url, worker_default
+
+    url = configured_url(db, CAD_WORKER_KEY, worker_default(settings))
+    worker_key = outbound_worker_key(settings, url)
+    if not url or not worker_key:
+        return False
+    try:
+        with httpx.Client(timeout=3.0, follow_redirects=False) as client:
+            client.get(
+                f"{url.rstrip('/')}/api/v1/capabilities", headers={WORKER_KEY_HEADER: worker_key}
+            )
+    except UNREACHABLE_ERRORS:
+        return True
+    except httpx.HTTPError:
+        return False
+    return False
 
 
 def discover_workers(db: Session, settings: Settings) -> list[dict]:

@@ -144,7 +144,8 @@ How Modelryx schedules and retries external jobs:
 
 - **Readiness.** Modelryx calls `/ready` before each upload. A 503 puts the job back in the queue
   without using an attempt, and Modelryx checks again after the response's `Retry-After` seconds
-  (5 to 120, default 15). A job fails as `WORKER_UNAVAILABLE` (retryable) once the worker has stayed
+  (5 to 120, default 15). A worker that cannot be reached is waited for in the same way, checked
+  every 15 seconds. The reason shown to people comes from `detail`, `reason` or `license.detail`. A job fails as `WORKER_UNAVAILABLE` (retryable) once the worker has stayed
   unavailable for `MODELRYX_EXTERNAL_WORKER_READY_WAIT_SECONDS` (900). Answer 503 with
   `Retry-After` while the worker is starting, instead of failing the first jobs after a restart.
 - **Capacity.** Advertise `maxConcurrentJobs` (1 to 64) in capabilities. Across every general-worker
@@ -154,11 +155,16 @@ How Modelryx schedules and retries external jobs:
   its own connection (outside the pool), which PostgreSQL frees if the process dies. Without
   `maxConcurrentJobs`, Modelryx sets no limit.
 - **Retries.** A `Failed` job's `error.retryable` decides whether Modelryx retries it (up to three
-  attempts, each with a new job ID). `error.code` `NATIVE_TIMEOUT` is reported as `TIMEOUT`;
-  `*_UNAVAILABLE`, `*_UNRESPONSIVE` and `WORKER_STOPPED` as `WORKER_UNAVAILABLE`. Give each failure
+  attempts, each with a new job ID). `error.code` `*_TIMEOUT` is reported as `TIMEOUT`;
+  `*_UNAVAILABLE`, `*_UNRESPONSIVE`, `*_CONNECTION_LOST` and `WORKER_STOPPED` as `WORKER_UNAVAILABLE`;
+  `*_NOT_CONFIGURED` and `*_NOT_INSTALLED` as `WORKER_CONFIGURATION`; `INVALID_INPUT`, `INVALID_SOURCE`
+  and `*_SOURCE_INVALID` as `INVALID_DOCUMENT`. Give each failure
   kind one retry owner. A worker should retry quick transient faults itself, and leave long ones
   (a native timeout) to Modelryx as retryable, so one bad file does not use its whole budget
   several times inside one Modelryx attempt.
+- **Refused uploads.** Answer 400 with `{"detail": "...", "code": "..."}` (`error` is read too).
+  Modelryx shows the reason and does not send the job again, as after every other 4xx except 408,
+  425 and 429.
 
 ## Verification and implementation order
 

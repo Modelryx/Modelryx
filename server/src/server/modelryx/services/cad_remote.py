@@ -12,6 +12,7 @@ import httpx
 from modelryx_worker_sdk import validate_result as validate_worker_result
 
 from modelryx.core.worker_credentials import WORKER_KEY_HEADER, outbound_worker_key
+from modelryx.services.worker_errors import raise_for_worker_status
 from modelryx.services.worker_polling import read_job_status
 
 OUTPUTS = {
@@ -122,7 +123,7 @@ def convert_remote(
     try:
         with httpx.Client(timeout=60, follow_redirects=False) as client:
             capabilities = client.get(f"{base}/api/v1/capabilities", headers=headers)
-            capabilities.raise_for_status()
+            raise_for_worker_status(capabilities, "CAD")
             advertised = capabilities.json()
             roles = advertised.get("outputRoles", [])
             package = uses_preview_package(advertised)
@@ -161,7 +162,7 @@ def convert_remote(
                         "source": (upload.name, stream, media_type),
                     },
                 )
-            response.raise_for_status()
+            raise_for_worker_status(response, "CAD")
 
             def check_active() -> None:
                 check_cancelled()
