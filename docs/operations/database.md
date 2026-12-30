@@ -43,7 +43,8 @@ How the pools are derived:
 
 - **General worker:** one connection per job slot and refresh slot
   (`MODELRYX_GENERAL_WORKER_CONCURRENCY` + `MODELRYX_GENERAL_WORKER_REFRESH_CONCURRENCY`), plus
-  three for the heartbeat, maintenance and the maintenance leader lock, plus 2 overflow.
+  one for the save slot and three for the heartbeat, maintenance and the maintenance leader lock, plus 2
+  overflow.
 - **API:** the budget left after the general workers, split evenly across API processes, between
   4 and 40 connections each (40 is the request thread pool). Half are persistent, half overflow.
 - **AI admission:** with `MODELRYX_AI_PROVIDER_LIMITS_ENABLED=true`, each process may open up to 8
@@ -52,7 +53,7 @@ How the pools are derived:
 - **Tools** (`reconcile`, migrations and checks) use a pool of 2 plus 3 overflow, outside the budget.
 
 With the defaults (one API process, one general worker with 2 job slots and 1 refresh slot) the
-API gets 20 + 20 connections, the worker 6 + 2, and the planned peak is 59 of the 80 budget. With
+API gets 20 + 20 connections, the worker 7 + 2, and the planned peak is 60 of the 80 budget. With
 four API processes each gets 4 + 5.
 
 When you set the pool size or overflow explicitly, those values apply to every API and general

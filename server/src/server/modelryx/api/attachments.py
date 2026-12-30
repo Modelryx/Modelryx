@@ -46,6 +46,12 @@ from modelryx.models.schemas import (
     AttachmentVersionPlan,
     AttachmentVersionResponse,
 )
+from modelryx.services.revision_content import (
+    ReleasedRevisionError,
+    create_content_version,
+    lock_working_revision,
+    snapshot_content,
+)
 from modelryx.services.storage import StorageProvider, get_storage, upload_partial_path
 
 router = APIRouter(prefix="/api/v1", tags=["attachments"])
@@ -691,11 +697,10 @@ def require_working_revision(db: Session, revision_id: uuid.UUID | None) -> None
     """
     if revision_id is None:
         return
-    lifecycle = db.scalar(
-        select(Revision.lifecycle_state).where(Revision.id == revision_id).with_for_update()
-    )
-    if lifecycle != "WORKING":
-        raise HTTPException(status_code=409, detail="Released revisions are immutable")
+    try:
+        lock_working_revision(db, revision_id)
+    except ReleasedRevisionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 def ensure_revision_attachment_relation(
@@ -770,7 +775,7 @@ def publish_revision_attachment_snapshot(
     require_working_revision(db, relation.revision_id)
     previous_links = list(
         db.scalars(
-            select(RevisionContentSnapshotArtifact)
+            select(RevisionContentSnapshotArtifact.relation_id)
             .where(RevisionContentSnapshotArtifact.snapshot_id == latest.id)
             .order_by(
                 RevisionContentSnapshotArtifact.sequence,
@@ -778,32 +783,13 @@ def publish_revision_attachment_snapshot(
             )
         )
     )
-    snapshot = RevisionContentSnapshot(
-        revision_id=relation.revision_id,
-        sequence=latest.sequence + 1,
-        commit_id=uuid.uuid4(),
+    return create_content_version(
+        db,
+        relation.revision_id,
+        [*previous_links, relation.id],
+        actor_id=user_id,
         comment="Additional File linked to revision",
-        created_by=user_id,
     )
-    db.add(snapshot)
-    db.flush()
-    for sequence, link in enumerate(previous_links):
-        db.add(
-            RevisionContentSnapshotArtifact(
-                snapshot_id=snapshot.id,
-                relation_id=link.relation_id,
-                sequence=sequence,
-            )
-        )
-    db.add(
-        RevisionContentSnapshotArtifact(
-            snapshot_id=snapshot.id,
-            relation_id=relation.id,
-            sequence=len(previous_links),
-        )
-    )
-    db.flush()
-    return snapshot
 
 
 def publish_revision_attachment_removal(
@@ -824,48 +810,21 @@ def publish_revision_attachment_removal(
         raise HTTPException(
             status_code=409, detail="Target Item Revision has no committed content snapshot"
         )
-    links = list(
-        db.scalars(
-            select(RevisionContentSnapshotArtifact)
-            .where(RevisionContentSnapshotArtifact.snapshot_id == latest.id)
-            .order_by(RevisionContentSnapshotArtifact.sequence)
-        )
-    )
-    retained = []
-    removed = False
-    for link in links:
-        relation = db.get(RevisionArtifactRelation, link.relation_id)
-        artifact = db.get(Artifact, relation.artifact_id) if relation else None
-        if (
-            relation
-            and relation.relation_type == "ATTACHMENT"
-            and artifact
-            and artifact.attachment_id == attachment_id
-        ):
-            removed = True
-        else:
-            retained.append(link)
-    if not removed:
+    content = snapshot_content(db, latest.id)
+    retained = [
+        relation.id
+        for relation, artifact in content
+        if relation.relation_type != "ATTACHMENT" or artifact.attachment_id != attachment_id
+    ]
+    if len(retained) == len(content):
         raise HTTPException(status_code=409, detail="Attachment is not present in this revision")
-    snapshot = RevisionContentSnapshot(
-        revision_id=revision_id,
-        sequence=latest.sequence + 1,
-        commit_id=uuid.uuid4(),
+    return create_content_version(
+        db,
+        revision_id,
+        retained,
+        actor_id=user_id,
         comment="Attachment removed from revision",
-        created_by=user_id,
     )
-    db.add(snapshot)
-    db.flush()
-    for sequence, link in enumerate(retained):
-        db.add(
-            RevisionContentSnapshotArtifact(
-                snapshot_id=snapshot.id,
-                relation_id=link.relation_id,
-                sequence=sequence,
-            )
-        )
-    db.flush()
-    return snapshot
 
 
 @router.post(

@@ -6,6 +6,8 @@ One process runs:
   parts from a form, then processing jobs (STEP, external CAD, assembly bundles). Claims use
   ``SKIP LOCKED``, so slots and replicas never take the same row, and jobs of one revision never run
   at the same time.
+* One save slot, which runs staging commits only. A check-in does not wait while CAD jobs hold
+  all job slots.
 * ``general_worker_refresh_concurrency`` knowledge refresh slots, so a slow AI provider does not
   hold up processing.
 * One maintenance thread. Only the replica that holds a PostgreSQL advisory lock runs
@@ -32,6 +34,7 @@ from sqlalchemy import Connection, func, select, text
 from modelryx.core import db as core_db
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import SessionLocal
+from modelryx.core.db_pool import SAVE_SLOTS
 
 logger = logging.getLogger("modelryx.worker")
 
@@ -179,7 +182,12 @@ def run_maintenance(db, settings: Settings) -> None:
         create_checkout_expiry_notifications,
         record_checkout_notification_run,
     )
-    from modelryx.services.processing import live_worker_claims, recover_abandoned_jobs
+    from modelryx.services.processing import (
+        LOST_JOB_HEARTBEAT_TIMEOUTS,
+        live_worker_claims,
+        lost_work_seconds,
+        recover_abandoned_jobs,
+    )
     from modelryx.services.staging_workflow import recover_staging_workflows
     from modelryx.services.storage import get_storage
 
@@ -192,12 +200,16 @@ def run_maintenance(db, settings: Settings) -> None:
         )
 
     def recover_workflows() -> None:
-        requeued = recover_staging_workflows(
-            db,
-            settings.processing_stale_seconds,
-            live_worker_claims(db, settings).staging_ids,
+        # The same limits as for jobs.
+        live = live_worker_claims(db, settings, heartbeat_timeouts=LOST_JOB_HEARTBEAT_TIMEOUTS)
+        recovered = recover_staging_workflows(
+            db, lost_work_seconds(db, settings), live.staging_ids
         )
-        logger.info("staging_workflow_recovery_completed requeued=%s", requeued)
+        logger.info(
+            "staging_workflow_recovery_completed requeued=%s failed=%s",
+            recovered.requeued,
+            recovered.failed,
+        )
 
     def notify_checkouts() -> None:
         try:
@@ -304,6 +316,36 @@ def maintenance_loop(settings: Settings, stop: threading.Event) -> None:
         leader.release()
 
 
+def run_save_slot_once(claims: WorkerClaims, settings: Settings) -> bool:
+    """Claim and run one staging commit. Returns if there was work."""
+    from modelryx.services.staging_workflow import (
+        StagingClaimLost,
+        claim_staging_workflow,
+        fail_staging_workflow,
+        process_staging_workflow,
+        workflow_data,
+    )
+
+    with SessionLocal() as db:
+        staging = claim_staging_workflow(db)
+        if staging is None:
+            return False
+        staging_id, claim_id = staging.id, workflow_data(staging)["claim_id"]
+        logger.info("staging_workflow_claimed staging_id=%s", staging_id)
+        with claims.staging(staging_id):
+            try:
+                process_staging_workflow(db, staging_id, settings, claim_id)
+                logger.info("staging_workflow_finished staging_id=%s", staging_id)
+            except StagingClaimLost:
+                db.rollback()
+                logger.warning("staging_workflow_claim_lost staging_id=%s", staging_id)
+            except Exception as exc:
+                db.rollback()
+                fail_staging_workflow(db, staging_id, exc, claim_id)
+                logger.exception("staging_workflow_failed staging_id=%s", staging_id)
+        return True
+
+
 def run_job_slot_once(claims: WorkerClaims, settings: Settings) -> bool:
     """Claim and run one staging commit, new part or processing job. Returns if there was work."""
     from modelryx.cad.part_drafts import (
@@ -319,26 +361,10 @@ def run_job_slot_once(claims: WorkerClaims, settings: Settings) -> bool:
         fail_job,
         process_job,
     )
-    from modelryx.services.staging_workflow import (
-        claim_staging_workflow,
-        fail_staging_workflow,
-        process_staging_workflow,
-    )
 
+    if run_save_slot_once(claims, settings):
+        return True
     with SessionLocal() as db:
-        staging_workflow = claim_staging_workflow(db)
-        if staging_workflow is not None:
-            staging_id = staging_workflow.id
-            logger.info("staging_workflow_claimed staging_id=%s", staging_id)
-            with claims.staging(staging_id):
-                try:
-                    process_staging_workflow(db, staging_id, settings)
-                    logger.info("staging_workflow_finished staging_id=%s", staging_id)
-                except Exception as exc:
-                    db.rollback()
-                    fail_staging_workflow(db, staging_id, exc)
-                    logger.exception("staging_workflow_failed staging_id=%s", staging_id)
-            return True
         draft = claim_part_draft(db)
         if draft is not None:
             draft_id, attempt = draft.id, draft.attempt_count
@@ -430,6 +456,16 @@ def run(settings: Settings | None = None, stop: threading.Event | None = None) -
             daemon=True,
         )
     ]
+    for index in range(SAVE_SLOTS):
+        name = f"save-{index + 1}"
+        threads.append(
+            threading.Thread(
+                target=slot_loop,
+                args=(name, run_save_slot_once, claims, settings, stop),
+                name=f"general-worker-{name}",
+                daemon=True,
+            )
+        )
     for index in range(settings.general_worker_concurrency):
         name = f"job-{index + 1}"
         threads.append(

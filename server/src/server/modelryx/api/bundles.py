@@ -32,6 +32,7 @@ from modelryx.services.artifact_content import (
     latest_content_snapshot_id,
 )
 from modelryx.services.processing import (
+    hold_job_claim,
     sha256_file,
     store_output,
     update_stage,
@@ -345,6 +346,7 @@ def process_bundle_job(db: Session, job: ProcessingJob, settings: Settings) -> N
         # A download is read-only revision activity. Keep the generated archive as
         # the task artifact, but never publish it into a new revision snapshot.
         # Publishing here can change the authoritative file set simply by downloading it.
+        hold_job_claim(db, job)
         db.flush()
         bundle.artifact_id = output.id
         bundle.state = "READY"

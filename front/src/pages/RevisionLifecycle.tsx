@@ -4,6 +4,7 @@ import { api, type Revision } from '../api';
 import { Button } from '../components/Button';
 import { ResourceState, useResource } from '../components/ResourceState';
 import { ApprovalViewPicker } from './ApprovalViews';
+import { ReleaseWarning, type ReleaseWarningData } from './ReleaseWarning';
 import { RevisionImpactPanel } from './RevisionImpactPanel';
 import './RevisionLifecycle.css';
 
@@ -119,6 +120,10 @@ export function RevisionLifecyclePanel({
   const versions = useResource<Snapshot[]>(
     `/item-revisions/${encodeURIComponent(revision.id)}/content-snapshots`
   );
+  // Read again here: components may have changed since the page was opened.
+  const release = useResource<{ release_warning?: ReleaseWarningData | null }>(
+    action === 'release' ? `${path}/action-availability` : null
+  );
   const [group, setGroup] = useState('');
   const [comment, setComment] = useState('');
   const [incident, setIncident] = useState('');
@@ -148,7 +153,8 @@ export function RevisionLifecyclePanel({
     !approvals.error &&
     !versions.loading &&
     !versions.error &&
-    (action !== 'approval' || (!groups.loading && !groups.error));
+    (action !== 'approval' || (!groups.loading && !groups.error)) &&
+    (action !== 'release' || (!release.loading && !release.error));
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -209,6 +215,7 @@ export function RevisionLifecyclePanel({
       <ResourceState state={approvals} />
       <ResourceState state={versions} />
       {action === 'approval' && <ResourceState state={groups} />}
+      {action === 'release' && <ResourceState state={release} />}
       {completed ? (
         <div className="lifecycle-action-result" role="status">
           <strong>
@@ -305,10 +312,13 @@ export function RevisionLifecyclePanel({
             />
           )}
           {action === 'release' && (
-            <p>
-              Release is a controlled lifecycle transition. The server verifies approval,
-              permissions, and the current revision state before applying it.
-            </p>
+            <>
+              <p>
+                Release is a controlled lifecycle transition. The server verifies approval,
+                permissions, and the current revision state before applying it.
+              </p>
+              <ReleaseWarning warning={release.data?.release_warning} />
+            </>
           )}
           {action === 'withdraw' && (
             <p>

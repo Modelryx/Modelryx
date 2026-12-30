@@ -73,6 +73,8 @@ GENERAL_WORKER_TYPE = "PROCESSING"
 # Advisory lock namespace that keeps two jobs of one revision from running at the same time.
 REVISION_CLAIM_LOCK_NAMESPACE = 0x4D52_5631
 CLAIM_CANDIDATES = 10
+# Where a database session keeps the claim of its worker slot.
+JOB_CLAIM = "processing_job_claim"
 logger = logging.getLogger("modelryx.worker")
 cad_worker_adapter = MissingCADWorkerAdapter()
 
@@ -107,6 +109,10 @@ class AbandonedJobRecovery:
 
 class ProcessingCancelled(RuntimeError):
     """Raised at a safe boundary after an authorized cancellation request."""
+
+
+class JobClaimLost(RuntimeError):
+    """The job was given to another worker, or closed, while this one still worked on it."""
 
 
 class ProcessingDeferred(RuntimeError):
@@ -706,6 +712,7 @@ def claim_job(db: Session) -> ProcessingJob | None:
     job.error_detail = None
     db.commit()
     db.refresh(job)
+    db.info[JOB_CLAIM] = (job.id, job.attempt_count, job.started_at)
     logger.info(
         "job_claimed job_id=%s revision_id=%s type=%s attempt=%s",
         job.id,
@@ -714,6 +721,28 @@ def claim_job(db: Session) -> ProcessingJob | None:
         job.attempt_count,
     )
     return job
+
+
+def hold_job_claim(db: Session, job: ProcessingJob, *, lock: bool = True) -> None:
+    """Stop with ``JobClaimLost`` unless the claim that ``claim_job`` made in ``db`` still counts.
+
+    Recovery gives a job to another worker when this one was silent for too long. Call this
+    before each change to the job or its results is saved: the job stays locked until the commit,
+    so it cannot be given away in between. Lock the job before other rows, as recovery does.
+    """
+    claim = db.info.get(JOB_CLAIM)
+    if claim is None or claim[0] != job.id:
+        return
+    statement = select(
+        ProcessingJob.state, ProcessingJob.attempt_count, ProcessingJob.started_at
+    ).where(ProcessingJob.id == job.id)
+    if lock:
+        statement = statement.with_for_update()
+    # A flush would write the changes that may not be saved.
+    with db.no_autoflush:
+        current = db.execute(statement).one_or_none()
+    if current is None or tuple(current) != ("RUNNING", *claim[1:]):
+        raise JobClaimLost("This worker no longer owns the processing job")
 
 
 def _close_failed_revision(
@@ -732,10 +761,10 @@ def _close_failed_revision(
         revision.metadata_status = "INVALID"
 
 
-def _abandoned_before(db: Session, settings: Settings, now: datetime) -> datetime:
-    """Jobs that no worker reports are lost when they started before this time.
+def lost_work_seconds(db: Session, settings: Settings) -> int:
+    """How long after its start work that no worker reports counts as lost.
 
-    A general worker reports its jobs all the time, so a crash shows within a few heartbeats.
+    A general worker reports its work all the time, so a crash shows within a few heartbeats.
     Without any live general worker the reports cannot be trusted, for example just after the
     database was away, and only the long limit counts.
     """
@@ -744,7 +773,7 @@ def _abandoned_before(db: Session, settings: Settings, now: datetime) -> datetim
         seconds = min(
             seconds, settings.worker_heartbeat_timeout_seconds * LOST_JOB_HEARTBEAT_TIMEOUTS
         )
-    return now - timedelta(seconds=seconds)
+    return seconds
 
 
 def recover_abandoned_jobs(db: Session, settings: Settings) -> AbandonedJobRecovery:
@@ -758,7 +787,7 @@ def recover_abandoned_jobs(db: Session, settings: Settings) -> AbandonedJobRecov
     )
     statement = select(ProcessingJob).where(
         ProcessingJob.state == "RUNNING",
-        ProcessingJob.started_at < _abandoned_before(db, settings, now),
+        ProcessingJob.started_at < now - timedelta(seconds=lost_work_seconds(db, settings)),
     )
     if live_job_ids:
         statement = statement.where(ProcessingJob.id.notin_(live_job_ids))
@@ -1173,6 +1202,7 @@ def validate_model_preview(preview: object) -> dict:
 
 
 def update_stage(db: Session, job: ProcessingJob, stage: str, progress: int) -> None:
+    hold_job_claim(db, job)
     if stage == "PUBLISHING":
         # Serialize publication against the cancellation endpoint's job-row lock.
         db.scalar(select(ProcessingJob).where(ProcessingJob.id == job.id).with_for_update())
@@ -1183,6 +1213,8 @@ def update_stage(db: Session, job: ProcessingJob, stage: str, progress: int) -> 
 
 
 def check_processing_cancelled(db: Session, job: ProcessingJob) -> None:
+    """Stop when somebody cancelled the job, or when it belongs to another worker."""
+    hold_job_claim(db, job, lock=False)
     db.refresh(job, attribute_names=["diagnostics_json"])
     cancellation = (job.diagnostics_json or {}).get("cancellation") or {}
     if cancellation.get("requested") is True:
@@ -1198,6 +1230,7 @@ def update_file_stages(
     message: str | None = None,
     stage: str | None = None,
 ) -> None:
+    hold_job_claim(db, job)
     diagnostics = dict(job.diagnostics_json or {})
     rows = dict(diagnostics.get("files") or {})
     for file in files:
@@ -1717,6 +1750,7 @@ def process_step_job(db: Session, job: ProcessingJob, settings: Settings) -> Non
         worker_version = str(worker_result.get("worker_version") or "").strip()
         if not worker_version:
             raise RuntimeError("STEP worker did not report its version")
+        hold_job_claim(db, job)
         job.converter_version = worker_version
         job.cache_key = hashlib.sha256(
             f"{source_artifact.sha256}:step:{worker_version}".encode()
@@ -1828,6 +1862,7 @@ def process_step_job(db: Session, job: ProcessingJob, settings: Settings) -> Non
                     generator_version=worker_version,
                 )
             )
+        hold_job_claim(db, job)
         published_snapshot = publish_worker_outputs(db, revision, source_snapshot, outputs)
         if published_snapshot is None:
             raise RuntimeError("revision content changed before CAD publication")
@@ -1968,6 +2003,7 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
             ):
                 raise RuntimeError("Verified native source bytes no longer match the snapshot")
         if "waiting_for_worker_since" in (job.diagnostics_json or {}):
+            hold_job_claim(db, job)
             diagnostics = dict(job.diagnostics_json)
             diagnostics.pop("waiting_for_worker_since", None)
             diagnostics.pop("waiting_for_worker", None)
@@ -2162,6 +2198,7 @@ def _dispatch_external_cad_job(
                     # Nobody will collect the result, so the CAD system must not keep working.
                     cancel_remote_job(type(error).__name__)
                     raise
+                hold_job_claim(db, job)
                 job.stage = str(remote.get("stage") or "REMOTE_PROCESSING").upper()[:32]
                 job.progress_percent = min(80, max(20, int(remote.get("progress") or 20)))
                 db.commit()
@@ -2411,6 +2448,7 @@ def _dispatch_external_cad_job(
                         generator_version=generator_version,
                     )
                 )
+        hold_job_claim(db, job)
         published_snapshot = publish_worker_outputs(db, revision, source_snapshot, outputs)
         if published_snapshot is None:
             raise RuntimeError("revision content changed before external CAD publication")
@@ -2506,9 +2544,22 @@ def process_job(db: Session, job: ProcessingJob, settings: Settings) -> None:
         raise RuntimeError(f"unsupported processing job type: {job.type}")
 
 
+def _still_claimed(db: Session, job: ProcessingJob) -> bool:
+    """Lock the job, unless another worker has it: then the outcome here no longer matters."""
+    try:
+        hold_job_claim(db, job)
+    except JobClaimLost:
+        db.rollback()
+        logger.warning("job_claim_lost job_id=%s", job.id)
+        return False
+    return True
+
+
 def defer_job(db: Session, job: ProcessingJob, deferral: ProcessingDeferred) -> None:
     """Put a claimed job back in the queue without using an attempt (IV-06, IV-07)."""
     job = db.get(ProcessingJob, job.id)
+    if not _still_claimed(db, job):
+        return
     now = datetime.now(UTC)
     diagnostics = dict(job.diagnostics_json or {})
     if deferral.limited:
@@ -2578,6 +2629,8 @@ def _wait_for_external_worker(
 
 def fail_job(db: Session, job: ProcessingJob, error: Exception) -> None:
     job = db.get(ProcessingJob, job.id)
+    if not _still_claimed(db, job):
+        return
     revision = db.get(Revision, job.revision_id)
     failed_stage = job.stage
     failure = classify_processing_failure(error)

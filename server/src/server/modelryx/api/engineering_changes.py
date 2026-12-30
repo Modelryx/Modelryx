@@ -33,6 +33,7 @@ from modelryx.services.revision_release import (
     can_release_revision,
     check_revision_release,
     release_revision,
+    release_warning,
 )
 
 router = APIRouter(prefix="/api/v1/engineering-changes", tags=["engineering-changes"])
@@ -298,6 +299,7 @@ def _detail(db: Session, change: EngineeringChange, principal: Principal, actor:
         and all(can_release_revision(after, principal, actor.id) for _, _, after in targets)
     )
     release_blocker = None
+    pinned_ids: set[str] = set()
     if can_release and change.status == "IN_REVIEW":
         release_blocker = _package_release_blocker(change, submission)
         if not targets:
@@ -306,12 +308,13 @@ def _detail(db: Session, change: EngineeringChange, principal: Principal, actor:
         item = db.get(Item, target.item_id)
         if can_release and change.status == "IN_REVIEW" and release_blocker is None:
             try:
-                check_revision_release(
+                _, after_evidence, _ = check_revision_release(
                     db, item, after, require_approval=True,
                     expected_snapshot_id=target.after_snapshot_id,
                     expected_evidence_hash=target.after_evidence_hash,
                     change_id=change.id,
                 )
+                pinned_ids.update(after_evidence["revisions"])
             except HTTPException as exc:
                 release_blocker = ReleaseBlocker(
                     f"{item.part_number} · Revision {after.revision_code}: {exc.detail}",
@@ -386,6 +389,12 @@ def _detail(db: Session, change: EngineeringChange, principal: Principal, actor:
         "release_blocker_source": (
             {"section": release_blocker.section, "revision_id": release_blocker.revision_id}
             if release_blocker
+            else None
+        ),
+        # Known only when nothing blocks the release, which is still possible then.
+        "release_warning": (
+            release_warning(db, pinned_ids, {after.id for _, _, after in targets}, principal)
+            if pinned_ids and release_blocker is None
             else None
         ),
     }

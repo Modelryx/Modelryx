@@ -289,6 +289,7 @@ def test_publication_locks_the_job_and_checks_cancellation_before_commit():
         trace.append("lock")
 
     db = SimpleNamespace(
+        info={},
         scalar=lock,
         refresh=lambda *_, **__: trace.append("refresh"),
         commit=lambda: trace.append("commit"),
@@ -402,6 +403,7 @@ def test_fast_completed_native_conversion_cannot_publish_after_cancellation(tmp_
         Item: SimpleNamespace(part_type="PART"),
     }
     db = SimpleNamespace(
+        info={},
         get=lambda model, _: objects[model], commit=lambda: None, refresh=lambda *_, **__: None
     )
     capabilities = caps()

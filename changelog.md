@@ -9,6 +9,8 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- **Warning before a release with components in work**: **Release revision** and the page of a change order list the
+  components, at any level, that are not released. The release is still possible, and its history records how many there were.
 - **STEP files from FreeCAD**: the FreeCAD worker makes a STEP file of every part and assembly, for suppliers and other
   CAD programs. It has what the preview shows, without hidden parts, and is listed under **Artifacts**.
   **Re-register the FreeCAD worker** after rebuilding it; until then Modelryx sends it no jobs.
@@ -340,6 +342,14 @@ summaries, not evidence of a shipped 1.0.0 release.
 - **Files kept when a CAD edit is saved**: a new version or revision keeps the Additional Files, other drawings and
   linked files of the revision. Before, it had only the edited file and what was made from it. The files that earlier
   edits left out are still in the earlier versions.
+- **BOM kept when a CAD edit is saved as a new revision**: the new revision of an assembly had no components. Revisions
+  that were saved this way before are not repaired; the BOM is still in the revision that was edited.
+- **Check-ins no longer wait for long CAD jobs**: the general worker has a slot for them. It uses one more database
+  connection per general worker.
+- **Check-ins of a crashed worker** are tried again after a few minutes instead of one hour, and fail after three
+  attempts instead of being repeated for ever.
+- **Late workers**: with several general workers, one that lost contact for a while can no longer change a job that
+  another one has taken over.
 - **Released revisions stay unchanged**: the API also refuses a CAD edit and Additional Files for them. An edit of a
   revision that was released meanwhile can still be saved as a new revision.
 - **Finished uploads stay closed**: a late request can no longer reopen one, which made it possible to delete the CAD

@@ -243,7 +243,7 @@ def test_staging_recovery_skips_workflows_a_live_worker_reports() -> None:
         )
         db.commit()
 
-        assert recover_staging_workflows(db, 60, live_ids=[ids[0]]) >= 1
+        assert recover_staging_workflows(db, 60, live_ids=[ids[0]]).requeued >= 1
         db.commit()
         db.expire_all()
         live, stale = (db.get(StagingSession, staging_id) for staging_id in ids)
@@ -324,6 +324,7 @@ def test_worker_runs_slots_in_parallel_and_stops_cleanly(monkeypatch) -> None:
         return False
 
     monkeypatch.setattr(general_worker, "run_job_slot_once", job_slot)
+    monkeypatch.setattr(general_worker, "run_save_slot_once", lambda _claims, _settings: False)
     monkeypatch.setattr(general_worker, "run_refresh_slot_once", refresh_slot)
     monkeypatch.setattr(general_worker, "run_maintenance", lambda db, settings: None)
     stop = threading.Event()

@@ -1,0 +1,26 @@
+.release-warning {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--warning);
+  border-radius: 10px;
+  background: var(--warning-soft);
+  color: var(--text);
+  font-size: 13px;
+}
+.release-warning strong {
+  color: var(--warning);
+}
+.release-warning p,
+.release-warning ul {
+  margin: 0;
+}
+.release-warning ul {
+  max-height: 180px;
+  padding-left: 18px;
+  overflow: auto;
+}
+.release-warning a {
+  color: var(--accent);
+}

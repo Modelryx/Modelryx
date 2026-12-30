@@ -89,6 +89,7 @@ The general worker runs queued work in parallel lanes inside one process:
 | Setting | Default | What it controls |
 | --- | --- | --- |
 | `MODELRYX_GENERAL_WORKER_CONCURRENCY` | `2` (1 to 32) | Job slots. Each slot runs one processing job (STEP, external CAD, assembly bundle) or staging commit at a time. |
+| none | `1` | Save slot, for staging commits only. A check-in does not wait while long CAD jobs hold all job slots. |
 | `MODELRYX_GENERAL_WORKER_REFRESH_CONCURRENCY` | `1` (0 to 8) | Knowledge index refreshes, in their own lane so a slow AI provider does not hold up processing. `0` leaves refreshes to other replicas. |
 
 Maintenance (abandoned job recovery, checkout and approval notifications, history expiry, refresh
@@ -106,7 +107,7 @@ the S3 backend across hosts). Claims are safe across replicas:
   process, listing `running_job_ids` and `running_staging_ids`), and recovery never requeues work
   a live heartbeat reports.
 
-Each worker sizes its database pool from its slots: one connection per slot, plus three for the
+Each worker sizes its database pool from its slots: one connection per slot, including the save slot, plus three for the
 heartbeat, maintenance and the maintenance leader lock. When you scale replicas, set
 `MODELRYX_GENERAL_WORKER_REPLICAS` to the replica count so the API leaves room for them; see
 [connection pools](database.md#connection-pools).
@@ -114,9 +115,11 @@ External CAD workers that run one document at a time still do; extra slots then 
 
 On `docker compose stop` the worker stops claiming and lets running jobs finish until Compose's
 stop timeout (10 seconds by default; raise `stop_grace_period` for long jobs). Work cut off there
-is requeued by recovery. A processing job is requeued once no worker has reported it for four times
-`MODELRYX_WORKER_HEARTBEAT_TIMEOUT_SECONDS` (two minutes by default). Other work, and jobs while no
-general worker is running, wait until they are older than `MODELRYX_PROCESSING_STALE_SECONDS`.
+is requeued by recovery. A processing job or staging commit is requeued once no worker has reported it for
+four times `MODELRYX_WORKER_HEARTBEAT_TIMEOUT_SECONDS` (two minutes by default), at the next maintenance
+run. It fails when it was lost three times. Other work, and all work while no general worker is running,
+waits until it is older than `MODELRYX_PROCESSING_STALE_SECONDS`. A worker that comes back late cannot
+change work that was given to another one.
 
 ## Frontend and networking
 

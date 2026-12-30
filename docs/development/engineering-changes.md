@@ -25,6 +25,12 @@ with assignees and due dates as needed.
 4. Record the implementation verification and close the change. The effective date and
    applicability record the intended implementation scope. Release itself is an explicit action.
 
+Before a release, the **Release revision** dialog and the change page list the components, at any level,
+that are still in work. This is a warning: the release stays possible, because its baseline pins the exact
+versions. Components that are released by the same change are not listed, and components that the reader
+cannot open are only counted. The API returns it as `release_warning`, in the action availability of a
+revision and in a change. The audit event of the release records the number.
+
 Release baselines retain the selected content snapshots, nested BOM views, verified file
 identities, metadata fingerprints and the effective approval. The API exposes the baseline at
 `GET /api/v1/items/{item_id}/revisions/{revision_id}/release-baseline`.

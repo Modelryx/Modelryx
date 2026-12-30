@@ -177,6 +177,7 @@ def _fake_job(tmp_path, monkeypatch, *, ready_status=200, max_concurrent=None, r
         Item: SimpleNamespace(part_type="PART"),
     }
     db = SimpleNamespace(
+        info={},
         get=lambda model, _: objects[model], commit=lambda: None, refresh=lambda *_, **__: None
     )
     capabilities = {

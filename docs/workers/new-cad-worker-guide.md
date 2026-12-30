@@ -31,7 +31,7 @@ and redistribution remain worker-host responsibilities.
 ## Registration and selection
 
 Register the service URL under **Administration > Operations > Register server**. Modelryx fetches and caches
-capabilities using the shared internal key. Starting a service alone does not register it;
+capabilities using the [key for that worker](../security/worker-security.md). Starting a service alone does not register it;
 re-register after capability changes. The worker advertises `contractVersion: "1.0"`, `cadSystem`,
 name/version, document kinds, extensions and output roles. Generic registration requires
 `native-snapshot`, `part-metadata` and `model-preview`.
@@ -40,8 +40,8 @@ Selection matches enabled registrations, source extension and CAD system. Multip
 are errors; readiness does not arbitrarily choose between registrations.A failed selected external worker is not automatically retried through another system.
 
 FreeCAD registration overrides new FCStd conversion routing. Without a matching registration,
-its configured external URL is required. Controlled CAD editing sessions are disabled in this
-release. STEP/STP retains the built-in geometry-service route.
+its configured external URL is required. A worker can also offer
+[controlled CAD editing](cad-editing.md). STEP/STP retains the built-in geometry-service route.
 
 ## Source contract
 

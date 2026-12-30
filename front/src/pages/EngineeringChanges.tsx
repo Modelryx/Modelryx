@@ -5,6 +5,7 @@ import { Button } from '../components/Button';
 import { ResourceState, useResource } from '../components/ResourceState';
 import { randomUUID } from '../uuid';
 import { api, type Item } from '../workflow-api';
+import { ReleaseWarning, type ReleaseWarningData } from './ReleaseWarning';
 import './EngineeringChanges.css';
 
 const endpoint = '/engineering-changes';
@@ -87,6 +88,7 @@ type Change = ChangeSummary & {
     section: 'package' | 'tasks' | 'revisions';
     revision_id: string | null;
   } | null;
+  release_warning?: ReleaseWarningData | null;
   can_review_package: boolean;
   package_review: {
     submission_id: string;
@@ -1032,6 +1034,7 @@ function ChangeDetails({ id }: { id: string }) {
           {error}
         </p>
       )}
+      {change.status === 'IN_REVIEW' && <ReleaseWarning warning={change.release_warning} />}
       {change.status === 'IN_REVIEW' && change.release_blocker && (
         <div className="change-order-actions">
           <span role="status">Release blocked · {change.release_blocker}</span>

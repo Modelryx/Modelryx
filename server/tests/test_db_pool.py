@@ -32,9 +32,9 @@ def no_web_concurrency(monkeypatch):
 def test_default_plan_fits_postgres_default_with_headroom():
     plan = db_pool.plan(settings())
     assert (plan.api.pool_size, plan.api.max_overflow, plan.api.ai_connections) == (20, 20, 8)
-    # Two job slots and one refresh slot, plus heartbeat, maintenance and the leader lock.
-    assert (plan.general_worker.pool_size, plan.general_worker.max_overflow) == (6, 2)
-    assert plan.planned_total == 59
+    # Two job slots, a save slot, a refresh slot, heartbeat, maintenance and the leader lock.
+    assert (plan.general_worker.pool_size, plan.general_worker.max_overflow) == (7, 2)
+    assert plan.planned_total == 60
     assert plan.fits_budget
     assert plan.this_process == plan.api
 
@@ -69,7 +69,9 @@ def test_worker_pool_follows_its_slots_and_replicas():
             general_worker_replicas=3,
         )
     )
-    assert plan.general_worker.pool_size == 6 + 2 + db_pool.WORKER_FIXED_CONNECTIONS
+    assert plan.general_worker.pool_size == (
+        6 + 2 + db_pool.SAVE_SLOTS + db_pool.WORKER_FIXED_CONNECTIONS
+    )
     assert plan.general_worker.ai_connections == 8
     assert plan.planned_total == plan.api.max_connections + 3 * plan.general_worker.max_connections
     assert plan.fits_budget

@@ -1,12 +1,14 @@
 """Shared, transactional release rules for revisions and engineering changes."""
 
 import uuid
+from collections.abc import Collection, Iterable
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from modelryx.core.access import can_read_revision
 from modelryx.core.audit import record_audit
 from modelryx.core.auth import Principal
 from modelryx.models import (
@@ -42,6 +44,50 @@ def can_release_revision(revision: Revision, principal: Principal, actor_id: uui
     if principal.can("revision.review"):
         return True
     return principal.can("item.author") and revision.created_by == actor_id
+
+
+def components_in_work(
+    db: Session, pinned_ids: Iterable[str], released_ids: Collection[uuid.UUID]
+) -> list[tuple[Revision, Item]]:
+    """Components that can still change after a release: working revisions at any level.
+
+    ``pinned_ids`` are the revisions of the release evidence and ``released_ids`` those that are
+    released now. The baseline pins exact versions, so this is a reason to warn, not to refuse.
+    """
+    component_ids = {uuid.UUID(value) for value in pinned_ids} - set(released_ids)
+    return [
+        (revision, item)
+        for revision, item in db.execute(
+            select(Revision, Item)
+            .join(Item, Item.id == Revision.part_id)
+            .where(Revision.id.in_(component_ids), Revision.lifecycle_state == "WORKING")
+            .order_by(Item.part_number, Revision.revision_code)
+        )
+    ]
+
+
+def release_warning(
+    db: Session,
+    pinned_ids: Iterable[str],
+    released_ids: Collection[uuid.UUID],
+    principal: Principal,
+) -> dict | None:
+    """The components in work that the reader can open, and the number of the others."""
+    found = components_in_work(db, pinned_ids, released_ids)
+    if not found:
+        return None
+    readable = [
+        {
+            "item_id": item.id,
+            "item_number": item.part_number,
+            "item_name": item.name,
+            "revision_id": revision.id,
+            "revision_code": revision.revision_code,
+        }
+        for revision, item in found
+        if can_read_revision(db, revision, principal, item)
+    ]
+    return {"components": readable, "hidden_count": len(found) - len(readable)}
 
 
 def check_revision_release(
@@ -200,6 +246,15 @@ def release_revision(
             evidence_json=evidence,
         )
     )
+    released_ids = {revision.id}
+    if change_id is not None:
+        released_ids.update(
+            db.scalars(
+                select(EngineeringChangeRevision.after_revision_id).where(
+                    EngineeringChangeRevision.change_id == change_id
+                )
+            )
+        )
     record_audit(
         db,
         actor_id=actor_id,
@@ -212,6 +267,9 @@ def release_revision(
             "snapshot_id": str(snapshot.id),
             "approval_id": str(approval_id) if approval_id else None,
             "change_id": str(change_id) if change_id else None,
+            "components_in_work": len(
+                components_in_work(db, evidence["revisions"], released_ids)
+            ),
         },
     )
     return revision

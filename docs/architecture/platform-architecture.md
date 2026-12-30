@@ -8,8 +8,8 @@ Detailed contracts and component setup are linked rather than repeated here.
 
 Modelryx is a browser application backed by a modular FastAPI server. PostgreSQL and object storage
 hold authoritative product state. Background worker processes execute durable processing jobs.
-FreeCAD and STEP processing are shipped with the platform; additional CAD workers can be deployed
-as independently scalable services.
+STEP and FreeCAD workers are shipped with the platform. STEP runs in the same Compose project; FreeCAD and
+other CAD workers are deployed as independent services.
 
 ```text
                                       optional AI gateway
@@ -34,7 +34,7 @@ CAD plug-in / local selector ---------->| staging and publication    |
                                                | claim/jobs     | inputs/outputs
                                         +------+----------------+------+
                                         | Modelryx background workers |
-                                        | general and FreeCAD roles    |
+                                        | (general worker)             |
                                         +------+----------------+------+
                                                |                |
                                    HTTP        |                | HTTP
@@ -102,14 +102,15 @@ claim compatible jobs, update stages and heartbeats, read verified inputs, call 
 converter or CAD service, validate outputs, and publish results.
 
 The Compose deployment uses `general-worker` to orchestrate STEP and external CAD services. Each
-general worker process runs several job slots, a separate knowledge refresh lane and one
-maintenance thread; several replicas can share the database. Claims use `SKIP LOCKED`, jobs of one
+general worker process runs several job slots, a slot for check-ins only, a separate knowledge refresh
+lane and one maintenance thread; several replicas can share the database. Claims use `SKIP LOCKED`, jobs of one
 revision never run at the same time, and only the replica holding an advisory lock runs
 maintenance. See [general worker concurrency](../operations/deployment.md#general-worker-concurrency).
 FreeCAD runs in a separate HTTP service with its own native runtime. The database coordinates durable work and
 recovery; there is no separate Redis or message-broker dependency in the current deployment. Job
 claiming, idempotency, timeouts, and reconciliation must remain safe under multiple workers and
-process restarts.
+process restarts. A worker that lost its claim, for example after a network failure, cannot change
+the job any more: it must check the claim (`hold_job_claim`) before it saves progress or results.
 
 ## CAD and geometry services
 
@@ -196,7 +197,8 @@ Revision
   ├─ BOM views and relationships
   ├─ processing jobs
   ├─ approvals and comparison
-  └─ Generated representations (controlled CAD sessions disabled)
+  ├─ Generated representations
+  └─ controlled CAD edit sessions
 ```
 
 An Item provides stable business identity. A Revision represents engineering configuration.
@@ -228,10 +230,20 @@ For data model details, see the
 5. Publication records derived Artifacts, metadata, previews, component relationships, and BOM
    evidence idempotently.
 
+### Controlled CAD edits
+
+Designers can change a dimension, the material or a drawing value from Modelryx. An edit session works on a
+private copy of the CAD file: the worker applies the confirmed plan and Modelryx verifies the result. The
+revision changes only when the designer saves the reviewed result as a new version or revision.
+Editing is on by default (`MODELRYX_CAD_EDITING_ENABLED`) and is offered only for files that a registered
+worker advertises editing for. See [controlled CAD editing](../workers/cad-editing.md).
+
 ### Change and approval
 
 Checkout protects an editing scope. A commit creates a new immutable content state rather than
-mutating an older snapshot. Approval requests, decisions, release policy, and audit events remain in
+mutating an older snapshot. Every way to save content makes its version with `create_content_version` in
+`services/revision_content.py`, which refuses released revisions and carries the BOM to a new revision. Add
+rules for saved content there. Approval requests, decisions, release policy, and audit events remain in
 Modelryx regardless of which CAD system produced the files.
 
 See the [worker integration guide](../workers/new-cad-worker-guide.md) for details on extending Modelryx with additional CAD workers.
@@ -243,7 +255,9 @@ For AI architecture details, see [AI subsystem overview](../ai/overview.md).
 ## Security and trust boundaries
 
 - Browsers and CAD plug-ins authenticate to Modelryx, never directly to worker hosts.
-- Internal workers use a separate shared internal credential; user JWTs are not worker credentials.
+- Each worker and each direction has its own key; user JWTs are not worker credentials. The earlier
+  single shared key (`MODELRYX_INTERNAL_WORKER_KEY`) still works while it is set. See
+  [CAD worker security](../security/worker-security.md).
 - Every API operation performs authorization against managed Item and Revision visibility.
 - File names, archives, CAD metadata, worker diagnostics, and AI output are untrusted input.
 - Packages reject traversal, absolute paths, duplicate normalized entries, and configured limits.
@@ -254,8 +268,8 @@ For AI architecture details, see [AI subsystem overview](../ai/overview.md).
 ## Deployment topology
 
 The root `compose.yaml` defines PostgreSQL, database initialization, storage initialization, the FastAPI service,
-general and FreeCAD workers, the FreeCAD preprocessor, and STEP worker. Custom CAD workers can be
-deployed as independent services and are reached through configured URLs.
+the general worker and the STEP worker. FreeCAD and other CAD workers are independent services, reached
+through registered or configured URLs. The preprocessors run on the users' computers.
 
 Operators can change TLS termination, secret delivery, process scheduling and network topology.
 By default the API and general worker share a local object volume. With

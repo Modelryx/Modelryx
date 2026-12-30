@@ -38,7 +38,7 @@ Workers are independently deployable services that:
 3. Validate and expose hashed, job-scoped outputs for Modelryx to download
 4. Communicate job status and results back to the server
 
-Protected worker requests use the shared internal key. Native CAD jobs use protocol job IDs for replay detection; the STEP service uses its separate `Idempotency-Key` contract. Health probes are available without worker credentials.
+Protected worker requests use a [key for each worker](../security/worker-security.md). Native CAD jobs use protocol job IDs for replay detection; the STEP service uses its separate `Idempotency-Key` contract. Health probes are available without worker credentials.
 
 ## See Also
 

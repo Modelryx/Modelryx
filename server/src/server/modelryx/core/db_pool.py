@@ -6,7 +6,7 @@ number of processes, so a few API processes and worker replicas could exceed Pos
 (``MODELRYX_DATABASE_MAX_CONNECTIONS``) and how many processes share it, and each process derives
 its pool from that:
 
-* a general worker needs one connection per job and refresh slot, plus its heartbeat,
+* a general worker needs one connection per job, save and refresh slot, plus its heartbeat,
   maintenance and maintenance-leader lock;
 * API processes split what is left of the budget evenly, capped at the request thread pool;
 * tools (migrations, reconcile, restore checks) use a small fixed pool.
@@ -36,6 +36,8 @@ API_THREAD_LIMIT = 40
 API_MIN_CONNECTIONS = 4
 # Heartbeat, maintenance and the maintenance leader's session advisory lock.
 WORKER_FIXED_CONNECTIONS = 3
+# Slots of a general worker that only save check-ins (services/general_worker.py).
+SAVE_SLOTS = 1
 WORKER_OVERFLOW = 2
 TOOL_POOL_SIZE = 2
 TOOL_OVERFLOW = 3
@@ -109,7 +111,7 @@ def _ai_connections(settings, slots: int) -> int:
 def general_worker_size(settings) -> PoolSize:
     slots = settings.general_worker_concurrency + settings.general_worker_refresh_concurrency
     return PoolSize(
-        pool_size=slots + WORKER_FIXED_CONNECTIONS,
+        pool_size=slots + SAVE_SLOTS + WORKER_FIXED_CONNECTIONS,
         max_overflow=WORKER_OVERFLOW,
         ai_connections=_ai_connections(settings, slots),
     )

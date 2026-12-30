@@ -42,11 +42,11 @@ from modelryx.models import (
     Revision,
     RevisionArtifactRelation,
     RevisionContentSnapshot,
-    RevisionContentSnapshotArtifact,
     StagingFile,
     StagingSession,
 )
 from modelryx.services.duplicate_links import record_hidden_duplicates
+from modelryx.services.revision_content import create_content_version
 from modelryx.services.storage import StorageProvider, get_storage
 
 router = APIRouter(prefix="/api/v1/uploads", tags=["artifact-commits"])
@@ -616,39 +616,19 @@ def _commit_edit(
                 elif owner_revision.id not in child_primary_files or proposed.is_primary:
                     child_primary_files[owner_revision.id] = artifact_file
 
-    snapshot = RevisionContentSnapshot(
-        revision_id=revision.id,
-        sequence=latest_snapshot.sequence + 1,
-        commit_id=payload.commit_id,
-        created_by=actor_id,
+    snapshot = create_content_version(
+        db, revision.id, relation_ids, actor_id=actor_id, commit_id=payload.commit_id
     )
-    db.add(snapshot)
-    db.flush()
-    for index, relation_id in enumerate(relation_ids):
-        db.add(
-            RevisionContentSnapshotArtifact(
-                snapshot_id=snapshot.id, relation_id=relation_id, sequence=index
-            )
+    child_snapshots = {
+        child.id: create_content_version(
+            db,
+            child.id,
+            [relation.id for relation in child_relations[child.id]],
+            actor_id=actor_id,
+            commit_id=uuid.uuid5(payload.commit_id, str(child.id)),
         )
-    child_snapshots: dict[uuid.UUID, RevisionContentSnapshot] = {}
-    for child_revision in created_revisions:
-        child_snapshot = RevisionContentSnapshot(
-            revision_id=child_revision.id,
-            sequence=1,
-            commit_id=uuid.uuid5(payload.commit_id, str(child_revision.id)),
-            created_by=actor_id,
-        )
-        db.add(child_snapshot)
-        db.flush()
-        child_snapshots[child_revision.id] = child_snapshot
-        for index, relation in enumerate(child_relations[child_revision.id]):
-            db.add(
-                RevisionContentSnapshotArtifact(
-                    snapshot_id=child_snapshot.id,
-                    relation_id=relation.id,
-                    sequence=index,
-                )
-            )
+        for child in created_revisions
+    }
     bom_view_id: uuid.UUID | None = None
     lines_by_parent: dict[uuid.UUID, list] = {}
     already_linked = linked_component_ids(db, revision.id)
@@ -1290,27 +1270,21 @@ def _commit_staging(
             ):
                 primary_file_by_revision[owner_revision.id] = artifact_file
 
-    snapshots: dict[uuid.UUID, RevisionContentSnapshot] = {}
-    for created_revision in created_revisions:
-        snapshot = RevisionContentSnapshot(
-            revision_id=created_revision.id,
-            sequence=1,
+    # A new revision from an upload brings its own BOM in the proposal, so none is copied.
+    snapshots = {
+        created.id: create_content_version(
+            db,
+            created.id,
+            [relation.id for relation in relations_by_revision[created.id]],
+            actor_id=actor.id,
             commit_id=(
                 payload.commit_id
-                if created_revision.id == revision.id
-                else uuid.uuid5(payload.commit_id, str(created_revision.id))
+                if created.id == revision.id
+                else uuid.uuid5(payload.commit_id, str(created.id))
             ),
-            created_by=actor.id,
         )
-        db.add(snapshot)
-        db.flush()
-        snapshots[created_revision.id] = snapshot
-        for index, relation in enumerate(relations_by_revision[created_revision.id]):
-            db.add(
-                RevisionContentSnapshotArtifact(
-                    snapshot_id=snapshot.id, relation_id=relation.id, sequence=index
-                )
-            )
+        for created in created_revisions
+    }
     snapshot = snapshots[revision.id]
     bom_view: BomViewRevision | None = None
     if proposal.bom:

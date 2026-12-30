@@ -190,6 +190,9 @@ def fail_cad_execution(db: Session, job: ProcessingJob, *, cancelled: bool = Fal
 
 
 def process_cad_execution(db: Session, job: ProcessingJob, settings: Settings) -> None:
+    from modelryx.services.processing import hold_job_claim
+
+    hold_job_claim(db, job)
     execution = db.scalar(
         select(CADExecution).where(CADExecution.processing_job_id == job.id).with_for_update()
     )
@@ -247,6 +250,7 @@ def _execute(
         raise RuntimeError("Authoritative CAD source artifact is unavailable")
     from modelryx.services.processing import (
         check_processing_cancelled,
+        hold_job_claim,
         materialize_cad_workspace,
         read_converter_package,
         read_worker_metadata_sidecars,
@@ -268,7 +272,8 @@ def _execute(
     # The job may have waited for a long time. Keep the checkout while the CAD system works.
     extend_session(db, session, settings.cad_session_expiry_seconds)
     db.commit()
-    result_dir = workspace / f"execution-{execution.id}"
+    # The results go to the shared workspace: a late worker must not replace those of the next one.
+    result_dir = workspace / f"execution-{execution.id}-{job.attempt_count}"
     result_dir.mkdir(exist_ok=True)
     plan_path = result_dir / "plan.json"
     output = result_dir / f"result{source.suffix}"
@@ -334,6 +339,7 @@ def _execute(
         raise RuntimeError("CAD result is missing or exceeds the configured size limit")
     edited.replace(output)
     (package.parent / EDIT_OUTPUTS["edit-report"][0]).replace(report_path)
+    hold_job_claim(db, job)
     session.status = "VERIFYING"
     db.commit()
     update_stage(db, job, "CAD_VERIFYING", 75)

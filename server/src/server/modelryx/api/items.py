@@ -27,11 +27,7 @@ from modelryx.core.auth import Principal, current_principal
 from modelryx.core.config import Settings, get_settings
 from modelryx.core.db import get_db
 from modelryx.models import (
-    Artifact,
-    ArtifactFile,
     AuditLog,
-    BomLine,
-    BomViewRevision,
     Checkout,
     Favorite,
     Item,
@@ -41,9 +37,7 @@ from modelryx.models import (
     RecentlyViewedItem,
     Revision,
     RevisionApprovalRequest,
-    RevisionArtifactRelation,
     RevisionContentSnapshot,
-    RevisionContentSnapshotArtifact,
     RevisionRelease,
     User,
 )
@@ -60,6 +54,7 @@ from modelryx.models.schemas import (
     RevisionCopyCreate,
     RevisionCreate,
 )
+from modelryx.services.artifact_content import artifact_files_for_snapshot
 from modelryx.services.cad_systems import cad_system_id_expression, cad_system_identity
 from modelryx.services.classification import (
     STANDARD_STATUSES,
@@ -68,16 +63,23 @@ from modelryx.services.classification import (
 )
 from modelryx.services.release_evidence import (
     actor_is_eligible,
-    bom_view_at_snapshot,
     effective_review_status,
     latest_review,
     reviewer_has_decided,
+)
+from modelryx.services.revision_content import (
+    SHARED_RELATION_TYPES,
+    MissingContentError,
+    copy_content,
+    create_content_version,
+    snapshot_content,
 )
 from modelryx.services.revision_release import (
     ChangeOrderRequired,
     can_release_revision,
     check_revision_release,
     release_revision,
+    release_warning,
 )
 from modelryx.services.storage import get_storage
 
@@ -673,173 +675,60 @@ def copy_item_revision(
     db.add(revision)
     try:
         db.flush()
-        snapshot = RevisionContentSnapshot(
-            revision_id=revision.id,
-            sequence=1,
-            commit_id=uuid.uuid4(),
-            created_by=user.id,
+        content = []
+        for source_relation, source_artifact in snapshot_content(db, source_snapshot.id):
+            if source_relation.relation_type in {"REPRESENTATION", "THUMBNAIL"}:
+                policy_counts["regenerate"] += 1
+            elif source_relation.relation_type == "ANALYSIS":
+                policy_counts["omitted"] += 1
+            else:
+                content.append((source_relation, source_artifact))
+        relations, copies = copy_content(
+            db,
+            storage,
+            content,
+            revision.id,
+            f"items/{item.id}/revisions/{revision.id}/artifacts",
+            user.id,
+            copied_storage_keys,
         )
-        db.add(snapshot)
-        db.flush()
-        if source_snapshot is not None:
-            source_relations = list(
-                db.scalars(
-                    select(RevisionArtifactRelation)
-                    .join(
-                        RevisionContentSnapshotArtifact,
-                        RevisionContentSnapshotArtifact.relation_id == RevisionArtifactRelation.id,
-                    )
-                    .where(RevisionContentSnapshotArtifact.snapshot_id == source_snapshot.id)
-                    .order_by(RevisionContentSnapshotArtifact.sequence)
-                )
+        policy_counts["copied"] = len(copies)
+        policy_counts["reused"] = len(relations) - len(copies)
+        for source_artifact_id, target_artifact in copies.items():
+            record_audit(
+                db,
+                actor_id=user.id,
+                action="artifact.generation_created",
+                entity_type="artifact",
+                entity_id=target_artifact.id,
+                request_id=request.state.request_id,
+                details={
+                    "source_artifact_id": str(source_artifact_id),
+                    "artifact_key": str(target_artifact.artifact_key),
+                    "generation": target_artifact.generation,
+                    "revision_id": str(revision.id),
+                },
             )
-            target_sequence = 0
-            copied_primary_file: ArtifactFile | None = None
-            for source_relation in source_relations:
-                source_artifact = db.get(Artifact, source_relation.artifact_id)
-                if source_artifact is None:
-                    continue
-                if source_relation.relation_type in {"REPRESENTATION", "THUMBNAIL"}:
-                    policy_counts["regenerate"] += 1
-                    continue
-                if source_relation.relation_type == "ANALYSIS":
-                    policy_counts["omitted"] += 1
-                    continue
-
-                target_artifact = source_artifact
-                if source_relation.relation_type in {"SPECIFICATION", "DRAWING"}:
-                    latest_generation = (
-                        db.scalar(
-                            select(func.max(Artifact.generation)).where(
-                                Artifact.artifact_key == source_artifact.artifact_key
-                            )
-                        )
-                        or 0
-                    )
-                    target_artifact = Artifact(
-                        artifact_key=source_artifact.artifact_key,
-                        attachment_id=source_artifact.attachment_id,
-                        generation=latest_generation + 1,
-                        artifact_type=source_artifact.artifact_type,
-                        name=source_artifact.name,
-                        description=source_artifact.description,
-                        comment=source_artifact.comment,
-                        classification=source_artifact.classification,
-                        source=source_artifact.source,
-                        derived_from_artifact_id=source_artifact.derived_from_artifact_id,
-                        generator=source_artifact.generator,
-                        generator_version=source_artifact.generator_version,
-                        state="READY",
-                        created_by=user.id,
-                        ready_at=now,
-                    )
-                    db.add(target_artifact)
-                    db.flush()
-                    record_audit(
-                        db,
-                        actor_id=user.id,
-                        action="artifact.generation_created",
-                        entity_type="artifact",
-                        entity_id=target_artifact.id,
-                        request_id=request.state.request_id,
-                        details={
-                            "source_artifact_id": str(source_artifact.id),
-                            "artifact_key": str(target_artifact.artifact_key),
-                            "generation": target_artifact.generation,
-                            "revision_id": str(revision.id),
-                        },
-                    )
-                    for file_index, source_file in enumerate(
-                        db.scalars(
-                            select(ArtifactFile)
-                            .where(ArtifactFile.artifact_id == source_artifact.id)
-                            .order_by(ArtifactFile.created_at, ArtifactFile.id)
-                        )
-                    ):
-                        safe_name = Path(source_file.original_filename).name
-                        storage_key = (
-                            f"items/{item.id}/revisions/{revision.id}/artifacts/"
-                            f"{target_artifact.id}/{file_index}-{safe_name}"
-                        )
-                        if not storage.exists(source_file.storage_key):
-                            raise HTTPException(
-                                status_code=409,
-                                detail=f"Source Artifact file is missing: {safe_name}",
-                            )
-                        storage.copy(source_file.storage_key, storage_key)
-                        copied_storage_keys.append(storage_key)
-                        copied_file = ArtifactFile(
-                            artifact_id=target_artifact.id,
-                            reference_name=source_file.reference_name,
-                            role=source_file.role,
-                            revision_id=revision.id,
-                            kind=source_file.kind,
-                            storage_key=storage_key,
-                            original_filename=source_file.original_filename,
-                            mime_type=source_file.mime_type,
-                            byte_size=source_file.byte_size,
-                            sha256=source_file.sha256,
-                            state="VERIFIED",
-                            required=source_file.required,
-                        )
-                        db.add(copied_file)
-                        if source_relation.is_primary and source_file.role == "PRIMARY":
-                            copied_primary_file = copied_file
-                    policy_counts["copied"] += 1
-                else:
-                    policy_counts["reused"] += 1
-
-                relation = RevisionArtifactRelation(
-                    revision_id=revision.id,
-                    artifact_id=target_artifact.id,
-                    relation_type=source_relation.relation_type,
-                    sequence=source_relation.sequence,
-                    is_primary=source_relation.is_primary,
-                    created_by=user.id,
-                )
-                db.add(relation)
-                db.flush()
-                db.add(
-                    RevisionContentSnapshotArtifact(
-                        snapshot_id=snapshot.id,
-                        relation_id=relation.id,
-                        sequence=target_sequence,
-                    )
-                )
-                target_sequence += 1
-            source_bom = bom_view_at_snapshot(db, source_snapshot)
-            if source_bom is not None:
-                copied_bom = BomViewRevision(
-                    revision_id=revision.id,
-                    snapshot_id=snapshot.id,
-                    sequence=1,
-                    created_by=user.id,
-                )
-                db.add(copied_bom)
-                db.flush()
-                for index, line in enumerate(
-                    db.scalars(
-                        select(BomLine)
-                        .where(BomLine.bom_view_revision_id == source_bom.id)
-                        .order_by(BomLine.sequence, BomLine.id)
-                    )
-                ):
-                    db.add(
-                        BomLine(
-                            bom_view_revision_id=copied_bom.id,
-                            parent_revision_id=revision.id,
-                            child_revision_id=line.child_revision_id,
-                            occurrence_key=line.occurrence_key,
-                            source_reference=line.source_reference,
-                            reference_designator=line.reference_designator,
-                            transform=line.transform,
-                            is_suppressed=line.is_suppressed,
-                            is_visible=line.is_visible,
-                            properties_json=line.properties_json,
-                            quantity=line.quantity,
-                            sequence=index,
-                        )
-                    )
+        snapshot = create_content_version(
+            db,
+            revision.id,
+            [relation.id for relation in relations],
+            actor_id=user.id,
+            copied_from=source_snapshot,
+        )
+        primary_ids = {
+            relation.artifact_id
+            for relation in relations
+            if relation.is_primary and relation.relation_type not in SHARED_RELATION_TYPES
+        }
+        copied_primary_file = next(
+            (
+                file
+                for file in artifact_files_for_snapshot(db, revision.id, snapshot.id)
+                if file.role == "PRIMARY" and file.artifact_id in primary_ids
+            ),
+            None,
+        )
         copied_extension = (
             Path(copied_primary_file.original_filename).suffix.casefold()
             if copied_primary_file is not None
@@ -899,10 +788,12 @@ def copy_item_revision(
         raise HTTPException(
             status_code=409, detail="Revision code already exists for Item"
         ) from exc
-    except Exception:
+    except Exception as exc:
         db.rollback()
         for storage_key in copied_storage_keys:
             storage.delete(storage_key)
+        if isinstance(exc, MissingContentError):
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         raise
     db.refresh(revision)
     return item_revision_response(revision, db=db)
@@ -1078,13 +969,14 @@ def revision_action_availability(
             break
     worker_configured, model_state_selection = revision_worker_capabilities(db, revision)
     can_release = can_release_revision(revision, principal, actor.id)
-    release_blocker = None
+    release_blocker = warning = None
     if can_release and revision.lifecycle_state == "WORKING":
         try:
-            check_revision_release(
+            _, evidence, _ = check_revision_release(
                 db, db.get(Item, item_id), revision,
                 require_approval=settings.require_release_approval,
             )
+            warning = release_warning(db, evidence["revisions"], {revision.id}, principal)
         except HTTPException as exc:
             release_blocker = {
                 "message": exc.detail,
@@ -1097,6 +989,8 @@ def revision_action_availability(
         "can_review": can_review,
         "can_release": can_release,
         "release_blocker": release_blocker,
+        # The release is still possible.
+        "release_warning": warning,
         "can_generate": revision.lifecycle_state == "WORKING"
         and principal.can("item.author"),
         "worker_configured": worker_configured,
