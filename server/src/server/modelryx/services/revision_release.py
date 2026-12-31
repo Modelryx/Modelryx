@@ -33,6 +33,7 @@ from modelryx.services.release_evidence import (
     latest_review,
     review_evidence_matches,
 )
+from modelryx.services.standard_usage import avoided_count
 
 
 class ChangeOrderRequired(HTTPException):
@@ -73,9 +74,16 @@ def release_warning(
     released_ids: Collection[uuid.UUID],
     principal: Principal,
 ) -> dict | None:
-    """The components in work that the reader can open, and the number of the others."""
-    found = components_in_work(db, pinned_ids, released_ids)
-    if not found:
+    """Components in work, and restricted or obsolete standard parts, that the reader can
+    open, with the number of the others. None when there is nothing to warn about."""
+    from modelryx.services.standard_usage import avoided_parts
+
+    pinned = list(pinned_ids)
+    found = components_in_work(db, pinned, released_ids)
+    avoided = avoided_parts(
+        db, principal, {uuid.UUID(value) for value in pinned} - set(released_ids)
+    )
+    if not found and not avoided.parts and not avoided.hidden_count:
         return None
     readable = [
         {
@@ -88,7 +96,12 @@ def release_warning(
         for revision, item in found
         if can_read_revision(db, revision, principal, item)
     ]
-    return {"components": readable, "hidden_count": len(found) - len(readable)}
+    return {
+        "components": readable,
+        "hidden_count": len(found) - len(readable),
+        "standard_parts": [part.data() for part in avoided.parts],
+        "standard_parts_hidden_count": avoided.hidden_count,
+    }
 
 
 def check_revision_release(
@@ -223,8 +236,12 @@ def release_revision(
     if revision.lifecycle_state == "RELEASED" and change_id is None:
         return revision
     snapshot, evidence, approval_id = check_revision_release(
-        db, item, revision, require_approval=require_approval,
-        expected_snapshot_id=expected_snapshot_id, expected_evidence_hash=expected_evidence_hash,
+        db,
+        item,
+        revision,
+        require_approval=require_approval,
+        expected_snapshot_id=expected_snapshot_id,
+        expected_evidence_hash=expected_evidence_hash,
         change_id=change_id,
     )
     for previous in db.scalars(
@@ -268,8 +285,9 @@ def release_revision(
             "snapshot_id": str(snapshot.id),
             "approval_id": str(approval_id) if approval_id else None,
             "change_id": str(change_id) if change_id else None,
-            "components_in_work": len(
-                components_in_work(db, evidence["revisions"], released_ids)
+            "components_in_work": len(components_in_work(db, evidence["revisions"], released_ids)),
+            "restricted_or_obsolete_components": avoided_count(
+                db, {uuid.UUID(value) for value in evidence["revisions"]} - set(released_ids)
             ),
         },
     )

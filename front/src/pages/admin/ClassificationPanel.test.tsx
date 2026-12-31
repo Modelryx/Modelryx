@@ -53,6 +53,32 @@ function serve() {
 }
 
 describe('Classification admin', () => {
+  it('adds the ISO/DIN starter classes', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'POST') calls.push(String(input));
+        const body =
+          init?.method === 'POST'
+            ? { created_classes: ['FAST', 'FAST.SCREW'], created_attributes: 5 }
+            : [fastener];
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      })
+    );
+    render(<ClassificationPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add ISO/DIN starter classes' }));
+    expect(
+      await screen.findByText(
+        'Added 2 starter classes with 5 attributes. Existing classes were kept as they were.'
+      )
+    ).toBeInTheDocument();
+    expect(calls).toEqual([expect.stringContaining('/classification/starter-tree')]);
+  });
+
   it('adds a subclass under the selected class', async () => {
     const calls = serve();
     render(<ClassificationPanel />);

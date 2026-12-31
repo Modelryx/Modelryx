@@ -195,6 +195,51 @@ finds something is used:
 
 A hint changes nothing. Parts that are preferred or approved themselves get none.
 
+## Restricted and obsolete parts in use (C4)
+
+Restricted parts are for use only with a reviewer's agreement, and obsolete parts are not for new designs. Modelryx
+warns where they are used (`services/standard_usage.py`). It never blocks or replaces anything, and no AI provider is
+needed.
+
+| Where | What it says |
+| --- | --- |
+| **Release revision** dialog and the change order page | The restricted or obsolete parts at any level of the BOM that is released, obsolete first, each with a preferred or approved part of the same sizes when one is known. Parts in projects the reader cannot open are only counted. Released components are listed too: being released does not make a part a good choice |
+| **Insights** of a restricted or obsolete part (and "Anything unusual about this part?") | "This is an obsolete standard part. Do not use it in new designs." or "Use it only with a reviewer's agreement.", and the replacement when one is known |
+| **Insights** of an assembly | "N components are restricted or obsolete standard parts", with the parts and replacements (up to 10 named). Up to 2,000 components at any level are looked at; the check is `partial` beyond that |
+| Release history | The `revision.released` audit entry records `restricted_or_obsolete_components` |
+
+The replacement is found as for reuse hints: same class or a subclass, the same sizes, Preferred before Approved.
+`action-availability` and the change order response carry the list in `release_warning.standard_parts`
+(with `standard_parts_hidden_count`); `release_warning` is now also sent when nothing is in work but such parts are used.
+
+## ISO/DIN starter class tree (C5)
+
+**Administration > Classification > Add ISO/DIN starter classes** adds 28 classes for common standard parts, with
+their attributes (`services/classification_starter.py`):
+
+- **Fasteners** (material, surface): **Screws** (thread M2 to M24, length, property class) with socket head cap
+  screw ISO 4762 / DIN 912, hex head screw ISO 4017 / DIN 933, hex head bolt ISO 4014 / DIN 931, countersunk socket
+  screw ISO 10642 / DIN 7991, button head socket screw ISO 7380 and set screw ISO 4026 / DIN 913; **Nuts** (thread,
+  property class) with ISO 4032 / DIN 934, lock nut ISO 7040 / DIN 982 and thin nut ISO 4035 / DIN 439; **Washers**
+  (nominal size, inner and outer diameter, thickness) with ISO 7089 / DIN 125 and ISO 7093 / DIN 9021; **Pins**
+  (diameter, length) with dowel pin ISO 8734 / DIN 6325 and spring pin ISO 8752 / DIN 1481; **Retaining rings** with
+  DIN 471 and DIN 472.
+- **Bearings** (bore, outer diameter, width, seal, designation): deep groove ball and cylindrical roller bearings
+  (ISO 15).
+- **Shaft keys** (width, height, length): parallel key DIN 6885 / ISO 773.
+- **Seals** (material): O-ring ISO 3601 (inner diameter, cross-section).
+
+Loading adds only what is missing. A class whose code already exists is kept as it is, with its own attributes and
+none of the starter ones, and the missing starter subclasses are added under it. Loading again changes nothing. Every
+class can then be renamed, extended or retired like any other. The tree has classes only, no parts.
+
+`POST /api/v1/classification/starter-tree` (administrators) returns `created_classes`, `kept_classes`,
+`created_attributes` and `skipped_attributes` (keys already used on the class's path), and records
+`classification.starter_tree.loaded` in the audit log.
+
+Suggestions read the names in brackets: a class named "Socket head cap screw (ISO 4762 / DIN 912)" matches an item
+called "ISO 4762 M6x20" or "DIN 912 M6x20" as well as "socket head cap screw".
+
 ## Storage
 
 Migration `0012` adds `part_classes`, `part_class_attributes` and `item_classifications`

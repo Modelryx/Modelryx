@@ -77,4 +77,40 @@ describe('Release warning', () => {
     );
     expect(screen.queryByRole('status', { name: 'Components in work' })).not.toBeInTheDocument();
   });
+
+  it('names restricted or obsolete standard parts with a replacement', async () => {
+    openRelease({
+      components: [],
+      hidden_count: 0,
+      standard_parts: [
+        {
+          ...pin,
+          standard_status: 'OBSOLETE',
+          alternative: {
+            item_id: 'i3',
+            item_number: 'PIN-2',
+            item_name: 'Pin, preferred',
+            revision_id: 'r3',
+            standard_status: 'PREFERRED',
+            described: 'PIN-2 is a preferred standard part with the same Diameter (6 mm).',
+          },
+        },
+      ],
+      standard_parts_hidden_count: 1,
+    });
+    const warning = await screen.findByRole('status', {
+      name: 'Restricted or obsolete standard parts',
+    });
+    expect(warning).toHaveTextContent('2 components are restricted or obsolete standard parts');
+    expect(warning).toHaveTextContent(
+      'Pin: Obsolete. Use PIN-2 Pin, preferred (Preferred) instead'
+    );
+    expect(warning).toHaveTextContent('1 more is in projects you cannot open');
+    expect(within(warning).getByRole('link', { name: 'PIN-2' })).toHaveAttribute(
+      'href',
+      '/items/i3/revisions/r3'
+    );
+    expect(screen.queryByRole('status', { name: 'Components in work' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Release revision' })).toBeEnabled();
+  });
 });

@@ -1,6 +1,6 @@
 """Proactive insights for a revision (L3): what Modelryx noticed after the upload.
 
-Four checks, each from recorded data only, each re-authorized for the person asking:
+Five checks, each from recorded data only, each re-authorized for the person asking:
 
 * **Likely duplicate**: the duplicate check that runs after processing classified a readable
   existing revision as an exact file, engineering or likely duplicate, and nobody has
@@ -12,6 +12,9 @@ Four checks, each from recorded data only, each re-authorized for the person ask
   feature count or a material and this part does not. Agreement needs three quarters of them.
 * **Standard part exists**: the library has a preferred or approved part with the same sizes,
   or one that a CAD system calls by this part's name (``services/standard_reuse.py``).
+* **Restricted or obsolete**: this part, or an assembly component at any level, is a
+  restricted or obsolete standard part; a preferred alternative is named when one fits
+  (``services/standard_usage.py``).
 
 An insight is a prompt to look, not a verdict: the message says what was compared.
 """
@@ -31,11 +34,18 @@ from modelryx.models import (
     DuplicateCheck,
     DuplicateFeedback,
     Item,
+    ItemClassification,
     MetadataExtraction,
     Revision,
 )
 from modelryx.services.artifact_content import latest_content_snapshot_id
 from modelryx.services.standard_reuse import find_standard_parts_to_reuse
+from modelryx.services.standard_usage import (
+    AVOIDED_STATUSES,
+    STATUS_WORDS,
+    avoided_parts,
+    component_revision_ids,
+)
 
 from .shape_similarity import find_similar_shapes
 
@@ -318,6 +328,73 @@ def _standard_parts(db: Session, principal: Principal, report: InsightReport) ->
     )
 
 
+def _avoided_standard_parts(db: Session, principal: Principal, report: InsightReport) -> None:
+    """This part, or components of this assembly, are restricted or obsolete standard parts."""
+    own = db.get(ItemClassification, report.item.id)
+    if own is not None and own.standard_status in AVOIDED_STATUSES:
+        found = avoided_parts(db, principal, [report.revision.id])
+        part = found.parts[0] if found.parts else None
+        word = STATUS_WORDS[own.standard_status]
+        message = (
+            "Do not use it in new designs."
+            if own.standard_status == "OBSOLETE"
+            else "Use it only with a reviewer's agreement."
+        )
+        if part is not None and part.alternative is not None:
+            message += f" Instead: {part.alternative.described}"
+        report.insights.append(
+            Insight(
+                code="STANDARD_PART_AVOIDED",
+                severity="warning",
+                title=f"This is {'an' if word == 'obsolete' else 'a'} {word} standard part",
+                message=message,
+                related=[(part.alternative.item, part.alternative.revision)]
+                if part is not None
+                and part.alternative is not None
+                and part.alternative.revision is not None
+                else [],
+                evidence={"standard_status": own.standard_status},
+            )
+        )
+    if report.item.part_type != "ASSEMBLY":
+        report.checks["avoided_components"] = "not_checked"
+        return
+    ids, truncated = component_revision_ids(db, report.revision)
+    found = avoided_parts(db, principal, ids)
+    report.checks["avoided_components"] = "partial" if truncated else "checked"
+    total = len(found.parts) + found.hidden_count
+    if not total:
+        return
+    lines = []
+    for part in found.parts[:10]:
+        line = f"{part.item.part_number} ({part.item.name}) is {STATUS_WORDS[part.status]}"
+        if part.alternative is not None:
+            line += f"; use {part.alternative.item.part_number} ({part.alternative.item.name})"
+        lines.append(line + ".")
+    if found.hidden_count:
+        lines.append(f"{found.hidden_count} more in projects you cannot open.")
+    noun = "component is a" if total == 1 else "components are"
+    report.insights.append(
+        Insight(
+            code="AVOIDED_STANDARD_COMPONENTS",
+            severity="warning",
+            title=f"{total} {noun} restricted or obsolete standard part{'s' if total > 1 else ''}",
+            message=" ".join(lines),
+            related=[(part.item, part.revision) for part in found.parts[:10]]
+            + [
+                (part.alternative.item, part.alternative.revision)
+                for part in found.parts[:10]
+                if part.alternative is not None and part.alternative.revision is not None
+            ],
+            evidence={
+                "parts": [part.data() for part in found.parts[:20]],
+                "hidden_count": found.hidden_count,
+                "truncated": truncated,
+            },
+        )
+    )
+
+
 def revision_insights(
     db: Session, principal: Principal, item: Item, revision: Revision
 ) -> InsightReport:
@@ -326,6 +403,7 @@ def revision_insights(
     extraction = _current_extraction(db, revision)
     _duplicates(db, principal, report)
     _standard_parts(db, principal, report)
+    _avoided_standard_parts(db, principal, report)
     _missing_material(report, extraction)
     _similar_parts(db, principal, report, extraction)
     order = {"warning": 0, "info": 1}
