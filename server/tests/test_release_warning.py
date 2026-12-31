@@ -100,7 +100,12 @@ def test_warning_only_counts_components_that_the_reader_cannot_open(monkeypatch)
         db.flush()
         db.add(ItemProject(item_id=item.id, project_id=project.id))
         db.commit()
-    assert warning(top, headers) == {"components": [], "hidden_count": 1}
+    assert warning(top, headers) == {
+        "components": [],
+        "hidden_count": 1,
+        "standard_parts": [],
+        "standard_parts_hidden_count": 0,
+    }
 
 
 def test_change_order_warns_only_about_components_outside_the_change(monkeypatch):
