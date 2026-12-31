@@ -250,6 +250,7 @@ def test_generic_external_profile_and_legacy_profile(tmp_path):
         assert capabilities["workerName"] == "FreeCAD"
         assert capabilities["workerVersion"] == "test"
         assert capabilities["cadVersion"] == "FreeCAD 1.1.3"
+        assert capabilities["maxConcurrentJobs"] == 1
         assert {"native-snapshot", "part-metadata", "model-preview", "glb", "drawing-pdf"} <= set(capabilities["outputRoles"])
         for required, preferred in [
             (["native-snapshot", "part-metadata", "model-preview"], ["glb"]),

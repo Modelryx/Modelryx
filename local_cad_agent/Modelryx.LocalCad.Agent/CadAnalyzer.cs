@@ -17,9 +17,9 @@ internal static class CadAnalyzer
     public static async Task<AnalysisOutput> AnalyzeAsync(string root, string workDirectory,
         CancellationToken cancellationToken, WorkerFormat? externalWorker = null)
     {
-        var extension = Path.GetExtension(root).ToLowerInvariant();
         if (externalWorker is not null)
         {
+            var extension = SourceFileName.Extension(root, SourceFileName.SystemId(externalWorker)).ToLowerInvariant();
             var configuration = Configuration;
             var local = configuration.FindExternal(externalWorker.Id, externalWorker.CadSystem, extension)
                 ?? throw new InvalidOperationException($"Install the local preprocessor for '{externalWorker.WorkerName}' before opening this file.");

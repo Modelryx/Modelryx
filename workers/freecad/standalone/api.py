@@ -102,6 +102,8 @@ def create_app(*, adapter=None, root: Path | None = None, worker_key: str | None
             "cadVersion": f"FreeCAD {cad_version}" if cad_version else None,
             "documentKinds": list(DOCUMENT_KINDS),
             "sourceExtensions": [".fcstd"],
+            # FreeCAD runs one job at a time. Further jobs wait in Modelryx.
+            "maxConcurrentJobs": 1,
             **output_capabilities(),
             "dependencyAnalysis": True,
             # Modelryx can ask for a configuration of the file (its name for it: model state).

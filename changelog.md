@@ -343,6 +343,15 @@ summaries, not evidence of a shipped 1.0.0 release.
   15 minutes. Before, they failed after about 6 seconds, for example when the CAD computer was restarted.
 - **Slow STEP files**: the STEP worker stops after the first conversion that takes too long. Before, it tried three
   times, and one file could hold a slot for about 30 minutes. Rebuild the STEP worker.
+- **Creo files with a save number**: the file dialog of the Local CAD Agent shows and opens files such as
+  `bracket.prt.3`, and **Add CAD file** takes them as `bracket.prt`. **Update the Local CAD Agent.**
+- **Creo in the setup script**: `configure-project.ps1 -CadWorkers creo` makes its keys. Its port is now 5095, because
+  Solid Edge uses 5092.
+- **Busy FreeCAD worker**: further jobs wait in Modelryx until it is free, and are not refused. Rebuild the FreeCAD worker.
+- **Cancelling an assembly edit**: after an error, **Cancel** can be used again. Before, it could stop at a part that was
+  already released.
+- **Local CAD Agent**: packages of pages that were closed before the download are removed after an hour. Before, they
+  stayed on the disk until the agent was restarted.
 - **Reasons from CAD workers**: a failed job shows why a worker refused it or is not ready, and jobs that a worker
   refused are not sent again. Timeouts, missing licenses and unreadable files of all CAD workers get matching advice.
 

@@ -4,6 +4,7 @@ import { api, authorizedFetch, serverApiUrl, type ValidationReport } from '../..
 import '../CheckinNew.css';
 import { uniqueWorkerFormats } from './workerFormats';
 import { createPrepareModifiedEditChildren } from './editAssemblyActions';
+import { cancelStaging } from './cancelStaging';
 import { stageEditCadFile } from './stageEditCadFile';
 import { createAssemblyUploadActions } from './assemblyUploadActions';
 import { useCommitProcessing, useStagingValidation } from './useStagingValidation';
@@ -510,10 +511,26 @@ export function useCheckinWorkflowController({
     setEditStagingError('');
     setEditMessage('');
     try {
-      await Promise.all(
-        Object.values(childEditSessions).map((child) => api(`/staging/${child.id}`, 'DELETE'))
+      // Forget each cancelled child, so that the next try after an error only has the others.
+      const children = Object.entries(childEditSessions);
+      const results = await Promise.allSettled(
+        children.map(([, child]) => cancelStaging(child.id))
       );
-      await api(`/staging/${editStaging.id}`, 'DELETE');
+      const cancelled = children.filter((_, index) => results[index].status === 'fulfilled');
+      setChildEditSessions((current) => {
+        const next = { ...current };
+        cancelled.forEach(([revisionId]) => delete next[revisionId]);
+        return next;
+      });
+      setEditOccurrences((current) =>
+        cancelled.reduce(
+          (rows, [revisionId]) => setOccurrenceCheckoutStatus(rows, revisionId, 'AVAILABLE'),
+          current
+        )
+      );
+      const failed = results.find((result) => result.status === 'rejected');
+      if (failed) throw failed.reason;
+      await cancelStaging(editStaging.id);
       editStagingRequestKey.current = null;
       setEditMessage('Editing was cancelled and the checkout was released.');
       setChildEditSessions({});

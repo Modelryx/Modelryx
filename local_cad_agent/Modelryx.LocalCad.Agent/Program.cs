@@ -9,7 +9,9 @@ namespace Modelryx.LocalCad.Agent;
 internal static class Program
 {
     private const string Prefix = "http://127.0.0.1:47832/";
-    private static readonly ConcurrentDictionary<Guid, SelectionJob> Selections = new();
+    internal static readonly ConcurrentDictionary<Guid, SelectionJob> Selections = new();
+    /// <summary>The page asks every second or so, and downloads the package as soon as it is ready.</summary>
+    private static readonly TimeSpan AbandonedAfter = TimeSpan.FromHours(1);
     private static readonly SemaphoreSlim SelectionLock = new(1, 1);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly HashSet<string> AllowedOrigins = BuildAllowedOrigins();
@@ -40,6 +42,7 @@ internal static class Program
             return 1;
         }
         Console.WriteLine($"Modelryx Local CAD Agent listening on {Prefix}");
+        _ = Task.Run(PruneRegularlyAsync);
         while (listener.IsListening)
         {
             var context = await listener.GetContextAsync();
@@ -214,6 +217,7 @@ internal static class Program
             await JsonAsync(context, 404, new { error = "The local CAD analysis was not found or has expired." });
             return;
         }
+        selection.Touch();
         if (!selection.Analysis.IsCompleted)
         {
             var progress = ReadAnalysisStatus(selection.Workspace);
@@ -272,9 +276,14 @@ internal static class Program
         context.Response.ContentType = "application/zip";
         context.Response.Headers["Cache-Control"] = "no-store";
         context.Response.ContentLength64 = new FileInfo(output.PackagePath).Length;
-        await using (var input = File.OpenRead(output.PackagePath))
-            await input.CopyToAsync(context.Response.OutputStream);
-        context.Response.Close();
+        selection.BeginDownload();
+        try
+        {
+            await using (var input = File.OpenRead(output.PackagePath))
+                await input.CopyToAsync(context.Response.OutputStream);
+            context.Response.Close();
+        }
+        finally { selection.EndDownload(); }
         if (Selections.TryRemove(id, out _))
         {
             selection.Cancellation.Dispose();
@@ -387,6 +396,32 @@ internal static class Program
             .Select(value => value.TrimEnd('/')).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
+    private static async Task PruneRegularlyAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(10));
+        while (await timer.WaitForNextTickAsync())
+            try
+            {
+                PruneAbandonedSelections(DateTimeOffset.UtcNow);
+                PruneOldSelections(DataRoot);
+            }
+            catch (Exception error) { Console.Error.WriteLine($"Could not remove old CAD packages: {error.Message}"); }
+    }
+
+    /// <summary>Removes finished selections of pages that were closed before the download.</summary>
+    internal static void PruneAbandonedSelections(DateTimeOffset now)
+    {
+        foreach (var (id, selection) in Selections)
+        {
+            if (!selection.Analysis.IsCompleted || selection.Downloading || now - selection.LastUsed < AbandonedAfter) continue;
+            if (!Selections.TryRemove(id, out _)) continue;
+            // Nobody else reads the reason of a failed analysis. Reading it here marks it as seen.
+            _ = selection.Analysis.Exception;
+            selection.Cancellation.Dispose();
+            TryDeleteWorkspace(selection.Workspace);
+        }
+    }
+
     internal static void PruneOldSelections(string dataRoot)
     {
         foreach (var directory in Directory.EnumerateDirectories(dataRoot))
@@ -394,7 +429,7 @@ internal static class Program
             {
                 // The installed application shares this folder. Selection workspaces are the only
                 // directories named with a bare GUID; never remove anything else.
-                if (!Guid.TryParseExact(Path.GetFileName(directory), "N", out _)) continue;
+                if (!Guid.TryParseExact(Path.GetFileName(directory), "N", out var id) || Selections.ContainsKey(id)) continue;
                 if (Directory.GetLastWriteTimeUtc(directory) < DateTime.UtcNow.AddHours(-24))
                     TryDeleteWorkspace(directory);
             }

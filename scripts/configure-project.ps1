@@ -16,7 +16,7 @@ param(
     [string]$AiEmbeddingModel = "",
     [string]$WindowsServerUrl = "http://127.0.0.1:8000",
     [string]$WindowsStepWorkerUrl = "http://127.0.0.1:8080",
-    # Comma-separated: inventor, autocad, solidedge, solidworks, nx.
+    # Comma-separated: inventor, autocad, solidedge, solidworks, nx, creo.
     [string[]]$CadWorkers = @(),
     [string]$CadWorkerHost = "host.docker.internal",
     [switch]$NonInteractive,
@@ -246,10 +246,10 @@ if ($RootEnv.ContainsKey("MODELRYX_STEP_WORKER_CLIENT_KEYS")) {
     foreach ($Key in $RootEnv["MODELRYX_STEP_WORKER_CLIENT_KEYS"] -split ",") { if ($Key.Trim()) { $StepClientKeys.Add($Key.Trim()) } }
 }
 # Default listener port of each worker repository.
-$CadWorkerPorts = @{ inventor = 5091; autocad = 5080; solidedge = 5092; solidworks = 5093; nx = 5094 }
+$CadWorkerPorts = @{ inventor = 5091; autocad = 5080; solidedge = 5092; solidworks = 5093; nx = 5094; creo = 5095 }
 $CadWorkers = @($CadWorkers | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ } | Select-Object -Unique)
 foreach ($Worker in $CadWorkers) {
-    if (-not $CadWorkerPorts.ContainsKey($Worker)) { throw "Unknown CAD worker '$Worker'. Use inventor, autocad, solidedge, solidworks or nx." }
+    if (-not $CadWorkerPorts.ContainsKey($Worker)) { throw "Unknown CAD worker '$Worker'. Use inventor, autocad, solidedge, solidworks, nx or creo." }
 }
 $WorkerKeyDirectory = Join-Path $ProjectRoot ".worker-keys"
 $WorkerKeyFiles = New-Object System.Collections.Generic.List[string]

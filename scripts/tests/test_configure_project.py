@@ -162,6 +162,16 @@ def test_cad_workers_get_their_own_keys_and_reruns_keep_them(project):
     assert env_file(project / ".worker-keys/solidedge.env") == solidedge
 
 
+def test_every_cad_worker_has_its_own_port(project):
+    workers = "inventor,autocad,solidedge,solidworks,nx,creo"
+    result = configure(project, "-CadWorkers", workers)
+    assert result.returncode == 0, result.stderr
+    keys = json.loads(env_file(project / ".env")["MODELRYX_CAD_WORKER_KEYS"])
+    assert len(keys) == len(workers.split(","))
+    creo = env_file(project / ".worker-keys/creo.env")
+    assert creo["Worker__ApiKey"] == keys["http://host.docker.internal:5095"]
+
+
 def test_cad_worker_host_is_validated(project):
     result = configure(project, "-CadWorkers", "nx", "-CadWorkerHost", "bad host/")
     assert result.returncode != 0
