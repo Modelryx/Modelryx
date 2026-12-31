@@ -9,6 +9,15 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- **Restricted and obsolete parts in use** (part classification C4): **Release revision** and the change order page list
+  restricted or obsolete standard parts at any level, with a preferred or approved replacement of the same sizes when one
+  is known. The release is still possible, and its history records how many there were. The **Insights** of such a part,
+  and of an assembly that uses them, say so too. See
+  [part classification](docs/architecture/part-classification.md#restricted-and-obsolete-parts-in-use-c4).
+- **ISO/DIN starter class tree**: **Administration > Classification > Add ISO/DIN starter classes** adds 28 classes for
+  screws, nuts, washers, pins, retaining rings, bearings, keys and O-rings, with their attributes. Existing classes are
+  kept. Classification suggestions now also match the standard numbers in a class name, such as "ISO 4762 M6x20".
+
 - **Warning before a release with components in work**: **Release revision** and the page of a change order list the
   components, at any level, that are not released. The release is still possible, and its history records how many there were.
 - **STEP files from FreeCAD**: the FreeCAD worker makes a STEP file of every part and assembly, for suppliers and other
