@@ -22,7 +22,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import Session, aliased
 
 from modelryx.api.assemblies import find_where_used
-from modelryx.core.access import item_scope_condition
+from modelryx.core.access import imported_item_condition, item_scope_condition
 from modelryx.core.audit import user_for_principal
 from modelryx.core.auth import Principal
 from modelryx.engineering_search.catalog_loader import active_scenario_catalog
@@ -305,13 +305,19 @@ def execute_search(
     ]
     current_user = None
     if principal.can("system.administer"):
-        conditions.append(Revision.state.in_(["READY", "READY_WITH_WARNINGS"]))
+        conditions.append(
+            or_(
+                Revision.state.in_(["READY", "READY_WITH_WARNINGS"]),
+                imported_item_condition(),
+            )
+        )
     else:
         current_user = user_for_principal(db, principal)
         conditions.append(
             or_(
                 Revision.state.in_(["READY", "READY_WITH_WARNINGS"]),
                 Item.created_by == current_user.id,
+                imported_item_condition(),
             )
         )
     if request.entity_type == "part":

@@ -63,6 +63,7 @@ from modelryx.services.external_workers import (
     validate_capabilities,
 )
 from modelryx.services.glb_thumbnail import THUMBNAIL_NAME, render_glb_thumbnail, up_axis
+from modelryx.services.notifications import notify_processing_failed
 from modelryx.services.size_family import KEY as SIZES_KEY
 from modelryx.services.size_family import PACKAGE as SIZES_PACKAGE
 from modelryx.services.size_family import read_size_family, searchable, size_family
@@ -902,6 +903,8 @@ def recover_abandoned_jobs(db: Session, settings: Settings) -> AbandonedJobRecov
             else:
                 _close_failed_revision(db, job, db.get(Revision, job.revision_id), failed_stage)
             job.stage = "FAILED"
+            if job.type != "CAD_SESSION_EXECUTE":
+                notify_processing_failed(db, job)
             action = "processing.abandoned_failed"
             failed += 1
         record_audit(
@@ -2862,6 +2865,7 @@ def fail_job(db: Session, job: ProcessingJob, error: Exception) -> None:
             request_id=f"job:{job.id}",
             details={"job_id": str(job.id), "error": job.error_detail},
         )
+        notify_processing_failed(db, job)
     db.commit()
     logger.warning(
         "job_failed job_id=%s revision_id=%s attempt=%s terminal=%s error=%s",

@@ -64,6 +64,7 @@ from modelryx.services.item_purge import (
     purge_item_records,
     remove_purged_files,
 )
+from modelryx.services.notifications import clean_email
 from modelryx.services.revision_purge import (
     purge_revision_records,
     revision_deletion_eligibility,
@@ -86,6 +87,7 @@ class UserResponse(BaseModel):
     id: uuid.UUID
     username: str
     display_name: str
+    email: str | None
     # Deprecated display label kept for older clients; never authorize on it.
     role: LegacyRole
     roles: list[Role]
@@ -118,12 +120,15 @@ class UserCreate(BaseModel, extra="forbid"):
     username: str = Field(min_length=1, max_length=255)
     display_name: str = Field(min_length=1, max_length=255)
     password: str = Field(min_length=8, max_length=1024)
+    email: str | None = Field(default=None, max_length=254)
     memberships: list[UserMembershipCreate] = Field(default_factory=list, max_length=50)
 
 
 class UserUpdate(BaseModel, extra="forbid"):
     display_name: str | None = Field(default=None, min_length=1, max_length=255)
     is_active: bool | None = None
+    # An empty address removes it.
+    email: str | None = Field(default=None, max_length=254)
 
 
 class PasswordReset(BaseModel):
@@ -674,6 +679,7 @@ def user_response(user: User) -> UserResponse:
         id=user.id,
         username=user.external_subject,
         display_name=user.display_name,
+        email=user.email,
         role=legacy_role(roles),
         roles=roles,
         memberships=[
@@ -689,6 +695,13 @@ def user_response(user: User) -> UserResponse:
         password_changed_at=user.password_changed_at,
         created_at=user.created_at,
     )
+
+
+def _email(value: str | None) -> str | None:
+    try:
+        return clean_email(value)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @router.get("/users", response_model=list[UserResponse])
@@ -708,6 +721,7 @@ def create_user(payload: UserCreate, request: Request, db: Db, principal: Actor)
     user = User(
         external_subject=username,
         display_name=display_name,
+        email=_email(payload.email),
         password_hash=hash_password(payload.password),
         password_changed_at=datetime.now(UTC),
         is_active=True,
@@ -785,6 +799,8 @@ def update_user(
         raise HTTPException(status_code=422, detail="Display name cannot be blank")
     if user.external_subject == principal.subject and changes.get("is_active") is False:
         raise HTTPException(status_code=409, detail="You cannot deactivate your own account")
+    if "email" in changes:
+        changes["email"] = _email(changes["email"])
     for field, value in changes.items():
         setattr(user, field, value.strip() if field == "display_name" else value)
     if changes.get("is_active") is False:

@@ -26,6 +26,7 @@ from modelryx.models import (
     RevisionRelease,
 )
 from modelryx.services.cad_routing import NATIVE_JOB_TYPES, NEUTRAL_JOB_TYPES
+from modelryx.services.notifications import notify_revision_released
 from modelryx.services.release_evidence import (
     capture_evidence,
     evidence_hash,
@@ -271,5 +272,13 @@ def release_revision(
                 components_in_work(db, evidence["revisions"], released_ids)
             ),
         },
+    )
+    notify_revision_released(
+        db,
+        item=item,
+        revision=revision,
+        actor_id=actor_id,
+        approval_id=approval_id,
+        change_id=change_id,
     )
     return revision

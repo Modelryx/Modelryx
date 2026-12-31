@@ -34,7 +34,6 @@ from modelryx.services.size_family import (
     size_family,
 )
 from modelryx.services.staging_workflow import (
-    fail_staging_workflow,
     process_staging_workflow,
     set_workflow,
     workflow_data,
@@ -336,9 +335,8 @@ def create_size_item(
     except HTTPException as exc:
         db.rollback()
         detail = str(exc.detail)
-    except Exception as exc:
+    except Exception:
         db.rollback()
-        fail_staging_workflow(db, staging_id, exc)
         _cancel(db, staging_id)
         raise
     staging = db.get(StagingSession, staging_id, populate_existing=True)
@@ -372,8 +370,20 @@ def _json_id(value: uuid.UUID | None) -> str | None:
 
 
 def _cancel(db: Session, staging_id: uuid.UUID) -> None:
-    """An attempt that failed must not wait among the person's uploads."""
+    """An attempt that failed must not wait among the person's uploads, or be tried again.
+
+    The person sees the reason at once, so there is no notification about it either.
+    """
     staging = db.get(StagingSession, staging_id, with_for_update=True, populate_existing=True)
     if staging is not None and staging.status != "COMPLETED":
         staging.status = "CANCELLED"
+        current = workflow_data(staging)
+        set_workflow(
+            staging,
+            state="FAILED",
+            stage=current["stage"],
+            progress_percent=current["progress_percent"],
+            commit_id=uuid.UUID(current["commit_id"]),
+            error_detail=current.get("error_detail"),
+        )
         db.commit()

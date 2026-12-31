@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 from artifact_helpers import commit_item
 from auth_helpers import AUTH
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from modelryx.api.main import app
 from modelryx.core.auth import Principal, create_access_token
@@ -366,6 +367,25 @@ def test_the_same_file_in_another_item_stops_the_size(tmp_path):
     with SessionLocal() as db:
         last = db.scalar(select(StagingSession).order_by(StagingSession.created_at.desc()).limit(1))
         assert last.status == "CANCELLED"
+
+
+@pytest.mark.parametrize("error", [HTTPException(409, "Number taken"), RuntimeError("Disk full")])
+def test_an_attempt_that_failed_is_not_tried_again_later(family, monkeypatch, error):
+    def fail(*_args):
+        raise error
+
+    with monkeypatch.context() as patch:
+        patch.setattr("modelryx.api.sizes.process_staging_workflow", fail)
+        if isinstance(error, HTTPException):
+            assert "Number taken" in create(family, "M8").json()["detail"]
+        else:
+            with pytest.raises(RuntimeError):
+                create(family, "M8")
+    with SessionLocal() as db:
+        last = db.scalar(select(StagingSession).order_by(StagingSession.created_at.desc()).limit(1))
+        # The general worker takes up attempts that are still marked as running.
+        assert (last.status, last.result_json["workflow"]["state"]) == ("CANCELLED", "FAILED")
+    assert create(family, "M8").status_code == 201
 
 
 def test_a_damaged_package_makes_no_item(family, tmp_path):

@@ -301,6 +301,12 @@
   align-items: center;
 }
 
+.import-update {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .import-result {
   padding: 0.1rem 0.55rem;
   border-radius: 999px;
@@ -309,12 +315,14 @@
   white-space: nowrap;
 }
 
-.import-result-new {
+.import-result-new,
+.import-result-update {
   background: var(--success-soft);
   color: var(--success);
 }
 
-.import-result-exists {
+.import-result-exists,
+.import-result-unchanged {
   background: var(--tint);
 }
 

@@ -4,7 +4,23 @@ import { refreshAccessToken } from '../auth-session';
 import { ActionDialog } from './ActionDialog';
 import { Button } from './Button';
 
-type Profile = { username: string; display_name: string };
+type Profile = {
+  username: string;
+  display_name: string;
+  // An older server sends none of these.
+  email?: string | null;
+  email_topics?: string[];
+  email_available?: boolean;
+};
+
+const TOPICS = {
+  reviews: 'Reviews: requests, decisions and overdue reviews',
+  releases: 'Releases of my revisions and favorite items',
+  processing: 'Failed processing and check-ins',
+  checkouts: 'Checkouts that expire soon',
+  notes: 'Notes on 3D models',
+  system: 'Backup problems (administrators)',
+};
 
 function errorText(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
@@ -69,6 +85,28 @@ export function AccountDialog({
     }
   };
 
+  const saveEmail = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy) return;
+    const data = new FormData(event.currentTarget);
+    setBusy(true);
+    setMessage('');
+    setError('');
+    try {
+      setProfile(
+        await api<Profile>('/me/profile', 'PATCH', {
+          email: String(data.get('email')),
+          email_topics: data.getAll('topics'),
+        })
+      );
+      setMessage('Email settings saved.');
+    } catch (reason) {
+      setError(errorText(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const changePassword = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy) return;
@@ -123,6 +161,45 @@ export function AccountDialog({
           </Button>
         </div>
       </form>
+      {profile?.email_topics && (
+        <form aria-label="Email notifications" onSubmit={(event) => void saveEmail(event)}>
+          <h3>Email notifications</h3>
+          {!profile.email_available && (
+            <p className="muted">
+              This server does not send emails yet. An administrator can set up a mail server.
+            </p>
+          )}
+          <label className="dialog-field">
+            Email address
+            <input
+              name="email"
+              type="email"
+              maxLength={254}
+              autoComplete="email"
+              defaultValue={profile.email ?? ''}
+            />
+          </label>
+          <fieldset className="choice-list">
+            <legend>Send me emails about</legend>
+            {Object.entries(TOPICS).map(([topic, label]) => (
+              <label key={topic}>
+                <input
+                  type="checkbox"
+                  name="topics"
+                  value={topic}
+                  defaultChecked={profile.email_topics?.includes(topic)}
+                />
+                {label}
+              </label>
+            ))}
+          </fieldset>
+          <div className="dialog-actions">
+            <Button type="submit" disabled={busy}>
+              Save email settings
+            </Button>
+          </div>
+        </form>
+      )}
       <form aria-label="Change password" onSubmit={(event) => void changePassword(event)}>
         <h3>Change password</h3>
         <label className="dialog-field">

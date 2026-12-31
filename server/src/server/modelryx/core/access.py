@@ -11,9 +11,10 @@ The rule:
   every signed-in user. An item restricted to one or more projects is readable
   only by members of at least one of them (``can_access_item`` /
   ``item_scope_condition``; the Python check and SQL predicate must agree).
-* Library entries: an item imported into the standard part library has no revision until
-  somebody adds its CAD file. Until then everyone who can access the item can read it
-  (``is_library_entry`` / ``library_entry_condition``).
+* Imported items: an item imported from a list, or into the standard part library, has no
+  revision until somebody adds its CAD file. Until then everyone who can access the item can
+  read it (``is_library_entry`` / ``library_entry_condition``). Those from a list are also in
+  the Library (``imported_item_condition``).
 * Revision state: revisions in a readable state (READY or READY_WITH_WARNINGS)
   are readable by anyone who can read the item; drafts and other unfinished
   revisions only by the item's creator.
@@ -204,20 +205,30 @@ def readable_item_ids(
     )
 
 
+def imported_item_condition(item_entity=Item) -> ColumnElement[bool]:
+    """SQL: imported from a list of items, and still without a CAD file."""
+    return and_(item_entity.current_revision_id.is_(None), item_entity.imported.is_(True))
+
+
 def library_entry_condition() -> ColumnElement[bool]:
     """SQL form of :func:`is_library_entry`; combine it with the item scope."""
     # An alias, since the query often joins the classification itself.
     entry = aliased(ItemClassification)
     return and_(
         Item.current_revision_id.is_(None),
-        exists().where(entry.item_id == Item.id, entry.library_entry.is_(True)),
+        or_(
+            Item.imported.is_(True),
+            exists().where(entry.item_id == Item.id, entry.library_entry.is_(True)),
+        ),
     )
 
 
 def is_library_entry(db: Session, item: Item) -> bool:
-    """Whether ``item`` was imported into the library and still has no CAD file."""
+    """Whether ``item`` was imported and still has no CAD file."""
     if item.current_revision_id is not None:
         return False
+    if item.imported:
+        return True
     row = db.get(ItemClassification, item.id)
     return row is not None and row.library_entry
 

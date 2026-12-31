@@ -21,12 +21,10 @@ from modelryx.migrations.baseline import (
 )
 from modelryx.models import (
     DatabaseSchema,
-    Item,
     ItemNumberTemplate,
     MetadataExtraction,
     Revision,
     StagingSession,
-    User,
 )
 from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.orm import Session
@@ -417,17 +415,26 @@ def test_stored_part_metadata_becomes_version_2(isolated_schemas):
     migrate_database(database, revision="0020")
     rows, now = {}, datetime.now(UTC)
     with Session(database) as db:
-        user = User(external_subject="keeper", display_name="Keeper", role="administrator")
-        db.add(user)
-        db.flush()
-        for name, metadata in documents.items():
-            item = Item(
-                part_number=name, name=name, category="Part", part_type="PART", created_by=user.id
+        # The table has the columns of 0020 here, not those of the model.
+        user_id = db.scalar(
+            text(
+                "INSERT INTO users (id, external_subject, display_name, is_active, auth_version, "
+                "created_at) VALUES (gen_random_uuid(), 'keeper', 'Keeper', true, 0, now()) "
+                "RETURNING id"
             )
-            db.add(item)
-            db.flush()
+        )
+        for name, metadata in documents.items():
+            # In SQL, since the model has columns that later revisions add.
+            item_id = db.scalar(
+                text(
+                    "INSERT INTO parts (id, part_number, name, category, status, part_type, "
+                    "created_by, created_at, updated_at) VALUES (gen_random_uuid(), :name, :name, "
+                    "'Part', 'ACTIVE', 'PART', :user, now(), now()) RETURNING id"
+                ),
+                {"name": name, "user": user_id},
+            )
             revision = Revision(
-                part_id=item.id,
+                part_id=item_id,
                 revision_code="A",
                 cad_system="Test",
                 native_format="TEST",
@@ -435,7 +442,7 @@ def test_stored_part_metadata_becomes_version_2(isolated_schemas):
                 derived_metadata_json={"schemaVersion": 1, "partMetadata": metadata},
                 state="READY",
                 metadata_status="READY",
-                created_by=user.id,
+                created_by=user_id,
             )
             db.add(revision)
             db.flush()
@@ -461,7 +468,7 @@ def test_stored_part_metadata_becomes_version_2(isolated_schemas):
                 client_staging_id=client_id,
                 package_sha256="a" * 64,
                 metadata_json=metadata,
-                created_by=user.id,
+                created_by=user_id,
             )
             for client_id, metadata in ((uuid.uuid4(), documents["nx-part"]), (uuid.uuid4(), None))
         }

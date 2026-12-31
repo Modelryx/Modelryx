@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from modelryx.core.access import item_reader_condition
 from modelryx.models import Item, ModelNote, Revision, User, UserNotification
 from modelryx.models.common import utcnow
+from modelryx.services.notifications import queue_email
 
 KIND = "MODEL_NOTE"
 
@@ -54,6 +55,7 @@ def notify_about_note(
         row = unread.get(user_id)
         if row is None:
             row = UserNotification(
+                id=uuid.uuid4(),
                 user_id=user_id,
                 kind=KIND,
                 dedupe_key=f"model-note:{note.id}:{uuid.uuid4()}",
@@ -72,6 +74,7 @@ def notify_about_note(
             "revision_id": str(revision.id),
             "revision_code": revision.revision_code,
         }
+        queue_email(db, row)
     return len(people)
 
 
