@@ -1,5 +1,65 @@
 # Engineering changes
 
+A change can start with a **change request**: somebody describes a problem, reviewers approve it in stages,
+and a change order is made from it. A change order can also be made directly, without a request.
+
+## Change requests
+
+Everybody who is signed in can ask for a change, under **Change requests > New request** or
+**More > Request a change** on a revision. A request says what the problem is, what should change, and which items
+(up to 20) it is about. For each item it keeps a revision: the one that the link names, otherwise the
+released one, otherwise the current one.
+
+| Status | Meaning | Next |
+| --- | --- | --- |
+| Draft | Only its author and administrators see it, until it is submitted for the first time | Submit, edit, delete |
+| In review | The approval stages run one after another | Approve or reject the open stage; the author can return it to draft |
+| Approved | Every stage is approved | A designer or reviewer makes a change order |
+| Rejected | One stage rejected it. Later stages do not start | The author changes and submits it again, through all stages |
+| Cancelled | The author gave it up | None |
+
+After the first submission, a request is read by everybody who can open **all** its items.
+
+### Approval stages
+
+**Administration > Change requests** sets one to five stages. Each has a name, a group (or any reviewer) and
+the number of approvals that it needs. Without a setting there is one stage, Engineering review, with one approval of any
+reviewer. The stages are copied when a request is submitted, so a later change of the settings does not touch requests in review.
+
+- Reviewers of the group and its subgroups can decide, and people to whom they
+  delegated their reviews. They must be able to open every item.
+- The author never decides on their own request, also not as an administrator. One person can decide in several stages.
+- Who can decide is looked up each time, so a reviewer who joins the group later can decide on a waiting stage.
+- A request cannot be submitted while a stage has too few reviewers.
+- A group that a stage uses cannot be deleted, and an item in a request cannot be purged.
+
+The people of a stage get a notification when it opens, and the author when a stage or the request is
+decided. See [notifications](../operations/notifications.md) for email and webhooks.
+
+### What is affected
+
+The request shows the released and other assemblies that use its items, open change orders, other change requests
+about the same items, revisions that wait for approval and checkouts. This list is read again each time, and only from records that the
+reader can open.
+
+With an AI model, a summary is written when a request is submitted, and again with **Write again**. The model gets the
+request and the list, no CAD files. Each statement names the facts behind it. Modelryx leaves out a statement without facts,
+and one with a part number, revision, state, measure or other number in digits that its facts do not have. It cannot
+check everything: a wrong conclusion in words can remain, so the list is what counts. A summary is shown only to
+people who can open every record that it was written from, and says when the list has changed since.
+
+### From request to change order
+
+**Make change order** opens a draft change order with the title, reason and priority of the request. Items whose current
+revision is a working one are added. The page of the order names the others, which need a new revision first.
+The order then has its own package review, as described below. If it is cancelled, another one can be made.
+
+The API is under `/api/v1/change-requests`, and `/api/v1/admin/change-request-stages` for the stages. Tables:
+`change_requests`, `change_request_items`, `change_request_stages` and `change_request_decisions` (migration `0024`).
+The assistant action `create_change_request` opens a draft change **order**, not a request.
+
+## Change orders
+
 Open **Engineering changes** to create a numbered change record. The draft records the change
 reason, owner, priority, impact and stock disposition. Add one resulting working revision per
 affected item. Use a before revision when changing an existing design. Add implementation tasks

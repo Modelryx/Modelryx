@@ -37,7 +37,7 @@ logger = logging.getLogger("modelryx.notifications")
 
 # What people choose under My account, and the notifications that belong to it.
 EMAIL_TOPICS = {
-    "reviews": ("APPROVAL_",),
+    "reviews": ("APPROVAL_", "CHANGE_REQUEST_"),
     "releases": ("REVISION_RELEASED",),
     "processing": ("PROCESSING_FAILED", "CHECKIN_FAILED"),
     "checkouts": ("CHECKOUT_",),
@@ -49,7 +49,15 @@ DEFAULT_EMAIL_TOPICS = ("reviews", "releases", "processing")
 REVIEW_REQUESTED = "review.requested"
 REVISION_RELEASED = "revision.released"
 PROCESSING_FAILED = "processing.failed"
-WEBHOOK_EVENTS = (REVIEW_REQUESTED, REVISION_RELEASED, PROCESSING_FAILED)
+CHANGE_REQUEST_SUBMITTED = "change_request.submitted"
+CHANGE_REQUEST_DECIDED = "change_request.decided"
+WEBHOOK_EVENTS = (
+    REVIEW_REQUESTED,
+    REVISION_RELEASED,
+    PROCESSING_FAILED,
+    CHANGE_REQUEST_SUBMITTED,
+    CHANGE_REQUEST_DECIDED,
+)
 
 # Emails wait this long, so that several notifications at once make one message.
 EMAIL_GATHER_SECONDS = 30
@@ -80,6 +88,10 @@ def wants_email(user: User, kind: str) -> bool:
 
 def item_path(item_id: object, revision_id: object = None) -> str:
     return f"/items/{item_id}" + (f"/revisions/{revision_id}" if revision_id else "")
+
+
+def change_request_path(request_id: object) -> str:
+    return f"/change-requests/{request_id}"
 
 
 def web_link(path: str) -> str | None:
@@ -139,12 +151,16 @@ def queue_webhooks(db: Session, event: str, title: str, message: str, data: dict
 
 def webhook_payload(event: str, title: str, message: str, data: dict) -> dict:
     item, revision = data.get("item") or {}, data.get("revision") or {}
+    if data.get("change_request"):
+        path = change_request_path(data["change_request"]["id"])
+    else:
+        path = item_path(item["id"], revision.get("id")) if item.get("id") else None
     return {
         "event": event,
         "occurred_at": utcnow().isoformat(),
         "title": title,
         "text": f"{title}. {message}",
-        "url": web_link(item_path(item["id"], revision.get("id"))) if item.get("id") else None,
+        "url": web_link(path) if path else None,
         "data": data,
     }
 

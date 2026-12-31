@@ -30,7 +30,13 @@ router = APIRouter(prefix="/api/v1/admin/notifications", tags=["administration"]
 Db = Annotated[Session, Depends(get_db)]
 Actor = Annotated[Principal, Depends(current_principal)]
 Config = Annotated[Settings, Depends(get_settings)]
-WebhookEvent = Literal["review.requested", "revision.released", "processing.failed"]
+WebhookEvent = Literal[
+    "review.requested",
+    "revision.released",
+    "processing.failed",
+    "change_request.submitted",
+    "change_request.decided",
+]
 
 
 class EmailStatus(BaseModel):

@@ -8,6 +8,9 @@ programs (webhooks). Both are off until you set them up.
 | A review is requested | Every reviewer who can open the item and may decide | `review.requested` |
 | A revision is released | Its author, the person who asked for the review, and people with the item in their favorites | `revision.released` |
 | Processing fails for good, or a download package cannot be made | The person who saved the files, or asked for the package | `processing.failed` |
+| A change request waits in a stage | The reviewers who can decide in that stage | `change_request.submitted`, once for each submission |
+| A stage of a change request is approved | Its author | None |
+| A change request is approved or rejected | Its author | `change_request.decided` |
 | A check-in fails | The person who checks in | `processing.failed` |
 
 Nobody is told about their own release, or about an item that they cannot open. A job that Modelryx tries
@@ -73,7 +76,8 @@ Each call is a `POST` with JSON:
 `data` also has, for `review.requested`: `requested_by`, `due_at` and `emergency`; for `processing.failed`:
 `step` (`processing`, `download_package` or `check_in`), `error` with `code` and `message`, and `job` except for
 a check-in. A failed check-in has no `revision` and no item `id`, since nothing was saved. `url` is null
-without `MODELRYX_WEB_URL`. New fields can be added, so ignore those you do not know.
+without `MODELRYX_WEB_URL`. The two change request events have `change_request` (`id`, `number`, `title`, `priority`, `status`) and a list `items`
+instead of `item` and `revision`, with `submitted_by` or `decision` (`APPROVED` or `REJECTED`). New fields can be added, so ignore those you do not know.
 
 | Header | Value |
 | --- | --- |

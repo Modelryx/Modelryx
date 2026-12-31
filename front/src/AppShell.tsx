@@ -47,6 +47,11 @@ const AdvancedSearch = lazy(() =>
 const Reviews = lazy(() =>
   import('./pages/ReviewInbox').then((module) => ({ default: module.ReviewInbox }))
 );
+const ChangeRequests = lazy(() =>
+  import('./pages/ChangeRequests').then((module) => ({
+    default: module.ChangeRequestsPage,
+  }))
+);
 const EngineeringChanges = lazy(() =>
   import('./pages/EngineeringChanges').then((module) => ({
     default: module.EngineeringChangesPage,
@@ -362,6 +367,30 @@ export function AppShell({
                   element={
                     <LazyPage>
                       <AttachmentEditor />
+                    </LazyPage>
+                  }
+                />
+                <Route
+                  path="/change-requests"
+                  element={
+                    <LazyPage>
+                      <ChangeRequests />
+                    </LazyPage>
+                  }
+                />
+                <Route
+                  path="/change-requests/new"
+                  element={
+                    <LazyPage>
+                      <ChangeRequests create />
+                    </LazyPage>
+                  }
+                />
+                <Route
+                  path="/change-requests/:requestId"
+                  element={
+                    <LazyPage>
+                      <ChangeRequests />
                     </LazyPage>
                   }
                 />

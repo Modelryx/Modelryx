@@ -1045,3 +1045,42 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.change-stages {
+  display: grid;
+  gap: 1rem;
+  max-width: 60rem;
+}
+
+.change-stages fieldset {
+  display: grid;
+  grid-template-columns: 2fr 3fr 8rem auto;
+  align-items: end;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 0.75rem 1rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.change-stages fieldset > p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.change-stages label {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.change-stages :is(input, select) {
+  width: 100%;
+}
+
+@media (max-width: 800px) {
+  .change-stages fieldset {
+    grid-template-columns: 1fr;
+  }
+}

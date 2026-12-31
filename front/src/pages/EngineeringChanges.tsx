@@ -3,8 +3,9 @@ import { PageHeader } from '../components/PageHeader';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Button } from '../components/Button';
 import { ResourceState, useResource } from '../components/ResourceState';
+import { ItemFinder } from '../components/ItemFinder';
 import { randomUUID } from '../uuid';
-import { api, type Item } from '../workflow-api';
+import { api } from '../workflow-api';
 import { ReleaseWarning, type ReleaseWarningData } from './ReleaseWarning';
 import './EngineeringChanges.css';
 
@@ -89,6 +90,13 @@ type Change = ChangeSummary & {
     revision_id: string | null;
   } | null;
   release_warning?: ReleaseWarningData | null;
+  /** The change request that this order was made from. */
+  change_request?: {
+    id: string;
+    number: string;
+    title: string;
+    items_left_out: { item_id: string; item_number: string }[];
+  } | null;
   can_review_package: boolean;
   package_review: {
     submission_id: string;
@@ -137,10 +145,6 @@ function AffectedItem({
   onChange: (value: TargetDraft) => void;
   remove: () => void;
 }) {
-  const [query, setQuery] = useState('');
-  const [matches, setMatches] = useState<Item[]>();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
   const revisions = useResource<Revision[]>(
     target.item_id ? `/items/${encodeURIComponent(target.item_id)}/revisions` : null
   );
@@ -149,91 +153,25 @@ function AffectedItem({
     released && target.before_revision_id && target.before_revision_id !== released.id
   );
 
-  const search = async () => {
-    if (!query.trim() || busy) return;
-    setBusy(true);
-    setError('');
-    try {
-      const term = query.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const results = await Promise.all(
-        ['item_number_regex', 'name_regex'].map((field) =>
-          api<{ items: Item[] }>(
-            `/items?${new URLSearchParams({ [field]: term, limit: '15', include_incomplete: 'true' })}`
-          )
-        )
-      );
-      setMatches([
-        ...new Map(results.flatMap(({ items }) => items.map((row) => [row.id, row]))).values(),
-      ]);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to find items');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
     <fieldset className="change-order-entry">
       <legend>{target.item_label || 'Affected item'}</legend>
-      <div className="change-order-actions">
-        <label>
-          Find item by number or name
-          <input
-            type="search"
-            value={query}
-            maxLength={50}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                void search();
-              }
-            }}
-          />
-        </label>
-        <button type="button" disabled={busy || !query.trim()} onClick={() => void search()}>
-          {busy ? 'Searching…' : 'Find item'}
-        </button>
+      <ItemFinder
+        onPick={(item) =>
+          onChange({
+            ...target,
+            item_id: item.id,
+            item_label: `${item.item_number} · ${item.name}`,
+            before_revision_id: '',
+            after_revision_id: '',
+            baseline_override_reason: '',
+          })
+        }
+      >
         <button type="button" onClick={remove}>
           Remove item
         </button>
-      </div>
-      {error && (
-        <p role="alert" className="error">
-          {error}
-        </p>
-      )}
-      {matches &&
-        (matches.length ? (
-          <label>
-            Search results
-            <select
-              value=""
-              onChange={(event) => {
-                const item = matches.find((row) => row.id === event.target.value);
-                if (!item) return;
-                onChange({
-                  ...target,
-                  item_id: item.id,
-                  item_label: `${item.item_number} · ${item.name}`,
-                  before_revision_id: '',
-                  after_revision_id: '',
-                  baseline_override_reason: '',
-                });
-                setMatches(undefined);
-              }}
-            >
-              <option value="">Choose an item</option>
-              {matches.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.item_number} · {item.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : (
-          <p role="status">No matching items.</p>
-        ))}
+      </ItemFinder>
       {target.item_id && (
         <>
           <ResourceState state={revisions} />
@@ -831,6 +769,26 @@ function ChangeDetails({ id }: { id: string }) {
       <p>
         Owner · {change.owner_name} · {displayStatus(change.priority)} priority
       </p>
+      {change.change_request && (
+        <p>
+          Made from change request{' '}
+          <Link to={`/change-requests/${change.change_request.id}`}>
+            {change.change_request.number}
+          </Link>
+          {change.change_request.items_left_out.length > 0 && (
+            <>
+              . Not in this order yet:{' '}
+              {change.change_request.items_left_out.map((item, index) => (
+                <span key={item.item_id}>
+                  {index > 0 && ', '}
+                  <Link to={`/items/${item.item_id}`}>{item.item_number}</Link>
+                </span>
+              ))}
+              . Add them when they have a working revision.
+            </>
+          )}
+        </p>
+      )}
       {(change.effective_on || change.effectivity_note || change.stock_disposition) && (
         <dl>
           {change.effective_on && (
