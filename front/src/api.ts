@@ -45,6 +45,8 @@ export type Revision = {
     partMetadata?: {
       configurations?: { kind: string; active?: string; available?: string[] }[];
     };
+    /** The sizes of a part with a configuration table. */
+    sizeFamily?: object;
   } | null;
 };
 export type Attachment = {

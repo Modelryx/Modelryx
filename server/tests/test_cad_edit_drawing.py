@@ -23,6 +23,7 @@ from modelryx.services.artifact_content import current_artifact_files
 from part_metadata_samples import from_v1
 from test_cad_edit_parameters import plate_metadata
 from test_metadata_schema import valid_metadata
+from test_size_families import package
 
 client = TestClient(app)
 GLB = b"glTF" + (2).to_bytes(4, "little") + (12).to_bytes(4, "little")
@@ -228,6 +229,28 @@ def test_edited_part_without_a_drawing_has_none_to_show(editing, monkeypatch):
     files = stored_files(save(session_id, "NEW_VERSION"))
     assert ("OTHER", "model.step") in files
     assert not any(kind == "PDF" for kind, _name in files)
+
+
+def test_edited_part_keeps_its_print_files_and_sizes(editing, monkeypatch):
+    _number, revision_id = new_part()
+    session_id = open_session(revision_id)
+    plan = propose(session_id, {"target_id": "Pad", "parameter": "length_mm", "value": 12})
+    made = {
+        "model.stl": b"binary mesh",
+        "model.3mf": b"PK\x03\x04 mesh",
+        "sizes.zip": package("M6", "M8", active="M8"),
+    }
+    execution, _sent = run(monkeypatch, plan.json(), made)
+    assert execution.status == "SUCCEEDED", execution.error_json
+    saved = save(session_id, "NEW_REVISION")
+    files = stored_files(saved)
+    assert {("OTHER", "model.stl"), ("OTHER", "model.3mf"), ("BUNDLE", "sizes.zip")} <= set(files)
+    with SessionLocal() as db:
+        revision = db.get(Revision, uuid.UUID(saved))
+        url = f"/api/v1/items/{revision.part_id}/revisions/{saved}/sizes"
+        assert "sizeFamily" not in revision.search_text
+    sizes = client.get(url, headers=AUTH).json()["sizes"]
+    assert [(size["name"], size["active"]) for size in sizes] == [("M6", False), ("M8", True)]
 
 
 @pytest.mark.parametrize(

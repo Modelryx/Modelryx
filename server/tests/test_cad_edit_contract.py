@@ -143,6 +143,26 @@ def test_edit_job_brings_the_step_file_and_drawing_of_the_edited_part(tmp_path, 
     assert (tmp_path / "drawing.pdf").read_bytes() == b"drawing-pdf"
 
 
+def test_only_an_edited_part_brings_print_files_and_sizes(tmp_path, monkeypatch):
+    extra = ("step", "mesh-stl", "mesh-3mf", "size-family")
+    sent = {}
+    fake_worker(monkeypatch, EDITING, sent, extra=extra)
+    run(tmp_path, PLAN)
+    assert sent["preferredOutputs"] == list(extra)
+    assert (tmp_path / "model.stl").read_bytes() == b"mesh-stl"
+    assert (tmp_path / "sizes.zip").read_bytes() == b"size-family"
+
+
+def test_a_new_part_brings_only_what_is_shown_before_the_check_in(tmp_path, monkeypatch):
+    sent = {}
+    editing = {**EDITING, "operations": ["part.create"]}
+    fake_worker(monkeypatch, editing, sent, extra=("step", "mesh-stl", "size-family"))
+    # The fake worker returns every file that it offers, wanted or not.
+    with pytest.raises(RuntimeError, match="result is invalid"):
+        run(tmp_path, {**PLAN, "operation": "part.create"})
+    assert sent["preferredOutputs"] == ["step"]
+
+
 def test_drawing_job_requires_the_pdf(tmp_path, monkeypatch):
     sent = {}
     plan = {**PLAN, "operation": "drawing.create"}

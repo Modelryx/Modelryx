@@ -39,6 +39,7 @@ import {
   RevisionTabs,
   revisionTabs,
 } from './RevisionNavigation';
+import { SizesSection } from './SizesSection';
 import { GeneratePreviewPage } from './GeneratePreview';
 import { RevisionOverview } from './RevisionOverview';
 import { RevisionThumbnail } from './RevisionThumbnail';
@@ -690,12 +691,14 @@ export function ItemWorkspace({
     selectedOccurrence && selectedOccurrence.revisionId === revisionId && !historicalSnapshotId
       ? selectedOccurrence.id
       : undefined;
+  const hasSizes = !!revision.data?.derived_metadata_json?.sizeFamily;
   const sections = revisionId
     ? [
         { id: 'overview', label: 'Overview', group: 'Overview' },
         { id: 'properties', label: 'Properties', group: 'Content' },
         { id: 'versions', label: 'Versions', group: 'Content' },
         { id: 'preview', label: 'Preview', group: 'Content' },
+        ...(hasSizes ? [{ id: 'sizes', label: 'Sizes', group: 'Content' }] : []),
         { id: 'revision-files', label: 'Artifacts', group: 'Content' },
         { id: 'revision-attachments', label: 'Attachments', group: 'Content' },
         { id: 'structure', label: 'Structure', group: 'Structure' },
@@ -916,7 +919,7 @@ export function ItemWorkspace({
               </div>
             ) : (
               <RevisionTabs
-                tabs={revisionTabs(item.data.item_type === 'ASSEMBLY')}
+                tabs={revisionTabs(item.data.item_type === 'ASSEMBLY', hasSizes)}
                 activeSection={pageSection}
                 basePath={basePath}
                 versionId={requestedVersionId ?? undefined}
@@ -1149,6 +1152,15 @@ export function ItemWorkspace({
                       onManagedSelection={onManagedSelection}
                     />
                   </Suspense>
+                )}
+                {pageSection === 'sizes' && (
+                  <SizesSection
+                    key={revisionId}
+                    itemId={itemId}
+                    revisionId={revisionId}
+                    itemNumber={item.data.item_number}
+                    canEdit={canEdit}
+                  />
                 )}
                 {pageSection === 'revision-files' && versionReady && (
                   <ArtifactSection

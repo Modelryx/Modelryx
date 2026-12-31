@@ -34,6 +34,20 @@ def test_material_assignment(properties, material, expected):
         ({"DensityKgM3": 7850}, None, 7850.0),
         ({"Density": "2.70 g/cm^3"}, None, 2700.0),
         ({}, SimpleNamespace(Card={"Density": "7850 kg/m^3"}), 7850.0),
+        ({}, SimpleNamespace(PhysicalProperties={"Density": "7.8e-06 kg/mm^3"}), 7800.0),
+        (
+            {"Material": "Aluminium"},
+            SimpleNamespace(Name="Steel", PhysicalProperties={"Density": "7.8e-06 kg/mm^3"}),
+            None,
+        ),
+        (
+            {},
+            SimpleNamespace(
+                UUID="7f9fd73b-50c9-41d8-b7b2-575a030c1eeb",
+                PhysicalProperties={"Density": "7.8e-06 kg/mm^3"},
+            ),
+            None,
+        ),
         ({"Density": 7.85}, None, None),
         ({"Density": "unknown"}, None, None),
         ({"DensityKgM3": float("inf")}, None, None),

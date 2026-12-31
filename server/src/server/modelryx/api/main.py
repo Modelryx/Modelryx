@@ -59,6 +59,7 @@ from modelryx.api.relationships import router as relationships_router
 from modelryx.api.revision_approvals import router as revision_approvals_router
 from modelryx.api.revision_comparisons import router as revision_comparisons_router
 from modelryx.api.search import router as search_router
+from modelryx.api.sizes import router as sizes_router
 from modelryx.api.staging import router as staging_router
 from modelryx.api.staging_workflows import router as staging_workflows_router
 from modelryx.api.ui_views import router as ui_views_router
@@ -143,6 +144,7 @@ app.include_router(bundles_router)
 app.include_router(cad_router)
 app.include_router(cad_editing_router)
 app.include_router(part_drafts_router)
+app.include_router(sizes_router)
 app.include_router(search_router)
 app.include_router(staging_router)
 app.include_router(staging_workflows_router)

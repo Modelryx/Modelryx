@@ -34,7 +34,21 @@ from modelryx.services.revision_content import (
     snapshot_content,
     without_edited,
 )
+from modelryx.services.size_family import KEY as SIZES_KEY
+from modelryx.services.size_family import PACKAGE as SIZES_PACKAGE
+from modelryx.services.size_family import read_size_family, searchable
 from modelryx.services.storage import StorageProvider, get_storage
+
+# Results that a worker makes only of some models.
+OPTIONAL_RESULTS = {
+    "glb",
+    "pmi",
+    "step",
+    "mesh_stl",
+    "mesh_3mf",
+    "size_family",
+    "drawing_pdf",
+}
 
 
 class StaleCADCommitError(ValueError):
@@ -222,15 +236,18 @@ def commit_verified_result(
         ("part_metadata", "OTHER", "part-metadata.json", "application/json", False),
         ("pmi", "OTHER", "pmi.glb", "model/gltf-binary", False),
         ("step", "OTHER", "model.step", "model/step", False),
+        ("mesh_stl", "OTHER", "model.stl", "model/stl", False),
+        ("mesh_3mf", "OTHER", "model.3mf", "model/3mf", False),
+        ("size_family", "BUNDLE", SIZES_PACKAGE, "application/zip", False),
         ("drawing_pdf", "PDF", "drawing.pdf", "application/pdf", False),
     )
     # Native-contract workers return a GLB only when they could convert the edited geometry, and
     # pictures of dimensions and tolerances only for a model that has some. The same goes for the
-    # STEP file and drawing.
+    # files that a worker makes beside the model.
     specifications = tuple(
         spec
         for spec in specifications
-        if spec[0] not in {"glb", "pmi", "step", "drawing_pdf"} or spec[0] in artifacts
+        if spec[0] not in OPTIONAL_RESULTS or spec[0] in artifacts
     )
     resolved = {}
     for key, *_ in specifications:
@@ -242,6 +259,10 @@ def commit_verified_result(
     part_metadata = accept_part_metadata(
         json.loads(storage.read_bytes(resolved["part_metadata"]).decode("utf-8"))
     )
+    sizes = {}
+    if "size_family" in resolved:
+        with storage.local_file(resolved["size_family"]) as path:
+            sizes = {SIZES_KEY: read_size_family(path, settings.max_preview_package_bytes)}
     result_metadata = {
         **source_revision.metadata_json,
         "cad_commit": {
@@ -259,7 +280,7 @@ def commit_verified_result(
             native_format=source_revision.native_format,
             description=commit_plan.preview_json.get("description"),
             metadata_json=result_metadata,
-            derived_metadata_json={**preview, "partMetadata": part_metadata},
+            derived_metadata_json={**preview, "partMetadata": part_metadata, **sizes},
             state="READY",
             created_by=actor_id,
             committed_at=now,
@@ -269,7 +290,7 @@ def commit_verified_result(
     else:
         revision = source_revision
         revision.metadata_json = result_metadata
-        revision.derived_metadata_json = {**preview, "partMetadata": part_metadata}
+        revision.derived_metadata_json = {**preview, "partMetadata": part_metadata, **sizes}
         revision.committed_at = now
     linked = package_files(db, source_artifact)
     carried = without_edited(
@@ -293,7 +314,8 @@ def commit_verified_result(
                     "GLB": "GLB",
                     "METADATA": "METADATA",
                     "PDF": "PDF",
-                    "OTHER": "OTHER" if key in {"pmi", "step"} else "METADATA",
+                    "BUNDLE": "OTHER",
+                    "OTHER": "METADATA" if key in {"raw_metadata", "part_metadata"} else "OTHER",
                 }[kind],
                 name=filename,
                 classification="AUTHORITATIVE" if kind == "NATIVE" else "DERIVED",
@@ -396,7 +418,10 @@ def commit_verified_result(
             metadata=part_metadata,
         )
         revision.search_text = json.dumps(
-            {"metadata": revision.metadata_json, "derived": revision.derived_metadata_json},
+            {
+                "metadata": revision.metadata_json,
+                "derived": searchable(revision.derived_metadata_json),
+            },
             sort_keys=True,
         )
         if operation == "NEW_REVISION":

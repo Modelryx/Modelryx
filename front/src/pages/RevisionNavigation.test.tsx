@@ -50,6 +50,15 @@ describe('Revision tabs', () => {
     );
   });
 
+  it('offers the sizes only for a part that has some', () => {
+    const views = (hasSizes: boolean) =>
+      revisionTabs(false, hasSizes)
+        .find((tab) => tab.label === 'Model')
+        ?.views.map((view) => view.label);
+    expect(views(false)).toEqual(['Model']);
+    expect(views(true)).toEqual(['Model', 'Sizes']);
+  });
+
   it('keeps the selected version across snapshot and revision-level views', () => {
     renderTabs('preview', false, 'v2');
     expect(screen.getByRole('link', { name: 'Files' })).toHaveAttribute(

@@ -13,6 +13,11 @@ BASE_OUTPUTS = {
     "glb": ("model/gltf-binary", "glb"),
     "drawing-pdf": ("application/pdf", "pdf"),
     "step": ("model/step", "package"),
+    # Files for 3D printing.
+    "mesh-stl": ("model/stl", "package"),
+    "mesh-3mf": ("model/3mf", "package"),
+    # Every size of a part with a configuration table. See services/size_family.py.
+    "size-family": ("application/zip", "package"),
     "xref-dependencies": ("application/json", "metadata"),
     # Pictures of dimensions and tolerances on the model. Their values are in the metadata.
     "pmi": ("model/gltf-binary", "glb"),

@@ -262,17 +262,28 @@ class FreeCADWorkerAdapter:
                      timeout_seconds=timeout_seconds,
                      cancellation_callback=cancellation_callback)
 
-    def export_step(
-        self, source: Path, output: Path, *, timeout_seconds: int,
+    def export_step(self, source: Path, output: Path, **limits: Any) -> None:
+        self._export("export_step.py", source, [output], **limits)
+
+    def _export(
+        self, script: str, source: Path, outputs: list[Path], *, timeout_seconds: int,
         cancellation_callback: Callable[[], None] | None,
     ) -> None:
         command = [
             os.environ.get("MODELRYX_CONVERTER_PYTHON", "python"),
-            str(Path(__file__).resolve().parent / "converter/export_step.py"),
-            str(source), str(output),
+            str(Path(__file__).resolve().parent / "converter" / script),
+            str(source), *map(str, outputs),
         ]
-        _run_process(command, output, timeout_seconds=timeout_seconds,
+        _run_process(command, outputs[0], timeout_seconds=timeout_seconds,
                      cancellation_callback=cancellation_callback)
+
+    def export_mesh(self, source: Path, outputs: list[Path], **limits: Any) -> None:
+        """Write the solids for 3D printing; the suffix of each output is its format."""
+        self._export("export_mesh.py", source, outputs, **limits)
+
+    def export_sizes(self, source: Path, output: Path, **limits: Any) -> None:
+        """Write a package with the measurements and files of every configuration."""
+        self._export("export_sizes.py", source, [output], **limits)
 
     def execute_plan(
         self,

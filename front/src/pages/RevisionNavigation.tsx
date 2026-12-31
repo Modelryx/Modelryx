@@ -10,10 +10,16 @@ import {
 /** A tab is a place: one or more views that belong together. A tab never runs a command. */
 export type RevisionTab = { label: string; views: { id: string; label: string }[] };
 
-export function revisionTabs(isAssembly: boolean): RevisionTab[] {
+export function revisionTabs(isAssembly: boolean, hasSizes = false): RevisionTab[] {
   return [
     { label: 'Overview', views: [{ id: 'overview', label: 'Overview' }] },
-    { label: 'Model', views: [{ id: 'preview', label: 'Model' }] },
+    {
+      label: 'Model',
+      views: [
+        { id: 'preview', label: 'Model' },
+        ...(hasSizes ? [{ id: 'sizes', label: 'Sizes' }] : []),
+      ],
+    },
     { label: 'Properties', views: [{ id: 'properties', label: 'Properties' }] },
     {
       label: 'Files',

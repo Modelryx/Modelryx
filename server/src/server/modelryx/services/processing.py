@@ -63,6 +63,9 @@ from modelryx.services.external_workers import (
     validate_capabilities,
 )
 from modelryx.services.glb_thumbnail import THUMBNAIL_NAME, render_glb_thumbnail, up_axis
+from modelryx.services.size_family import KEY as SIZES_KEY
+from modelryx.services.size_family import PACKAGE as SIZES_PACKAGE
+from modelryx.services.size_family import read_size_family, searchable, size_family
 from modelryx.services.storage import StorageProvider, get_storage
 from modelryx.services.worker_errors import (
     UNREACHABLE_ERRORS,
@@ -1162,6 +1165,9 @@ def external_output_filename(role: str, cad_system: str, index: int) -> str:
         "xref-dependencies": "xref-dependencies.json",
         "dependency-report": "dependency-report.json",
         "step": "model.step",
+        "mesh-stl": "model.stl",
+        "mesh-3mf": "model.3mf",
+        "size-family": SIZES_PACKAGE,
         "glb": "model.glb",
         "drawing-pdf": "drawing.pdf",
         "component-geometry": "component-meshes.zip",
@@ -1947,7 +1953,10 @@ def process_step_job(db: Session, job: ProcessingJob, settings: Settings) -> Non
                 extraction.status, warning_texts(part_metadata)
             )
         revision.search_text = json.dumps(
-            {"metadata": revision.metadata_json, "derived": revision.derived_metadata_json},
+            {
+                "metadata": revision.metadata_json,
+                "derived": searchable(revision.derived_metadata_json),
+            },
             sort_keys=True,
         )
         job.state = "SUCCEEDED"
@@ -2339,6 +2348,11 @@ def _dispatch_external_cad_job(
                     settings.max_pdf_preview_bytes,
                     contract=contract,
                 )
+        sizes = (
+            read_size_family(downloaded["size-family"][0], settings.max_preview_package_bytes)
+            if "size-family" in downloaded
+            else None
+        )
         if "dependency-report" in downloaded:
             report = json.loads(downloaded["dependency-report"][0].read_text(encoding="utf-8"))
             validate_dependency_output(report)
@@ -2459,6 +2473,9 @@ def _dispatch_external_cad_job(
         outputs.append(raw_artifact)
         for role, filename, kind in (
             ("step", "model.step", "OTHER"),
+            ("mesh-stl", "model.stl", "OTHER"),
+            ("mesh-3mf", "model.3mf", "OTHER"),
+            ("size-family", SIZES_PACKAGE, "BUNDLE"),
             ("drawing-pdf", "drawing.pdf", "PDF"),
             ("component-geometry", "component-meshes.zip", "BUNDLE"),
             ("manufacturing-outputs", "manufacturing-outputs.zip", "BUNDLE"),
@@ -2522,7 +2539,14 @@ def _dispatch_external_cad_job(
         if published_snapshot is None:
             raise RuntimeError("revision content changed before external CAD publication")
         job.snapshot_id = published_snapshot.id
-        revision.derived_metadata_json = {**preview_document, "partMetadata": part_metadata}
+        if sizes is not None and model_state is not None:
+            # The worker showed another size than the one that the file was saved with.
+            sizes["active"] = (size_family(revision) or {}).get("active")
+        revision.derived_metadata_json = {
+            **preview_document,
+            "partMetadata": part_metadata,
+            **({SIZES_KEY: sizes} if sizes is not None else {}),
+        }
         extraction = MetadataService(db).ingest(
             revision=revision,
             snapshot=published_snapshot,
@@ -2559,7 +2583,10 @@ def _dispatch_external_cad_job(
             extraction.status, worker_warnings + warning_texts(part_metadata)
         )
         revision.search_text = json.dumps(
-            {"metadata": revision.metadata_json, "derived": revision.derived_metadata_json},
+            {
+                "metadata": revision.metadata_json,
+                "derived": searchable(revision.derived_metadata_json),
+            },
             sort_keys=True,
         )
         job.state = "SUCCEEDED"

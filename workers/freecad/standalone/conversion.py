@@ -22,6 +22,11 @@ OUTPUTS = {
     "glb": ("model.glb", "model/gltf-binary", 512 * 1024**2),
     "drawing-pdf": ("drawing.pdf", "application/pdf", 50 * 1024**2),
     "step": ("model.step", "model/step", 1024**3),
+    # For 3D printing.
+    "mesh-stl": ("model.stl", "model/stl", 1024**3),
+    "mesh-3mf": ("model.3mf", "model/3mf", 1024**3),
+    # Every size of a part with a configuration table: measurements, STEP and FreeCAD files.
+    "size-family": ("sizes.zip", "application/zip", 1024**3),
     "part-metadata": ("preview.part-metadata.json", "application/json", 64 * 1024**2),
     "native-snapshot": ("preview.cad-raw-metadata.json", "application/json", 64 * 1024**2),
 }

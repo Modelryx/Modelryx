@@ -105,6 +105,10 @@ identified items/parents. GLB is derived browser geometry; PDF applies to drawin
 STEP/component bundles may serve geometry translation inside the worker. Keep their source and
 generator provenance and preserve hierarchy, transforms, units and geometry identity.
 
+A worker can also offer `step`, `mesh-stl`, `mesh-3mf`, and `size-family`: a ZIP file with `sizes.json` and
+the STEP and native file of every size of a part. The server checks its format in
+`services/size_family.py` and shows it under **Model > Sizes**.
+
 Return only requested, produced roles with media type, positive size, SHA-256, job-scoped download
 URL and source/generator provenance. A partial result still contains every required role.
 Modelryx validates identities, URLs, hashes, sizes and schemas before publishing. Download links
