@@ -55,6 +55,26 @@ export function ClassificationPanel() {
     }
   }
 
+  /** Add the ISO/DIN starter classes that are missing; existing classes stay as they are. */
+  async function loadStarter() {
+    setError('');
+    setMessage('');
+    try {
+      const result = await api<{ created_classes: string[]; created_attributes: number }>(
+        '/classification/starter-tree',
+        'POST'
+      );
+      setMessage(
+        result.created_classes.length
+          ? `Added ${result.created_classes.length} starter classes with ${result.created_attributes} attributes. Existing classes were kept as they were.`
+          : 'Every starter class is already in the tree.'
+      );
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to add the starter classes');
+    }
+  }
+
   return (
     <section className="classification-admin">
       <h2>Part classification</h2>
@@ -73,7 +93,9 @@ export function ClassificationPanel() {
         <div className="classification-tree">
           <h3>Classes</h3>
           {loading && <p role="status">Loading classes…</p>}
-          {!loading && classes.length === 0 && <p>No classes yet. Add the first one below.</p>}
+          {!loading && classes.length === 0 && (
+            <p>No classes yet. Add the first one below, or start from the ISO/DIN classes.</p>
+          )}
           <ul aria-label="Class tree">
             {classes.map((row) => (
               <li key={row.id} style={{ paddingInlineStart: `${(row.path.length - 1) * 1.1}rem` }}>
@@ -90,6 +112,14 @@ export function ClassificationPanel() {
               </li>
             ))}
           </ul>
+          <button
+            className="button secondary"
+            type="button"
+            title="Fasteners, bearings, keys and seals to ISO and DIN, with their attributes. Existing classes are kept."
+            onClick={() => void loadStarter()}
+          >
+            Add ISO/DIN starter classes
+          </button>
           <NewClassForm
             parent={selected}
             onCreate={(body) =>

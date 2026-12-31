@@ -55,6 +55,7 @@ from modelryx.services.classification import (
     normalize_values,
     values_in_use,
 )
+from modelryx.services.classification_starter import STARTER_TREE, load_starter_tree
 from modelryx.services.classification_suggest import (
     Suggestion,
     classified_neighbours,
@@ -283,6 +284,50 @@ def list_classes(db: Db, principal: Actor) -> list[ClassResponse]:
     tree = ClassTree.load(db)
     counts = item_counts(db)
     return [_class(tree, row, counts) for row in _sorted(tree)]
+
+
+class StarterTreeResponse(BaseModel):
+    created_classes: list[str]
+    kept_classes: list[str]
+    created_attributes: int
+    skipped_attributes: list[str]
+    classes: int
+
+
+@router.post("/classification/starter-tree", response_model=StarterTreeResponse)
+def load_classification_starter_tree(
+    request: Request, db: Db, principal: Actor
+) -> StarterTreeResponse:
+    """Add the ISO/DIN starter classes that are missing; existing classes are kept as they are."""
+    require_admin(principal)
+    user = user_for_principal(db, principal)
+    try:
+        result = load_starter_tree(db, user.id)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "The class tree changed meanwhile; try again") from None
+    if result.created_classes:
+        _audit(
+            db,
+            request,
+            user,
+            "starter_tree.loaded",
+            "part_class",
+            None,
+            {
+                "created_classes": result.created_classes,
+                "created_attributes": result.created_attributes,
+                "skipped_attributes": result.skipped_attributes,
+            },
+        )
+    db.commit()
+    return StarterTreeResponse(
+        created_classes=result.created_classes,
+        kept_classes=result.kept_classes,
+        created_attributes=result.created_attributes,
+        skipped_attributes=result.skipped_attributes,
+        classes=len(STARTER_TREE),
+    )
 
 
 @router.get("/classification/classes/{class_id}", response_model=ClassResponse)

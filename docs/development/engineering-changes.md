@@ -30,6 +30,8 @@ that are still in work. This is a warning: the release stays possible, because i
 versions. Components that are released by the same change are not listed, and components that the reader
 cannot open are only counted. The API returns it as `release_warning`, in the action availability of a
 revision and in a change. The audit event of the release records the number.
+The same warning lists restricted or obsolete standard parts at any level, with a preferred replacement
+when one is known ([part classification](../architecture/part-classification.md#restricted-and-obsolete-parts-in-use-c4)).
 
 Release baselines retain the selected content snapshots, nested BOM views, verified file
 identities, metadata fingerprints and the effective approval. The API exposes the baseline at

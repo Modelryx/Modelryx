@@ -218,13 +218,29 @@ def _phrase_in(phrase: list[str], words: list[str]) -> bool:
     return bool(size) and any(words[i : i + size] == phrase for i in range(len(words) - size + 1))
 
 
+def name_alternatives(name: str) -> list[str]:
+    """A class name and the other names it gives in brackets, split at "/":
+    "Socket head cap screw (ISO 4762 / DIN 912)" is also "ISO 4762" and "DIN 912"."""
+    main = name.split("(", 1)[0].strip()
+    inside = [
+        part.strip()
+        for group in re.findall(r"\(([^)]*)\)", name)
+        for part in group.split("/")
+        if part.strip()
+    ]
+    return [text for text in [main or name, *inside] if text]
+
+
 def _score_text(tree: ClassTree, part_class: PartClass, facts: ItemFacts) -> ClassCandidate:
     words = words_of(facts.text)
     name_words = words_of(part_class.name)
     candidate = ClassCandidate(part_class, 0.0)
-    if _phrase_in(name_words, words):
-        candidate.score += 0.6 + 0.05 * min(len(name_words) - 1, 3)
-        candidate.reasons.append(f'"{part_class.name}" appears in the item text')
+    phrases = [(text, words_of(text)) for text in name_alternatives(part_class.name)]
+    matched_phrases = [(text, phrase) for text, phrase in phrases if _phrase_in(phrase, words)]
+    if matched_phrases:
+        text, phrase = max(matched_phrases, key=lambda entry: len(entry[1]))
+        candidate.score += 0.6 + 0.05 * min(len(phrase) - 1, 3)
+        candidate.reasons.append(f'"{text}" appears in the item text')
     else:
         meaningful = _meaningful(name_words)
         matched = meaningful & facts.words
@@ -237,13 +253,13 @@ def _score_text(tree: ClassTree, part_class: PartClass, facts: ItemFacts) -> Cla
     if len(part_class.code) >= 3 and _phrase_in(code_words, words):
         candidate.score += 0.3
         candidate.reasons.append(f"class code {part_class.code} appears in the item text")
-    if facts.item.category and words_of(facts.item.category) == name_words:
+    if facts.item.category and words_of(facts.item.category) in [phrase for _, phrase in phrases]:
         candidate.score += 0.25
         candidate.reasons.append(f'category is "{facts.item.category}"')
     # A matching parent supports its subclasses a little, so "Socket head" under "Screw"
     # wins over a "Socket head" class elsewhere for "socket head screw".
     for ancestor in tree.path(part_class.id)[:-1]:
-        if _phrase_in(words_of(ancestor.name), words):
+        if any(_phrase_in(words_of(text), words) for text in name_alternatives(ancestor.name)):
             candidate.score += 0.1
             candidate.reasons.append(f'parent class "{ancestor.name}" appears in the item text')
     return candidate
