@@ -591,6 +591,7 @@ class BomResponse(BaseModel):
 
 class NativeBomRowResponse(BaseModel):
     id: str
+    configuration: str | None = None
     item_number: str
     item_quantity: int
     total_quantity: str

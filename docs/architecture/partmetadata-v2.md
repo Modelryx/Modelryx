@@ -67,6 +67,21 @@ or more drawings than the 100-PDF publication limit set
 Ask Modelryx and tolerance search treat the combined count as unknown. Reprocess
 affected revisions to update previously indexed counts.
 
+## Nested configuration mapping
+
+For a supported `structured-configuration-v1` assembly report, each managed
+logical file has one native definition and configuration. Repeated placements
+of a subassembly share its component definitions. Native slot numbers are local
+to the owning assembly. A placement in another assembly may reuse a slot number.
+Analysis and assembly edit staging reject conflicting selections, missing
+parents, repeated slots and cycles. When preprocessor mappings are provided,
+their destinations and owner configurations must match the managed references.
+Older report formats retain their existing handling.
+
+The native BOM endpoint includes the optional `configuration` on each row,
+including nested children. Use `item_quantity` for units per parent and
+`total_quantity` for the rolled-up count.
+
 ## Conversion from 1.0
 
 `accept_part_metadata` in `modelryx/metadata/reading.py` is the only entry for a worker document. It

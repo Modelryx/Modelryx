@@ -62,7 +62,7 @@ from modelryx.models import (
 )
 from modelryx.services.ai import AiGateway
 from modelryx.services.artifact_content import current_artifact_files, identity_files
-from modelryx.services.cad_dependencies import is_managed_bom_reference
+from modelryx.services.cad_dependencies import is_managed_bom_reference, validate_configuration_graph
 from modelryx.services.content_blobs import is_saved_content
 from modelryx.services.item_numbers import allocate_item_number
 from modelryx.services.release_evidence import bom_view_at_snapshot
@@ -2081,6 +2081,10 @@ def save_assembly_analysis(
     report = dict(payload.report)
     if report.get("document_type") != "ASSEMBLY":
         raise HTTPException(status_code=422, detail="The dependency report is not an assembly")
+    try:
+        validate_configuration_graph(report)
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Invalid assembly configuration graph") from exc
     reported_missing = [
         dict(entry) for entry in report.get("missing_references") or [] if isinstance(entry, dict)
     ]

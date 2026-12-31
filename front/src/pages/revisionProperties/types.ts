@@ -179,6 +179,7 @@ export type BomOccurrence = {
 };
 
 export type NativeBomRow = {
+  configuration?: string | null;
   id: string;
   item_number: string;
   item_quantity: number;
