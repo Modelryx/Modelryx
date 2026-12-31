@@ -11,6 +11,7 @@ from starlette.requests import Request
 from modelryx.core.auth import Principal, principal_for_user
 from modelryx.core.config import Settings
 from modelryx.models import StagingFile, StagingSession, User
+from modelryx.services.notifications import notify_checkin_failed
 
 MAX_ATTEMPTS = 3
 
@@ -150,6 +151,8 @@ def recover_staging_workflows(
                 "submit it again or contact an administrator."
             ),
         )
+        if not again:
+            notify_checkin_failed(db, staging)
         requeued += again
         failed += not again
     return StagingRecovery(requeued=requeued, failed=failed)
@@ -278,4 +281,5 @@ def fail_staging_workflow(
         commit_id=commit_id,
         error_detail=detail[:4000],
     )
+    notify_checkin_failed(db, staging)
     db.commit()

@@ -1,5 +1,6 @@
 import ipaddress
 import re
+from email.utils import parseaddr
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -151,6 +152,19 @@ class Settings(BaseSettings):
     bootstrap_admin_password: str = "change-this-admin-password"
     bootstrap_admin_display_name: str = "Modelryx Administrator"
     cors_origins: list[str] = ["http://localhost:5173"]
+    # The address people open the web app at, for links in emails and webhook calls. Without it
+    # they have no links.
+    web_url: str = ""
+    # Mail server for notification emails; see docs/operations/notifications.md. No host: no emails.
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    # starttls (usually port 587), tls (usually 465) or none (a mail server in the same network).
+    smtp_security: Literal["starttls", "tls", "none"] = "starttls"
+    smtp_username: str = ""
+    smtp_password: str = ""
+    # The sender: an address, or a name and an address such as "Modelryx <cad@example.com>".
+    smtp_from: str = ""
+    smtp_timeout_seconds: int = Field(default=20, ge=1, le=60)
     # Modelryx MCP server (L3): read-only tools for MCP clients under each user's permissions,
     # at /api/v1/mcp with personal MCP tokens. Off until an administrator turns it on.
     mcp_enabled: bool = False
@@ -336,6 +350,30 @@ class Settings(BaseSettings):
     def blank_means_unset(cls, value):
         # Compose passes unset optional variables as empty strings.
         return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("web_url")
+    @classmethod
+    def validate_web_url(cls, value: str) -> str:
+        url = value.strip().rstrip("/")
+        if url and (_provider_origin(url) is None):
+            raise ValueError("MODELRYX_WEB_URL must be an address such as https://cad.example.com")
+        return url
+
+    @property
+    def email_configured(self) -> bool:
+        return bool(self.smtp_host.strip())
+
+    @model_validator(mode="after")
+    def require_usable_email(self) -> "Settings":
+        if not self.email_configured:
+            return self
+        if "@" not in parseaddr(self.smtp_from)[1]:
+            raise ValueError(
+                "MODELRYX_SMTP_FROM must be an email address when MODELRYX_SMTP_HOST is set"
+            )
+        if self.smtp_username and self.smtp_security == "none":
+            raise ValueError("MODELRYX_SMTP_USERNAME needs MODELRYX_SMTP_SECURITY=starttls or tls")
+        return self
 
     @model_validator(mode="after")
     def require_s3_bucket(self) -> "Settings":

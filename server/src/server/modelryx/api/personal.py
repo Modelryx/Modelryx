@@ -11,6 +11,7 @@ from modelryx.api.items import get_item_or_404, item_response
 from modelryx.core.access import item_scope_condition
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal, hash_password, verify_password
+from modelryx.core.config import get_settings
 from modelryx.core.db import get_db
 from modelryx.models import (
     AuditLog,
@@ -27,6 +28,7 @@ from modelryx.models import (
     UserNotification,
 )
 from modelryx.models.schemas import ItemResponse
+from modelryx.services.notifications import clean_email, email_topics
 
 router = APIRouter(prefix="/api/v1/me", tags=["personal"])
 Db = Annotated[Session, Depends(get_db)]
@@ -106,13 +108,24 @@ class NotificationResponse(BaseModel):
     read_at: datetime | None
 
 
+EmailTopic = Literal["reviews", "releases", "processing", "checkouts", "notes", "system"]
+
+
 class ProfileUpdate(BaseModel, extra="forbid"):
-    display_name: str = Field(min_length=1, max_length=255)
+    """Fields that are left out stay as they are. An empty email address removes it."""
+
+    display_name: str | None = Field(default=None, min_length=1, max_length=255)
+    email: str | None = Field(default=None, max_length=254)
+    email_topics: list[EmailTopic] | None = Field(default=None, max_length=20)
 
 
 class ProfileResponse(BaseModel):
     username: str
     display_name: str
+    email: str | None
+    email_topics: list[EmailTopic]
+    # Whether this server sends emails at all.
+    email_available: bool
 
 
 class PasswordChange(BaseModel, extra="forbid"):
@@ -120,23 +133,44 @@ class PasswordChange(BaseModel, extra="forbid"):
     new_password: str = Field(min_length=8, max_length=1024)
 
 
+def profile_response(user: User) -> ProfileResponse:
+    return ProfileResponse(
+        username=user.external_subject,
+        display_name=user.display_name,
+        email=user.email,
+        email_topics=email_topics(user),
+        email_available=get_settings().email_configured,
+    )
+
+
 @router.get("/profile", response_model=ProfileResponse)
 def get_profile(db: Db, principal: Actor) -> ProfileResponse:
     user = user_for_principal(db, principal)
-    return ProfileResponse(username=user.external_subject, display_name=user.display_name)
+    return profile_response(user)
 
 
 @router.patch("/profile", response_model=ProfileResponse)
 def update_profile(
     payload: ProfileUpdate, request: Request, db: Db, principal: Actor
 ) -> ProfileResponse:
-    """Anyone can change their own display name. The next token carries the new name."""
+    """Anyone can change their own name and emails. The next token carries the new name."""
     user = user_for_principal(db, principal)
-    display_name = payload.display_name.strip()
-    if not display_name:
-        raise HTTPException(status_code=422, detail="Display name is required")
-    if display_name != user.display_name:
-        user.display_name = display_name
+    changes = {}
+    if payload.display_name is not None:
+        changes["display_name"] = payload.display_name.strip()
+        if not changes["display_name"]:
+            raise HTTPException(status_code=422, detail="Display name is required")
+    if payload.email is not None:
+        try:
+            changes["email"] = clean_email(payload.email)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+    if payload.email_topics is not None and set(payload.email_topics) != set(email_topics(user)):
+        changes["email_topics"] = sorted(set(payload.email_topics))
+    changes = {name: value for name, value in changes.items() if getattr(user, name) != value}
+    if changes:
+        for name, value in changes.items():
+            setattr(user, name, value)
         record_audit(
             db,
             actor_id=user.id,
@@ -144,10 +178,10 @@ def update_profile(
             entity_type="user",
             entity_id=user.id,
             request_id=request.state.request_id,
-            details={"fields": ["display_name"]},
+            details={"fields": sorted(changes)},
         )
         db.commit()
-    return ProfileResponse(username=user.external_subject, display_name=user.display_name)
+    return profile_response(user)
 
 
 @router.post("/password", status_code=status.HTTP_204_NO_CONTENT)

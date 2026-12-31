@@ -25,7 +25,6 @@ from modelryx.models import (
     MetadataExtraction,
     Revision,
     StagingSession,
-    User,
 )
 from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.orm import Session
@@ -416,9 +415,14 @@ def test_stored_part_metadata_becomes_version_2(isolated_schemas):
     migrate_database(database, revision="0020")
     rows, now = {}, datetime.now(UTC)
     with Session(database) as db:
-        user = User(external_subject="keeper", display_name="Keeper", role="administrator")
-        db.add(user)
-        db.flush()
+        # The table has the columns of 0020 here, not those of the model.
+        user_id = db.scalar(
+            text(
+                "INSERT INTO users (id, external_subject, display_name, is_active, auth_version, "
+                "created_at) VALUES (gen_random_uuid(), 'keeper', 'Keeper', true, 0, now()) "
+                "RETURNING id"
+            )
+        )
         for name, metadata in documents.items():
             # In SQL, since the model has columns that later revisions add.
             item_id = db.scalar(
@@ -427,7 +431,7 @@ def test_stored_part_metadata_becomes_version_2(isolated_schemas):
                     "created_by, created_at, updated_at) VALUES (gen_random_uuid(), :name, :name, "
                     "'Part', 'ACTIVE', 'PART', :user, now(), now()) RETURNING id"
                 ),
-                {"name": name, "user": user.id},
+                {"name": name, "user": user_id},
             )
             revision = Revision(
                 part_id=item_id,
@@ -438,7 +442,7 @@ def test_stored_part_metadata_becomes_version_2(isolated_schemas):
                 derived_metadata_json={"schemaVersion": 1, "partMetadata": metadata},
                 state="READY",
                 metadata_status="READY",
-                created_by=user.id,
+                created_by=user_id,
             )
             db.add(revision)
             db.flush()
@@ -464,7 +468,7 @@ def test_stored_part_metadata_becomes_version_2(isolated_schemas):
                 client_staging_id=client_id,
                 package_sha256="a" * 64,
                 metadata_json=metadata,
-                created_by=user.id,
+                created_by=user_id,
             )
             for client_id, metadata in ((uuid.uuid4(), documents["nx-part"]), (uuid.uuid4(), None))
         }

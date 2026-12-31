@@ -13,6 +13,7 @@ from modelryx.models import (
     User,
     UserNotification,
 )
+from modelryx.services.notifications import add_notification
 
 
 @dataclass(frozen=True)
@@ -60,7 +61,8 @@ def create_overdue_approval_escalations(
             if not db.scalar(
                 select(UserNotification.id).where(UserNotification.dedupe_key == key)
             ):
-                db.add(
+                add_notification(
+                    db,
                     UserNotification(
                         user_id=approval.requested_by,
                         kind="APPROVAL_EXPIRED",
@@ -78,7 +80,7 @@ def create_overdue_approval_escalations(
                             "revision_id": str(revision.id),
                             "due_at": approval.due_at.isoformat(),
                         },
-                    )
+                    ),
                 )
                 created += 1
             expired += 1
@@ -89,7 +91,8 @@ def create_overdue_approval_escalations(
                 select(UserNotification.id).where(UserNotification.dedupe_key == key)
             ):
                 continue
-            db.add(
+            add_notification(
+                db,
                 UserNotification(
                     user_id=administrator.id,
                     kind="APPROVAL_OVERDUE",
@@ -106,7 +109,7 @@ def create_overdue_approval_escalations(
                         "revision_code": revision.revision_code,
                         "due_at": approval.due_at.isoformat(),
                     },
-                )
+                ),
             )
             created += 1
     if created:

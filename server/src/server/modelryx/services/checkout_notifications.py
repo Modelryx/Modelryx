@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from modelryx.core.audit import record_audit
 from modelryx.models import AuditLog, Checkout, Item, Revision, UserNotification
+from modelryx.services.notifications import add_notification
 
 
 @dataclass(frozen=True)
@@ -150,7 +151,8 @@ def create_checkout_expiry_notifications(
         if key in existing:
             continue
         revision_label = revision.revision_code if revision is not None else "unknown"
-        db.add(
+        add_notification(
+            db,
             UserNotification(
                 user_id=checkout.owner_id,
                 kind="CHECKOUT_EXPIRING",
@@ -168,7 +170,7 @@ def create_checkout_expiry_notifications(
                     "expires_at": checkout.expires_at.isoformat(),
                     "scope": checkout.scope,
                 },
-            )
+            ),
         )
         existing.add(key)
         created += 1

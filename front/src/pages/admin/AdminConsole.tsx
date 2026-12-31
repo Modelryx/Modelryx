@@ -1,5 +1,6 @@
 import {
   Activity,
+  Bell,
   Users,
   Folders,
   Boxes,
@@ -17,6 +18,7 @@ import { BLANK_FILTER_VALUE } from '../../components/DataTable';
 import { OperationsPanel } from './OperationsPanel';
 import { FeedbackPanel } from './FeedbackPanel';
 import { GlossaryPanel } from './GlossaryPanel';
+import { NotificationsPanel } from './NotificationsPanel';
 import { ClassificationPanel } from './ClassificationPanel';
 import { ProjectsPanel } from './ProjectsPanel';
 import { UsersPanel } from './UsersPanel';
@@ -48,6 +50,7 @@ const sections = {
   items: { label: 'Items', icon: Boxes },
   numbering: { label: 'Numbering', icon: Hash },
   classification: { label: 'Classification', icon: Shapes },
+  notifications: { label: 'Notifications', icon: Bell },
   audit: { label: 'Audit', icon: History },
   feedback: { label: 'AI feedback', icon: MessageSquareText },
 };
@@ -323,6 +326,7 @@ export function AdminConsole({
         username: String(data.get('username')),
         display_name: String(data.get('displayName')),
         password: String(data.get('password')),
+        email: String(data.get('email')),
         memberships: groupId && role ? [{ group_id: groupId, role }] : [],
       });
       form.reset();
@@ -398,6 +402,7 @@ export function AdminConsole({
     try {
       await api(`/admin/users/${selectedUser.id}`, 'PATCH', {
         display_name: String(data.get('displayName')),
+        email: String(data.get('email')),
         is_active: data.get('isActive') === 'on',
       });
       setSelectedUser(null);
@@ -857,6 +862,11 @@ export function AdminConsole({
               <input name="displayName" required />
             </label>
             <label>
+              Email
+              <input name="email" type="email" maxLength={254} autoComplete="off" />
+              <small className="muted">Optional, for notifications.</small>
+            </label>
+            <label>
               First membership
               <select name="membership" defaultValue="">
                 <option value="">None (reader)</option>
@@ -934,6 +944,16 @@ export function AdminConsole({
                     defaultValue={selectedUser.display_name}
                     required
                     autoFocus
+                  />
+                </label>
+                <label>
+                  Email
+                  <input
+                    name="email"
+                    type="email"
+                    maxLength={254}
+                    autoComplete="off"
+                    defaultValue={selectedUser.email ?? ''}
                   />
                 </label>
                 <section className="admin-user-memberships" aria-labelledby="user-roles-title">
@@ -1469,6 +1489,7 @@ export function AdminConsole({
               onChanged={() => setLoadedUsers(false)}
             />
           )}
+          {activeTab === 'notifications' && <NotificationsPanel />}
           {activeTab === 'operations' && <OperationsPanel />}
           {activeTab === 'users' && (
             <UsersPanel

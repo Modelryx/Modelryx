@@ -48,6 +48,7 @@ from modelryx.api.mcp import tokens_router as mcp_tokens_router
 from modelryx.api.metadata import router as metadata_router
 from modelryx.api.model_notes import router as model_notes_router
 from modelryx.api.model_views import router as model_views_router
+from modelryx.api.notifications import router as notifications_router
 from modelryx.api.operations import router as operations_router
 from modelryx.api.organization import router as organization_router
 from modelryx.api.part_data import router as part_data_router
@@ -149,6 +150,7 @@ app.include_router(search_router)
 app.include_router(staging_router)
 app.include_router(staging_workflows_router)
 app.include_router(validation_router)
+app.include_router(notifications_router)
 app.include_router(operations_router)
 app.include_router(ui_views_router)
 
