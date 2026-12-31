@@ -17,6 +17,8 @@ _COUNTED_TYPES = {
 def tolerance_count(metadata: dict[str, Any]) -> int | None:
     """The number of tolerances on the drawings, or None when some of them may be missing."""
     drawings = [row for row in metadata.get("drawings") or [] if isinstance(row, dict)]
+    if section_states(metadata).get("related_drawings") == "partial":
+        return None
     if not drawings or any(row.get("tolerances_complete") is not True for row in drawings):
         return None
     return sum(

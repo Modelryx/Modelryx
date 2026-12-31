@@ -129,6 +129,37 @@ def test_related_drawing_tolerance_coverage(flags, expected) -> None:
     assert accept_part_metadata(merged) == merged
 
 
+@pytest.mark.parametrize("failure", [True, False])
+def test_incomplete_related_inventory_preserves_verified_sheets(failure):
+    from modelryx.services.processing import merge_related_drawing_metadata
+
+    drawing = {
+        "source": "sample.SLDDRW",
+        "toleranceCoverageComplete": True,
+        "sheets": [{"id": "sheet-A", "page": 1, "title_block_name": "ISO"}],
+        "entities": [{"stable_id": "d", "page": 1, "type": "TOLERANCE"}],
+    }
+    manifest = {
+        "drawings": [drawing],
+        "discoveryComplete": failure,
+        "failures": [{"source": "missing.SLDDRW", "error": "COMException"}] if failure else [],
+    }
+    original = current_metadata()
+    merged = merge_related_drawing_metadata(original, manifest)
+    assert accept_part_metadata(merged) == merged
+    assert merged["drawings"][0]["tolerances_complete"] is True
+    sheet = merged["drawings"][0]["sheets"][0]
+    assert sheet["id"] == "sheet-A" and sheet["title_block_name"] == "ISO"
+    assert merged["quality"]["sections"]["related_drawings"]["status"] == "partial"
+    assert merged["quality"]["warnings"][-1]["code"] == "RELATED_DRAWINGS_INCOMPLETE"
+    assert build_derived_metadata(merged)["tolerance_count"] is None
+    assert "related_drawings" not in original["quality"]["sections"]
+    complete = merge_related_drawing_metadata(original, {"drawings": [drawing]})
+    assert build_derived_metadata(complete)["tolerance_count"] == 1
+    missing = merge_related_drawing_metadata(complete, {**manifest, "drawings": []})
+    assert build_derived_metadata(missing)["tolerance_count"] is None
+
+
 def test_a_cut_extrusion_is_a_pocket_and_a_suppressed_feature_does_not_count() -> None:
     metadata = current_metadata()
     metadata["features"] = {

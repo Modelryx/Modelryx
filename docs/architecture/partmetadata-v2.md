@@ -60,6 +60,13 @@ A 3D annotation and a drawing entity are the same record. A drawing entity adds 
 `box`. `lower` and `upper` are signed deviations from `value`. `tolerance_text` is for a tolerance
 that is only known as text. `drawings[].tolerances_complete` says whether every tolerance is there.
 
+The server also checks the related drawing inventory. Failed exports, incomplete discovery
+or more drawings than the 100-PDF publication limit set
+`quality.sections.related_drawings.status` to `partial` and add
+`RELATED_DRAWINGS_INCOMPLETE`. Individual PDFs retain their entities and coverage.
+Ask Modelryx and tolerance search treat the combined count as unknown. Reprocess
+affected revisions to update previously indexed counts.
+
 ## Conversion from 1.0
 
 `accept_part_metadata` in `modelryx/metadata/reading.py` is the only entry for a worker document. It

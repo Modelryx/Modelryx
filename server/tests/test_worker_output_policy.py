@@ -327,3 +327,16 @@ def test_empty_drawing_inventory_requires_completed_discovery(tmp_path, case):
     else:
         with pytest.raises(RuntimeError):
             validate_worker_bundle(path, role, 100000, 100000, contract=contract)
+
+
+@pytest.mark.parametrize("invalid", [{"failures": "none"}, {"discoveryComplete": "false"}])
+def test_drawing_inventory_rejects_invalid_coverage(tmp_path, invalid):
+    manifest = {"drawings": [{"file": "one.pdf", "sheetCount": 1}], **invalid}
+    path = tmp_path / "drawings.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+        archive.writestr("one.pdf", b"%PDF-1.4\n%%EOF")
+    with pytest.raises(RuntimeError, match="invalid drawing coverage"):
+        validate_worker_bundle(
+            path, "drawing-representations", 10000, 10000, contract="related-drawing-v1"
+        )

@@ -1506,6 +1506,8 @@ def read_worker_drawing_representations(
                 raise RuntimeError("external CAD worker produced an invalid drawing PDF")
             extracted.append(output)
             normalized_drawings.append({**entry, "file": output.name, "source": source})
+        if len(drawings) > len(normalized_drawings):
+            manifest["discoveryComplete"] = False
         return {**manifest, "drawings": normalized_drawings}, extracted
 
 
@@ -1515,13 +1517,43 @@ def merge_related_drawing_metadata(part_metadata: dict, manifest: dict) -> dict:
     from modelryx.metadata.version2 import validate_part_metadata_v2
 
     drawings = manifest.get("drawings", [])
-    if not isinstance(drawings, list) or not drawings:
-        return part_metadata
+    failures = manifest.get("failures", [])
+    discovered = manifest.get("discoveryComplete", True)
+    if (
+        not isinstance(drawings, list)
+        or not isinstance(failures, list)
+        or not isinstance(discovered, bool)
+    ):
+        raise RuntimeError("external CAD worker produced invalid drawing coverage")
+    if failures or not discovered:
+        # A successful PDF can have complete annotations even when other PDFs are missing.
+        quality = part_metadata["quality"]
+        inventory = {"status": "partial", "found": len(drawings)}
+        if discovered:
+            inventory["skipped"] = len(failures)
+        warning = {
+            "code": "RELATED_DRAWINGS_INCOMPLETE",
+            "text": (
+                f"Related drawings exported: {len(drawings)}. Failed: {len(failures)}. "
+                + ("" if discovered else "Discovery was incomplete. ")
+                + "The total tolerance count is unknown."
+            ),
+        }
+        part_metadata = {
+            **part_metadata,
+            "quality": {
+                **quality,
+                "sections": {**quality["sections"], "related_drawings": inventory},
+                "warnings": [*quality["warnings"], warning],
+            },
+        }
+    if not drawings:
+        return validate_part_metadata_v2(part_metadata)
     records: list[dict] = []
     sheets: list[dict] = []
     for index, drawing in enumerate(drawings, start=1):
         if not isinstance(drawing, dict):
-            continue
+            raise RuntimeError("external CAD worker produced an invalid drawing entry")
         source = str(drawing.get("source") or drawing.get("file") or f"drawing-{index}")
         drawing_sheets = drawing.get("sheets", [])
         if not isinstance(drawing_sheets, list):

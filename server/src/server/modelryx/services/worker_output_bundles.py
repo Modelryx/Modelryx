@@ -56,6 +56,11 @@ def validate_worker_bundle(path, role, max_bytes, max_pdf_bytes, *, contract=Non
         records = manifest.get(key)
         if not isinstance(records, list) or len(records) > 10000:
             raise RuntimeError("Worker bundle has invalid output records")
+        if role == "drawing-representations" and (
+            type(manifest.get("discoveryComplete", True)) is not bool
+            or not isinstance(manifest.get("failures", []), list)
+        ):
+            raise RuntimeError("Worker bundle has invalid drawing coverage")
         if not records:
             # Completed drawing and saved-view discovery can have zero matches.
             if (

@@ -48,7 +48,8 @@ def test_tolerance_search_uses_related_drawing_coverage():
 
     token = uuid.uuid4().hex[:10]
     items = {}
-    for complete in (True, False):
+    for case in ("complete", "partial", "failed", "undiscovered"):
+        complete = case != "partial"
         metadata = current_metadata()
         drawing = {
             "source": "sample.SLDDRW",
@@ -58,11 +59,16 @@ def test_tolerance_search_uses_related_drawing_coverage():
             "toleranceCoverageComplete": complete,
             "warnings": ["Skipped drawing annotations (swDowelSym): 2."],
         }
-        metadata = merge_related_drawing_metadata(metadata, {"drawings": [drawing]})
+        manifest = {
+            "drawings": [drawing],
+            "discoveryComplete": case != "undiscovered",
+            "failures": [{"source": "other.slddrw", "error": "IO"}] if case == "failed" else [],
+        }
+        metadata = merge_related_drawing_metadata(metadata, manifest)
         item_id = _phase22_item(
-            f"{token} {complete}", "", metadata, part_number=f"TOL-{token}-{complete}",
+            f"{token} {case}", "", metadata, part_number=f"TOL-{token}-{case}",
         )
-        items[complete] = item_id
+        items[case] = item_id
         with SessionLocal() as db:
             item = db.get(Item, uuid.UUID(item_id))
             revision = db.get(Revision, item.current_revision_id)
@@ -73,5 +79,5 @@ def test_tolerance_search_uses_related_drawing_coverage():
         "item_number_regex": f"^TOL-{token}-", "tolerance_count": {"eq": 1},
     }})
     assert response.status_code == 200, response.text
-    assert {row["item_id"] for row in response.json()["results"]} == {items[True]}
-    assert response.json()["coverage"]["excluded_unknown"] >= 1
+    assert {row["item_id"] for row in response.json()["results"]} == {items["complete"]}
+    assert response.json()["coverage"]["excluded_unknown"] >= 3

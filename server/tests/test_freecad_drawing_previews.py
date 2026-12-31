@@ -42,6 +42,20 @@ def test_rejects_unsafe_freecad_drawing_preview_path(tmp_path: Path) -> None:
         read_freecad_drawing_previews(package_path, tmp_path, get_settings())
 
 
+def test_related_drawings_over_publication_limit_are_incomplete(tmp_path: Path) -> None:
+    package = tmp_path / "drawings.zip"
+    drawings = [{"file": f"sheet-{i}.pdf", "sheetCount": 1} for i in range(101)]
+    with zipfile.ZipFile(package, "w") as archive:
+        for row in drawings:
+            archive.writestr(row["file"], b"%PDF-1.7\n%%EOF")
+        archive.writestr("manifest.json", json.dumps({
+            "drawings": drawings, "discoveryComplete": True, "failures": [],
+        }))
+    manifest, paths = read_worker_drawing_representations(package, tmp_path, get_settings())
+    assert len(paths) == len(manifest["drawings"]) == 100
+    assert manifest["discoveryComplete"] is False
+
+
 def test_extracts_and_merges_example_cad_related_drawing_metadata(tmp_path: Path) -> None:
     package_path = tmp_path / "drawing-representations.zip"
     with zipfile.ZipFile(package_path, "w") as package:
