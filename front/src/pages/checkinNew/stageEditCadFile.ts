@@ -1,13 +1,16 @@
 import { randomUUID } from '../../uuid';
 import { api, authorizedFetch, serverApiUrl } from '../../workflow-api';
-import { cadProfile, fileSha256, type StagingResult } from './model';
+import { cadProfile, fileSha256, type StagingResult, withoutSaveNumber } from './model';
 
 export async function stageEditCadFile(
   original: StagingResult,
-  file: File,
+  selected: File,
   itemType: string,
   onRollback: (staging: StagingResult) => void
 ): Promise<StagingResult> {
+  const name = withoutSaveNumber(selected.name);
+  const file =
+    name === selected.name ? selected : new File([selected], name, { type: selected.type });
   const dot = file.name.lastIndexOf('.');
   if (dot <= 0 || !file.name.slice(dot + 1).trim()) {
     throw new Error('Choose a CAD file with a file extension.');

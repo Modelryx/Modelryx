@@ -455,6 +455,10 @@ export const STEP_FILE_ACCEPT = '.step,.stp';
 
 export const isStepFilename = (filename: string) => /\.(step|stp)$/i.test(filename.trim());
 
+/** Creo saves part.prt.1, part.prt.2 and so on. The number is not part of the name of the model. */
+export const withoutSaveNumber = (filename: string) =>
+  filename.replace(/(\.(?:prt|asm|drw|frm))\.\d+$/i, '$1');
+
 export const cadProfile = (filename: string, documentType?: FileEntry['documentType']) => {
   const extension = filename.split('.').pop()?.toLowerCase();
   if (extension === 'step' || extension === 'stp') {

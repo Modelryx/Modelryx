@@ -1,4 +1,4 @@
-import { render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { zipSync, strToU8 } from 'fflate';
 import { MemoryRouter } from 'react-router-dom';
@@ -135,6 +135,72 @@ describe('assembly edit source', () => {
   });
 });
 
+it('cancels an edit on the second try after one child could not be cancelled', async () => {
+  const occurrence = (id: string) => ({
+    instance_name: id,
+    child_item: { id: `item-${id}`, item_type: 'PART' },
+    child_revision: { id: `rev-${id}`, checkout_status: 'AVAILABLE' },
+  });
+  const cancelled = new Set<string>();
+  let refuse = true;
+  const fetchMock = vi.fn(async (input: string, init: RequestInit) => {
+    const url = String(input);
+    const id = url.split('/').pop() ?? '';
+    if (init.method === 'DELETE') {
+      if (cancelled.has(id)) return Response.json({ detail: 'Not safely' }, { status: 409 });
+      if (id === 'stage-b' && refuse)
+        return Response.json({ detail: 'Try again' }, { status: 503 });
+      cancelled.add(id);
+      // The answer for the assembly itself is lost once.
+      if (id === 'stage' && cancelled.size === 3 && !refuse) {
+        refuse = true;
+        return Response.json({ detail: 'Bad gateway' }, { status: 502 });
+      }
+      return new Response(null, { status: 204 });
+    }
+    if (url.includes('/revisions/rev-'))
+      return Response.json({ id: `stage-${url.split('/rev-')[1][0]}`, files: [] });
+    if (url.endsWith('/edit')) {
+      return Response.json({
+        id: 'stage',
+        snapshot_version: 1,
+        base_revision_id: 'rev',
+        files: [],
+        proposal: {},
+      });
+    }
+    if (url.endsWith('/staging/stage')) return Response.json({ id: 'stage', status: 'CANCELLED' });
+    if (url.includes('/bom'))
+      return Response.json({ occurrences: [occurrence('a'), occurrence('b')] });
+    return Response.json([]);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  const { result } = renderHook(() => useCheckinWorkflowController(), {
+    wrapper: ({ children }) => (
+      <MemoryRouter initialEntries={['/?mode=edit&itemId=item&revisionId=rev&itemType=ASSEMBLY']}>
+        {children}
+      </MemoryRouter>
+    ),
+  });
+  await waitFor(() => expect(result.current.editOccurrences).toHaveLength(2));
+  for (const row of [...result.current.editOccurrences]) {
+    await act(() => result.current.checkoutChild(row));
+  }
+  expect(Object.keys(result.current.childEditSessions)).toEqual(['rev-a', 'rev-b']);
+
+  await act(() => result.current.cancelEdit());
+  expect(result.current.editStagingError).toBe('Try again');
+  expect(Object.keys(result.current.childEditSessions)).toEqual(['rev-b']);
+  expect(cancelled).toEqual(new Set(['stage-a']));
+
+  refuse = false;
+  await act(() => result.current.cancelEdit());
+  expect(result.current.editStagingError).toBe('Bad gateway');
+  await act(() => result.current.cancelEdit());
+  expect(result.current.editStagingError).toBe('');
+  expect(result.current.editStaging).toBeNull();
+});
+
 describe('replacing staged CAD', () => {
   const old = {
     id: 'old',
@@ -212,6 +278,16 @@ describe('replacing staged CAD', () => {
     expect(proposal.expected_snapshot_version).toBe(3);
     expect(proposal.artifacts[0]).toEqual(child);
     expect(proposal.artifacts[1].files[0].staged_file_id).toBe('new');
+  });
+
+  it('leaves out the save number of a Creo file', async () => {
+    const fetchMock = mockUpload(200);
+    const numbered = new File(['part'], 'bracket.prt.3');
+    await stageEditCadFile(stage, numbered, 'PART', vi.fn()).catch(() => undefined);
+    const manifest = JSON.parse(String(fetchMock.mock.calls[0][1].body));
+    expect(manifest.filename).toBe('bracket.prt');
+    expect(manifest.logical_path).toBe('bracket.prt');
+    expect(manifest.byte_size).toBe(4);
   });
 
   it('removes only the failed upload and refreshes the version for retry', async () => {

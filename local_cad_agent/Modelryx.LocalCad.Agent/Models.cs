@@ -47,4 +47,16 @@ public sealed record DependencyReport(
 public sealed record AnalysisOutput(DependencyReport Report, string PackagePath);
 public sealed record SelectionJob(
     Guid Id, DateTimeOffset CreatedAt, string Workspace, CancellationTokenSource Cancellation,
-    Task<AnalysisOutput> Analysis, WorkerFormat? Worker = null);
+    Task<AnalysisOutput> Analysis, WorkerFormat? Worker = null)
+{
+    private int downloads;
+    private long lastUsed = DateTimeOffset.UtcNow.UtcTicks;
+
+    /// <summary>When the page last asked for this selection.</summary>
+    public DateTimeOffset LastUsed => new(Interlocked.Read(ref lastUsed), TimeSpan.Zero);
+    public bool Downloading => Volatile.Read(ref downloads) > 0;
+
+    public void Touch() => Interlocked.Exchange(ref lastUsed, DateTimeOffset.UtcNow.UtcTicks);
+    public void BeginDownload() { Interlocked.Increment(ref downloads); Touch(); }
+    public void EndDownload() { Touch(); Interlocked.Decrement(ref downloads); }
+}

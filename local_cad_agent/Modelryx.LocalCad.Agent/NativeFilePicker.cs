@@ -6,7 +6,8 @@ namespace Modelryx.LocalCad.Agent;
 internal sealed record CadFileSelection(string Path, WorkerFormat? Worker);
 internal sealed record CadFileFilter(string CadSystem, string Name, string[] Extensions, WorkerFormat[] Workers)
 {
-    public string Patterns => string.Join(';', Extensions.Select(extension => "*" + extension));
+    public string Patterns => string.Join(';', Extensions.Select(extension => "*" + extension)
+        .Concat(SourceFileName.HasSaveNumbers(CadSystem) ? Extensions.Select(extension => $"*{extension}.*") : []));
     public string Label => $"{Name} ({Patterns})";
 }
 
@@ -14,9 +15,7 @@ internal static class NativeFilePicker
 {
     internal static IReadOnlyList<CadFileFilter> BuildFilters(IReadOnlyList<WorkerFormat> formats)
     {
-        var filters = formats.GroupBy(worker => string.IsNullOrWhiteSpace(worker.CadSystemId)
-                ? System.Text.RegularExpressions.Regex.Replace(worker.CadSystem.ToLowerInvariant(), "[^a-z0-9]", "")
-                : worker.CadSystemId, StringComparer.OrdinalIgnoreCase)
+        var filters = formats.GroupBy(SourceFileName.SystemId, StringComparer.OrdinalIgnoreCase)
             .Select(group => new CadFileFilter(group.Key,
                 group.Select(worker => worker.CadSystemLabel)
                     .FirstOrDefault(label => !string.IsNullOrWhiteSpace(label)) ?? group.First().WorkerName,
@@ -30,7 +29,7 @@ internal static class NativeFilePicker
 
     internal static CadFileSelection SelectFile(string path, CadFileFilter filter)
     {
-        var extension = System.IO.Path.GetExtension(path);
+        var extension = SourceFileName.Extension(path, filter.CadSystem);
         if (!filter.Extensions.Contains(extension, StringComparer.OrdinalIgnoreCase))
             throw new InvalidOperationException($"Select a file supported by the {filter.Name} file type.");
         var matches = filter.Workers.Where(worker => worker.SourceExtensions.Contains(

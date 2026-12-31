@@ -64,7 +64,11 @@ The generic agent installs no FreeCAD scripts, extraction code or converter depe
 
 Only configured web origins and origin-free local clients can use the loopback API. File
 selection requires the native dialog; packages must stay inside the agent workspace and
-pass isolation and path validation. Packages are removed after download or on expiry.
+pass isolation and path validation. Packages are removed after download, or one hour after the
+page last asked for them.
+
+Creo writes every save as a new file, such as `bracket.prt.3`. The file dialog shows these files and
+the package holds the model as `bracket.prt`.
 
 ```powershell
 dotnet run --project local_cad_agent/tests/Modelryx.LocalCad.Agent.Tests

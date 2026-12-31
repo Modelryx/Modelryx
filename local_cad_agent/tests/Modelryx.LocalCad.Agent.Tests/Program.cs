@@ -67,6 +67,27 @@ var inventor = NativeFilePicker.BuildFilters([inventorPartWorker, inventorAssemb
 Assert(inventor.Label == "Autodesk Inventor (*.iam;*.ipt)", "catalog aliases share one picker entry");
 Assert(NativeFilePicker.SelectFile("assembly.iam", inventor).Worker == inventorAssemblyWorker,
     "picker preserves the worker registration ID and its original CAD system");
+var creoWorker = new WorkerFormat("creo", "creo", "Creo", "1.0", [".prt", ".asm", ".drw"], "creo", "PTC Creo");
+var creo = NativeFilePicker.BuildFilters([creoWorker]).Single();
+Assert(creo.Patterns.Split(';').Contains("*.prt") && creo.Patterns.Split(';').Contains("*.prt.*"),
+    "the picker shows Creo files with a save number");
+foreach (var name in new[] { "bracket.prt", "bracket.prt.3", "TOP.ASM.12" })
+    Assert(NativeFilePicker.SelectFile(name, creo).Worker == creoWorker, $"{name} is a Creo file");
+foreach (var name in new[] { "bracket.prt.bak", "bracket.3", "bracket.txt.3" })
+    try
+    {
+        NativeFilePicker.SelectFile(name, creo);
+        throw new Exception($"{name} was accepted.");
+    }
+    catch (InvalidOperationException error) when (error.Message.Contains("PTC Creo file type")) { }
+var nx = NativeFilePicker.BuildFilters([new WorkerFormat("nx", "nx", "NX", "1.0", [".prt"], "nx", "Siemens NX")]).Single();
+Assert(nx.Patterns == "*.prt", "only Creo files have save numbers");
+try
+{
+    NativeFilePicker.SelectFile("bracket.prt.3", nx);
+    throw new Exception("A Creo save number was accepted for NX.");
+}
+catch (InvalidOperationException error) when (error.Message.Contains("Siemens NX file type")) { }
 var oldPayload = JsonSerializer.Deserialize<WorkerFormat>(
     "{\"id\":\"legacy\",\"cadSystem\":\"FreeCAD\",\"workerName\":\"Native worker\",\"workerVersion\":\"1.0\",\"sourceExtensions\":[\".fcstd\"]}",
     new JsonSerializerOptions(JsonSerializerDefaults.Web));
@@ -103,7 +124,8 @@ try
     File.WriteAllText(settingsPath, JsonSerializer.Serialize(new
     {
         ExternalPreprocessors = new[] { new { Id = "example", CadSystem = "Example CAD", Version = "1.0",
-            Executable = executable, Extensions = new[] { ".example" } } },
+            Executable = executable, Extensions = new[] { ".example" } },
+            new { Id = "creo", CadSystem = "creo", Version = "1.0", Executable = executable, Extensions = new[] { ".prt" } } },
     }));
     var root = Path.Combine(directory, "root.example");
     File.WriteAllText(root, "native source");
@@ -116,6 +138,11 @@ try
     Assert(File.ReadAllText(root) == "native source", "source remains unchanged");
     Assert(result.Report.Evidence?.ContainsKey("bom_occurrences") == true &&
         JsonSerializer.Serialize(result.Report).Contains("configuration-specific-occurrence"), "native BOM evidence survives the agent report boundary");
+    var numbered = Path.Combine(directory, "bracket.prt.3");
+    File.WriteAllText(numbered, "native source");
+    var numberedOutput = Path.Combine(directory, "numbered"); Directory.CreateDirectory(numberedOutput);
+    Assert((await CadAnalyzer.AnalyzeAsync(numbered, numberedOutput, CancellationToken.None, creoWorker)).Report.IsolatedReopenValidated,
+        "a Creo file with a save number reaches its preprocessor");
     var unsupportedReport = result.Report with { Evidence = new Dictionary<string, JsonElement> {
         ["managed_bom_supported"] = JsonSerializer.SerializeToElement(false) } };
     try
@@ -160,6 +187,44 @@ try
     Assert(Directory.Exists(recent), "cleanup keeps a recent selection");
 }
 finally { if (Directory.Exists(dataRoot)) Directory.Delete(dataRoot, true); }
+
+// A finished package is removed when its page was closed before the download.
+{
+    var workspaces = Directory.CreateTempSubdirectory("modelryx-agent-abandoned-").FullName;
+    SelectionJob Add(Task<AnalysisOutput> analysis)
+    {
+        var id = Guid.NewGuid();
+        var job = new SelectionJob(id, DateTimeOffset.UtcNow, Path.Combine(workspaces, id.ToString("N")), new(), analysis);
+        Directory.CreateDirectory(job.Workspace);
+        File.WriteAllText(Path.Combine(job.Workspace, "cad-package.zip"), "package");
+        Modelryx.LocalCad.Agent.Program.Selections[id] = job;
+        return job;
+    }
+    try
+    {
+        var finished = Add(Task.FromResult<AnalysisOutput>(null!));
+        var failed = Add(Task.FromException<AnalysisOutput>(new InvalidDataException("failed")));
+        var running = Add(new TaskCompletionSource<AnalysisOutput>().Task);
+        var downloading = Add(Task.FromResult<AnalysisOutput>(null!));
+        downloading.BeginDownload();
+        var now = DateTimeOffset.UtcNow;
+        Modelryx.LocalCad.Agent.Program.PruneAbandonedSelections(now.AddMinutes(30));
+        Assert(Directory.Exists(finished.Workspace), "a recent package stays");
+        Modelryx.LocalCad.Agent.Program.PruneAbandonedSelections(now.AddHours(2));
+        Assert(!Directory.Exists(finished.Workspace) && !Directory.Exists(failed.Workspace), "abandoned packages are removed");
+        Assert(Directory.Exists(running.Workspace) && Directory.Exists(downloading.Workspace),
+            "a running analysis and a download are not interrupted");
+        downloading.EndDownload();
+        Modelryx.LocalCad.Agent.Program.PruneAbandonedSelections(now.AddHours(2));
+        Assert(!Directory.Exists(downloading.Workspace) && Modelryx.LocalCad.Agent.Program.Selections.Count == 1,
+            "a package is removed after an unfinished download");
+    }
+    finally
+    {
+        Modelryx.LocalCad.Agent.Program.Selections.Clear();
+        Directory.Delete(workspaces, true);
+    }
+}
 
 // A page on an unlisted origin can read the health refusal, and nothing else.
 var probe = new TcpListener(IPAddress.Loopback, 0);
