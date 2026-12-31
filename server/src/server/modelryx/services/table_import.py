@@ -38,40 +38,44 @@ class SourceTable:
     lines: list[int]
 
 
-def read_table(content: bytes, filename: str) -> SourceTable:
+def read_table(
+    content: bytes, filename: str, *, max_rows: int = MAX_ROWS, max_text: int = MAX_TEXT
+) -> SourceTable:
     """The first row that is not empty has the titles of the columns."""
     if not content:
         raise TableError("The file is empty")
     if len(content) > MAX_BYTES:
         raise TableError(f"The file is larger than {MAX_BYTES // (1024 * 1024)} MB")
     if content.startswith(b"PK\x03\x04"):
-        rows = _xlsx(content)
+        rows = _xlsx(content, max_rows)
     elif filename.casefold().endswith((".xlsx", ".xlsm", ".xls")) or content.startswith(
         b"\xd0\xcf\x11\xe0"
     ):
         raise TableError("This Excel file cannot be read. Save it as .xlsx or CSV and try again")
     else:
         rows = _csv(content)
-    return _table(rows)
+    return _table(rows, max_rows, max_text)
 
 
-def _clean(value: Value) -> Value:
+def _clean(value: Value, max_text: int) -> Value:
     if not isinstance(value, str):
         return value
     text = " ".join(value.replace("\x00", "").split())
-    if len(text) > MAX_TEXT:
-        raise TableError(f"A cell has more than {MAX_TEXT} characters")
+    if len(text) > max_text:
+        raise TableError(f"A cell has more than {max_text} characters")
     return text or None
 
 
-def _table(numbered: list[tuple[int, list[Value]]]) -> SourceTable:
-    cleaned = [(line, [_clean(value) for value in row]) for line, row in numbered]
+def _table(
+    numbered: list[tuple[int, list[Value]]], max_rows: int, max_text: int
+) -> SourceTable:
+    cleaned = [(line, [_clean(value, max_text) for value in row]) for line, row in numbered]
     filled = [row for row in cleaned if any(value is not None for value in row[1])]
     if len(filled) < 2:
         raise TableError("The file needs a row with column titles and at least one more row")
-    if len(filled) - 1 > MAX_ROWS:
+    if len(filled) - 1 > max_rows:
         raise TableError(
-            f"The file has {len(filled) - 1:,} rows, and one import can have {MAX_ROWS:,}. "
+            f"The file has {len(filled) - 1:,} rows, and one import can have {max_rows:,}. "
             "Split it into several files"
         )
     width = max(
@@ -85,6 +89,11 @@ def _table(numbered: list[tuple[int, list[Value]]]) -> SourceTable:
         for index, value in enumerate(padded[0][1], start=1)
     ]
     return SourceTable(titles, [row for _, row in padded[1:]], [line for line, _ in padded[1:]])
+
+
+def _unquoted(text: str) -> str:
+    """Without the apostrophe that ``table_export`` puts before what could be a formula."""
+    return text[1:] if text[:1] == "'" and text[1:2] in ("=", "+", "-", "@") else text
 
 
 def _csv(content: bytes) -> list[tuple[int, list[Value]]]:
@@ -109,17 +118,17 @@ def _csv(content: bytes) -> list[tuple[int, list[Value]]]:
     start = 1
     try:
         for row in reader:
-            rows.append((start, list(row)))
+            rows.append((start, [_unquoted(value) for value in row]))
             start = reader.line_num + 1
     except csv.Error as error:
         raise TableError(f"Line {reader.line_num} of the CSV file cannot be read") from error
     return rows
 
 
-def _xlsx(content: bytes) -> list[tuple[int, list[Value]]]:
+def _xlsx(content: bytes, max_rows: int) -> list[tuple[int, list[Value]]]:
     try:
         with zipfile.ZipFile(io.BytesIO(content)) as book:
-            return _sheet(book)
+            return _sheet(book, max_rows)
     except TableError:
         raise
     except (
@@ -164,7 +173,7 @@ def _column(letters: str) -> int:
     return number - 1
 
 
-def _sheet(book: zipfile.ZipFile) -> list[tuple[int, list[Value]]]:
+def _sheet(book: zipfile.ZipFile, max_rows: int) -> list[tuple[int, list[Value]]]:
     workbook = _part(book, "xl/workbook.xml")
     sheets = workbook.findall(f"{_MAIN}sheets/{_MAIN}sheet")
     sheet = next(row for row in [*sheets, None] if row is None or not row.get("state"))
@@ -194,8 +203,8 @@ def _sheet(book: zipfile.ZipFile) -> list[tuple[int, list[Value]]]:
             cells.extend([None] * (index + 1 - len(cells)))
             cells[index] = value
         rows.append((line, cells))
-        if len(rows) > MAX_ROWS * 10:
-            raise TableError(f"The sheet has too many rows. One import can have {MAX_ROWS:,}")
+        if len(rows) > max_rows * 10:
+            raise TableError(f"The sheet has too many rows. One import can have {max_rows:,}")
     return rows
 
 

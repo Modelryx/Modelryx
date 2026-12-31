@@ -28,6 +28,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from modelryx.api.admin import require_admin
+from modelryx.api.table_upload import file_content
 from modelryx.core.access import can_read_revision, can_see_unreleased, is_library_entry
 from modelryx.core.audit import record_audit, user_for_principal
 from modelryx.core.auth import Principal, current_principal
@@ -67,7 +68,6 @@ from modelryx.services.standard_library import (
 )
 from modelryx.services.standard_part_import import import_parts, suggest_columns
 from modelryx.services.table_import import (
-    MAX_BYTES,
     MAX_COLUMNS,
     MAX_ROWS,
     TableError,
@@ -687,7 +687,7 @@ def remove_item_classification(
         raise HTTPException(
             403, "This is a standard part; a reviewer or administrator must change it"
         )
-    if is_library_entry(db, item):
+    if is_library_entry(db, item) and not item.imported:
         # Without its class, only the person who imported it could still find it.
         raise HTTPException(
             409,
@@ -973,16 +973,6 @@ class ImportResponse(BaseModel):
     rows: list[ImportRowResponse]
 
 
-async def _file_content(request: Request) -> bytes:
-    """The request body, which is the file itself, without reading more than allowed."""
-    content = bytearray()
-    async for chunk in request.stream():
-        content += chunk
-        if len(content) > MAX_BYTES:
-            raise HTTPException(413, f"The file is larger than {MAX_BYTES // (1024 * 1024)} MB")
-    return bytes(content)
-
-
 def _import_class(tree: ClassTree, class_id: uuid.UUID) -> None:
     if class_id not in tree.classes:
         raise HTTPException(422, "Class not found")
@@ -994,7 +984,7 @@ def _import_class(tree: ClassTree, class_id: uuid.UUID) -> None:
 def read_import_file(
     class_id: uuid.UUID,
     filename: Annotated[str, Query(min_length=1, max_length=255)],
-    content: Annotated[bytes, Depends(_file_content)],
+    content: Annotated[bytes, Depends(file_content)],
     db: Db,
     principal: Actor,
 ) -> ImportFileResponse:

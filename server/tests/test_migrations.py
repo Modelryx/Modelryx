@@ -21,7 +21,6 @@ from modelryx.migrations.baseline import (
 )
 from modelryx.models import (
     DatabaseSchema,
-    Item,
     ItemNumberTemplate,
     MetadataExtraction,
     Revision,
@@ -421,13 +420,17 @@ def test_stored_part_metadata_becomes_version_2(isolated_schemas):
         db.add(user)
         db.flush()
         for name, metadata in documents.items():
-            item = Item(
-                part_number=name, name=name, category="Part", part_type="PART", created_by=user.id
+            # In SQL, since the model has columns that later revisions add.
+            item_id = db.scalar(
+                text(
+                    "INSERT INTO parts (id, part_number, name, category, status, part_type, "
+                    "created_by, created_at, updated_at) VALUES (gen_random_uuid(), :name, :name, "
+                    "'Part', 'ACTIVE', 'PART', :user, now(), now()) RETURNING id"
+                ),
+                {"name": name, "user": user.id},
             )
-            db.add(item)
-            db.flush()
             revision = Revision(
-                part_id=item.id,
+                part_id=item_id,
                 revision_code="A",
                 cad_system="Test",
                 native_format="TEST",
