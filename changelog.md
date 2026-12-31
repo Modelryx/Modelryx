@@ -14,6 +14,14 @@ summaries, not evidence of a shipped 1.0.0 release.
   **Administration > Change requests**, then a change order is made from it. The page lists what is affected, with an AI
   summary whose statements name their facts. **Upgrade the database** (revision 0024).
   See [engineering changes](docs/development/engineering-changes.md#change-requests).
+- **Restricted and obsolete parts in use** (part classification C4): **Release revision** and the change order page list
+  restricted or obsolete standard parts at any level, with a preferred or approved replacement of the same sizes when one
+  is known. The release is still possible, and its history records how many there were. The **Insights** of such a part,
+  and of an assembly that uses them, say so too. See
+  [part classification](docs/architecture/part-classification.md#restricted-and-obsolete-parts-in-use-c4).
+- **ISO/DIN starter class tree**: **Administration > Classification > Add ISO/DIN starter classes** adds 28 classes for
+  screws, nuts, washers, pins, retaining rings, bearings, keys and O-rings, with their attributes. Existing classes are
+  kept. Classification suggestions now also match the standard numbers in a class name, such as "ISO 4762 M6x20".
 - **Emails and webhooks**: Modelryx can email people when a review is requested, a revision is released, or processing or a
   check-in fails, and call other programs with a signed webhook. Releases and failures are new in the web app's notifications
   too. Set a mail server in `.env`, and webhooks under **Administration > Notifications**; both are off until then. People
@@ -24,15 +32,6 @@ summaries, not evidence of a shipped 1.0.0 release.
   what is new, what will change and what has a problem. Imported items are in the Library for everybody, also before
   they have a CAD file. A file from **Export** can be changed in Excel and imported. Database migration `0022`.
   See [import of items](docs/architecture/item-import.md).
-- **Restricted and obsolete parts in use** (part classification C4): **Release revision** and the change order page list
-  restricted or obsolete standard parts at any level, with a preferred or approved replacement of the same sizes when one
-  is known. The release is still possible, and its history records how many there were. The **Insights** of such a part,
-  and of an assembly that uses them, say so too. See
-  [part classification](docs/architecture/part-classification.md#restricted-and-obsolete-parts-in-use-c4).
-- **ISO/DIN starter class tree**: **Administration > Classification > Add ISO/DIN starter classes** adds 28 classes for
-  screws, nuts, washers, pins, retaining rings, bearings, keys and O-rings, with their attributes. Existing classes are
-  kept. Classification suggestions now also match the standard numbers in a class name, such as "ISO 4762 M6x20".
-
 - **Warning before a release with components in work**: **Release revision** and the page of a change order list the
   components, at any level, that are not released. The release is still possible, and its history records how many there were.
 - **STEP files from FreeCAD**: the FreeCAD worker makes a STEP file of every part and assembly, for suppliers and other
