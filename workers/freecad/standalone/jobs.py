@@ -57,11 +57,22 @@ def export_preview_members(package: ZipFile, workspace: Path, requested: set[str
 
 LOGGER = logging.getLogger(__name__)
 DAMAGED_PREFIX = ".damaged-"
-# Files exported beside the model, with their name in messages and their first bytes.
+# Files exported beside the model, with their first bytes. A binary STL file has none of its own.
 EXTRA_OUTPUTS = {
-    "step": ("STEP file", b"ISO-10303-21;"),
-    "drawing-pdf": ("drawing PDF", b"%PDF-"),
+    "step": b"ISO-10303-21;",
+    "mesh-stl": b"",
+    "mesh-3mf": b"PK\x03\x04",
+    "drawing-pdf": b"%PDF-",
+    "size-family": b"PK\x03\x04",
 }
+# What one run of FreeCAD exports, with its name in messages. In this order: the sizes can take the
+# longest, and the time of a job is limited.
+EXTRA_EXPORTS = (
+    ("STEP file", ("step",)),
+    ("3D printing file", ("mesh-stl", "mesh-3mf")),
+    ("drawing PDF", ("drawing-pdf",)),
+    ("list of sizes", ("size-family",)),
+)
 SIZE_MISMATCH = "The uploaded source does not have the size given in the request"
 ACTIVE = {"Queued", "Reconstructing", "Extracting", "Validating"}
 
@@ -83,6 +94,18 @@ def may_have_drawing_pages(source: Path) -> bool:
     except ValueError:
         return True  # Let FreeCAD decide.
     return any(type_id.startswith("TechDraw::DrawPage") for type_id in types)
+
+
+def has_sizes(metadata: Path) -> bool:
+    """Whether the conversion found several configurations to choose from."""
+    try:
+        found = json.loads(metadata.read_text(encoding="utf-8")).get("configurations") or []
+        return any(
+            entry.get("kind") == "model_state" and len(entry.get("available") or []) > 1
+            for entry in found
+        )
+    except (AttributeError, OSError, TypeError, ValueError):
+        return False
 
 
 def seconds_left(request: ConversionRequest) -> float:
@@ -306,19 +329,29 @@ class JobStore:
         return converted
 
     def export_extra(
-        self, role: str, request: ConversionRequest, source: Path, workspace: Path, check
+        self,
+        label: str,
+        roles: list[str],
+        request: ConversionRequest,
+        source: Path,
+        workspace: Path,
+        check,
     ) -> str | None:
-        """Export a file beside the finished model; return the warning if that failed.
+        """Export files beside the finished model; return the warning if that failed.
 
         A document can have nothing to export, and then there is no file and no warning.
         """
-        label, signature = EXTRA_OUTPUTS[role]
-        name, _, limit = OUTPUTS[role]
-        file = workspace / name
-        required = role in request.requiredOutputs
-        export = (
-            self.adapter.export_step if role == "step" else self.adapter.export_drawing_pdf
-        )
+        files = {role: workspace / OUTPUTS[role][0] for role in roles}
+        required = not set(roles).isdisjoint(request.requiredOutputs)
+        if roles[0].startswith("mesh-"):
+            export, target = self.adapter.export_mesh, list(files.values())
+        else:
+            export = {
+                "step": self.adapter.export_step,
+                "drawing-pdf": self.adapter.export_drawing_pdf,
+                "size-family": self.adapter.export_sizes,
+            }[roles[0]]
+            target = files[roles[0]]
         try:
             # The model is finished. Unless this file is required, stop it early enough to
             # publish the model before the job expires.
@@ -327,23 +360,26 @@ class JobStore:
                 remaining -= publish_reserve(remaining)
             export(
                 source,
-                file,
+                target,
                 timeout_seconds=min(1800, max(1, remaining)),
                 cancellation_callback=check,
             )
-            if file.exists():
-                if file.stat().st_size > limit:
-                    raise ValueError(f"FreeCAD {label} exceeds its size limit")
-                with file.open("rb") as stream:
-                    if stream.read(len(signature)) != signature:
-                        raise ValueError(f"FreeCAD produced an invalid {label}")
-            elif required:
-                raise ValueError(f"FreeCAD {label} is unavailable")
+            for role, file in files.items():
+                signature = EXTRA_OUTPUTS[role]
+                if file.exists():
+                    if file.stat().st_size > OUTPUTS[role][2]:
+                        raise ValueError(f"FreeCAD {label} exceeds its size limit")
+                    with file.open("rb") as stream:
+                        if stream.read(len(signature)) != signature:
+                            raise ValueError(f"FreeCAD produced an invalid {label}")
+                elif role in request.requiredOutputs:
+                    raise ValueError(f"FreeCAD {label} is unavailable")
         except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as error:
             if required:
                 raise
             LOGGER.warning("FreeCAD could not export the %s", label, exc_info=True)
-            file.unlink(missing_ok=True)
+            for file in files.values():
+                file.unlink(missing_ok=True)
             if isinstance(error, subprocess.TimeoutExpired):
                 return f"The {label} took too long and is missing. The model is complete."
             return f"FreeCAD could not export the {label}."
@@ -427,9 +463,12 @@ class JobStore:
                 for warning in diagnostics.get("warnings", [])
                 if warning.get("message", "").strip()
             ]
-            for role in ("step", "drawing-pdf"):
-                if role not in requested:
+            metadata = workspace / OUTPUTS["part-metadata"][0]
+            for label, group in EXTRA_EXPORTS:
+                roles = [role for role in group if role in requested]
+                if not roles:
                     continue
+                role = roles[0]
                 if (
                     role == "drawing-pdf"
                     and role not in request.requiredOutputs
@@ -437,7 +476,15 @@ class JobStore:
                     and not may_have_drawing_pages(source)
                 ):
                     continue
-                failure = self.export_extra(role, request, source, workspace, check_interrupted)
+                if role == "size-family" and role not in request.requiredOutputs and (
+                    not has_sizes(metadata)
+                    # The file of one size would need the files that the part links to.
+                    or sum(1 for _ in (workspace / "input").rglob("*.[fF][cC][sS][tT][dD]")) > 1
+                ):
+                    continue
+                failure = self.export_extra(
+                    label, roles, request, source, workspace, check_interrupted
+                )
                 if failure:
                     warnings.append(failure)
                 elif (

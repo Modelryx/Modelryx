@@ -12,6 +12,7 @@ import httpx
 from modelryx_worker_sdk import validate_result as validate_worker_result
 
 from modelryx.core.worker_credentials import WORKER_KEY_HEADER, outbound_worker_key
+from modelryx.services.size_family import PACKAGE as SIZES_PACKAGE
 from modelryx.services.worker_errors import raise_for_worker_status
 from modelryx.services.worker_polling import read_job_status
 
@@ -33,7 +34,12 @@ EDIT_OUTPUTS = {
 EDIT_EXTRA_OUTPUTS = {
     "step": ("model.step", "model/step"),
     "drawing-pdf": ("drawing.pdf", "application/pdf"),
+    "mesh-stl": ("model.stl", "model/stl"),
+    "mesh-3mf": ("model.3mf", "model/3mf"),
+    "size-family": (SIZES_PACKAGE, "application/zip"),
 }
+# A new part has one size, and is converted again after its check-in.
+NEW_PART_OUTPUTS = {"step", "drawing-pdf"}
 EDIT_REPORT_MAX_BYTES = 8 * 1024 * 1024
 # Workers on the native contract (Inventor, AutoCAD) return the conversion outputs as separate
 # roles instead of a Modelryx preview package; an edit job lands them under these names.
@@ -145,7 +151,12 @@ def convert_remote(
             ):
                 raise RuntimeError("The CAD worker does not offer this edit; check its settings")
             if edit_plan is not None and package:
-                extra = [role for role in EDIT_EXTRA_OUTPUTS if role in roles]
+                extra = [
+                    role
+                    for role in EDIT_EXTRA_OUTPUTS
+                    if role in roles
+                    and (edit_plan["operation"] != "part.create" or role in NEW_PART_OUTPUTS)
+                ]
                 if edit_plan["operation"] == "drawing.create":
                     if "drawing-pdf" not in extra:
                         raise RuntimeError("The CAD worker cannot make a PDF of the drawing")
@@ -258,7 +269,8 @@ def validate_result(request, result, state, settings, expected_adapter_version=N
     limits["model-preview"] = (NATIVE_OUTPUTS["model-preview"][1], settings.max_preview_bom_bytes)
     for role, (_, media_type) in NATIVE_PREFERRED_OUTPUTS.items():
         limits[role] = (media_type, settings.max_preview_glb_bytes)
-    limits["step"] = (EDIT_EXTRA_OUTPUTS["step"][1], settings.max_preview_package_bytes)
+    for role, (_, media_type) in EDIT_EXTRA_OUTPUTS.items():
+        limits[role] = (media_type, settings.max_preview_package_bytes)
     limits["drawing-pdf"] = (EDIT_EXTRA_OUTPUTS["drawing-pdf"][1], settings.max_pdf_preview_bytes)
     limits["edited-source"] = (EDIT_OUTPUTS["edited-source"][1], settings.cad_session_max_bytes)
     limits["edit-report"] = (EDIT_OUTPUTS["edit-report"][1], EDIT_REPORT_MAX_BYTES)

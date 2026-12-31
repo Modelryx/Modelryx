@@ -47,6 +47,8 @@ from modelryx.models import (
 )
 from modelryx.services.duplicate_links import record_hidden_duplicates
 from modelryx.services.revision_content import create_content_version
+from modelryx.services.size_family import UPLOAD_KEY as SIZE_UPLOAD_KEY
+from modelryx.services.size_family import record_size_link
 from modelryx.services.storage import StorageProvider, get_storage
 
 router = APIRouter(prefix="/api/v1/uploads", tags=["artifact-commits"])
@@ -1404,6 +1406,7 @@ def _commit_staging(
     )
     staging.status = "COMPLETED"
     staging.commit_id = payload.commit_id
+    record_size_link(db, (staging.result_json or {}).get(SIZE_UPLOAD_KEY), revision, actor.id)
     staging.result_json = result.model_dump(mode="json")
     record_audit(
         db,

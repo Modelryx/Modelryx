@@ -1,0 +1,52 @@
+.sizes > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+.sizes h2 {
+  margin: 0;
+  font-size: var(--title-section);
+}
+.sizes header p,
+.sizes-note,
+.sizes-status {
+  margin: var(--space-1) 0 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.sizes-status {
+  min-height: 20px;
+  color: var(--success);
+}
+.sizes-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+.sizes tbody th {
+  text-align: left;
+  white-space: nowrap;
+}
+.sizes tbody th small {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+}
+.sizes td {
+  font-variant-numeric: tabular-nums;
+}
+.sizes-error {
+  color: var(--danger);
+}
+.sizes-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.sizes-link:hover {
+  text-decoration: underline;
+}

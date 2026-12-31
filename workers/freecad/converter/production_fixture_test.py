@@ -10,6 +10,7 @@ import Sketcher  # type: ignore
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -738,6 +739,117 @@ def workbench_marker(model: str):
     return build
 
 
+def rounded_block(document) -> None:
+    box = document.addObject("Part::Box", "Box")
+    box.Length, box.Width, box.Height = 40, 30, 20
+    drill = document.addObject("Part::Cylinder", "Drill")
+    drill.Radius, drill.Height = 6, 20
+    drill.Placement.Base = FreeCAD.Vector(20, 15, 0)
+    cut = document.addObject("Part::Cut", "Cut")
+    cut.Base, cut.Tool = box, drill
+    document.recompute()
+    fillet = document.addObject("Part::Fillet", "Rounded")
+    fillet.Base = cut
+    fillet.Edges = [
+        (index, 4, 4)
+        for index, edge in enumerate(cut.Shape.Edges, start=1)
+        if edge.Curve.TypeId == "Part::GeomLine"
+    ]
+    for item in (box, drill, cut):
+        item.Visibility = False
+
+
+def verify_files_for_printing(root: Path) -> None:
+    """STL and 3MF have closed solids with the volume and position of the part."""
+    for builder, solids in ((multi_body, 2), (rounded_block, 1), (open_surface, 0), (mesh_only, 0)):
+        source = root / f"print-{builder.__name__}.FCStd"
+        save_document(source, builder)
+        original = sha256_file(source)
+        outputs = [source.with_suffix(suffix) for suffix in (".stl", ".3mf")]
+        subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("export_mesh.py")),
+             str(source), *map(str, outputs)],
+            check=True, timeout=120,
+        )
+        assert sha256_file(source) == original
+        assert [output.exists() for output in outputs] == [solids > 0] * 2, builder.__name__
+        if not solids:
+            continue
+        step = source.with_suffix(".step")
+        subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("export_step.py")), str(source), str(step)],
+            check=True, timeout=120,
+        )
+        shape = Part.read(str(step))
+        assert len(shape.Solids) == solids
+        for output in outputs:
+            mesh = Mesh.read(str(output))
+            assert mesh.countComponents() == solids and mesh.isSolid(), output.name
+            assert abs(mesh.Volume / shape.Volume - 1) < 2e-3, (output.name, mesh.Volume)
+            for name in ("XMin", "YMin", "ZMin", "XMax", "YMax", "ZMax"):
+                difference = getattr(mesh.BoundBox, name) - getattr(shape.BoundBox, name)
+                assert abs(difference) < 0.05, (output.name, name)
+        with zipfile.ZipFile(outputs[1]) as archive:
+            model = archive.read("3D/3dmodel.model").decode()
+        assert 'unit="millimeter"' in model and model.count("<object ") == solids
+
+
+def verify_sizes(root: Path) -> None:
+    """Every size has its own measurements and files. A size that does not rebuild says why."""
+    source = root / "sizes.FCStd"
+    save_document(source, configured_plate)
+    script = Path(__file__).with_name("export_sizes.py")
+
+    def export(path: Path) -> Path:
+        output = path.with_suffix(".zip")
+        subprocess.run(
+            [sys.executable, str(script), str(path), str(output)], check=True, timeout=120
+        )
+        return output
+
+    original = sha256_file(source)
+    with zipfile.ZipFile(export(source)) as archive:
+        archive.extractall(root / "sizes")
+    assert sha256_file(source) == original
+    found = json.loads((root / "sizes/sizes.json").read_text(encoding="utf-8"))
+    assert (found["active"], found["total"], found["notSaved"]) == ("Small", 3, None)
+    assert found["parameters"] == ["Length", "Thickness"]
+    small, large, broken = found["sizes"]
+    assert broken["name"] == "Broken" and "fail to rebuild" in broken["error"]
+    assert broken["files"] == broken["parameters"] == {}
+    for size, name, length, thickness in ((small, "Small", 100, 5), (large, "Large", 180, 9)):
+        assert (size["name"], size["error"]) == (name, None)
+        assert size["parameters"] == {"Length": f"{length} mm", "Thickness": f"{thickness} mm"}
+        assert size["overall_mm"] == [length, 60, thickness]
+        assert abs(size["volume_mm3"] - length * 60 * thickness) < 1e-6
+        for entry in size["files"].values():
+            file = root / "sizes" / entry["path"]
+            assert sha256_file(file) == entry["sha256"]
+            assert file.stat().st_size == entry["byte_size"]
+        step = Part.read(str(root / "sizes" / size["files"]["step"]["path"]))
+        assert abs(step.Volume - size["volume_mm3"]) < 1e-3
+        # The file of a size opens in that size, and still has the whole table.
+        part = root / "sizes" / size["files"]["source"]["path"]
+        metadata_path = root / "size.json"
+        extract_fcstd_part_metadata(str(part), str(metadata_path))
+        metadata = json.loads(metadata_path.read_text())
+        assert metadata["configurations"][0]["active"] == name
+        assert metadata["geometry"]["volume_mm3"] == size["volume_mm3"]
+    # A part from a newer FreeCAD is measured, but this one does not save it.
+    newer = root / "sizes-newer.FCStd"
+    version = ".".join(FreeCAD.Version()[:2])
+    with zipfile.ZipFile(source) as archive:
+        saved = re.search(r'ProgramVersion="([^"]*)"', archive.read("Document.xml").decode())[1]
+    rewrite_document_xml(source, newer, (f'ProgramVersion="{saved}"', 'ProgramVersion="99.1R1"'))
+    with zipfile.ZipFile(export(newer)) as archive:
+        found = json.loads(archive.read("sizes.json"))
+    assert f"this worker has FreeCAD {version}" in found["notSaved"]
+    assert set(found["sizes"][0]["files"]) == {"step"}
+    single = root / "sizes-none.FCStd"
+    save_document(single, multi_body)
+    assert not export(single).exists()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -757,6 +869,8 @@ def main() -> int:
         verify_edits_keep_display_settings(root)
         verify_step_export(root)
         verify_configurations(root)
+        verify_files_for_printing(root)
+        verify_sizes(root)
         verify_automatic_drawings(root, save_document, extract_fcstd_part_metadata)
         verify_redrawing(root, save_document)
         verify_new_parts(root, extract_fcstd_part_metadata)

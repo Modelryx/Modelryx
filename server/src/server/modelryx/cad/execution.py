@@ -87,11 +87,14 @@ def _annotation_pictures(result_dir: Path) -> Path | None:
 
 
 def _extra_files(result_dir: Path, operation: str) -> dict[str, Path]:
-    """The STEP file and drawing PDF of the edited part, if the worker made them."""
+    """The files that the worker made beside the model of the edited part."""
     found = {}
     for key, role, signature in (
         ("step", "step", b"ISO-10303-21;"),
         ("drawing_pdf", "drawing-pdf", b"%PDF-"),
+        ("mesh_stl", "mesh-stl", b""),
+        ("mesh_3mf", "mesh-3mf", b"PK"),
+        ("size_family", "size-family", b"PK"),
     ):
         path = result_dir / EDIT_EXTRA_OUTPUTS[role][0]
         if not path.is_file():

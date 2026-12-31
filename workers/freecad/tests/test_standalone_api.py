@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import io
+import json
 import os
 import stat
 import subprocess
@@ -54,6 +55,13 @@ class Converter:
 
     def export_step(self, source, output, **_kwargs):
         output.write_bytes(b"ISO-10303-21;\nEND-ISO-10303-21;\n")
+
+    def export_mesh(self, source, outputs, **_kwargs):
+        for output in outputs:
+            output.write_bytes(b"PK\x03\x04 mesh")
+
+    def export_sizes(self, source, output, **_kwargs):
+        output.write_bytes(b"PK\x03\x04 sizes")
 
 
 def source_package():
@@ -684,6 +692,84 @@ def test_pages_inside_a_model_file_are_exported(tmp_path, kind, pages, exports, 
     assert record["result"]["warnings"] == ([warning] if warning else [])
     roles = {output["role"] for output in record["result"]["outputs"]}
     assert ("drawing-pdf" in roles) is pages
+
+
+def run_part(tmp_path, converter, source, roles):
+    request = edit_request(source).model_copy(update={
+        "editPlan": None,
+        "requiredOutputs": ["native-snapshot", "part-metadata", "model-preview"],
+        "preferredOutputs": ["glb", *roles],
+    })
+    jobs = JobStore(tmp_path, converter)
+    jobs.submit(request, io.BytesIO(source), "application/octet-stream")
+    jobs.start()
+    try:
+        record = wait_for_terminal(jobs, request.jobId)
+    finally:
+        jobs.close()
+    return record, {output["role"] for output in record["result"]["outputs"]}
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_files_for_printing_are_made_together(tmp_path, fails):
+    class Printing(Editor):
+        calls = 0
+
+        def export_mesh(self, source, outputs, **limits):
+            self.calls += 1
+            assert [output.name for output in outputs] == ["model.stl", "model.3mf"]
+            super().export_mesh(source, outputs, **limits)
+            if fails:
+                raise RuntimeError("The surface could not be closed")
+
+    converter = Printing()
+    record, roles = run_part(tmp_path, converter, b"native", ["mesh-stl", "mesh-3mf"])
+    assert converter.calls == 1
+    assert {"mesh-stl", "mesh-3mf"}.isdisjoint(roles) is fails and "glb" in roles
+    assert record["result"]["warnings"] == (
+        ["FreeCAD could not export the 3D printing file."] if fails else []
+    )
+
+
+@pytest.mark.parametrize(
+    ("available", "made"), [(["Small", "Large"], True), (["Only"], False), (None, False)]
+)
+def test_only_a_part_with_sizes_gets_a_list_of_them(tmp_path, available, made):
+    class Sized(Editor):
+        def convert(self, source, preview, **limits):
+            super().convert(source, preview, **limits)
+            states = [] if available is None else [{"kind": "model_state", "available": available}]
+            (preview.parent / OUTPUTS["part-metadata"][0]).write_text(
+                json.dumps({"configurations": states}), encoding="utf-8"
+            )
+
+    record, roles = run_part(tmp_path, Sized(), b"native", ["size-family"])
+    assert ("size-family" in roles) is made
+    assert record["result"]["warnings"] == []
+
+
+@pytest.mark.parametrize(
+    ("variable", "missing"),
+    [
+        ("MODELRYX_FREECAD_MESH_ENABLED", {"mesh-stl", "mesh-3mf"}),
+        ("MODELRYX_FREECAD_SIZES_ENABLED", {"size-family"}),
+    ],
+)
+def test_print_files_and_sizes_can_be_switched_off(tmp_path, monkeypatch, variable, missing):
+    extra = {"step", "mesh-stl", "mesh-3mf", "size-family"}
+
+    def offered():
+        app = create_app(adapter=Converter(), root=tmp_path, worker_key="test-key")
+        with TestClient(app) as client:
+            found = client.get("/api/v1/capabilities", headers=KEY).json()
+        preferred = found["processingProfile"]["preferredOutputs"]
+        assert extra & set(preferred["assembly"]) == {"step"}
+        assert extra & set(preferred["part"]) == extra & set(found["outputRoles"])
+        return extra & set(found["outputRoles"])
+
+    assert offered() == extra
+    monkeypatch.setenv(variable, "false")
+    assert offered() == extra - missing
 
 
 class Configurable(Editor):

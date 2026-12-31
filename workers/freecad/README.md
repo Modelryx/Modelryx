@@ -1,7 +1,7 @@
 # FreeCAD worker
 
 The FreeCAD worker reads FreeCAD files for Modelryx. For every part, assembly or drawing it makes a 3D preview,
-metadata, a STEP file and a PDF of the drawing pages. It also applies the CAD edits that designers confirm.
+metadata, a STEP file and a PDF of the drawing pages, and for parts also files for 3D printing. It also applies the CAD edits that designers confirm.
 
 There are two parts to install:
 
@@ -77,6 +77,8 @@ Change these in `workers/freecad/.env` and run the start script again.
 | `MODELRYX_FREECAD_VERSION` | `1.1.3` | [FreeCAD version](#freecad-version), `1.1.3` or `26.3` |
 | `MODELRYX_FREECAD_EDITING_ENABLED` | `true` | Allow [CAD edits](../../docs/workers/cad-editing.md) * |
 | `MODELRYX_FREECAD_STEP_ENABLED` | `true` | Make [STEP files](#step-files) * |
+| `MODELRYX_FREECAD_MESH_ENABLED` | `true` | Make [files for 3D printing](#files-for-3d-printing) * |
+| `MODELRYX_FREECAD_SIZES_ENABLED` | `true` | Make the [list of sizes](#sizes) * |
 | `MODELRYX_FREECAD_DRAWING_PROJECTION` | `third` | Views of automatic drawings: `third` angle (US, Canada) or `first` angle (Europe) |
 | `MODELRYX_FREECAD_MEMORY_LIMIT` | `8g` | Memory for the worker |
 | `MODELRYX_FREECAD_STAGE_TIMEOUT_SECONDS` | none | Time limit for each step of a conversion |
@@ -92,6 +94,28 @@ Every part and assembly gets a STEP file with exact shapes, names and positions.
 - It has what the preview shows, without hidden parts. Check the preview before you send the file to somebody.
 - It has no sketches, features, parameters, colors or meshes.
 - An existing revision gets its file when you generate the preview again.
+
+### Files for 3D printing
+
+Every part with a solid gets an STL and a 3MF file, listed under **Artifacts**. Both are in millimeters. Prefer 3MF: an
+STL file does not say its unit.
+
+- They are triangles within 0.05 mm of the exact shape. For machining, use the STEP file.
+- Assemblies and parts with only surfaces get none.
+
+### Sizes
+
+A part with a configuration table has a list of its sizes under **Model > Sizes**, with the values that differ, the
+overall size, volume, weight, material and a STEP file of each.
+
+Select sizes and choose **Create Items** to make an Item of each. It gets the next part number, revision A and its own
+FreeCAD file, set to that size and still with the whole table. The list then links to it.
+
+- The Items are independent afterwards: a later change to one part does not change the others.
+- The list shows the first 100 sizes. A size that does not rebuild shows the reason.
+- A part whose file links to other FreeCAD files has no list.
+- The weight needs a material with a density in FreeCAD.
+- An existing revision gets its list when you generate the preview again.
 
 ### Configurations
 

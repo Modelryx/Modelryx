@@ -8,6 +8,9 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 _shape_material_warning_emitted = False
+# FreeCAD gives this material to every shape. It is not an engineering material assignment.
+DEFAULT_MATERIAL = "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb"
+_KG_M3 = {"kg/m": 1.0, "g/cm": 1000.0, "kg/mm": 1e9}
 
 
 def material_name(obj: Any) -> str | None:
@@ -27,10 +30,9 @@ def material_name(obj: Any) -> str | None:
             return value.strip()
 
     # Modern FreeCAD stores the assigned material as a Materials::Material object.
-    # Its automatic Default material is not an engineering material assignment.
     try:
         material = getattr(obj, "ShapeMaterial", None)
-        if getattr(material, "UUID", None) == "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb":
+        if getattr(material, "UUID", None) == DEFAULT_MATERIAL:
             return None
         name = getattr(material, "Name", None)
         if isinstance(name, str) and name.strip() and name.strip().casefold() != "default":
@@ -61,14 +63,13 @@ def _density_value(value: Any, *, numeric_is_kg_m3: bool = False) -> float | Non
     if not isinstance(value, str):
         return None
     match = re.fullmatch(
-        r"\s*([0-9]+(?:\.[0-9]+)?)\s*(kg/m(?:\^?3|³)|g/cm(?:\^?3|³))\s*",
+        r"\s*([0-9]+(?:\.[0-9]+)?(?:e[+-]?[0-9]+)?)\s*(kg/m|g/cm|kg/mm)(?:\^?3|³)\s*",
         value,
         re.IGNORECASE,
     )
     if not match:
         return None
-    number = float(match.group(1))
-    converted = number * 1000.0 if match.group(2).casefold().startswith("g/") else number
+    converted = float(match.group(1)) * _KG_M3[match.group(2).casefold()]
     return converted if math.isfinite(converted) and converted > 0 else None
 
 
@@ -88,8 +89,15 @@ def material_density_kg_m3(obj: Any) -> float | None:
             return density
     try:
         material = getattr(obj, "ShapeMaterial", None)
-        card = getattr(material, "Card", None)
-        if isinstance(card, Mapping):
+        if getattr(material, "UUID", None) == DEFAULT_MATERIAL:
+            return None
+        name = getattr(material, "Name", None)
+        if name and name.strip() != material_name(obj):
+            return None  # The part names another material in a property of its own.
+        # FreeCAD 1.0 and later keep the values in PhysicalProperties, such as "7.8e-06 kg/mm^3".
+        for card in (getattr(material, name, None) for name in ("PhysicalProperties", "Card")):
+            if not isinstance(card, Mapping):
+                continue
             for name, value in card.items():
                 if "density" in str(name).casefold():
                     density = _density_value(value)

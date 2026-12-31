@@ -23,6 +23,10 @@ services:
       MODELRYX_FREECAD_EDITING_ENABLED: ${MODELRYX_FREECAD_EDITING_ENABLED:-true}
       # Make a STEP file of every part and assembly. Re-register the worker after a change.
       MODELRYX_FREECAD_STEP_ENABLED: ${MODELRYX_FREECAD_STEP_ENABLED:-true}
+      # Make STL and 3MF files of every part, and measure every size of a part with a configuration
+      # table. Re-register the worker after a change.
+      MODELRYX_FREECAD_MESH_ENABLED: ${MODELRYX_FREECAD_MESH_ENABLED:-true}
+      MODELRYX_FREECAD_SIZES_ENABLED: ${MODELRYX_FREECAD_SIZES_ENABLED:-true}
       # View arrangement of automatic drawings: third (US, Canada) or first (Europe) angle.
       MODELRYX_FREECAD_DRAWING_PROJECTION: ${MODELRYX_FREECAD_DRAWING_PROJECTION:-third}
     ports:

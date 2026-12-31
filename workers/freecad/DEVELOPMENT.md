@@ -31,6 +31,9 @@ dependency analysis and these semantic output roles:
 | `glb` | `model/gltf-binary` | Browser geometry |
 | `drawing-pdf` | `application/pdf` | Native TechDraw pages, also those inside a part or assembly |
 | `step` | `model/step` | Exact shapes of a part or assembly, for other CAD and CAM programs |
+| `mesh-stl` | `model/stl` | Triangles of a part, for 3D printing |
+| `mesh-3mf` | `model/3mf` | The same triangles, with their unit |
+| `size-family` | `application/zip` | Measurements and files of every size of a part |
 | `modelryx-preview` | `application/zip` | Existing PFG profile for the built-in remote client |
 
 Generic Modelryx jobs require the first three roles and prefer GLB. Outputs include hashes,
@@ -150,7 +153,8 @@ or queued jobs, and keeps finished jobs and their outputs for 24 hours.
 
 Instead of registering the worker, administrators can set `MODELRYX_FREECAD_WORKER_URL` on the server, or the
 default worker under **Administration > Operations**. A saved URL overrides the environment, and an enabled
-registration takes precedence over both. Such a worker is not asked for STEP files.
+registration takes precedence over both. Such a worker is asked only for the preview, not for STEP or 3D printing files
+or sizes.
 `MODELRYX_FREECAD_PREPROCESSOR_URL` is for analysis on the server; without it there is none.
 
 ### Send a job
@@ -387,6 +391,17 @@ links to other files. Pages in the files of linked parts belong to those parts.
   `Configuration`, `Variant`, `Config` or `ModelState`. With several tables, a choice names one option of each, such as
   `Large / Steel`. More than 200 combinations are not offered.
 - If a configuration does not rebuild, or does not exist, the job fails and gives the reason.
+
+## Files for 3D printing and sizes
+
+- STL and 3MF come from one run of `converter/export_mesh.py`. It meshes the solids of the STEP export, so both show the
+  same shape. More than 5 million triangles, or a mesh that is not closed, is a warning and no file.
+- `converter/export_sizes.py` applies every configuration to a copy of the file and writes a ZIP file with
+  `sizes.json`, a STEP file and a FreeCAD file for each. The server checks it in `services/size_family.py`, which also
+  documents the format. Another CAD worker can return the same.
+- The FreeCAD files are left out if this FreeCAD cannot save the part without losing something (`notSaved`). Then no
+  Items can be made.
+- Both are made last and only as long as the job has time. If they fail, the model is published with a warning.
 
 ## FreeCAD versions
 

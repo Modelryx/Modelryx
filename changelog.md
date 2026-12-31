@@ -38,6 +38,14 @@ summaries, not evidence of a shipped 1.0.0 release.
   CAD programs. It has what the preview shows, without hidden parts, and is listed under **Artifacts**.
   **Re-register the FreeCAD worker** after rebuilding it; until then Modelryx sends it no jobs.
   See [STEP files](workers/freecad/README.md#step-files).
+- **Sizes of a FreeCAD part**: a part with a configuration table has **Model > Sizes**, with the dimensions, weight and
+  STEP file of every size. Select sizes there to make an Item of each. **Update the server first**, then rebuild and
+  re-register the FreeCAD worker, and generate the preview of existing parts again. See
+  [Sizes](workers/freecad/README.md#sizes).
+- **STL and 3MF files from FreeCAD**: the FreeCAD worker makes both of every part with a solid, for 3D printing. They
+  are listed under **Artifacts**. Update as above. See [Files for 3D printing](workers/freecad/README.md#files-for-3d-printing).
+- **Weight of FreeCAD parts with a material**: the weight now uses the density of the material that was chosen in FreeCAD.
+  Before, it was missing. Rebuild the FreeCAD worker and generate the metadata again.
 - **Holes of FreeCAD parts**: circles in the sketch of a pad or pocket are listed as holes, with diameter, count and
   depth, so that a search finds them. Copies made by a pattern or mirror count too. Before, only a pocket with one circle counted. Rebuild the FreeCAD worker and
   generate the metadata of existing parts again.

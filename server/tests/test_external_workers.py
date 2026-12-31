@@ -32,6 +32,7 @@ from modelryx.models import (
     User,
 )
 from modelryx.services import processing
+from modelryx.services.artifact_content import current_artifact_files
 from modelryx.services.bom_cycles import ensure_no_bom_cycle, unresolved_native_occurrences
 from modelryx.services.external_workers import (
     JOB_TYPE,
@@ -41,6 +42,7 @@ from modelryx.services.external_workers import (
 )
 from modelryx.services.storage import work_root
 from sqlalchemy import select
+from test_size_families import package as sizes_package
 
 client = TestClient(app)
 # Registration and dispatch scenarios supply their own native worker registrations.
@@ -769,11 +771,26 @@ def test_external_worker_dispatch_validates_and_publishes(
     payloads = {"native-snapshot": b"{}", "part-metadata": metadata, "model-preview": preview}
     if system == "inventor":
         # A model with dimensions and tolerances.
-        capabilities["outputRoles"] = [*CAPABILITIES["outputRoles"], "glb", "pmi"]
+        capabilities["outputRoles"] = [*CAPABILITIES["outputRoles"], "glb", "pmi", "size-family"]
+        kind = capabilities["documentKinds"][0]
+        capabilities["processingProfile"] = {"preferredOutputs": {kind: ["glb", "size-family"]}}
+        payloads["size-family"] = sizes_package("Default", "Machined", active="Machined")
         annotated = json.loads(metadata)
         annotated["pmi"] = [{"stable_id": "pmi-1", "type": "DIMENSION", "value": 20, "unit": "mm"}]
         glb = b"glTF" + (2).to_bytes(4, "little") + (12).to_bytes(4, "little")
         payloads.update({"part-metadata": json.dumps(annotated).encode(), "glb": glb, "pmi": glb})
+    beside = {
+        "mesh-stl": ("model/stl", b"binary mesh"),
+        "mesh-3mf": ("model/3mf", b"PK mesh"),
+        "size-family": ("application/zip", sizes_package("M6", "M8", active="M8")),
+    }
+    if system == "freecad" and not package:
+        # A part with a table of sizes.
+        capabilities["outputRoles"] = [*CAPABILITIES["outputRoles"], *beside]
+        capabilities["processingProfile"] = {"preferredOutputs": {"part": list(beside)}}
+        payloads.update({role: content for role, (_, content) in beside.items()})
+    media = {"glb": "model/gltf-binary", "pmi": "model/gltf-binary"}
+    media.update({role: media_type for role, (media_type, _) in beside.items()})
     observed = {"downloads": 0}
 
     class Worker:
@@ -803,9 +820,7 @@ def test_external_worker_dispatch_validates_and_publishes(
                 outputs.append(
                     {
                         "role": role,
-                        "mediaType": "model/gltf-binary"
-                        if role in {"glb", "pmi"}
-                        else "application/json",
+                        "mediaType": media.get(role, "application/json"),
                         "size": len(data),
                         "sha256": hashlib.sha256(data).hexdigest(),
                         "downloadUrl": f"/api/v1/jobs/{request['jobId']}/outputs/{role}",
@@ -973,8 +988,19 @@ def test_external_worker_dispatch_validates_and_publishes(
                 if selected_model_state is not None:
                     assert job.diagnostics_json["active_model_state"] == selected_model_state
                 assert observed["downloads"] == len(payloads)
+                if system == "freecad" and not package:
+                    assert observed["request"]["preferredOutputs"] == list(beside)
+                    names = {
+                        file.original_filename for file in current_artifact_files(db, revision.id)
+                    }
+                    assert {"model.stl", "model.3mf", "sizes.zip"} <= names
+                    family = revision.derived_metadata_json["sizeFamily"]
+                    assert (family["active"], len(family["sizes"])) == ("M8", 2)
+                    assert "sizeFamily" not in revision.search_text
                 if system == "inventor":
-                    assert observed["request"]["preferredOutputs"] == ["glb", "pmi"]
+                    assert observed["request"]["preferredOutputs"] == ["glb", "size-family", "pmi"]
+                    # A preview of another size does not say which one the file was saved with.
+                    assert revision.derived_metadata_json["sizeFamily"]["active"] is None
                     with TestClient(app) as client:
                         monkeypatch.setitem(
                             app.dependency_overrides, get_settings, lambda: settings

@@ -207,8 +207,8 @@ Editing reuses the conversion job of the external worker contract:
   file name of the new part. The plan has `target_id` `document`, `parameter` `part`, and empty values.
   The server and the worker check the form with `modelryx_worker_sdk.part_form`. The report has the
   measured size, volume and number of holes under `observed_after`.
-- For a worker with a preview package, the server prefers `step` and `drawing-pdf` if the worker
-  offers them, so that an edited part keeps its STEP file and drawing.
+- For a worker with a preview package, the server prefers `step`, `drawing-pdf`, `mesh-stl`, `mesh-3mf` and
+  `size-family` if the worker offers them, so that an edited part keeps these files.
 - The server checks the edit report (checksum, no feature errors, valid solid) before it
   offers the result. A report with `document_kind` `drawing` may have no solids (2D drawings).
 - The edited source is uploaded to the worker under the revision's own file name, so AutoCAD and

@@ -243,16 +243,25 @@ def switched_off(name: str) -> bool:
 def output_capabilities() -> dict:
     """The files this worker makes, and which of them Modelryx should ask for.
 
-    MODELRYX_FREECAD_STEP_ENABLED=false leaves out the STEP file. Modelryx compares this with the
-    registration, so re-register the worker after the value changes.
+    MODELRYX_FREECAD_STEP_ENABLED, _MESH_ENABLED and _SIZES_ENABLED=false leave out their files.
+    Modelryx compares this with the registration, so re-register the worker after a value changes.
     """
-    step = [] if switched_off("MODELRYX_FREECAD_STEP_ENABLED") else ["step"]
+    optional = {
+        "step": "MODELRYX_FREECAD_STEP_ENABLED",
+        "mesh-stl": "MODELRYX_FREECAD_MESH_ENABLED",
+        "mesh-3mf": "MODELRYX_FREECAD_MESH_ENABLED",
+        "size-family": "MODELRYX_FREECAD_SIZES_ENABLED",
+    }
+    roles = [role for role in OUTPUTS if role not in optional or not switched_off(optional[role])]
+    step = [role for role in roles if role == "step"]
+    # Parts are printed one by one, and only a part has sizes.
+    part = [role for role in roles if role in optional]
     return {
-        "outputRoles": [role for role in OUTPUTS if role != "step" or step],
+        "outputRoles": roles,
         "processingProfile": {
             "preferredOutputs": {
                 # Parts and assemblies can contain drawing pages.
-                "part": ["glb", *step, "drawing-pdf"],
+                "part": ["glb", *part, "drawing-pdf"],
                 "assembly": ["glb", *step, "drawing-pdf"],
                 "drawing": ["glb", "drawing-pdf"],
             }
