@@ -28,6 +28,9 @@ const ClassificationReview = lazy(() =>
     default: module.ClassificationReview,
   }))
 );
+const ImportItems = lazy(() =>
+  import('./pages/ImportItems').then((module) => ({ default: module.ImportItems }))
+);
 const ImportStandardParts = lazy(() =>
   import('./pages/classification/ImportStandardParts').then((module) => ({
     default: module.ImportStandardParts,
@@ -229,6 +232,18 @@ export function AppShell({
                       isAdmin={isAdmin}
                       canCreate={canEdit}
                     />
+                  }
+                />
+                <Route
+                  path="/library/import"
+                  element={
+                    canEdit ? (
+                      <LazyPage label="Loading import…">
+                        <ImportItems />
+                      </LazyPage>
+                    ) : (
+                      <Navigate to="/library" replace />
+                    )
                   }
                 />
                 <Route

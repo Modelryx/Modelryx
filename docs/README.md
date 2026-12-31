@@ -29,6 +29,7 @@ Core platform architecture and data model documentation.
 - **[model-cad-views.md](./architecture/model-cad-views.md)** - The views that a CAD system saved with its dimensions and tolerances
 - **[model-notes.md](./architecture/model-notes.md)** - Notes on parts of a 3D model, and 3D views in approval requests
 - **[bom-export.md](./architecture/bom-export.md)** - BOMs and lists as Excel and CSV files
+- **[item-import.md](./architecture/item-import.md)** - Existing items and their properties from Excel or CSV
 - **[part-classification.md](./architecture/part-classification.md)** - Class tree, class attributes, item classes and standard part status
 
 ### [AI Subsystem](./ai/)

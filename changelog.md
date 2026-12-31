@@ -17,7 +17,11 @@ summaries, not evidence of a shipped 1.0.0 release.
 - **ISO/DIN starter class tree**: **Administration > Classification > Add ISO/DIN starter classes** adds 28 classes for
   screws, nuts, washers, pins, retaining rings, bearings, keys and O-rings, with their attributes. Existing classes are
   kept. Classification suggestions now also match the standard numbers in a class name, such as "ISO 4762 M6x20".
-
+- **Import of items from Excel or CSV**: **Import** on the Library page adds existing parts and assemblies with their
+  properties, up to 10,000 in one file, and can change items that are already there. The list is checked first and shows
+  what is new, what will change and what has a problem. Imported items are in the Library for everybody, also before
+  they have a CAD file. A file from **Export** can be changed in Excel and imported. Database migration `0022`.
+  See [import of items](docs/architecture/item-import.md).
 - **Warning before a release with components in work**: **Release revision** and the page of a change order list the
   components, at any level, that are not released. The release is still possible, and its history records how many there were.
 - **STEP files from FreeCAD**: the FreeCAD worker makes a STEP file of every part and assembly, for suppliers and other

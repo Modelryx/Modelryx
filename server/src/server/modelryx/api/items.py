@@ -15,6 +15,7 @@ from modelryx.core.access import (
     can_access_item,
     can_read_revision,
     can_see_unreleased,
+    imported_item_condition,
     is_library_entry,
     item_project_ids,
     item_scope_condition,
@@ -253,7 +254,10 @@ def list_items(
     predicate = (
         Item.status.in_(["ACTIVE", "ARCHIVED"]) if include_archived else Item.status == "ACTIVE"
     )
-    ready = Item.current_revision_id.in_(select(Revision.id).where(readable_state_condition()))
+    ready = or_(
+        Item.current_revision_id.in_(select(Revision.id).where(readable_state_condition())),
+        imported_item_condition(),
+    )
     if not include_incomplete:
         predicate &= ready
     elif not principal.can("system.administer"):

@@ -9,7 +9,7 @@ import type {
   Updater,
   VisibilityState,
 } from '@tanstack/react-table';
-import { Box, Boxes, Download, Plus, Search, SlidersHorizontal } from 'lucide-react';
+import { Box, Boxes, Download, Plus, Search, SlidersHorizontal, Upload } from 'lucide-react';
 import { api, type SearchResponse, type SearchRow } from '../api';
 import { useCadSystemCatalog } from '../cad-systems';
 import { Button } from '../components/Button';
@@ -499,6 +499,12 @@ export function Library({
               <Search size={15} />
               Engineering search
             </Link>
+            {canCreate && (
+              <Link className="button button--secondary button-link" to="/library/import">
+                <Upload size={15} />
+                Import
+              </Link>
+            )}
             {canCreate && (
               <Link className="button button--primary button-link" to="/checkin">
                 <Plus size={16} />
