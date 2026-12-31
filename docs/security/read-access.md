@@ -9,6 +9,8 @@ Modelryx decides who can read an item with two rules, applied together on every 
 2. **Revision state.** Revisions that are `READY` or `READY_WITH_WARNINGS` are readable by
    anyone who can read the item. Drafts and revisions still processing are visible only to the
    item's creator and to administrators. Membership does not reveal other people's drafts.
+   An item that was [imported from a list](../architecture/item-import.md) has no revision until
+   its first CAD file is added; until then everyone who can access the item can read it.
 
 A request for something the caller cannot read answers `404`, so restricted items are not
 disclosed. Item numbers are still unique across all projects, so creating an item whose number

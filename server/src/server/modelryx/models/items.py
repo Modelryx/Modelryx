@@ -38,6 +38,9 @@ class Item(Base):
         ForeignKey("revisions.id", name="fk_parts_current_revision", use_alter=True),
         nullable=True,
     )
+    # Imported from a list of items. Without a CAD file it has no revision, and everybody who may
+    # access the item can read and find it before that (see core/access.py).
+    imported: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     created_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(

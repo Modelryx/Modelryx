@@ -23,7 +23,11 @@ from typing import Any, Literal
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from modelryx.core.access import item_scope_condition, readable_state_condition
+from modelryx.core.access import (
+    imported_item_condition,
+    item_scope_condition,
+    readable_state_condition,
+)
 from modelryx.core.audit import user_for_principal
 from modelryx.core.auth import Principal
 from modelryx.core.roles import ADMINISTER
@@ -573,7 +577,11 @@ def unclassified_items(
         user = user_for_principal(db, principal)
         query = query.outerjoin(Revision, Revision.id == Item.current_revision_id)
         count = count.outerjoin(Revision, Revision.id == Item.current_revision_id)
-        conditions.append(or_(readable_state_condition(), Item.created_by == user.id))
+        conditions.append(
+            or_(
+                readable_state_condition(), Item.created_by == user.id, imported_item_condition()
+            )
+        )
     if text and text.strip():
         escaped = text.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         pattern = f"%{escaped}%"

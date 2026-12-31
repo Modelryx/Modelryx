@@ -77,7 +77,7 @@ class ImportRow:
     adds_cad_name: bool = False
 
 
-def _title(text: str) -> str:
+def title_key(text: str) -> str:
     """The title without its unit, case and punctuation: "Length [mm]" is "length"."""
     without_unit = re.sub(r"[\[(].*?[\])]", " ", text)
     return " ".join(re.sub(r"[^\w]+|_+", " ", without_unit).split()).casefold()
@@ -89,7 +89,7 @@ def suggest_columns(
     """The column for each target whose title says so. Attributes first: a class can have an
     attribute "Designation", which is also a common title of the name."""
     found: dict[str, int] = {}
-    keys = [_title(title) for title in titles]
+    keys = [title_key(title) for title in titles]
 
     def take(target: str, names: set[str]) -> None:
         for index, key in enumerate(keys):
@@ -98,7 +98,8 @@ def suggest_columns(
                 return
 
     for attribute in attributes:
-        take(ATTRIBUTE_PREFIX + attribute.key, {_title(attribute.key), _title(attribute.label)})
+        names = {title_key(attribute.key), title_key(attribute.label)}
+        take(ATTRIBUTE_PREFIX + attribute.key, names)
     for target in ITEM_FIELDS:
         take(target, _TITLES[target])
     return found
