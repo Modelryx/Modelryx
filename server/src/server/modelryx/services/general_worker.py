@@ -10,6 +10,8 @@ One process runs:
   all job slots.
 * ``general_worker_refresh_concurrency`` knowledge refresh slots, so a slow AI provider does not
   hold up processing.
+* One notification slot, which sends queued emails and webhook calls. It holds no database
+  connection while it sends, so the pool's overflow is enough for it.
 * One maintenance thread. Only the replica that holds a PostgreSQL advisory lock runs
   maintenance, so several replicas can share one database.
 * One heartbeat thread, which reports every claim the process holds. Recovery leaves those alone
@@ -182,6 +184,7 @@ def run_maintenance(db, settings: Settings) -> None:
         create_checkout_expiry_notifications,
         record_checkout_notification_run,
     )
+    from modelryx.services.notification_delivery import remove_old_deliveries
     from modelryx.services.processing import (
         LOST_JOB_HEARTBEAT_TIMEOUTS,
         live_worker_claims,
@@ -248,6 +251,7 @@ def run_maintenance(db, settings: Settings) -> None:
     )
     _maintenance_step(db, "assistant_history", lambda: expire_history(db, settings))
     _maintenance_step(db, "search_feedback", lambda: expire_feedback(db, settings))
+    _maintenance_step(db, "notification_deliveries", lambda: remove_old_deliveries(db))
     _maintenance_step(db, "knowledge_refreshes", lambda: reconcile_refreshes(db, settings))
 
 
@@ -407,6 +411,14 @@ def run_refresh_slot_once(claims: WorkerClaims, settings: Settings) -> bool:
         return True
 
 
+def run_notification_slot_once(claims: WorkerClaims, settings: Settings) -> bool:
+    """Send the next queued emails or webhook call. Deliveries have a lease of their own."""
+    from modelryx.services.notification_delivery import deliver_once
+
+    with SessionLocal() as db:
+        return deliver_once(db, settings)
+
+
 def slot_loop(
     name: str,
     run_once: Callable[[WorkerClaims, Settings], bool],
@@ -486,6 +498,14 @@ def run(settings: Settings | None = None, stop: threading.Event | None = None) -
                 daemon=True,
             )
         )
+    threads.append(
+        threading.Thread(
+            target=slot_loop,
+            args=("notification-1", run_notification_slot_once, claims, settings, stop),
+            name="general-worker-notification-1",
+            daemon=True,
+        )
+    )
     for thread in threads:
         thread.start()
     # Wake regularly so signal handlers run promptly in the main thread.

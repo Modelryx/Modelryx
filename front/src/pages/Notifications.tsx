@@ -16,6 +16,11 @@ import { api, type UserNotification } from '../workflow-api';
 
 function notificationTarget(row: UserNotification) {
   if (row.entity_type === 'backup') return { label: 'Open operations', path: '/admin' };
+  if (row.entity_type === 'staging_session' && row.entity_id)
+    return {
+      label: 'Open check-in',
+      path: '/stages?stageId=' + encodeURIComponent(row.entity_id),
+    };
   const { item_id, revision_id, note_id } = row.details;
   if (typeof item_id !== 'string' || !item_id) return null;
   const item = '/items/' + encodeURIComponent(item_id);

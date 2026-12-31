@@ -23,7 +23,13 @@ def test_any_user_can_edit_their_own_profile_and_password() -> None:
         headers = _sign_in(client, username, "first-password")
 
         profile = client.get("/api/v1/me/profile", headers=headers)
-        assert profile.json() == {"username": username, "display_name": "Before"}
+        assert profile.json() == {
+            "username": username,
+            "display_name": "Before",
+            "email": None,
+            "email_topics": ["reviews", "releases", "processing"],
+            "email_available": False,
+        }
         renamed = client.patch(
             "/api/v1/me/profile", headers=headers, json={"display_name": "  After  "}
         )

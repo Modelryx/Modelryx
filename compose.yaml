@@ -169,6 +169,15 @@ services:
       MODELRYX_BOOTSTRAP_ADMIN_PASSWORD: "${MODELRYX_BOOTSTRAP_ADMIN_PASSWORD:?Error: MODELRYX_BOOTSTRAP_ADMIN_PASSWORD must be set in .env}"
       MODELRYX_CORS_ORIGINS: ${MODELRYX_CORS_ORIGINS:-["http://localhost:5173"]}
       MODELRYX_TRUSTED_PROXIES: ${MODELRYX_TRUSTED_PROXIES:-[]}
+      # Notification emails and links; see docs/operations/notifications.md.
+      MODELRYX_WEB_URL: ${MODELRYX_WEB_URL:-}
+      MODELRYX_SMTP_HOST: ${MODELRYX_SMTP_HOST:-}
+      MODELRYX_SMTP_PORT: ${MODELRYX_SMTP_PORT:-587}
+      MODELRYX_SMTP_SECURITY: ${MODELRYX_SMTP_SECURITY:-starttls}
+      MODELRYX_SMTP_USERNAME: ${MODELRYX_SMTP_USERNAME:-}
+      MODELRYX_SMTP_PASSWORD: ${MODELRYX_SMTP_PASSWORD:-}
+      MODELRYX_SMTP_FROM: ${MODELRYX_SMTP_FROM:-}
+      MODELRYX_SMTP_TIMEOUT_SECONDS: ${MODELRYX_SMTP_TIMEOUT_SECONDS:-20}
       # Read-only tools for MCP clients; see docs/ai/mcp-server.md.
       MODELRYX_MCP_ENABLED: ${MODELRYX_MCP_ENABLED:-false}
       MODELRYX_MCP_TOKEN_DEFAULT_DAYS: ${MODELRYX_MCP_TOKEN_DEFAULT_DAYS:-90}
@@ -277,7 +286,9 @@ services:
       <<: *app-environment
       MODELRYX_DATABASE_URL: postgresql://modelryx:modelryx@db-test:5432/modelryx_test
       MODELRYX_ENVIRONMENT: test
-      # The tests must never use the AI account of this installation.
+      # The tests must never use the mail server or the AI account of this installation.
+      MODELRYX_WEB_URL: ""
+      MODELRYX_SMTP_HOST: ""
       MODELRYX_AI_GATEWAY_BASE_URL: ""
       MODELRYX_AI_GATEWAY_API_KEY: ""
       MODELRYX_AI_CHAT_PROVIDER: openai_compatible

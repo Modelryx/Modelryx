@@ -45,6 +45,30 @@ describe('AccountDialog', () => {
     expect(api).toHaveBeenCalledWith('/me/profile', 'PATCH', { display_name: 'Ada L.' });
   });
 
+  it('saves the email address and the chosen topics', async () => {
+    const profile = {
+      username: 'ada',
+      display_name: 'Ada',
+      email: null,
+      email_topics: ['reviews', 'releases'],
+      email_available: true,
+    };
+    api.mockResolvedValue(profile);
+    renderDialog();
+    const form = await screen.findByRole('form', { name: 'Email notifications' });
+    fireEvent.change(within(form).getByLabelText('Email address'), {
+      target: { value: 'ada@example.com' },
+    });
+    fireEvent.click(within(form).getByLabelText(/^Releases/));
+    fireEvent.click(within(form).getByLabelText(/^Notes/));
+    fireEvent.submit(form);
+    expect(await screen.findByText('Email settings saved.')).toBeInTheDocument();
+    expect(api).toHaveBeenCalledWith('/me/profile', 'PATCH', {
+      email: 'ada@example.com',
+      email_topics: ['reviews', 'notes'],
+    });
+  });
+
   it('checks the confirmation before changing the password', async () => {
     api.mockResolvedValue({ username: 'ada', display_name: 'Ada' });
     const props = renderDialog();

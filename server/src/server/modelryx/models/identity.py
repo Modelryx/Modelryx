@@ -11,7 +11,7 @@ from sqlalchemy import (
     String,
     text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from modelryx.core.db import Base
@@ -25,6 +25,10 @@ class User(Base):
     external_subject: Mapped[str] = mapped_column(String(255), unique=True)
     password_hash: Mapped[str | None] = mapped_column(String(512))
     display_name: Mapped[str] = mapped_column(String(255))
+    # Where notifications are sent. Never used to sign in or to reset a password.
+    email: Mapped[str | None] = mapped_column(String(254))
+    # Topics of services/notifications.py. None means the default ones.
+    email_topics: Mapped[list[str] | None] = mapped_column(JSONB(none_as_null=True))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     auth_version: Mapped[int] = mapped_column(default=0)
     failed_login_attempts: Mapped[int] = mapped_column(default=0, server_default=text("0"))
