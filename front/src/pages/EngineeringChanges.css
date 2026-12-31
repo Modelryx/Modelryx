@@ -185,3 +185,7 @@
 .change-order-page [id^='change-'] {
   scroll-margin-top: 5rem;
 }
+
+.change-order-page > .change-order-form {
+  padding: 1rem;
+}

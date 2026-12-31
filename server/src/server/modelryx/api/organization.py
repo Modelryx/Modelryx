@@ -28,6 +28,7 @@ from modelryx.core.roles import (
 )
 from modelryx.models import (
     AuditLog,
+    ChangeRequestStage,
     GroupMember,
     GroupRole,
     Item,
@@ -37,6 +38,7 @@ from modelryx.models import (
     User,
     UserGroup,
 )
+from modelryx.services.change_requests import read_stage_settings
 
 router = APIRouter(prefix="/api/v1", tags=["organization"])
 Db = Annotated[Session, Depends(get_db)]
@@ -508,6 +510,13 @@ def delete_group(group_id: uuid.UUID, request: Request, db: Db, principal: Actor
         raise HTTPException(
             status_code=409,
             detail="Approval history refers to this group; deactivate it instead",
+        )
+    if db.scalar(select(exists().where(ChangeRequestStage.group_id == group.id))) or any(
+        stage.group_id == group.id for stage in read_stage_settings(db)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Stages of change requests use this group; deactivate it instead",
         )
     if db.scalar(select(exists().where(GroupMember.group_id == group.id))):
         raise HTTPException(409, "Remove all group memberships before deleting the group")

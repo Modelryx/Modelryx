@@ -3,6 +3,7 @@ import {
   Bell,
   Users,
   Folders,
+  GitPullRequest,
   Boxes,
   Hash,
   Shapes,
@@ -18,6 +19,7 @@ import { BLANK_FILTER_VALUE } from '../../components/DataTable';
 import { OperationsPanel } from './OperationsPanel';
 import { FeedbackPanel } from './FeedbackPanel';
 import { GlossaryPanel } from './GlossaryPanel';
+import { ChangeStagesPanel } from './ChangeStagesPanel';
 import { NotificationsPanel } from './NotificationsPanel';
 import { ClassificationPanel } from './ClassificationPanel';
 import { ProjectsPanel } from './ProjectsPanel';
@@ -50,6 +52,7 @@ const sections = {
   items: { label: 'Items', icon: Boxes },
   numbering: { label: 'Numbering', icon: Hash },
   classification: { label: 'Classification', icon: Shapes },
+  changes: { label: 'Change requests', icon: GitPullRequest },
   notifications: { label: 'Notifications', icon: Bell },
   audit: { label: 'Audit', icon: History },
   feedback: { label: 'AI feedback', icon: MessageSquareText },
@@ -1489,6 +1492,7 @@ export function AdminConsole({
               onChanged={() => setLoadedUsers(false)}
             />
           )}
+          {activeTab === 'changes' && <ChangeStagesPanel />}
           {activeTab === 'notifications' && <NotificationsPanel />}
           {activeTab === 'operations' && <OperationsPanel />}
           {activeTab === 'users' && (

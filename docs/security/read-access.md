@@ -12,6 +12,10 @@ Modelryx decides who can read an item with two rules, applied together on every 
    An item that was [imported from a list](../architecture/item-import.md) has no revision until
    its first CAD file is added; until then everyone who can access the item can read it.
 
+A [change request](../development/engineering-changes.md#change-requests) is read by everybody who can access
+all its items. Until it is submitted for the first time, only its author and administrators see it. Its AI summary is shown only to
+people who can read every record that it was written from.
+
 A request for something the caller cannot read answers `404`, so restricted items are not
 disclosed. Item numbers are still unique across all projects, so creating an item whose number
 exists in a restricted item reports a conflict.

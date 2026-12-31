@@ -1,0 +1,98 @@
+.request-section {
+  margin: 1.25rem 0;
+}
+
+.request-section h2 {
+  margin: 1rem 0 0.4rem;
+  font-size: var(--text-lg, 1.1rem);
+}
+
+.request-text {
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.request-stages li {
+  border-left: 3px solid var(--border);
+}
+
+.request-stages li[data-state='PENDING'] {
+  border-left-color: var(--accent, #315efb);
+}
+
+.request-stages li[data-state='APPROVED'] {
+  border-left-color: #1b8a5a;
+}
+
+.request-stages li[data-state='REJECTED'] {
+  border-left-color: #c0392b;
+}
+
+.request-section .change-order-records p {
+  margin: 0;
+}
+
+.change-order-records li > .request-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  text-transform: none;
+}
+
+.request-summary {
+  display: grid;
+  gap: 0.6rem;
+  margin-bottom: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--soft);
+}
+
+.request-summary header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.request-summary :is(h3, h4, p, ul) {
+  margin: 0;
+}
+
+.request-summary ul {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0;
+  list-style: none;
+}
+
+.request-summary summary {
+  cursor: pointer;
+}
+
+.request-summary details p {
+  padding: 0.2rem 0 0.2rem 1rem;
+  font-size: var(--text-sm);
+}
+
+.request-outdated {
+  font-weight: 600;
+}
+
+.request-impact {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.request-impact summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.change-order-page h1 .workspace-status,
+.change-order-page h1 [class*='status'] {
+  letter-spacing: normal;
+}

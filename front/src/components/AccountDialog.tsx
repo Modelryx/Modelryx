@@ -14,7 +14,7 @@ type Profile = {
 };
 
 const TOPICS = {
-  reviews: 'Reviews: requests, decisions and overdue reviews',
+  reviews: 'Reviews: requests, decisions, overdue reviews and change requests',
   releases: 'Releases of my revisions and favorite items',
   processing: 'Failed processing and check-ins',
   checkouts: 'Checkouts that expire soon',

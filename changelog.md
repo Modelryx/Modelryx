@@ -9,6 +9,11 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- **Change requests with approval stages**: everybody can ask for a change of one or more items, under **Change requests** or
+  **More > Request a change** on a revision. Reviewers approve it in stages that an administrator sets under
+  **Administration > Change requests**, then a change order is made from it. The page lists what is affected, with an AI
+  summary whose statements name their facts. **Upgrade the database** (revision 0024).
+  See [engineering changes](docs/development/engineering-changes.md#change-requests).
 - **Restricted and obsolete parts in use** (part classification C4): **Release revision** and the change order page list
   restricted or obsolete standard parts at any level, with a preferred or approved replacement of the same sizes when one
   is known. The release is still possible, and its history records how many there were. The **Insights** of such a part,

@@ -18,6 +18,7 @@ from modelryx.core.auth import Principal, current_principal
 from modelryx.core.db import get_db
 from modelryx.core.roles import holds_permission_condition, user_has_permission
 from modelryx.models import (
+    ChangeRequest,
     EngineeringChange,
     EngineeringChangeRevision,
     EngineeringChangeSubmission,
@@ -28,6 +29,7 @@ from modelryx.models import (
     User,
 )
 from modelryx.services.artifact_content import latest_content_snapshot_id
+from modelryx.services.change_requests import can_read_request, request_items
 from modelryx.services.release_evidence import capture_evidence, evidence_hash, validation_evidence
 from modelryx.services.revision_release import (
     can_release_revision,
@@ -244,6 +246,25 @@ def _can_review_package(
     }
 
 
+def _source_request(
+    db: Session, change: EngineeringChange, principal: Principal, actor: User, item_ids: set
+) -> dict | None:
+    """The change request that led to this order, with the items that the order leaves out."""
+    source = db.scalar(select(ChangeRequest).where(ChangeRequest.change_id == change.id))
+    if source is None or not can_read_request(db, source, principal, actor.id):
+        return None
+    return {
+        "id": source.id,
+        "number": source.number,
+        "title": source.title,
+        "items_left_out": [
+            {"item_id": item.id, "item_number": item.part_number}
+            for _, item in request_items(db, source.id)
+            if item.id not in item_ids
+        ],
+    }
+
+
 def _production_baseline(db: Session, item_id: uuid.UUID) -> dict | None:
     released = db.scalar(
         select(Revision)
@@ -369,6 +390,9 @@ def _detail(db: Session, change: EngineeringChange, principal: Principal, actor:
         "submitted_at": change.submitted_at,
         "released_at": change.released_at,
         "closed_at": change.closed_at,
+        "change_request": _source_request(
+            db, change, principal, actor, {target.item_id for target, _, _ in targets}
+        ),
         "package_review": package_review,
         "can_review_package": bool(
             change.status == "IN_REVIEW" and submission and submission.decision is None
@@ -502,6 +526,15 @@ def list_changes(
 def create_change(payload: ChangeDraft, request: Request, db: Db, principal: Actor) -> dict:
     require_change_participant(principal)
     actor = user_for_principal(db, principal)
+    change = open_draft(db, request, payload, principal, actor)
+    db.commit()
+    return _detail(db, change, principal, actor)
+
+
+def open_draft(
+    db: Session, request: Request, payload: ChangeDraft, principal: Principal, actor: User
+) -> EngineeringChange:
+    """Create a draft change order. The caller checks the role and commits."""
     identifier = uuid.uuid4()
     change = EngineeringChange(
         id=identifier,
@@ -517,8 +550,7 @@ def create_change(payload: ChangeDraft, request: Request, db: Db, principal: Act
     db.flush()
     _write_draft(db, change, payload, principal, actor)
     _event(db, request, change, actor, "created")
-    db.commit()
-    return _detail(db, change, principal, actor)
+    return change
 
 
 @router.get("/{change_id}")

@@ -227,6 +227,10 @@ export function RevisionStatusAndActions({
         : { label: choice.label, disabledReason: 'Not available for this revision right now' }
     );
   }
+  more.push({
+    label: 'Request a change',
+    to: `/change-requests/new?${new URLSearchParams({ item: itemId, revision: revision.id })}`,
+  });
   if (lifecycle.releaseBlocker?.change_id)
     more.push({
       label: 'Open change order to release',

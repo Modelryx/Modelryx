@@ -27,6 +27,8 @@ from sqlalchemy.orm import Session
 from modelryx.core.access import item_reader_condition
 from modelryx.core.config import Settings
 from modelryx.models import (
+    ChangeRequestItem,
+    ChangeRequestStage,
     Item,
     NotificationDelivery,
     NotificationWebhook,
@@ -34,7 +36,13 @@ from modelryx.models import (
     UserNotification,
 )
 from modelryx.models.common import utcnow
-from modelryx.services.notifications import item_path, wants_email, web_link, webhook_payload
+from modelryx.services.notifications import (
+    change_request_path,
+    item_path,
+    wants_email,
+    web_link,
+    webhook_payload,
+)
 
 logger = logging.getLogger("modelryx.notifications")
 
@@ -96,6 +104,8 @@ def notification_link(row: UserNotification) -> str | None:
         return web_link("/admin")
     if row.entity_type == "staging_session":
         return web_link(f"/stages?stageId={row.entity_id}")
+    if row.entity_type == "change_request":
+        return web_link(change_request_path(row.entity_id))
     details = row.details_json or {}
     if not details.get("item_id"):
         return web_link("/notifications")
@@ -227,13 +237,30 @@ def _may_still_get(db: Session, user: User, notification: UserNotification) -> b
     """The person can have read it, changed their choice or lost access since it was queued."""
     if notification.read_at is not None or not wants_email(user, notification.kind):
         return False
-    item_id = (notification.details_json or {}).get("item_id")
+    details = notification.details_json or {}
+    if details.get("change_request_id"):
+        return _may_get_change_request(db, user, details)
+    item_id = details.get("item_id")
     if not item_id:
         return True
     item = db.get(Item, uuid.UUID(item_id))
     return item is not None and bool(
         db.scalar(select(User.id).where(User.id == user.id, item_reader_condition(db, item)))
     )
+
+
+def _may_get_change_request(db: Session, user: User, details: dict) -> bool:
+    if details.get("stage_id"):
+        stage = db.get(ChangeRequestStage, uuid.UUID(details["stage_id"]))
+        if stage is None or stage.status != "PENDING":
+            return False
+    items = db.scalars(
+        select(Item)
+        .join(ChangeRequestItem, ChangeRequestItem.item_id == Item.id)
+        .where(ChangeRequestItem.request_id == uuid.UUID(details["change_request_id"]))
+    )
+    readable = [item_reader_condition(db, item) for item in items]
+    return bool(db.scalar(select(User.id).where(User.id == user.id, *readable)))
 
 
 def _claim_email(
