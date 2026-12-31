@@ -2393,6 +2393,50 @@ tbody tr:hover {
   border-bottom: 1px solid var(--border);
   text-align: left;
 }
+.choice-list {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+  padding: 0;
+  border: 0;
+}
+.choice-list legend {
+  margin-bottom: 8px;
+  padding: 0;
+  font-weight: 650;
+}
+.choice-list label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.notification-settings section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.notification-settings section > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.notification-settings h3,
+.notification-settings p {
+  margin: 0;
+}
+.notification-table {
+  overflow-x: auto;
+}
+.notification-address {
+  overflow-wrap: anywhere;
+}
+.notification-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
 .glossary-panel {
   display: grid;
   gap: 12px;
@@ -2425,4 +2469,7 @@ tbody tr:hover {
 }
 .glossary-table td button + button {
   margin-left: 8px;
+}
+.notification-actions button + button.button {
+  margin-left: 0;
 }

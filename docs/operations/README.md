@@ -13,6 +13,8 @@ Guides for deploying, managing, and maintaining Modelryx in production environme
 
 - **[https.md](https.md)** - One HTTPS address for the web app and the API, certificates, and the change from plain HTTP
 
+- **[notifications.md](notifications.md)** - Emails and webhooks for reviews, releases and failed processing
+
 - **[object-storage.md](object-storage.md)** - Local volume or S3-compatible bucket for files, credentials, host-local scratch, and moving an installation to S3
 
 - **[backup-and-restore.md](backup-and-restore.md)** - Consistent backups of PostgreSQL and the object volume, restore into an empty stack, and restore drills

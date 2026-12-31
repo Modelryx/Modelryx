@@ -9,6 +9,11 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- **Emails and webhooks**: Modelryx can email people when a review is requested, a revision is released, or processing or a
+  check-in fails, and call other programs with a signed webhook. Releases and failures are new in the web app's notifications
+  too. Set a mail server in `.env`, and webhooks under **Administration > Notifications**; both are off until then. People
+  enter their address and choose topics under **My account**. **Upgrade the database** (revision 0023).
+  See [notifications](docs/operations/notifications.md).
 - **Import of items from Excel or CSV**: **Import** on the Library page adds existing parts and assemblies with their
   properties, up to 10,000 in one file, and can change items that are already there. The list is checked first and shows
   what is new, what will change and what has a problem. Imported items are in the Library for everybody, also before

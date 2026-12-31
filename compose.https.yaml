@@ -45,8 +45,14 @@ services:
       timeout: 3s
       retries: 5
 
+  general-worker:
+    environment: &web-url
+      # For links in emails and webhook calls.
+      MODELRYX_WEB_URL: "${MODELRYX_WEB_URL:-https://${MODELRYX_WEB_HOST}:${MODELRYX_WEB_HTTPS_PORT:-443}}"
+
   api:
     environment:
+      <<: *web-url
       # Only the web server may say which computer a request came from, and that it used HTTPS.
       MODELRYX_TRUSTED_PROXIES: '["${MODELRYX_WEB_NETWORK_PREFIX:-10.213.47}.2"]'
     networks:

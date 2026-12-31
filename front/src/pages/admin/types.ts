@@ -21,6 +21,8 @@ export type User = {
   id: string;
   username: string;
   display_name: string;
+  /** Where notifications go. Missing from an older server. */
+  email?: string | null;
   /** Union of the roles of the user's memberships in active groups, plus reader. */
   roles: Role[];
   memberships: Membership[];

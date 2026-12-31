@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from modelryx.core.roles import holds_permission_condition
 from modelryx.models import AuditLog, User, UserNotification
+from modelryx.services.notifications import add_notification
 
 ENTITY_TYPE = "backup"
 COMPLETED = "backup.completed"
@@ -125,7 +126,8 @@ def notify_backup_problem(db: Session, now: datetime | None = None) -> int:
     )
     for dedupe_key, user_id in keys.items():
         if dedupe_key not in known:
-            db.add(
+            add_notification(
+                db,
                 UserNotification(
                     user_id=user_id,
                     kind=f"BACKUP_{status.health}",
@@ -135,7 +137,7 @@ def notify_backup_problem(db: Session, now: datetime | None = None) -> int:
                     entity_type=ENTITY_TYPE,
                     entity_id=None,
                     details_json={},
-                )
+                ),
             )
     return len(keys.keys() - known)
 

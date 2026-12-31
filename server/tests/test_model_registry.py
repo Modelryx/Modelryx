@@ -83,6 +83,8 @@ EXPECTED_TABLES = {
     "staging_sessions",
     "ui_saved_views",
     "user_notifications",
+    "notification_deliveries",
+    "notification_webhooks",
     "user_groups",
     "users",
     "validation_ai_analyses",

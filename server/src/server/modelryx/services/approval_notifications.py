@@ -12,6 +12,12 @@ from modelryx.models import (
     User,
     UserNotification,
 )
+from modelryx.services.notifications import (
+    REVIEW_REQUESTED,
+    add_notification,
+    item_data,
+    queue_webhooks,
+)
 
 
 def notify_reviewers(
@@ -22,7 +28,10 @@ def notify_reviewers(
     revision: Revision,
     eligible_user_ids: list[uuid.UUID] | None = None,
 ) -> int:
-    """Create one durable inbox notification per eligible active reviewer who can see the item."""
+    """Create one durable inbox notification per eligible active reviewer who can see the item.
+
+    Webhooks for review requests are called once.
+    """
     statement = select(User).where(
         User.is_active.is_(True),
         holds_permission_condition("revision.review"),
@@ -39,7 +48,8 @@ def notify_reviewers(
             select(UserNotification.id).where(UserNotification.dedupe_key == dedupe_key)
         ):
             continue
-        db.add(
+        add_notification(
+            db,
             UserNotification(
                 user_id=reviewer.id,
                 kind="APPROVAL_REQUESTED",
@@ -56,9 +66,23 @@ def notify_reviewers(
                     "revision_code": revision.revision_code,
                     "due_at": approval.due_at.isoformat(),
                 },
-            )
+            ),
         )
         created += 1
+    title = f"Review requested: {item.part_number} Rev {revision.revision_code}"
+    requester = db.get_one(User, approval.requested_by)
+    queue_webhooks(
+        db,
+        REVIEW_REQUESTED,
+        title,
+        f"{requester.display_name} asked for a review.",
+        {
+            **item_data(item, revision),
+            "requested_by": requester.display_name,
+            "due_at": approval.due_at.isoformat(),
+            "emergency": approval.policy_json.get("emergency") is True,
+        },
+    )
     return created
 
 
@@ -87,7 +111,8 @@ def notify_requester_of_decision(
             f"Approval {approval_count} of {approval.required_approvals} was recorded; "
             "additional review is still required."
         )
-    db.add(
+    add_notification(
+        db,
         UserNotification(
             user_id=approval.requested_by,
             kind=f"APPROVAL_{decision}",
@@ -106,6 +131,6 @@ def notify_requester_of_decision(
                 "approval_count": approval_count,
                 "required_approvals": approval.required_approvals,
             },
-        )
+        ),
     )
     return True
