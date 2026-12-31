@@ -8,7 +8,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from modelryx.core.config import Settings
-from modelryx.models import EngineeringChangeRevision, Item
+from modelryx.models import ChangeRequestItem, EngineeringChangeRevision, Item
 from modelryx.services.content_blobs import without_shared_blob_keys
 
 
@@ -264,6 +264,10 @@ def purge_item_records(db: Session, item: Item) -> None:
         .limit(1)
     ) is not None:
         raise HTTPException(status_code=409, detail="This item belongs to an engineering change")
+    if db.scalar(
+        select(ChangeRequestItem.item_id).where(ChangeRequestItem.item_id == item_id).limit(1)
+    ) is not None:
+        raise HTTPException(status_code=409, detail="This item belongs to a change request")
     artifact_container_ids = list(
         db.scalars(
             text("""

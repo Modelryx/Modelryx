@@ -8,6 +8,8 @@ const EVENTS = {
   'review.requested': 'A review is requested',
   'revision.released': 'A revision is released',
   'processing.failed': 'Processing or a check-in fails',
+  'change_request.submitted': 'A change request is submitted',
+  'change_request.decided': 'A change request is approved or rejected',
 };
 type WebhookEvent = keyof typeof EVENTS;
 const eventNames = Object.keys(EVENTS) as WebhookEvent[];

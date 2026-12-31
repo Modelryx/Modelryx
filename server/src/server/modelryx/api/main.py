@@ -30,6 +30,7 @@ from modelryx.api.bom_export import router as bom_export_router
 from modelryx.api.bundles import router as bundles_router
 from modelryx.api.cad import editing_router as cad_editing_router
 from modelryx.api.cad import router as cad_router
+from modelryx.api.change_requests import router as change_requests_router
 from modelryx.api.checkouts import router as checkouts_router
 from modelryx.api.clash_exceptions import router as clash_exceptions_router
 from modelryx.api.classification import router as classification_router
@@ -131,6 +132,7 @@ app.include_router(bom_export_router)
 app.include_router(checkouts_router)
 app.include_router(duplicate_checks_router)
 app.include_router(engineering_changes_router)
+app.include_router(change_requests_router)
 app.include_router(engineering_search_router)
 app.include_router(item_import_router)
 app.include_router(item_list_export_router)

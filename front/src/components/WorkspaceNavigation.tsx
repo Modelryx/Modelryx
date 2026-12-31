@@ -9,6 +9,7 @@ import {
   FilePlus2,
   FolderKanban,
   GitPullRequest,
+  MessageSquarePlus,
   House,
   Menu,
   PanelLeftClose,
@@ -81,6 +82,7 @@ export function Navigation({ session }: { session: Session }) {
       <div className="sidebar-label">My work</div>
       <NavigationItem to="/workspace" icon={FolderKanban} label="Workspace" />
       {canEdit && <NavigationItem to="/checkin" icon={FilePlus2} label="New item" />}
+      <NavigationItem to="/change-requests" icon={MessageSquarePlus} label="Change requests" />
       {canManageChanges && (
         <NavigationItem
           to="/engineering-changes"

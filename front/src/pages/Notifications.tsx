@@ -21,6 +21,11 @@ function notificationTarget(row: UserNotification) {
       label: 'Open check-in',
       path: '/stages?stageId=' + encodeURIComponent(row.entity_id),
     };
+  if (row.entity_type === 'change_request' && row.entity_id)
+    return {
+      label: 'Open request',
+      path: '/change-requests/' + encodeURIComponent(row.entity_id),
+    };
   const { item_id, revision_id, note_id } = row.details;
   if (typeof item_id !== 'string' || !item_id) return null;
   const item = '/items/' + encodeURIComponent(item_id);

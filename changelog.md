@@ -9,6 +9,11 @@ summaries, not evidence of a shipped 1.0.0 release.
 
 ### Added
 
+- **Change requests with approval stages**: everybody can ask for a change of one or more items, under **Change requests** or
+  **More > Request a change** on a revision. Reviewers approve it in stages that an administrator sets under
+  **Administration > Change requests**, then a change order is made from it. The page lists what is affected, with an AI
+  summary whose statements name their facts. **Upgrade the database** (revision 0024).
+  See [engineering changes](docs/development/engineering-changes.md#change-requests).
 - **Emails and webhooks**: Modelryx can email people when a review is requested, a revision is released, or processing or a
   check-in fails, and call other programs with a signed webhook. Releases and failures are new in the web app's notifications
   too. Set a mail server in `.env`, and webhooks under **Administration > Notifications**; both are off until then. People

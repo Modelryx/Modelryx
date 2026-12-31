@@ -51,7 +51,7 @@ def schema_fingerprint(*, exclude_tables: frozenset[str] = frozenset()) -> str:
                     "type": column.type.compile(dialect=dialect),
                     "nullable": column.nullable,
                     "default": (
-                        str(column.server_default.arg)
+                        str(getattr(column.server_default, "arg", "identity"))
                         if column.server_default is not None
                         else None
                     ),

@@ -26,6 +26,12 @@ from modelryx.models.cad import (
     CADSession,
     PartDraft,
 )
+from modelryx.models.change_requests import (
+    ChangeRequest,
+    ChangeRequestDecision,
+    ChangeRequestItem,
+    ChangeRequestStage,
+)
 from modelryx.models.clash_exceptions import ClashException
 from modelryx.models.classification import (
     ItemCadName,
@@ -107,6 +113,10 @@ __all__ = [
     "ApprovalReviewerDelegation",
     "RevisionApprovalRequest",
     "RevisionApprovalDecision",
+    "ChangeRequest",
+    "ChangeRequestDecision",
+    "ChangeRequestItem",
+    "ChangeRequestStage",
     "EngineeringChange",
     "EngineeringChangeRevision",
     "EngineeringChangeSubmission",
