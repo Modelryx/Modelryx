@@ -101,6 +101,5 @@ stored. It does not guess:
 - The counts of 1.0 are kept in `features.counts`, since some workers count more exactly than one
   per item.
 - Material family, grade and temper are left out, because the server may have guessed them.
-- A placement is kept only from workers that declare `parent-row-major-mm` (Solid Edge and
-  SolidWorks). The others get the warning `PLACEMENT_UNKNOWN`.
+- A placement is kept only from workers that declare `parent-row-major-mm`. The others get the warning `PLACEMENT_UNKNOWN`.
 - A tolerance that cannot be read sets `tolerances_complete` to false.

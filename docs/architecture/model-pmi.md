@@ -1,6 +1,6 @@
 # Dimensions and tolerances on the 3D model (PMI)
 
-**Status:** built, except for Solid Edge and NX in step 4 of the [order of work](#order-of-work). The annotations
+**Status:** built. The annotations
 of uploaded STEP AP242 files and of Inventor models are read, stored and shown in the 3D preview, and Ask Modelryx
 answers questions about them.
 
@@ -14,7 +14,7 @@ answers questions about it.
 | Question | Decision | Not chosen |
 | --- | --- | --- |
 | 1. What is drawn on the model? | The picture that the CAD system made: the same frames, leaders and places as the designer sees. Where a file has no usable picture, a simple label with the values | Always our own labels. They look the same for every CAD system and always face the user, but dimension lines and the designer's arrangement are lost |
-| 2. Where does it come from? | STEP AP242 files, read by the STEP worker. One reader serves every CAD system that can write AP242, and STEP files that people upload | Each CAD worker reads PMI from its own CAD system. NX and Solid Edge do that already, but without places on the model, and it would have to be built and tested four times |
+| 2. Where does it come from? | STEP AP242 files, read by the STEP worker. One reader serves every CAD system that can write AP242, and STEP files that people upload | Each CAD worker reads PMI from its own CAD system. It would have to be built and tested once per CAD system, and a worker's own reader has no places on the model |
 | 3. What is shown in an assembly? | Only the PMI of the assembly itself. The PMI of a part is shown when the part is opened | Also that of all parts. A few parts with 50 annotations each already hide the model |
 
 ## What was tried
@@ -70,8 +70,6 @@ places. CAD systems draw letters as lines or as filled shapes; the viewer has to
 | --- | --- | --- |
 | STEP file, uploaded | Works for AP242 files | Nothing |
 | Inventor | Works for parts, and for assemblies with Inventor 2026 or later | An updated Inventor worker |
-| Solid Edge | The worker reads the values of PMI from Solid Edge, without places | To check: whether the installed version writes PMI to AP242 |
-| NX | The worker reads values, tolerance frames and datums, without places. It has not been tested with a real NX | To check: AP242 export with PMI |
 | FreeCAD, AutoCAD | No PMI in the 3D model | Nothing to show |
 
 ## What the user sees
@@ -143,8 +141,7 @@ A comparison of revisions therefore has to match annotations by type, faces and 
 2. **STEP worker**: the list `pmi` and `pmi.glb`, with tests on the Inventor files from the trial and on NIST
    files. The server checks and stores both. **Done.** For two NIST files the values were compared with their pictures.
 3. **Preview**: the toolbar button, the pictures, the list, and the highlighted faces. **Done.**
-4. **CAD workers**: Inventor, for parts and, from 2026, assemblies. **Done.** Then Solid Edge and NX if their
-   exports contain PMI.
+4. **CAD workers**: Inventor, for parts and, from 2026, assemblies. **Done.**
 5. **Ask Modelryx**: "which tolerances are on this part?", "show the position tolerances". **Done.** Drawing
    questions have PMI as a second source.
 
