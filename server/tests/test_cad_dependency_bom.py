@@ -1,6 +1,9 @@
 import unittest
 
-from modelryx.services.cad_dependencies import is_managed_bom_reference, validate_configuration_graph
+from modelryx.services.cad_dependencies import (
+    is_managed_bom_reference,
+    validate_configuration_graph,
+)
 
 
 class DependencyBomTests(unittest.TestCase):

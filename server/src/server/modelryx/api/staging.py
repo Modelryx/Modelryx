@@ -62,7 +62,10 @@ from modelryx.models import (
 )
 from modelryx.services.ai import AiGateway
 from modelryx.services.artifact_content import current_artifact_files, identity_files
-from modelryx.services.cad_dependencies import is_managed_bom_reference, validate_configuration_graph
+from modelryx.services.cad_dependencies import (
+    is_managed_bom_reference,
+    validate_configuration_graph,
+)
 from modelryx.services.content_blobs import is_saved_content
 from modelryx.services.item_numbers import allocate_item_number
 from modelryx.services.release_evidence import bom_view_at_snapshot

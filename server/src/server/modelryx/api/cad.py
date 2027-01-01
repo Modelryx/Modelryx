@@ -258,7 +258,9 @@ async def analyze_cad_upload(
         try:
             validate_configuration_graph(report)
         except (AttributeError, KeyError, TypeError, ValueError) as exc:
-            raise HTTPException(status_code=502, detail="Invalid assembly configuration graph") from exc
+            raise HTTPException(
+                status_code=502, detail="Invalid assembly configuration graph"
+            ) from exc
         return report
     finally:
         package.unlink(missing_ok=True)
