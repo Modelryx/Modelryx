@@ -83,7 +83,6 @@ same place in its hole is calculated once, if the 3D file stores it once.
 | ASM-000002 (FreeCAD) | 1 overlap between 2 parts, 0.8 mm |
 | ASM-000003 (FreeCAD) | None |
 | ASM-000004 (FreeCAD) | 3 overlaps, as above |
-| ASM-000005 (SolidWorks), ASM-000008 (Creo) | Cannot be checked. Their 3D files are one single shape, so there are no parts to compare. They are among the 10 previews that should be generated again |
 
 Whether the overlaps in ASM-000001 and ASM-000002 are real or belong to a test model is for you to say.
 None of these assemblies is large. The rule and the times should be tried on a real one before the check

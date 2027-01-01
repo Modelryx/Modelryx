@@ -67,9 +67,6 @@ selection requires the native dialog; packages must stay inside the agent worksp
 pass isolation and path validation. Packages are removed after download, or one hour after the
 page last asked for them.
 
-Creo writes every save as a new file, such as `bracket.prt.3`. The file dialog shows these files and
-the package holds the model as `bracket.prt`.
-
 ```powershell
 dotnet run --project local_cad_agent/tests/Modelryx.LocalCad.Agent.Tests
 ./local_cad_agent/tests/Test-WindowsInstaller.ps1

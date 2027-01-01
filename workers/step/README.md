@@ -95,7 +95,7 @@ that a view hides (`hidden_parts`).
 
 Since 2.4 the metadata is [PartMetadata 2.0](../../docs/architecture/partmetadata-v2.md): lengths are in mm, and the value and
 unit of the file are in `source_value` and `source_unit`. **Update the Modelryx server and all CAD workers that use the
-STEP worker (Inventor, Solid Edge, Creo) first.** Older versions of those cannot read the new annotations.
+STEP worker (such as Inventor) first.** Older versions of those cannot read the new annotations.
 
 ### Job states
 

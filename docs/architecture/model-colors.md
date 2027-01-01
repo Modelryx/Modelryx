@@ -19,13 +19,11 @@ selects its parts.
 
 Class, status and release state belong to items, so a 3D part needs a link to its line in the parts
 list. The server had such links (`preview/occurrence-map`), but they rarely worked. In the development
-database on December 23, 2026, none of 9 lines in 4 assemblies had one:
+database on December 23, 2026, none of the 5 lines in its FreeCAD assemblies had one:
 
 | Assembly from | Lines | Why there was no link | With the rules below |
 | --- | --- | --- | --- |
 | FreeCAD (2) | 5 | The 3D file has generated IDs. The label, such as `SPACER-1`, is the same on both sides | 5 linked by name |
-| SolidWorks | 2 | The line's ID has the file name in front: `car_model.sldasm::solidworks-occurrence-…` | 2 linked by ID |
-| Creo | 2 | The preview came from a STEP conversion without names | None. It needs a preview from the Creo worker |
 
 Better links also help what exists today: the component panel shows item, revision and quantity for a
 selected part, and Ask Modelryx can select it.

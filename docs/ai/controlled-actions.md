@@ -89,9 +89,8 @@ current state.
   for a drawing (below).
 
 With controlled CAD editing on (`MODELRYX_CAD_EDITING_ENABLED`), Ask Modelryx can prepare
-`edit_cad_parameter` for one eligible parameter or material on a FreeCAD, Inventor, Solid Edge
-or SolidWorks part. For a standalone SolidWorks part, editable parameters include driving
-dimensions and verified literal global variables. AutoCAD supports a title block value
+`edit_cad_parameter` for one eligible parameter or material on a FreeCAD or Inventor
+part. AutoCAD supports a title block value
 (`target_id` `title-block`, `parameter` = the tag, `text` = the new value) or a parameter.
 Confirming starts the CAD worker on a working copy. The designer then reviews the result
 and confirms saving it as a new version or revision. See [Controlled CAD editing](../workers/cad-editing.md).

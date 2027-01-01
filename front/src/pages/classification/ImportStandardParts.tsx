@@ -35,7 +35,7 @@ type ImportResult = {
 };
 
 const RESULT_LABELS = { new: 'New', exists: 'In the library', error: 'Not imported' } as const;
-const CAD_SYSTEMS = ['Inventor', 'SOLIDWORKS', 'Solid Edge', 'NX', 'Creo', 'FreeCAD', 'AutoCAD'];
+const CAD_SYSTEMS = ['Inventor', 'FreeCAD', 'AutoCAD'];
 const ITEM_TARGETS = [
   { target: 'name', label: 'Name', hint: 'required' },
   { target: 'item_number', label: 'Item number', hint: 'assigned when empty' },

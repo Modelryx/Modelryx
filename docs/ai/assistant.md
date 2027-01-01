@@ -448,8 +448,7 @@ steps instead of one generic sentence. The steps come only from what was recorde
   the job's per-file diagnostics are named in the steps.
 - Steps that open the source are written for the revision's CAD system: Rebuild All, Resolve
   Link and Pack and Go in Inventor; RECOVER, AUDIT, PURGE, XREF and eTransmit in AutoCAD;
-  forced rebuild and What's Wrong in SOLIDWORKS; PathFinder in Solid Edge; Examine Geometry in
-  NX; recompute in FreeCAD; generic steps otherwise.
+  recompute in FreeCAD; generic steps otherwise.
 - Worker, license, configuration and access problems are marked as administrator work. When the
   person asking is not an administrator the steps say to ask one, and they say that nothing in
   the file needs to change.
