@@ -129,6 +129,44 @@ def test_related_drawing_tolerance_coverage(flags, expected) -> None:
     assert accept_part_metadata(merged) == merged
 
 
+@pytest.mark.parametrize("complete", [True, False])
+def test_related_symbol_properties_preserve_coverage(complete):
+    from modelryx.services.processing import merge_related_drawing_metadata
+
+    symbols = [
+        ("COSMETIC", "cosmetic_thread", {"callout": "M8"}),
+        ("COSMETIC", "dowel_pin", {"flipped": False}),
+        ("WELD", "weld_bead", {"solid_fill": True}),
+    ]
+    if not complete:
+        symbols.extend([
+            ("UNKNOWN_ENTITY", "custom_symbol", {"line_count": 3}),
+            ("UNKNOWN_ENTITY", "block", {"instance_name": "Detail A"}),
+        ])
+    drawing = {
+        "source": "sheet.idw",
+        "toleranceCoverageComplete": complete,
+        "entities": [
+            {
+                "stable_id": subtype,
+                "type": kind,
+                "page": 1,
+                "symbol_kind": subtype,
+                "properties": properties,
+            }
+            for kind, subtype, properties in symbols
+        ],
+    }
+    merged = merge_related_drawing_metadata(current_metadata(), {"drawings": [drawing]})
+    assert accept_part_metadata(merged) == merged
+    rows = merged["drawings"][0]["entities"]
+    for row, (kind, subtype, properties) in zip(rows, symbols, strict=True):
+        assert row["type"] == ("OTHER" if kind == "UNKNOWN_ENTITY" else kind)
+        assert row["subtype"] == subtype
+        assert row["properties"] == properties
+    assert build_derived_metadata(merged)["tolerance_count"] == (0 if complete else None)
+
+
 @pytest.mark.parametrize("failure", [True, False])
 def test_incomplete_related_inventory_preserves_verified_sheets(failure):
     from modelryx.services.processing import merge_related_drawing_metadata

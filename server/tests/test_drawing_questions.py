@@ -2,11 +2,13 @@
 
 import uuid
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 from auth_helpers import AUTH
 from fastapi.testclient import TestClient
 from modelryx.api.main import app
+from modelryx.assistant import drawing_questions
 from modelryx.assistant.drawing_questions import (
     _tolerance_text,
     question_focus,
@@ -193,6 +195,63 @@ def test_focus_and_requested_values() -> None:
     assert requested_values_mm("What is on sheet 2?") == []
 
 
+def _report(monkeypatch, message, entities, sections=()):
+    drawing = {"id": "d", "filename": "a.slddrw", "entities": entities, "sections": list(sections)}
+    monkeypatch.setattr(
+        drawing_questions, "current_metadata", lambda *_: ({"drawings": [drawing]}, None)
+    )
+    report = drawing_questions.drawing_report(
+        None,
+        SimpleNamespace(part_number="P-1", part_type="PART"),
+        SimpleNamespace(revision_code="A"),
+        message=message,
+    )
+    return report, drawing_questions.render_drawing_report(report)
+
+
+def _note(text, **values):
+    return {"id": text[:20], "type": "NOTE", "page": 1, "text": text, **values}
+
+
+def test_long_notes_are_complete_and_listed_once(monkeypatch) -> None:
+    long = "Heat treat " * 30 + "to 58 HRC"
+    section = {"kind": "NOTES", "page": 1, "text": long}
+    for sections in ((), (section,)):
+        _, answer = _report(monkeypatch, "Show the drawing notes", [_note(long)], sections)
+        assert answer.count(long) == answer.count("Drawing notes (sheet 1)") == 1
+    # A text over the limit says that it was cut.
+    report, _ = _report(monkeypatch, "Show the drawing notes", [_note("x" * 1201)])
+    text = report.sections[0]["text"]
+    assert len(text) == drawing_questions.MAX_SECTION_CHARS and text.endswith("(cut)")
+
+
+def test_notes_say_how_many_are_left_out(monkeypatch) -> None:
+    notes = [_note(f"Note {index}") for index in range(42)]
+    report, answer = _report(monkeypatch, "Show the drawing notes", notes)
+    assert answer.count("Drawing notes (sheet 1)") == 40
+    assert "… and 2 more notes on the drawing." in answer and report.truncated
+    # The same note again is not one that was left out.
+    report, answer = _report(monkeypatch, "Show the drawing notes", [*notes[:40], notes[0]])
+    assert "more note" not in answer and not report.truncated
+
+
+def test_table_titles_are_not_notes(monkeypatch) -> None:
+    table = _note("Revision table", subtype="table")
+    _, answer = _report(monkeypatch, "Show the drawing notes", [table])
+    assert "Revision table" not in answer and "No notes text is recorded." in answer
+
+
+def test_symbols_are_listed_only_in_a_general_answer(monkeypatch) -> None:
+    entities = [
+        {"id": "b", "type": "OTHER", "subtype": "block", "page": 1},
+        {"id": "d", "type": "DIMENSION", "value": 25, "unit": "mm", "page": 1},
+    ]
+    _, answer = _report(monkeypatch, "What is on the drawing?", entities)
+    assert "Recorded drawing symbols:" in answer and "other block" in answer
+    _, answer = _report(monkeypatch, "Is 25 mm on the drawing?", entities)
+    assert "Dimensions matching 25 mm:" in answer and "symbols" not in answer
+
+
 def test_assistant_lists_tolerances_and_notes() -> None:
     ids = _revision()
     body = _ask(ids, "What tolerances are on the drawing?")
@@ -206,6 +265,7 @@ def test_assistant_lists_tolerances_and_notes() -> None:
 
     notes = _ask(ids, "Show the drawing notes")["answer"]
     assert "Break all sharp edges" in notes and "Drawn by" not in notes
+    assert "Deburr" in notes
 
 
 def test_assistant_checks_a_requested_dimension() -> None:

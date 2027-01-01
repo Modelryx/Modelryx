@@ -45,6 +45,7 @@ from modelryx.services.model_annotations import (
 Focus = Literal["summary", "dimensions", "tolerances", "notes", "title_block"]
 MAX_ENTITIES = 40
 MAX_SECTION_CHARS = 1200
+CUT = " … (cut)"
 VALUE_TOLERANCE_MM = 0.01
 
 _NUMBER = re.compile(r"(?<![\w.])(?:ø|⌀|r)?\s*(\d+(?:\.\d+)?)\s*(mm|millimet(?:er|re)s?)?", re.I)
@@ -174,6 +175,8 @@ class DrawingReport:
     sections: list[dict] = field(default_factory=list)
     tolerance_count: int | None = None
     truncated: bool = False
+    # Notes of the drawing that the answer leaves out.
+    omitted_notes: int = 0
     # On the 3D model (PMI): which kinds were asked for, all there are, and those that match.
     query: AnnotationQuery = AnnotationQuery()
     annotations: list[dict] = field(default_factory=list)
@@ -243,6 +246,14 @@ def _text(value, limit: int = 200) -> str | None:
     if not isinstance(value, str) or not value.strip():
         return None
     return value.strip()[:limit]
+
+
+def _section_text(value) -> str | None:
+    """The text of a note or section. An ending shows that it was cut."""
+    text = _text(value, MAX_SECTION_CHARS + 1)
+    if text and len(text) > MAX_SECTION_CHARS:
+        return text[: MAX_SECTION_CHARS - len(CUT)] + CUT
+    return text
 
 
 def current_metadata(db: Session, revision: Revision) -> tuple[dict | None, str | None]:
@@ -330,6 +341,7 @@ def drawing_report(
     if report.only != "drawing":
         report.matched_annotations = _match_annotations(report)
 
+    notes: list[dict] = []
     for drawing in drawings:
         name = _text(drawing.get("filename"), 255) or _text(drawing.get("id"), 255) or ""
         # The answer has the numbers of the drawing, also when that is in inches.
@@ -358,11 +370,16 @@ def drawing_report(
                     symbol=_text(entity.get("subtype"), 60),
                 )
             )
+            # Workers record a table as a note too, but its title is not one.
+            if kind == "NOTE" and entity.get("subtype") != "table":
+                if text := _section_text(entity.get("text")):
+                    page = report.entities[-1].page
+                    notes.append({"drawing": name, "kind": "NOTES", "page": page, "text": text})
         for section in drawing.get("sections") or []:
             if not isinstance(section, dict):
                 continue
             kind = str(section.get("kind") or "OTHER").upper()
-            text = _text(section.get("text"), MAX_SECTION_CHARS)
+            text = _section_text(section.get("text"))
             if text:
                 report.sections.append(
                     {"drawing": name, "kind": kind, "page": section.get("page"), "text": text}
@@ -406,6 +423,25 @@ def drawing_report(
         ]
     elif report.focus == "dimensions":
         report.matched = [entity for entity in report.entities if entity.type == "DIMENSION"]
+    if report.focus == "notes":
+        # Some exporters provide individual note entities without a notes section.
+        recorded = {
+            (section["drawing"], section["page"], section["text"])
+            for section in report.sections
+            if section["kind"] == "NOTES"
+        }
+        shown = len(recorded)
+        for note in notes:
+            key = (note["drawing"], note["page"], note["text"])
+            if key in recorded:
+                continue
+            recorded.add(key)
+            if shown < MAX_ENTITIES:
+                shown += 1
+                report.sections.append(note)
+            else:
+                report.omitted_notes += 1
+        report.truncated = report.omitted_notes > 0
     if report.focus in {"notes", "title_block"}:
         wanted = "NOTES" if report.focus == "notes" else "TITLE_BLOCK"
         report.sections = [section for section in report.sections if section["kind"] == wanted]
@@ -551,6 +587,15 @@ def _render_drawings(report: DrawingReport, head: str) -> list[str]:
         or "no annotations"
     )
     lines = [f"The drawing data for {head} ({names}) records {counts}."]
+    if report.focus == "summary" and not report.values_mm:
+        symbols = [
+            entity.describe()
+            for entity in report.entities
+            if entity.type in {"COSMETIC", "WELD", "OTHER"} and entity.symbol
+        ]
+        if symbols:
+            lines.append("Recorded drawing symbols:")
+            lines.extend(_bullets(symbols))
     matched = [entity.describe() for entity in report.matched]
 
     if report.values_mm:
@@ -580,6 +625,9 @@ def _render_drawings(report: DrawingReport, head: str) -> list[str]:
         if report.sections:
             for section in report.sections:
                 lines.append(f"Drawing {label} (sheet {section['page']}): {section['text']}")
+            if report.omitted_notes:
+                plural = "" if report.omitted_notes == 1 else "s"
+                lines.append(f"… and {report.omitted_notes:,} more note{plural} on the drawing.")
         else:
             lines.append(f"No {label} text is recorded.")
     else:
