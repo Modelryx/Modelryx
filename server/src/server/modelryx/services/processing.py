@@ -2116,7 +2116,6 @@ def process_external_cad_job(db: Session, job: ProcessingJob, settings: Settings
                 != source_file.sha256.casefold()
             ):
                 raise RuntimeError("Verified native source bytes no longer match the snapshot")
-        _end_wait_for_worker(db, job)
         # Past this point a POST may have reached the worker. Never fail over an upload.
         logger.info("external_cad_dispatch job_id=%s worker_id=%s", job.id, external_worker["id"])
         _dispatch_external_cad_job(
@@ -2194,6 +2193,22 @@ def _reserve_external_worker(db, job, settings, workers, slots: ExitStack) -> tu
     if failure:
         raise failure
     raise RuntimeError("No enabled external worker matches the source")
+
+
+def _refused_before_admission(response: httpx.Response, remote_job_id: uuid.UUID) -> bool:
+    """Only a refusal for this exact upload is safe to return to the scheduler."""
+    if response.status_code != 503:
+        return False
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    return (
+        isinstance(body, dict)
+        and body.get("code") == "WORKER_NOT_ACCEPTED"
+        and body.get("accepted") is False
+        and body.get("jobId") == str(remote_job_id)
+    )
 
 
 def _dispatch_external_cad_job(
@@ -2275,6 +2290,8 @@ def _dispatch_external_cad_job(
                         ),
                     },
                 )
+            if _refused_before_admission(response, remote_job_id):
+                _wait_for_external_worker(job, settings, cad_system, response)
             raise_for_worker_status(response, cad_system)
             deadline = time.monotonic() + settings.converter_timeout_seconds
             remote: dict = response.json()
@@ -2290,6 +2307,13 @@ def _dispatch_external_cad_job(
                         remote_job_id,
                         reason,
                     )
+
+            try:
+                _end_wait_for_worker(db, job)
+            except Exception as error:
+                # The worker has the job already, but nobody will collect the result.
+                cancel_remote_job(type(error).__name__)
+                raise
 
             def wait(seconds: float) -> None:
                 time.sleep(seconds)
@@ -2755,6 +2779,8 @@ def _wait_for_external_worker(
             if response.status_code == 429
             else "starting"
             if status == "starting"
+            else "recovering"
+            if isinstance(body, dict) and body.get("recovering") is True
             else "not ready"
         )
         reason = f"The {cad_system} worker is {state}"

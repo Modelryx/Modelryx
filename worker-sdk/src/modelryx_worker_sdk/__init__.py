@@ -7,9 +7,29 @@ from pathlib import Path
 from uuid import UUID
 
 CONTRACT_VERSION = "1.0"
+NOT_ACCEPTED_CODE = "WORKER_NOT_ACCEPTED"
 
 _ROLE = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 _SHA256 = re.compile(r"[0-9a-f]{64}", re.IGNORECASE)
+
+
+def not_accepted(
+    job_id: str, *, detail: str | None = None, recovering: bool = False
+) -> dict:
+    """Build the HTTP 503 body that refuses an upload before the job is recorded or started.
+
+    Modelryx then sends the same job again later, without using an attempt. Add a
+    ``Retry-After`` header. Never send this for a job that the worker has accepted.
+    """
+    body = {
+        "code": NOT_ACCEPTED_CODE,
+        "accepted": False,
+        "jobId": str(UUID(job_id)),
+        "recovering": recovering,
+    }
+    if detail:
+        body["detail"] = detail
+    return body
 
 
 def output_path(job_id: str, role: str) -> str:

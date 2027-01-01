@@ -24,6 +24,7 @@ from modelryx.services.processing import (
     ProcessingDeferred,
     classify_processing_failure,
 )
+from modelryx_worker_sdk import not_accepted
 from test_general_worker import make_revision_jobs, only_these_jobs_due
 
 
@@ -253,8 +254,23 @@ def _fake_job(tmp_path, monkeypatch, *, ready_status=200, max_concurrent=None, r
             )
 
         def post(self, url, *, files=None, **_):
+            if url.endswith("/cancel"):
+                calls["cancels"] = calls.get("cancels", 0) + 1
+                return httpx.Response(202, request=httpx.Request("POST", url))
             calls["posts"] += 1
             calls["targets"].append(httpx.URL(url).host)
+            if calls.get("recovering"):
+                return httpx.Response(
+                    503,
+                    headers={"Retry-After": "7"},
+                    # Built by the SDK, so the workers and this server agree on the answer.
+                    json=not_accepted(
+                        json.load(files["request"][1])["jobId"],
+                        detail="Inventor is restarting.",
+                        recovering=True,
+                    ),
+                    request=httpx.Request("POST", url),
+                )
             if refusal := calls.get("refusal"):
                 status, body = refusal
                 return httpx.Response(status, json=body, request=httpx.Request("POST", url))
@@ -355,6 +371,56 @@ def test_starting_worker_defers_the_job_without_uploading(tmp_path, monkeypatch)
     assert deferred.value.delay_seconds == 15 and deferred.value.limited
     assert "starting" in str(deferred.value)
     assert calls["posts"] == 0
+
+
+def test_recovery_during_upload_preserves_wait_and_releases_slot(tmp_path, monkeypatch):
+    db, job, settings, calls = _fake_job(tmp_path, monkeypatch, max_concurrent=1)
+    calls["recovering"] = True
+    since = (datetime.now(UTC) - timedelta(seconds=30)).isoformat()
+    job.diagnostics_json = {"waiting_for_worker_since": since}
+    with pytest.raises(ProcessingDeferred, match="recovering: Inventor is restarting$") as deferred:
+        processing.process_external_cad_job(db, job, settings)
+    assert deferred.value.delay_seconds == 7 and deferred.value.limited
+    assert job.diagnostics_json["waiting_for_worker_since"] == since
+    assert calls["posts"] == 1
+    with external_worker_slot("http://inventor:5091", 1):
+        pass
+    job.diagnostics_json = {
+        "waiting_for_worker_since": (datetime.now(UTC) - timedelta(seconds=601)).isoformat()
+    }
+    with pytest.raises(processing.WorkerWaitExceeded):
+        processing.process_external_cad_job(db, job, settings)
+
+
+def test_claim_lost_after_acceptance_cancels_the_remote_job(tmp_path, monkeypatch):
+    db, job, settings, calls = _fake_job(tmp_path, monkeypatch)
+    job.diagnostics_json = {"waiting_for_worker_since": datetime.now(UTC).isoformat()}
+
+    def claim(*_, **__):
+        if calls["posts"]:
+            raise processing.JobClaimLost("another worker has the job")
+
+    monkeypatch.setattr(processing, "hold_job_claim", claim)
+    with pytest.raises(processing.JobClaimLost):
+        processing.process_external_cad_job(db, job, settings)
+    assert (calls["posts"], calls.get("cancels")) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"jobId": "different"}, {"accepted": True}, {"accepted": 0}, {"code": "BUSY"}, {}],
+)
+def test_ambiguous_post_is_not_deferred(tmp_path, monkeypatch, change):
+    db, job, settings, calls = _fake_job(tmp_path, monkeypatch)
+    body = {
+        "jobId": str(uuid.uuid5(job.id, "attempt:1")),
+        "code": "WORKER_NOT_ACCEPTED",
+        "accepted": False,
+    }
+    calls["refusal"] = (503, {**body, **change} if change else {})
+    with pytest.raises(httpx.HTTPStatusError):
+        processing.process_external_cad_job(db, job, settings)
+    assert calls["posts"] == 1
 
 
 def test_worker_that_stays_unavailable_fails_after_the_wait_limit(tmp_path, monkeypatch):

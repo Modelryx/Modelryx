@@ -144,6 +144,28 @@ optional output roles remain specific to each worker.
 Invalid credentials return 401. Invalid submissions return 400. A conflicting reuse of a job ID
 returns 409. Return 429 with Retry-After when at capacity.
 
+If the runtime becomes unavailable after the readiness check, a worker that
+has definitely **not** accepted the job may return 503 and `Retry-After` with
+`{"code":"WORKER_NOT_ACCEPTED","accepted":false,"jobId":"<request jobId>","recovering":true}`.
+The server can then defer the upload within the existing readiness wait limit.
+Use the normal replay response for jobs already accepted. An optional `detail` tells people why.
+
+Python workers build this body with the SDK (0.2.1 or later), for example in FastAPI:
+
+```python
+from modelryx_worker_sdk import not_accepted
+
+# Look up a replay first, and refuse before the job is saved or queued.
+return JSONResponse(
+    not_accepted(job_id, detail="The CAD system is restarting.", recovering=True),
+    status_code=503,
+    headers={"Retry-After": "15"},
+)
+```
+
+Workers in other languages return the `WorkerNotAccepted` schema of the
+[OpenAPI contract](contract/openapi.yaml).
+
 ## Submission
 
 ```json

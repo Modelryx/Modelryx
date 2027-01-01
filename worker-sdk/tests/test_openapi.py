@@ -5,6 +5,8 @@ import jsonschema
 import pytest
 import yaml
 
+from modelryx_worker_sdk import not_accepted
+
 SPEC_PATH = Path(__file__).resolve().parents[1] / "contract" / "openapi.yaml"
 
 
@@ -66,6 +68,24 @@ def test_openapi_required_endpoints_and_security():
         "sourceExtensions": [".fcstd"],
         "outputRoles": ["modelryx-preview"],
     })
+
+
+def test_not_accepted_matches_the_contract():
+    spec = yaml.safe_load(SPEC_PATH.read_text(encoding="utf-8"))
+    schema = {"$ref": "#/components/schemas/WorkerNotAccepted", "components": spec["components"]}
+    validator = jsonschema.Draft202012Validator(
+        schema, format_checker=jsonschema.FormatChecker()
+    )
+    job_id = "95fc8a83-24cc-409a-b121-b4b951bfbf2c"
+    body = not_accepted(job_id, detail="Restarting.", recovering=True)
+    assert body["jobId"] == job_id and body["detail"] == "Restarting."
+    validator.validate(body)
+    validator.validate(not_accepted(job_id))
+    for change in ({"accepted": True}, {"code": "BUSY"}, {"jobId": "different"}):
+        with pytest.raises(jsonschema.ValidationError):
+            validator.validate({**body, **change})
+    with pytest.raises(ValueError):
+        not_accepted("different")
 
 
 @pytest.mark.parametrize("contract", ["presentation-images-v1", "saved-views-v1"])

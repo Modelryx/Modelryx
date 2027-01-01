@@ -152,6 +152,16 @@ How Modelryx schedules and retries external jobs:
   every 15 seconds. The reason shown to people comes from `detail`, `reason` or `license.detail`. A job fails as `WORKER_UNAVAILABLE` (retryable) once the worker has stayed
   unavailable for `MODELRYX_EXTERNAL_WORKER_READY_WAIT_SECONDS` (900). Answer 503 with
   `Retry-After` while the worker is starting, instead of failing the first jobs after a restart.
+- **Recovery during upload.** If readiness changes after the check and the worker has
+  neither recorded nor started the job, it can refuse the POST with HTTP 503,
+  `Retry-After` and a JSON object containing `"code": "WORKER_NOT_ACCEPTED"`,
+  `"accepted": false` and the exact request `jobId`. Set `"recovering": true` during
+  recovery on either response. Modelryx releases the slot and keeps the original
+  wait deadline and attempt number. A generic 503, lost response or mismatched
+  job ID cannot establish refusal. Never send this signal for an accepted job.
+  Python workers build the body with `not_accepted()` of the
+  [worker SDK](../../worker-sdk/README.md#endpoints); others follow `WorkerNotAccepted` in the
+  [OpenAPI contract](../../worker-sdk/contract/openapi.yaml).
 - **Capacity.** Advertise `maxConcurrentJobs` (1 to 64) in capabilities. Across every general-worker
   slot and replica, Modelryx sends at most that many jobs to the worker's URL at once. Further jobs
   wait in the queue, checked every `MODELRYX_EXTERNAL_WORKER_BUSY_RETRY_SECONDS` (10), without
