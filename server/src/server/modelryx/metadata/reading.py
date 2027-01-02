@@ -86,6 +86,16 @@ def has_warning(metadata: Mapping[str, Any], code: str) -> bool:
     return any(isinstance(row, Mapping) and row.get("code") == code for row in rows or [])
 
 
+def warning_text(metadata: Mapping[str, Any], code: str) -> str | None:
+    """The text of the last warning with this code."""
+    quality = metadata.get("quality")
+    rows = quality.get("warnings") if isinstance(quality, Mapping) else None
+    for row in reversed(rows or []):
+        if isinstance(row, Mapping) and row.get("code") == code and row.get("text"):
+            return str(row["text"])
+    return None
+
+
 def active_configuration(metadata: Mapping[str, Any], *kinds: str) -> str | None:
     """The active choice of the first of these kinds, such as the model state."""
     rows = [row for row in metadata.get("configurations") or [] if isinstance(row, Mapping)]

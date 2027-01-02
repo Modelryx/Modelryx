@@ -82,7 +82,7 @@ from modelryx.models import (
     Revision,
 )
 from modelryx.services.artifact_content import current_artifact_files, latest_content_snapshot_id
-from modelryx.services.cad_dependencies import validate_configuration_graph
+from modelryx.services.cad_dependencies import configuration_graph_problem
 from modelryx.services.cad_worker_settings import CAD_ANALYZER_KEY, analyzer_default, configured_url
 from modelryx.services.external_workers import (
     AmbiguousWorkerError,
@@ -255,12 +255,8 @@ async def analyze_cad_upload(
                 detail = None
             raise HTTPException(response.status_code, detail or "CAD analysis failed")
         report = response.json()
-        try:
-            validate_configuration_graph(report)
-        except (AttributeError, KeyError, TypeError, ValueError) as exc:
-            raise HTTPException(
-                status_code=502, detail="Invalid assembly configuration graph"
-            ) from exc
+        if problem := configuration_graph_problem(report):
+            raise HTTPException(status_code=502, detail=problem)
         return report
     finally:
         package.unlink(missing_ok=True)

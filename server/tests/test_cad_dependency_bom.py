@@ -1,6 +1,7 @@
 import unittest
 
 from modelryx.services.cad_dependencies import (
+    configuration_graph_problem,
     is_managed_bom_reference,
     validate_configuration_graph,
 )
@@ -85,3 +86,16 @@ class ConfigurationGraphTests(unittest.TestCase):
         self.report["references"][0]["occurrence_key"] = "3"
         with self.assertRaisesRegex(ValueError, "Cyclic"):
             validate_configuration_graph(self.report)
+
+    def test_problem_names_the_cause(self):
+        self.assertIsNone(configuration_graph_problem(self.report))
+        intro = "Invalid assembly configuration graph: "
+        reference = {**self.report["references"][0], "properties": {}}
+        for change, cause in (
+            ({"root_logical_path": ""}, "Missing configuration document path"),
+            ({"references": [reference]}, "The field configuration is missing"),
+            ({"configuration_mappings": None}, "A field has a value of the wrong type"),
+        ):
+            with self.subTest(cause=cause), self.assertLogs("modelryx.cad", "WARNING"):
+                problem = configuration_graph_problem({**self.report, **change})
+                self.assertEqual(problem, intro + cause)
