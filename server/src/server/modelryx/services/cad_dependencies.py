@@ -1,5 +1,6 @@
 """Distinguish native package dependencies from managed assembly occurrences."""
 
+import logging
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
@@ -7,6 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from modelryx.models import ArtifactFile
+
+logger = logging.getLogger("modelryx.cad")
 
 
 def package_files(db: Session, source: ArtifactFile) -> list[ArtifactFile]:
@@ -40,6 +43,24 @@ def linked_drawing_files(db: Session, drawing: ArtifactFile) -> list[ArtifactFil
 def is_managed_bom_reference(reference: dict) -> bool:
     properties = reference.get("properties")
     return not isinstance(properties, dict) or properties.get("is_bom_occurrence") is not False
+
+
+def configuration_graph_problem(report: dict) -> str | None:
+    """Why the configuration graph of a report is not valid, for people, or None when it is."""
+    try:
+        validate_configuration_graph(report)
+    except KeyError as exc:
+        reason = f"The field {exc.args[0]} is missing"
+    except ValueError as exc:
+        reason = str(exc)
+    except (AttributeError, TypeError) as exc:
+        # The text of these is about Python, so it is only for the log.
+        logger.warning("configuration_graph_unreadable error=%s", exc)
+        reason = "A field has a value of the wrong type"
+    else:
+        return None
+    logger.warning("configuration_graph_invalid reason=%s", reason)
+    return f"Invalid assembly configuration graph: {reason}"
 
 
 def validate_configuration_graph(report: dict) -> None:

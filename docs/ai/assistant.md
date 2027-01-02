@@ -493,7 +493,8 @@ within 0.01 mm, also those in inches; the answer shows each value in the unit of
 that is not recorded is reported as not found, with the note that dimensions the worker did not
 extract are not checked. The verified tolerance count is the same one stored for search, and it is
 reported as unknown when the worker did not report complete dimension and GD&T coverage. It counts
-drawings only. A PDF without structured entities is not read.
+drawings only. A PDF without structured entities is not read. When the CAD worker could not export
+some related drawings, the answer names up to five of them with the reason of the worker.
 
 ## Exporting a BOM
 

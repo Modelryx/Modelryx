@@ -21,8 +21,10 @@ from modelryx.assistant.tools import DrawingArguments, EngineeringToolRegistry
 from modelryx.core.auth import principal_for_user
 from modelryx.core.db import SessionLocal
 from modelryx.models import Item, MetadataExtraction, Revision, RevisionContentSnapshot, User
+from modelryx.services.processing import merge_related_drawing_metadata
 from part_metadata_samples import from_v1
 from sqlalchemy import select
+from test_metadata_derived import current_metadata
 
 client = TestClient(app)
 
@@ -250,6 +252,42 @@ def test_symbols_are_listed_only_in_a_general_answer(monkeypatch) -> None:
     assert "Recorded drawing symbols:" in answer and "other block" in answer
     _, answer = _report(monkeypatch, "Is 25 mm on the drawing?", entities)
     assert "Dimensions matching 25 mm:" in answer and "symbols" not in answer
+
+
+def test_welds_and_finishes_are_symbols_without_a_subtype(monkeypatch) -> None:
+    entities = [
+        {"id": "w", "type": "WELD", "page": 1, "text": "a5"},
+        {"id": "f", "type": "FINISH", "page": 2, "text": "Ra 1.6"},
+        {"id": "o", "type": "OTHER", "page": 1},
+        {"id": "b", "type": "BALLOON", "page": 1, "text": "3"},
+    ]
+    _, answer = _report(monkeypatch, "What is on the drawing?", entities)
+    assert '- weld "a5" (sheet 1)' in answer and '- finish "Ra 1.6" (sheet 2)' in answer
+    assert "- other" not in answer and "- balloon" not in answer
+
+
+@pytest.mark.parametrize("annotated", [False, True])
+def test_failed_related_drawings_are_named(monkeypatch, annotated) -> None:
+    metadata = merge_related_drawing_metadata(
+        current_metadata(),
+        {
+            "drawings": [],
+            "failures": [{"source": "C:\\jobs\\bracket.SLDDRW", "error": "COMException"}],
+        },
+    )
+    if annotated:
+        metadata["pmi"] = [{"id": "n", "type": "NOTE", "text": "Deburr"}]
+    monkeypatch.setattr(drawing_questions, "current_metadata", lambda *_: (metadata, None))
+    report = drawing_questions.drawing_report(
+        None,
+        SimpleNamespace(part_number="P-1", part_type="PART"),
+        SimpleNamespace(revision_code="A"),
+        message="What tolerances are on the drawing?",
+    )
+    answer = drawing_questions.render_drawing_report(report)
+    assert "Not exported: bracket.SLDDRW (COMException)." in answer and "jobs" not in answer
+    assert "No structured drawing data" not in answer and "Inventor" not in answer
+    assert report.failed_drawings in answer
 
 
 def test_assistant_lists_tolerances_and_notes() -> None:

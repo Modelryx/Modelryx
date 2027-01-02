@@ -28,6 +28,7 @@ from modelryx.assistant.cad_views import (
     views_of,
 )
 from modelryx.metadata.derived import tolerance_count
+from modelryx.metadata.reading import warning_text
 from modelryx.models import Item, MetadataExtraction, Revision
 from modelryx.services.artifact_content import latest_content_snapshot_id
 from modelryx.services.model_annotations import (
@@ -44,6 +45,10 @@ from modelryx.services.model_annotations import (
 
 Focus = Literal["summary", "dimensions", "tolerances", "notes", "title_block"]
 MAX_ENTITIES = 40
+# What a general answer lists as symbols. Some workers record a block or a cosmetic feature
+# without saying what it is, which tells people nothing.
+SYMBOLS = {"WELD", "FINISH"}
+NAMED_SYMBOLS = {"COSMETIC", "OTHER"}
 MAX_SECTION_CHARS = 1200
 CUT = " … (cut)"
 VALUE_TOLERANCE_MM = 0.01
@@ -168,6 +173,8 @@ class DrawingReport:
     focus: Focus
     values_mm: list[float]
     unavailable_reason: str | None = None
+    # Related drawings that the CAD worker could not export.
+    failed_drawings: str | None = None
     drawings: list[dict] = field(default_factory=list)
     counts: Counter = field(default_factory=Counter)
     entities: list[DrawingEntity] = field(default_factory=list)
@@ -199,6 +206,7 @@ class DrawingReport:
             "focus": self.focus,
             "requested_values_mm": self.values_mm,
             "unavailable_reason": self.unavailable_reason,
+            "failed_drawings": self.failed_drawings,
             "drawings": self.drawings,
             "entity_counts": dict(self.counts),
             "verified_tolerance_count": self.tolerance_count,
@@ -315,6 +323,7 @@ def drawing_report(
         return report
     drawings = [value for value in metadata.get("drawings") or [] if isinstance(value, dict)]
     report.annotations = annotations_of(metadata)
+    report.failed_drawings = warning_text(metadata, "RELATED_DRAWINGS_INCOMPLETE")
     if not drawings and not report.annotations:
         report.unavailable_reason = (
             "no structured drawing data is recorded for it, and no dimensions, tolerances or notes "
@@ -525,6 +534,13 @@ def _render_annotations(report: DrawingReport, *, shown: bool) -> list[str]:
 def render_drawing_report(report: DrawingReport, *, shown: bool = False) -> str:
     """``shown`` says that the 3D view shows what matches."""
     head = f"{report.item.part_number} revision {report.revision.revision_code}"
+    if report.unavailable_reason and report.failed_drawings:
+        return (
+            f"I can't answer this for {head}: its related drawings could not all be read, and no "
+            f"other dimensions, tolerances or notes are recorded. {report.failed_drawings} "
+            "Check that these drawings open in the CAD system, then generate the metadata and "
+            "preview again."
+        )
     if report.unavailable_reason:
         return (
             f"I can't answer this for {head}: {report.unavailable_reason}. "
@@ -539,7 +555,11 @@ def render_drawing_report(report: DrawingReport, *, shown: bool = False) -> str:
     if report.drawings and report.only != "model":
         lines += _render_drawings(report, head)
     elif _asks_for_drawing(report):
-        lines.append("No structured drawing data is recorded for this revision.")
+        lines.append(
+            f"The related drawings could not all be read. {report.failed_drawings}"
+            if report.failed_drawings
+            else "No structured drawing data is recorded for this revision."
+        )
     if report.annotations and report.only != "drawing":
         lines += _render_annotations(report, shown=shown)
     return "\n".join(lines)
@@ -587,11 +607,13 @@ def _render_drawings(report: DrawingReport, head: str) -> list[str]:
         or "no annotations"
     )
     lines = [f"The drawing data for {head} ({names}) records {counts}."]
+    if report.failed_drawings:
+        lines.append(f"Some related drawings are missing here. {report.failed_drawings}")
     if report.focus == "summary" and not report.values_mm:
         symbols = [
             entity.describe()
             for entity in report.entities
-            if entity.type in {"COSMETIC", "WELD", "OTHER"} and entity.symbol
+            if entity.type in SYMBOLS or (entity.type in NAMED_SYMBOLS and entity.symbol)
         ]
         if symbols:
             lines.append("Recorded drawing symbols:")

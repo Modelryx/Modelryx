@@ -373,6 +373,9 @@ summaries, not evidence of a shipped 1.0.0 release.
 - **CAD worker that becomes unavailable during an upload**: a worker can now refuse the job with `WORKER_NOT_ACCEPTED`, and
   Modelryx sends it again later without using an attempt. Needs a worker that sends this answer; `not_accepted()` of the
   worker SDK 0.2.1 builds it. See [the worker guide](docs/workers/new-cad-worker-guide.md#http-lifecycle-and-reliability).
+- **Ask Modelryx and drawings**: a general answer lists weld symbols and surface finishes. When related drawings could not
+  be exported, the answer names them with the reason of the CAD worker. Process the revision again to get the names.
+- **Rejected assembly reports**: the message says what is wrong in the configuration graph, and the server logs it.
 - **Uploads while a worker is off**: when a CAD or STEP worker cannot be reached, its jobs wait for it, by default up to
   15 minutes. Before, they failed after about 6 seconds, for example when the CAD computer was restarted.
 - **Slow STEP files**: the STEP worker stops after the first conversion that takes too long. Before, it tried three

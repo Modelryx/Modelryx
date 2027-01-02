@@ -1511,6 +1511,22 @@ def read_worker_drawing_representations(
         return {**manifest, "drawings": normalized_drawings}, extracted
 
 
+def _failed_drawings(failures: list) -> str:
+    """The drawings that the worker could not export, and its reasons, for people."""
+    named = []
+    for failure in failures[:5]:
+        row = failure if isinstance(failure, dict) else {}
+        # Only the name: a path of the worker computer says nothing to other people.
+        source = str(row.get("source") or "").replace("\\", "/").rsplit("/", 1)[-1][:255]
+        reason = " ".join(str(row.get("error") or "").split())[:200].rstrip(".")
+        if source or reason:
+            named.append(f"{source} ({reason})" if source and reason else source or reason)
+    if not named:
+        return ""
+    more = f", and {len(failures) - len(named)} more" if len(failures) > len(named) else ""
+    return f"Not exported: {', '.join(named)}{more}. "
+
+
 def merge_related_drawing_metadata(part_metadata: dict, manifest: dict) -> dict:
     """Add related drawing facts to otherwise model-centric PartMetadata 2.0."""
     from modelryx.metadata.upgrade import upgrade_drawings
@@ -1535,6 +1551,7 @@ def merge_related_drawing_metadata(part_metadata: dict, manifest: dict) -> dict:
             "code": "RELATED_DRAWINGS_INCOMPLETE",
             "text": (
                 f"Related drawings exported: {len(drawings)}. Failed: {len(failures)}. "
+                + _failed_drawings(failures)
                 + ("" if discovered else "Discovery was incomplete. ")
                 + "The total tolerance count is unknown."
             ),
