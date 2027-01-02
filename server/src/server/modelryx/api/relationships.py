@@ -24,6 +24,7 @@ from modelryx.models.schemas import (
     RevisionRelationshipResponse,
     RevisionRelationshipView,
 )
+from modelryx.services.size_family import NOTE, is_size_link
 
 router = APIRouter(prefix="/api/v1", tags=["relationships"])
 Db = Annotated[Session, Depends(get_db)]
@@ -176,6 +177,11 @@ def create_relationship(
         raise HTTPException(status_code=422, detail="Target revision not found")
     if payload.target_item_id is not None and db.get(Item, payload.target_item_id) is None:
         raise HTTPException(status_code=422, detail="Target item not found")
+    if is_size_link(payload.relationship_type, payload.note):
+        raise HTTPException(
+            status_code=422,
+            detail=f'A note that starts with "{NOTE.strip()}" is only for Items made from a size',
+        )
     if payload.target_revision_id == revision_id:
         raise HTTPException(status_code=422, detail="A revision cannot relate to itself")
     user = user_for_principal(db, principal)
@@ -223,6 +229,13 @@ def delete_relationship(
     row = db.get(RevisionRelationship, relationship_id)
     if row is None or row.source_revision_id != revision_id:
         raise HTTPException(status_code=404, detail="Relationship not found")
+    # Without it, the size could be made a second time. Administrators can correct a wrong one.
+    if is_size_link(row.relationship_type, row.note) and not principal.can("system.administer"):
+        raise HTTPException(
+            status_code=409,
+            detail="This link shows that the Item was made from a size. Only an administrator can "
+            "delete it",
+        )
     user = user_for_principal(db, principal)
     db.delete(row)
     record_audit(

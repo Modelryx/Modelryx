@@ -346,9 +346,22 @@ function RequestDetails({ id }: { id: string }) {
       await action();
     } catch (reason) {
       setError(errorText(reason));
+      // Somebody else can have changed the request, so that the page offers what it no longer can.
+      const latest = await api<ChangeRequest>(requestPath(id)).catch(() => null);
+      if (latest) {
+        setUpdated(latest);
+        if (latest.decide_stage_id !== request.decide_stage_id) {
+          setDecision(null);
+          setNote('');
+        }
+      }
     } finally {
       setBusy(false);
     }
+  };
+  const decide = (value: 'APPROVED' | 'REJECTED') => {
+    setError('');
+    setDecision(value);
   };
   const post = (action: string, body?: unknown) =>
     run(async () => {
@@ -413,10 +426,10 @@ function RequestDetails({ id }: { id: string }) {
             )}
             {deciding && (
               <>
-                <Button variant="secondary" disabled={busy} onClick={() => setDecision('REJECTED')}>
+                <Button variant="secondary" disabled={busy} onClick={() => decide('REJECTED')}>
                   Reject
                 </Button>
-                <Button disabled={busy} onClick={() => setDecision('APPROVED')}>
+                <Button disabled={busy} onClick={() => decide('APPROVED')}>
                   Approve
                 </Button>
               </>
