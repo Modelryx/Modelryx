@@ -175,6 +175,11 @@ def read_entry(path: Path, entry: str) -> Iterator[bytes]:
             yield chunk
 
 
+def is_size_link(relationship_type: str, note: str | None) -> bool:
+    """Whether a relationship says that an Item was made from a size. Only Modelryx makes these."""
+    return relationship_type == RELATIONSHIP and (note or "").startswith(NOTE)
+
+
 def _size_links(item_id: uuid.UUID):
     """The Items that were made from the sizes of an Item, with the name of each size."""
     return (

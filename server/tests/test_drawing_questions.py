@@ -232,6 +232,11 @@ def test_notes_say_how_many_are_left_out(monkeypatch) -> None:
     report, answer = _report(monkeypatch, "Show the drawing notes", notes)
     assert answer.count("Drawing notes (sheet 1)") == 40
     assert "… and 2 more notes on the drawing." in answer and report.truncated
+    # A worker can record each text on the drawing as a section.
+    sections = [{"kind": "NOTES", "page": 1, "text": f"Text {index}"} for index in range(500)]
+    report, answer = _report(monkeypatch, "Show the drawing notes", notes, sections)
+    assert "Text 39" in answer and "Text 40" not in answer and "Note 0" not in answer
+    assert "… and 502 more notes on the drawing." in answer and report.truncated
     # The same note again is not one that was left out.
     report, answer = _report(monkeypatch, "Show the drawing notes", [*notes[:40], notes[0]])
     assert "more note" not in answer and not report.truncated

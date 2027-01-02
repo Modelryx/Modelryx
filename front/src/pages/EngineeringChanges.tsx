@@ -670,7 +670,7 @@ function ChangeReview({
                         <ComparisonPreview key={row.comparison_id} id={row.comparison_id} />
                       </Suspense>
                     )}
-                    <p>{row.impact}</p>
+                    <p className="change-order-text">{row.impact}</p>
                     {row.snapshot_changed && <p>Content changed since submission.</p>}
                     {row.baseline_override_reason && (
                       <p>
@@ -765,7 +765,7 @@ function ChangeDetails({ id }: { id: string }) {
         </div>
         <span className="status-badge">{displayStatus(change.status)}</span>
       </header>
-      <p>{change.reason}</p>
+      <p className="change-order-text">{change.reason}</p>
       <p>
         Owner · {change.owner_name} · {displayStatus(change.priority)} priority
       </p>
@@ -821,7 +821,7 @@ function ChangeDetails({ id }: { id: string }) {
               <strong>
                 {row.item_number} · {row.item_name}
               </strong>
-              <p>{row.impact}</p>
+              <p className="change-order-text">{row.impact}</p>
               {row.production_baseline && (
                 <p>
                   Production baseline ·{' '}

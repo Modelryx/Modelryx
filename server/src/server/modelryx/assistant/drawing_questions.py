@@ -434,26 +434,19 @@ def drawing_report(
         report.matched = [entity for entity in report.entities if entity.type == "DIMENSION"]
     if report.focus == "notes":
         # Some exporters provide individual note entities without a notes section.
-        recorded = {
-            (section["drawing"], section["page"], section["text"])
-            for section in report.sections
-            if section["kind"] == "NOTES"
-        }
-        shown = len(recorded)
-        for note in notes:
-            key = (note["drawing"], note["page"], note["text"])
-            if key in recorded:
-                continue
-            recorded.add(key)
-            if shown < MAX_ENTITIES:
-                shown += 1
-                report.sections.append(note)
-            else:
-                report.omitted_notes += 1
+        # Others provide a section for each text on the drawing, which can be hundreds.
+        sections = [section for section in report.sections if section["kind"] == "NOTES"]
+        unique: dict[tuple, dict] = {}
+        for note in [*sections, *notes]:
+            unique.setdefault((note["drawing"], note["page"], note["text"]), note)
+        found = list(unique.values())
+        report.sections = found[:MAX_ENTITIES]
+        report.omitted_notes = len(found) - len(report.sections)
         report.truncated = report.omitted_notes > 0
-    if report.focus in {"notes", "title_block"}:
-        wanted = "NOTES" if report.focus == "notes" else "TITLE_BLOCK"
-        report.sections = [section for section in report.sections if section["kind"] == wanted]
+    elif report.focus == "title_block":
+        report.sections = [
+            section for section in report.sections if section["kind"] == "TITLE_BLOCK"
+        ]
     else:
         report.sections = report.sections[:6]
     return report

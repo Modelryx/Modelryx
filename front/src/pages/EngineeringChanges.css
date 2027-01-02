@@ -16,6 +16,11 @@
   margin: 1rem 0;
 }
 
+.change-order-text {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 .change-order-form,
 .change-order-entry {
   display: grid;

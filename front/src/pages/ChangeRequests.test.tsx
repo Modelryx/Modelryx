@@ -138,6 +138,47 @@ describe('Change requests', () => {
     });
   });
 
+  it('shows the latest state after a decision is refused', async () => {
+    const user = userEvent.setup();
+    open('/change-requests/c1');
+    await user.click(await screen.findByRole('button', { name: 'Approve' }));
+    // The author returns it to draft while the dialog is open.
+    shown = { ...request, status: 'DRAFT', stages: [], decide_stage_id: null };
+    const answer = api.getMockImplementation()!;
+    api.mockImplementation(async (path: string, method?: string) => {
+      if (path.endsWith('/decision')) throw new Error('This stage no longer waits for a decision');
+      return answer(path, method);
+    });
+    const dialog = screen.getByRole('dialog');
+    await user.type(within(dialog).getByRole('textbox'), 'Checked');
+    await user.click(within(dialog).getByRole('button', { name: 'Approve' }));
+    expect(await screen.findByText('This stage no longer waits for a decision')).toBeVisible();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('no longer waits');
+  });
+
+  it('opens a decision without the error of the last one', async () => {
+    const user = userEvent.setup();
+    const answer = api.getMockImplementation()!;
+    api.mockImplementation(async (path: string, method?: string) => {
+      if (path.endsWith('/decision')) throw new Error('Try again');
+      return answer(path, method);
+    });
+    open('/change-requests/c1');
+    await user.click(await screen.findByRole('button', { name: 'Approve' }));
+    const dialog = screen.getByRole('dialog');
+    await user.type(within(dialog).getByRole('textbox'), 'Checked');
+    await user.click(within(dialog).getByRole('button', { name: 'Approve' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Try again');
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeEnabled()
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: 'Reject' }));
+    expect(within(screen.getByRole('dialog')).queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('lists what is affected and writes the summary only when asked', async () => {
     const user = userEvent.setup();
     open('/change-requests/c1');

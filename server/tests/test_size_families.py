@@ -290,6 +290,25 @@ def test_a_deleted_item_can_be_made_again(family):
     assert create(family, "M8").status_code == 201
 
 
+def test_only_modelryx_marks_a_size_as_made(family):
+    _, designer = person()
+    made = create(family, "M8", designer).json()
+    links = f"/api/v1/items/{made['id']}/revisions/{made['revision_id']}/relationships"
+    mark = {"target_item_id": family.split("/")[4], "relationship_type": "REFERENCE"}
+    refused = client.post(links, headers=designer, json={**mark, "note": "Size: M10"})
+    assert refused.status_code == 422 and "made from a size" in refused.json()["detail"]
+    link = client.get(links, headers=AUTH).json()[0]["id"]
+    assert client.delete(f"{links}/{link}", headers=designer).status_code == 409
+    table = sizes(family)
+    assert table["M8"]["has_item"] and not table["M10"]["has_item"]
+    other = client.post(links, headers=designer, json={**mark, "note": "Same supplier"})
+    assert other.status_code == 201, other.text
+    assert client.delete(f"{links}/{other.json()['id']}", headers=designer).status_code == 204
+    # An administrator can correct a wrong mark.
+    assert client.delete(f"{links}/{link}", headers=AUTH).status_code == 204
+    assert not sizes(family)["M8"]["has_item"]
+
+
 def test_a_size_without_a_file_says_why(tmp_path):
     def no_source(manifest):
         manifest["notSaved"] = "This file was saved by a newer FreeCAD"

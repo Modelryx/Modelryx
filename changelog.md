@@ -376,6 +376,11 @@ summaries, not evidence of a shipped 1.0.0 release.
 - **Ask Modelryx and drawings**: a general answer lists weld symbols and surface finishes. When related drawings could not
   be exported, the answer names them with the reason of the CAD worker. Process the revision again to get the names.
 - **Rejected assembly reports**: the message says what is wrong in the configuration graph, and the server logs it.
+- **Change requests**: the page shows the latest state when a decision is refused. Change orders keep the line breaks of
+  their reason.
+- **Drawing notes**: an answer lists at most 40 notes of a drawing and says how many more there are, also for AutoCAD.
+- **Items made from sizes**: the link that marks a size as made cannot be added by hand, and only an administrator can
+  delete it.
 - **Uploads while a worker is off**: when a CAD or STEP worker cannot be reached, its jobs wait for it, by default up to
   15 minutes. Before, they failed after about 6 seconds, for example when the CAD computer was restarted.
 - **Slow STEP files**: the STEP worker stops after the first conversion that takes too long. Before, it tried three
